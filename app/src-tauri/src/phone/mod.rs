@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, EventId, Listener};
 use tokio::sync::{mpsc, oneshot};
 
-pub const DEFAULT_PORT: u16 = 8790;
+pub const DEFAULT_PORT: u16 = 47290;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(60);
 /// Desktop webview event carrying relayed invokes (see app/src/phone/relay.ts).

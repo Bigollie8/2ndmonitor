@@ -569,9 +569,14 @@ export default function App() {
     // list loading from the Tauri file.
     if (!tweaksHydrated) return;
     if (t.profiles.length > 0 && t.activeProfileId) return;
-    const seeded = seedStarterProfiles();
+    // A newly paired phone gets phone-sized starters and skips the desktop
+    // welcome flow (its profile cards describe monitor layouts).
+    const seeded = isPhone
+      ? seedPhoneProfiles({ w: window.innerWidth, h: window.innerHeight })
+      : seedStarterProfiles();
     setProfiles(seeded);
     setTweak('activeProfileId', seeded[0]!.id);
+    if (isPhone) setTweak('onboardingDone', true);
   }, [tweaksHydrated, t.profiles.length, t.activeProfileId, setTweak]);
 
   // First-ever launch: auto-open onboarding once the profile system is ready
@@ -584,7 +589,7 @@ export default function App() {
   const onboardingAutoShownRef = useRef(false);
   useEffect(() => {
     if (onboardingAutoShownRef.current || !tweaksHydrated) return;
-    if (!t.onboardingDone && t.profiles.length > 0 && t.activeProfileId) {
+    if (!isPhone && !t.onboardingDone && t.profiles.length > 0 && t.activeProfileId) {
       onboardingAutoShownRef.current = true;
       setShowOnboarding(true);
     }
@@ -2249,6 +2254,20 @@ export default function App() {
   );
 }
 
+/** True on the phone when the screen is too narrow for the desktop top bar. */
+function useNarrowPhone(): boolean {
+  const query = '(max-width: 599px)';
+  const [narrow, setNarrow] = useState(() => isPhone && typeof matchMedia !== 'undefined' && matchMedia(query).matches);
+  useEffect(() => {
+    if (!isPhone) return;
+    const mq = matchMedia(query);
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
 function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange }: {
   accent: string;
   editMode: boolean;
@@ -2293,6 +2312,8 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   const visibleProfiles = profiles.slice(0, 4);
   const overflow = Math.max(0, profiles.length - visibleProfiles.length);
   const [menuOpen, setMenuOpen] = useState(false);
+  // Portrait phone: keep Edit, Settings and ⋯; marketplace shortcuts return in landscape.
+  const narrow = useNarrowPhone();
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   // Anchored ⋯ menu: outside pointerdown or Esc closes. The Esc handler lives
@@ -2375,9 +2396,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ width: 16, height: 16, borderRadius: 5, background: `linear-gradient(135deg, ${accent}, ${accent}99)` }} />
-        <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.01em' }}>Hub</span>
+        {!narrow && <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.01em' }}>Hub</span>}
       </div>
-      <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)' }} />
+      {!narrow && <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)' }} />}
       <div style={{ display: 'flex', gap: 4 }}>
         {visibleProfiles.map((p) => {
           const active = p.id === activeProfileId;
@@ -2395,7 +2416,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           padding: '5px 8px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
           background: 'transparent', color: 'rgba(255,255,255,0.4)',
           border: '1px solid transparent', cursor: 'pointer',
-        }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
+        }}>{overflow > 0 ? `+${overflow}${narrow ? '' : ' More'}` : narrow ? '⌃' : '⌃ More'}</button>
       </div>
       <div style={{ flex: 1 }} {...(IS_MAC || isPhone || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
       <button onClick={() => setEditMode(!editMode)} style={{
@@ -2406,12 +2427,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         border: editMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
       }}>
         <span>✎ Edit</span>
-        <span style={{
+        {!isPhone && <span style={{
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.35)',
           fontWeight: 500, letterSpacing: '.03em',
-        }}>⌘E</span>
+        }}>⌘E</span>}
       </button>
+      {!narrow && <>
       <button
         onClick={() => setStreamerMode(!streamerMode)}
         title="Streamer mode — hide location data"
@@ -2455,6 +2477,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         title="Your profile — marketplace account, creators you follow, favourites"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
       >☺</button>
+      </>}
       <button onClick={onSettings} title="Settings (⌘,)" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
@@ -2761,15 +2784,19 @@ function BottomStatus({
           background: `${accent}15`, border: `1px solid ${accent}44`,
         }}>streamer</span>
       )}
-      <span title="App CPU usage">CPU {cpuText}</span>
-      <span title="App resident memory">RAM {ramText}</span>
-      <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
-      <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
-      <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
+      {!isPhone && <>
+        <span title="App CPU usage">CPU {cpuText}</span>
+        <span title="App resident memory">RAM {ramText}</span>
+        <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
+        <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
+        <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
+      </>}
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
-      <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
-      <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
+      {!isPhone && <>
+        <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
+        <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
+      </>}
     </div>
   );
 }

@@ -15,6 +15,7 @@ import { TILE_META } from '../state/tileMeta';
 import { usePanelDrag } from './panelDrag';
 import { isBundleTile, bundleIdOf, BUNDLE_TILE_ICON } from '../tiles/tileRegistry';
 import { useTileCatalog } from '../tiles/useTileCatalog';
+import { isPhone } from '../phone/env';
 
 export function EditModeOverlay({
   historyControls, accent, accent2, onExit, onRemove, onOpenLibrary,
@@ -137,7 +138,9 @@ export function EditModeOverlay({
             }
           />
         )}
-        <LayersPanel accent={accent} selectedInstanceId={selectedInstanceId} setSelectedInstanceId={setSelectedInstanceId} tiles={tiles} canvas={canvas} labelFor={labelFor} />
+        {/* The phone edits by touch on the tiles themselves; a layers list and
+            pixel fields would cover most of a phone screen. */}
+        {!isPhone && <LayersPanel accent={accent} selectedInstanceId={selectedInstanceId} setSelectedInstanceId={setSelectedInstanceId} tiles={tiles} canvas={canvas} labelFor={labelFor} />}
       </div>
     </div>
   );
@@ -285,6 +288,28 @@ function PropertiesPanel({
   onRemove?: () => void;
 }) {
   const drag = usePanelDrag();
+  if (isPhone) {
+    // Phone: a slim bar along the bottom with just the selected tile's actions.
+    const btn = (danger: boolean): React.CSSProperties => ({
+      padding: '9px 14px', fontSize: 12, fontWeight: 600, borderRadius: 8,
+      background: danger ? 'rgba(239,68,68,0.12)' : 'rgba(255,255,255,0.06)',
+      color: danger ? '#fca5a5' : 'rgba(255,255,255,0.85)',
+      border: `1px solid ${danger ? 'rgba(239,68,68,0.25)' : 'rgba(255,255,255,0.12)'}`,
+    });
+    return (
+      <div style={{
+        position: 'absolute', left: 10, right: 10, bottom: 'calc(env(safe-area-inset-bottom, 0px) + 44px)',
+        display: 'flex', alignItems: 'center', gap: 8, padding: 8, zIndex: 55, borderRadius: 12,
+        background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.1)',
+        boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
+      }}>
+        <div style={{ width: 8, height: 8, background: accent, borderRadius: 2, flexShrink: 0 }} />
+        <span style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.label}</span>
+        {onReset && <button onClick={onReset} style={btn(false)}>Reset</button>}
+        {onRemove && <button onClick={onRemove} style={btn(true)}>Remove</button>}
+      </div>
+    );
+  }
   return (
     <div ref={drag.panelRef} style={{
       position: 'absolute', top: 80, right: 16, width: 280,
