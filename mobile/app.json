@@ -11,7 +11,9 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.secondmonitor.hubremote",
-      "config": { "usesNonExemptEncryption": false },
+      "config": {
+        "usesNonExemptEncryption": false
+      },
       "infoPlist": {
         "NSCameraUsageDescription": "Scan the pairing QR code shown in Second-Monitor Hub on your PC.",
         "NSLocalNetworkUsageDescription": "Connect to Second-Monitor Hub running on a PC on your network.",
@@ -28,20 +30,35 @@
         "backgroundColor": "#0b0c10",
         "foregroundImage": "./assets/android-icon-foreground.png"
       },
-      "permissions": ["android.permission.CAMERA"],
+      "permissions": [
+        "android.permission.CAMERA"
+      ],
       "predictiveBackGestureEnabled": false
     },
     "plugins": [
       "expo-secure-store",
       [
         "expo-camera",
-        { "cameraPermission": "Scan the pairing QR code shown in Second-Monitor Hub on your PC.", "recordAudioAndroid": false }
+        {
+          "cameraPermission": "Scan the pairing QR code shown in Second-Monitor Hub on your PC.",
+          "recordAudioAndroid": false
+        }
       ],
       [
         "expo-build-properties",
-        { "android": { "minSdkVersion": 24, "usesCleartextTraffic": true } }
+        {
+          "android": {
+            "minSdkVersion": 24,
+            "usesCleartextTraffic": true
+          }
+        }
       ]
     ],
-    "owner": "bigollie8"
+    "owner": "bigollie8",
+    "extra": {
+      "eas": {
+        "projectId": "cf88565a-4bfa-47d7-ba30-e34243432762"
+      }
+    }
   }
 }

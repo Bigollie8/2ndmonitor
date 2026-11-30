@@ -16,7 +16,8 @@
     "ship:ios": "node scripts/local-build.mjs ship ios",
     "build:android": "node scripts/local-build.mjs build android --profile preview",
     "build:android:store": "node scripts/local-build.mjs build android",
-    "submit:android": "node scripts/local-build.mjs submit android"
+    "submit:android": "node scripts/local-build.mjs submit android",
+    "eas": "node scripts/eas.mjs"
   },
   "dependencies": {
     "expo": "~58.1.0",
