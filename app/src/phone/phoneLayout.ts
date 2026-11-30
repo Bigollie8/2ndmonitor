@@ -34,7 +34,7 @@ export const SPLIT_MIN_WIDTH = 600;
  *  phone is ~180px, so nothing starts Small; it stays a choice per tile.
  *  Large is for tiles whose controls sit below a tall body. */
 const LARGE: ReadonlySet<string> = new Set([
-  'viz', 'spotify', 'musicPlayer', 'musicQueue', 'musicLyrics', 'mixer', 'notes', 'claude',
+  'viz', 'spotify', 'musicPlayer', 'musicQueue', 'musicLyrics', 'mixer', 'notes', 'claude', 'sysmon', 'clock',
   'weatherRadar', 'news', 'streamChat', 'homeAssistant', 'lightning', 'aircraft',
 ]);
 

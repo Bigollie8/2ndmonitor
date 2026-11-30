@@ -12,7 +12,7 @@ test('derives the phone list from a portrait layout in reading order', () => {
     { instanceId: 'c', type: 'clock', rect: { x: 0, y: 0.6, w: 1, h: 0.3 }, config: { k: 1 } },
     { instanceId: 'a', type: 'viz', rect: { x: 0, y: 0.1, w: 0.5, h: 0.3 } },
   ]);
-  assert.deepEqual(list.map((t) => [t.instanceId, t.size]), [['a', 'l'], ['b', 'l'], ['c', 'm']]);
+  assert.deepEqual(list.map((t) => [t.instanceId, t.size]), [['a', 'l'], ['b', 'l'], ['c', 'l']]);
   assert.deepEqual(list[2]!.config, { k: 1 });
 });
 

@@ -5,6 +5,7 @@ import { type Weather, useWeather } from '../state/tauri';
 import { redactLocation } from '../state/streamer';
 import { formatClockParts, formatHourLabel } from '../state/dateTime';
 import { formatTemp, type TempUnit, formatWind, type WindUnit } from '../state/units';
+import { NARROW_W, useTileBox } from '../phone/tileBox';
 
 function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit }: {
   density: Density; accent: string; accent2: string; streamer?: boolean;
@@ -16,6 +17,10 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   windUnit: WindUnit;
 }) {
   const weather = useWeather();
+  // Phone card (src/phone/tileBox.tsx): stack time over conditions and let
+  // the hourly strip scroll, instead of two big blocks colliding side by side.
+  const box = useTileBox();
+  const narrow = !!box && box.w < NARROW_W;
   const [time, setTime] = useState(() => new Date());
   useEffect(() => {
     const id = setInterval(() => setTime(new Date()), 1000);
@@ -44,6 +49,38 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
         overflow: 'hidden',
       }}>
         {/* TOP — clock + current conditions */}
+        {narrow ? (
+          <div style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px 8px' }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+              <span style={{ fontSize: 44, fontWeight: 700, fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)', letterSpacing: '-0.04em', lineHeight: 0.9, color: '#fff' }}>{clock.hm}</span>
+              <span style={{ fontSize: 18, fontWeight: 500, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: accent, lineHeight: 1 }}>:{ss}</span>
+              {clock.dayPeriod && <span style={{ fontSize: 13, fontWeight: 600, lineHeight: 1, color: 'rgba(255,255,255,0.55)' }}>{clock.dayPeriod}</span>}
+              <span style={{ marginLeft: 'auto', fontSize: 12, color: 'rgba(255,255,255,0.6)', whiteSpace: 'nowrap' }}>{dateLabel}</span>
+            </div>
+            {weather ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 34, lineHeight: 1 }}>{weather.current_icon}</span>
+                <span style={{ fontSize: 38, fontWeight: 700, color: '#fff', fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)', lineHeight: 0.9, letterSpacing: '-0.04em' }}>
+                  {formatTemp(weather.current_temp_f, 'f', tempUnit)}
+                </span>
+                <div style={{ marginLeft: 'auto', textAlign: 'right', minWidth: 0 }}>
+                  <div style={{ fontSize: 13, color: '#fff', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{weather.current_label}</div>
+                  <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)' }}>feels {formatTemp(weather.feels_like_f, 'f', tempUnit)}</div>
+                </div>
+              </div>
+            ) : (
+              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+            )}
+            {weather && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
+                <Stat icon="☀" label="" value={weather.sunrise} />
+                <Stat icon="☾" label="" value={weather.sunset} />
+                <Stat icon="◐" label="" value={`${weather.humidity}%`} />
+                <Stat icon="≋" label="" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
+              </div>
+            )}
+          </div>
+        ) : (
         <div style={{ flex: '0 0 auto', display: 'flex', padding: '14px 14px 6px', gap: 14, minHeight: 0 }}>
           {/* Left: time + date */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minWidth: 0 }}>
@@ -112,6 +149,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             )}
           </div>
         </div>
+        )}
 
         {/* MIDDLE — hourly strip (next 12 hours) fills what used to be dead space */}
         <div style={{
@@ -122,10 +160,11 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           borderTop: '1px solid rgba(255,255,255,0.05)',
           borderBottom: '1px solid rgba(255,255,255,0.08)',
           background: 'rgba(0,0,0,0.12)',
-          overflow: 'hidden',
+          // Phone: swipe through the hours instead of squeezing 12 into ~370px.
+          overflowX: narrow ? 'auto' : 'hidden', overflowY: 'hidden',
         }}>
           {(weather?.hourly ?? Array.from({ length: 12 }, () => null)).slice(0, 12).map((h, i) => (
-            <HourlyCell key={i} hour={h} accent={accent2} isNow={i === 0} hour12={hour12} tempUnit={tempUnit} />
+            <HourlyCell key={i} hour={h} accent={accent2} isNow={i === 0} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} />
           ))}
         </div>
 
@@ -137,7 +176,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           flexShrink: 0,
         }}>
           {(weather?.forecast ?? Array.from({ length: 7 }, () => null)).map((d, i) => (
-            <ForecastDay key={i} day={d} accent={accent} isFirst={i === 0} tempUnit={tempUnit} />
+            <ForecastDay key={i} day={d} accent={accent} isFirst={i === 0} tempUnit={tempUnit} stacked={narrow} />
           ))}
         </div>
       </div>
@@ -146,8 +185,10 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
 }
 
 function HourlyCell({
-  hour, accent, isNow, hour12, tempUnit,
+  hour, accent, isNow, hour12, tempUnit, fixedWidth,
 }: {
+  /** Phone: cells keep this width and the strip scrolls. */
+  fixedWidth?: number;
   hour: import('../state/tauri').HourForecast | null;
   accent: string;
   isNow: boolean;
@@ -157,7 +198,7 @@ function HourlyCell({
   const showRain = (hour?.precip_pct ?? 0) >= 20;
   return (
     <div style={{
-      flex: 1,
+      flex: fixedWidth ? `0 0 ${fixedWidth}px` : 1,
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between',
       padding: '6px 4px', gap: 2, minWidth: 0,
       borderLeft: 'none',
@@ -196,17 +237,19 @@ function hourLabelOf(hour: import('../state/tauri').HourForecast | null, hour12:
 
 function Stat({ icon, label, value }: { icon: string; label: string; value: string }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: label ? 6 : 4, fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: 'nowrap' }}>
       <span style={{ opacity: 0.7 }}>{icon}</span>
-      <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>
+      {label && <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
       <span style={{ color: '#fff' }}>{value}</span>
     </div>
   );
 }
 
 function ForecastDay({
-  day, accent, isFirst, tempUnit,
+  day, accent, isFirst, tempUnit, stacked,
 }: {
+  /** Phone: high over low, so seven days fit a narrow card. */
+  stacked?: boolean;
   day: import('../state/tauri').DayForecast | null;
   accent: string;
   isFirst: boolean;
@@ -215,7 +258,7 @@ function ForecastDay({
   return (
     <div style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center',
-      padding: '10px 6px', gap: 4,
+      padding: stacked ? '8px 2px' : '10px 6px', gap: 4, minWidth: 0,
       borderLeft: isFirst ? 'none' : '1px solid rgba(255,255,255,0.04)',
       background: isFirst ? `${accent}12` : 'transparent',
     }}>
@@ -226,7 +269,7 @@ function ForecastDay({
         {day?.day_of_week ?? '—'}
       </span>
       <span style={{ fontSize: 22, lineHeight: 1 }}>{day?.icon ?? '·'}</span>
-      <div style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+      <div style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', gap: stacked ? 1 : 6, alignItems: stacked ? 'center' : 'baseline', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}
         </span>

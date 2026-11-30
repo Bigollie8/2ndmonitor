@@ -9,6 +9,7 @@ import { animateFrame, createAnimatePace } from '../state/animatePace';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
+import { NARROW_W, useTileBox } from '../phone/tileBox';
 
 // Every style except the two engines is now a marketplace bundle rendered by
 // SandboxVizSurface — there is no per-style React component left to import.
@@ -384,6 +385,10 @@ export function VizOverlay({
   catalogRemoved: string[];
 }) {
   const position = useLivePos(playback ?? null);
+  // Phone card (src/phone/tileBox.tsx): stack the now-playing bar instead of
+  // squeezing title and transport side by side. Null on the desktop.
+  const box = useTileBox();
+  const narrow = !!box && box.w < NARROW_W;
   const duration = playback?.duration ?? 0;
   const havePlayback = !!playback && duration > 0;
   const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
@@ -445,19 +450,24 @@ export function VizOverlay({
           <button onClick={onToggleImmersive} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}>{immersive ? '⛶' : '⛶'}</button>
         </div>
       </div>
-      <div style={{ padding: 22, display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 20, pointerEvents: 'auto' }}>
+      <div style={{
+        padding: narrow ? 14 : 22, display: 'flex', pointerEvents: 'auto',
+        ...(narrow
+          ? { flexDirection: 'column', alignItems: 'stretch', gap: 12 }
+          : { alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }),
+      }}>
         <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          <div style={{ width: 78, height: 78, borderRadius: 10, background: track.cover, position: 'relative', overflow: 'hidden', flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
+          <div style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, background: track.cover, position: 'relative', overflow: 'hidden', flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4 }}>● Now playing — accent linked</div>
-            <div style={{ fontSize: 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
+            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{narrow ? '● Now playing' : '● Now playing — accent linked'}</div>
+            <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist} — {track.album}</div>
           </div>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-end' }}>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
             <button title="Previous" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
             <button
               title={playback?.playing ? 'Pause' : 'Play'}
@@ -466,7 +476,7 @@ export function VizOverlay({
             >{playIcon}</button>
             <button title="Next" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 280 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
             <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{positionLabel}</span>
             <div style={{ flex: 1, height: 3, background: 'rgba(255,255,255,0.15)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
               <div style={{

@@ -12,6 +12,7 @@ import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../s
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
 import { Slider } from './Slider';
+import { NARROW_W, useTileBox } from '../phone/tileBox';
 
 export function HFTile({
   title, badge, headRight, children, density = 'regular', noHead, style, onClick,
@@ -1232,6 +1233,10 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
   // Subscribes itself so the 1Hz sample stream re-renders only this tile,
   // not the App root that used to own the subscription.
   const history = useSysmon();
+  // Phone card (src/phone/tileBox.tsx): 2×2 metric grid + process list
+  // instead of five side-by-side columns. Null on the desktop.
+  const box = useTileBox();
+  const narrow = !!box && box.w < NARROW_W;
   // `temp` (0.9.2): the part's temperature as big bold glanceable text right
   // under the usage figure — the tester feedback was that the bottom chip
   // strip was easy to miss entirely. Absent reading → no line, never "0°".
@@ -1258,6 +1263,43 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
   // The strip keeps the non-CPU/GPU parts (Board/drives) so nothing is lost.
   const tempChips = tempsToChips(stripReadings(history.latest.temps), tempUnit);
   const watts = formatWatts(history.latest.power_watts);
+  if (narrow) {
+    const mono = '"JetBrains Mono", ui-monospace, monospace';
+    const NarrowCell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
+          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', letterSpacing: '.08em', fontFamily: mono }}>{k}</span>
+          {temp && <span style={{ fontSize: 13, fontWeight: 700, color: temp.color, fontFamily: mono }}>{temp.text}</span>}
+        </div>
+        <span style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: mono, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v}</span>
+        <div style={{ height: 26 }}><Sparkline data={data} color={color} height="100%" /></div>
+        <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
+      </div>
+    );
+    return (
+      <HFTile title="System · live" density={density}
+              headRight={watts ? <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)', fontFamily: mono }}>⚡ {watts}</span> : undefined}
+              style={{ height: '100%' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0, padding: '8px 10px 10px', overflow: 'hidden' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+            <NarrowCell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
+            <NarrowCell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
+            <NarrowCell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
+            <NarrowCell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
+          </div>
+          {top.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minHeight: 0, overflow: 'hidden' }}>
+              {top.map((p, i) => (
+                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11.5, fontFamily: mono, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </HFTile>
+    );
+  }
   return (
     <HFTile title="System · live" density={density}
             headRight={<span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>1Hz</span>}

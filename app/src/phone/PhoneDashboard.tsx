@@ -10,6 +10,7 @@ import {
   ROW_PX, SIZE_LABELS, SPLIT_MIN_WIDTH, addTile, hingeGapPx, moveTile, removeTile, setTileSize, splitHalves,
   type PhoneTile, type PhoneTileSize,
 } from './phoneLayout';
+import { PhoneTileBox } from './tileBox';
 
 export interface PhoneDashboardProps {
   accent: string;
@@ -107,7 +108,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
     return (
       <div key={t.instanceId} data-phone-tile={t.instanceId} style={style}>
         <div style={{ position: 'absolute', inset: 0, pointerEvents: editMode ? 'none' : 'auto' }}>
-          {p.renderTile(t)}
+          <PhoneTileBox type={t.type}>{p.renderTile(t)}</PhoneTileBox>
         </div>
         {editMode && <EditOverlay
           tile={t} accent={accent} label={labelFor(p.catalog, t.type)}
