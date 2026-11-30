@@ -1,0 +1,202 @@
+// Phone side of the bridge: one encrypted WebSocket to the PC carrying every
+// invoke and event subscription. Protocol: src-tauri/src/phone/server.rs.
+// Pure apart from the injected socket factory, so it is unit-testable.
+import { keyFromB64, open, seal } from './crypto';
+import type { PhoneLinkState } from './env';
+
+export interface SocketLike {
+  onopen: ((ev: unknown) => void) | null;
+  onmessage: ((ev: { data: unknown }) => void) | null;
+  onclose: ((ev: unknown) => void) | null;
+  onerror: ((ev: unknown) => void) | null;
+  send(data: string): void;
+  close(): void;
+}
+
+export interface BridgeOptions {
+  url: string;
+  key: string;
+  connect: (url: string) => SocketLike;
+  onState?: (s: PhoneLinkState) => void;
+  onEvent?: (event: string, payload: unknown) => void;
+  /** Asked after repeated failures; resolves true if the PC no longer knows this phone. */
+  isUnpaired?: () => Promise<boolean>;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+}
+
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: unknown) => void;
+  frame: Record<string, unknown>;
+}
+
+const INVOKE_TIMEOUT_MS = 70_000;
+
+export class Bridge {
+  private readonly key: Uint8Array;
+  private sock: SocketLike | null = null;
+  private ready = false;
+  private outSeq = 0;
+  private inSeq = 0;
+  private nextId = 1;
+  private readonly pending = new Map<number, Pending>();
+  /** Invokes not yet sent (socket not ready). */
+  private readonly queue: number[] = [];
+  private readonly events = new Set<string>();
+  private retries = 0;
+  private stopped = false;
+  private reconnectTimer: unknown = null;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimer: (t: unknown) => void;
+
+  constructor(private readonly opts: BridgeOptions) {
+    this.key = keyFromB64(opts.key);
+    this.setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.clearTimer = opts.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
+  }
+
+  start(): void {
+    this.stopped = false;
+    this.open();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.reconnectTimer) this.clearTimer(this.reconnectTimer);
+    this.sock?.close();
+    this.sock = null;
+  }
+
+  invoke(cmd: string, args: unknown): Promise<unknown> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const frame = { t: 'invoke', id, cmd, args: args ?? {} };
+      this.pending.set(id, { resolve, reject, frame });
+      const timer = this.setTimer(() => {
+        if (this.pending.delete(id)) reject(`${cmd} timed out`);
+      }, INVOKE_TIMEOUT_MS);
+      const done = this.pending.get(id)!;
+      const wrap = (fn: (v: unknown) => void) => (v: unknown) => { this.clearTimer(timer); fn(v); };
+      done.resolve = wrap(resolve);
+      done.reject = wrap(reject);
+      if (this.ready) this.send(frame); else this.queue.push(id);
+    });
+  }
+
+  listen(event: string): void {
+    if (this.events.has(event)) return;
+    this.events.add(event);
+    if (this.ready) this.send({ t: 'listen', event });
+  }
+
+  unlisten(event: string): void {
+    if (!this.events.delete(event)) return;
+    if (this.ready) this.send({ t: 'unlisten', event });
+  }
+
+  private setState(s: PhoneLinkState) {
+    this.opts.onState?.(s);
+  }
+
+  private send(msg: Record<string, unknown>) {
+    this.outSeq += 1;
+    this.sock?.send(seal(this.key, JSON.stringify({ ...msg, n: this.outSeq })));
+  }
+
+  private open() {
+    this.ready = false;
+    this.outSeq = 0;
+    this.inSeq = 0;
+    this.setState('connecting');
+    let sock: SocketLike;
+    try {
+      sock = this.opts.connect(this.opts.url);
+    } catch {
+      this.scheduleReconnect();
+      return;
+    }
+    this.sock = sock;
+    let greeted = false;
+    sock.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') return;
+      if (!greeted) {
+        greeted = true;
+        let hello: { t?: string; challenge?: string };
+        try { hello = JSON.parse(ev.data); } catch { sock.close(); return; }
+        if (hello.t !== 'hello' || typeof hello.challenge !== 'string') { sock.close(); return; }
+        this.send({ t: 'auth', challenge: hello.challenge });
+        return;
+      }
+      const plain = open(this.key, ev.data);
+      if (plain === null) { sock.close(); return; }
+      let msg: Record<string, unknown>;
+      try { msg = JSON.parse(plain); } catch { sock.close(); return; }
+      const n = typeof msg.n === 'number' ? msg.n : 0;
+      if (n <= this.inSeq) { sock.close(); return; }
+      this.inSeq = n;
+      this.handle(msg);
+    };
+    sock.onclose = () => {
+      if (this.sock !== sock) return;
+      this.sock = null;
+      const wasReady = this.ready;
+      this.ready = false;
+      // Requests already on the wire are lost with the socket; queued ones wait.
+      for (const [id, p] of this.pending) {
+        if (!this.queue.includes(id)) {
+          this.pending.delete(id);
+          p.reject('Lost connection to the PC');
+        }
+      }
+      if (wasReady) this.retries = 0;
+      this.scheduleReconnect();
+    };
+    sock.onerror = () => { /* onclose follows */ };
+  }
+
+  private handle(msg: Record<string, unknown>) {
+    switch (msg.t) {
+      case 'ready': {
+        this.ready = true;
+        this.retries = 0;
+        this.setState('ready');
+        for (const ev of this.events) this.send({ t: 'listen', event: ev });
+        for (const id of this.queue.splice(0)) {
+          const p = this.pending.get(id);
+          if (p) this.send(p.frame);
+        }
+        break;
+      }
+      case 'result': {
+        const id = msg.id as number;
+        const p = this.pending.get(id);
+        if (!p) return;
+        this.pending.delete(id);
+        if (msg.ok) p.resolve(msg.value ?? null); else p.reject(msg.error ?? 'error');
+        break;
+      }
+      case 'event':
+        this.opts.onEvent?.(String(msg.event), msg.payload);
+        break;
+      default:
+        break;
+    }
+  }
+
+  private scheduleReconnect() {
+    if (this.stopped) return;
+    this.retries += 1;
+    this.setState('offline');
+    const delay = Math.min(5000, 500 * 2 ** Math.min(this.retries - 1, 4));
+    const go = () => { this.reconnectTimer = null; if (!this.stopped) this.open(); };
+    if (this.retries === 3 && this.opts.isUnpaired) {
+      void this.opts.isUnpaired().then((unpaired) => {
+        if (unpaired) { this.stopped = true; this.setState('unpaired'); }
+        else this.reconnectTimer = this.setTimer(go, delay);
+      }, () => { this.reconnectTimer = this.setTimer(go, delay); });
+      return;
+    }
+    this.reconnectTimer = this.setTimer(go, delay);
+  }
+}

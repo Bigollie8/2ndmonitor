@@ -65,7 +65,11 @@ export const SANDBOX_SCHEME = 'vizsandbox';
  *  vite.config.ts does, so there is exactly one platform rule, expressed
  *  twice for two different toolchains rather than duplicated by accident. */
 export const SANDBOX_ORIGIN: string =
-  typeof __SANDBOX_ORIGIN__ !== 'undefined'
+  // Phone companion: the PC's phone server serves the same document under
+  // /__vizsandbox/ on the page's own host (src-tauri/src/phone/server.rs).
+  typeof window !== 'undefined' && window.__HUB_PHONE__
+    ? `${window.location.origin}/__vizsandbox`
+    : typeof __SANDBOX_ORIGIN__ !== 'undefined'
     ? __SANDBOX_ORIGIN__
     : (globalThis as { process?: { platform?: string } }).process?.platform === 'darwin'
       ? 'vizsandbox://localhost'

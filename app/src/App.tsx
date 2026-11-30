@@ -28,7 +28,7 @@ import {
   clampRectFrac,
   renderRectFrac,
 } from './state/layout';
-import { seedStarterProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
+import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
@@ -58,8 +58,10 @@ import {
 } from './state/units';
 import { useAudioSource } from './state/useAudioSource';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { isPhone } from './phone/env';
+import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { UpdateToast } from './components/UpdateToast';
-import { useSysmon, useNowPlaying, useSpectrumRef } from './state/tauri';
+import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
@@ -390,7 +392,9 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
     // layout/hidden used to place every tile type (28 overlapping tiles).
     // A user with real legacy layout data keeps it as their Work profile;
     // Gaming/Chill are always fresh starters either way.
-    const starters = seedStarterProfiles();
+    const starters = isPhone
+      ? seedPhoneProfiles({ w: window.innerWidth, h: window.innerHeight })
+      : seedStarterProfiles();
     const hasLegacyLayout = Object.keys(legacyLayout).length > 0 || Object.keys(legacyHidden).length > 0;
     const seeded: Profile[] = hasLegacyLayout
       ? [
@@ -679,6 +683,8 @@ export default function App() {
   // the key comparison means steady playback posts nothing.
   const richPresenceKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    // The PC's Discord status belongs to the desktop, not to a phone viewing it.
+    if (isPhone) return;
     const playing = livePlayback?.playing === true && !!track.title;
     const key = !t.discordRichPresence ? 'off' : playing ? `p|${track.title}|${track.artist}` : 'idle';
     if (key === richPresenceKeyRef.current) return;
@@ -737,6 +743,7 @@ export default function App() {
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
   useEffect(() => {
+    if (isPhone) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -760,6 +767,7 @@ export default function App() {
    *  below and the F11 handler, which must re-apply because Windows drops the
    *  DWM backdrop across a fullscreen transition. */
   const applyGlassNow = useCallback(async () => {
+    if (isPhone) return;
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('set_glass', {
@@ -1019,6 +1027,9 @@ export default function App() {
   // emits many tweak updates, and E-APO re-parses its config on every file
   // write. Failures are swallowed — eq_status drives the tile's messaging.
   useEffect(() => {
+    // PC-wide state the desktop owns: a phone's own settings must not
+    // overwrite it (same for the audio source, weather location, seeding).
+    if (isPhone) return;
     const id = window.setTimeout(() => {
       void (async () => {
         try {
@@ -1035,6 +1046,7 @@ export default function App() {
   // real outcome (fell back to mix, unsupported, etc.) comes back on the
   // `audio:source` event, not from this call, so failures are swallowed.
   useEffect(() => {
+    if (isPhone) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -1084,7 +1096,7 @@ export default function App() {
     void (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('seed_sync', { removed: t.catalogRemoved });
+        if (!isPhone) await invoke('seed_sync', { removed: t.catalogRemoved });
       } catch (err) {
         console.warn('seed_sync failed at startup:', err);
       } finally {
@@ -1184,11 +1196,25 @@ export default function App() {
 
   useEffect(() => {
     // Whenever the saved location changes (including initial load from disk),
-    // tell Rust so the next emit is for the right city.
+    // tell Rust so the next emit is for the right city. The weather poller is
+    // PC-wide, so a phone shows the PC's location rather than moving it.
+    if (isPhone) return;
     void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
       pushLocationToRust(t.weatherLocation),
     );
   }, [t.weatherLocation]);
+
+  // Phone companion (desktop side): run the commands paired phones relay
+  // through this webview. See src/phone/relay.ts.
+  useEffect(() => {
+    if (!isTauri || isPhone) return;
+    let un: (() => void) | undefined;
+    let cancelled = false;
+    void import('./phone/relay').then(({ startPhoneRelay }) => startPhoneRelay()).then((f) => {
+      if (cancelled) f(); else un = f;
+    }).catch((e) => console.warn('phone relay failed to start:', e));
+    return () => { cancelled = true; un?.(); };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -2151,6 +2177,7 @@ export default function App() {
         )}
       </div>
 
+      {isPhone && <PhoneLinkBanner />}
       {showSettings && (
         <SettingsWindow
           values={t}
@@ -2336,7 +2363,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       // the exact element under the pointer, so every button stays clickable;
       // empty stretches (this root + the flex filler) drag the window, and
       // wry gives drag regions double-click-to-maximize for free.
-      {...(IS_MAC || dragLocked ? {} : { 'data-tauri-drag-region': true })}
+      {...(IS_MAC || isPhone || dragLocked ? {} : { 'data-tauri-drag-region': true })}
       style={{
         position: 'absolute', top: 0, left: 0, right: 0, height: 56,
         background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
@@ -2370,7 +2397,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           border: '1px solid transparent', cursor: 'pointer',
         }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
       </div>
-      <div style={{ flex: 1 }} {...(IS_MAC || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
+      <div style={{ flex: 1 }} {...(IS_MAC || isPhone || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
       <button onClick={() => setEditMode(!editMode)} style={{
         ...ghostButton,
         display: 'flex', alignItems: 'center', gap: 7,
@@ -2470,7 +2497,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           </div>
         )}
       </div>
-      {!IS_MAC && <WindowControls />}
+      {!IS_MAC && !isPhone && <WindowControls />}
     </div>
   );
 }

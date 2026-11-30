@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isPhone } from '../phone/env';
 
 /** Stable id generator. Uses crypto.randomUUID when available, else falls back
  *  to a Math.random-based string (sufficient for instance ids that don't need
@@ -52,7 +53,10 @@ export const CHROME_TOP_PX = 56;
 export const CHROME_BOTTOM_PX = 32;
 
 /** Smallest usable tile in CSS pixels. Drives clamp on resize. */
-export const MIN_SIZE_PX = { w: 200, h: 140 } as const;
+/** On the phone (src/phone/env.ts) tiles may be much smaller: a 390px-wide
+ *  screen fits only one 200px tile per row. */
+export const MIN_SIZE_PX: { readonly w: number; readonly h: number } =
+  isPhone ? { w: 110, h: 80 } : { w: 200, h: 140 };
 
 /** Snap step expressed as fraction of canvas. 40/2560 ≈ 0.015625, preserving
  *  today's snap feel on a landscape monitor. */

@@ -3,6 +3,7 @@
 //! Routes:
 //! - `GET  /api/info`             unauthenticated probe the shell uses to pick a host
 //! - `POST /api/pair`             one-time pairing, proven with the QR's key
+//! - `GET  /api/device?device=`   is this phone still paired (true/false)
 //! - `GET  /bridge?device=<id>`   encrypted WebSocket (protocol below)
 //! - `GET  /__vizsandbox/*`       scripted-visualizer sandbox document
 //! - `GET  /*`                    the hub UI (same embedded assets as the desktop)
@@ -55,6 +56,7 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
     let app = Router::new()
         .route("/api/info", get(info))
         .route("/api/pair", post(pair))
+        .route("/api/device", get(device_status))
         .route("/bridge", get(bridge))
         .route("/__vizsandbox/{*rest}", get(sandbox))
         .fallback(get(asset));
@@ -72,6 +74,14 @@ async fn info() -> Json<Value> {
         "name": super::hub_name(),
         "version": env!("CARGO_PKG_VERSION"),
     }))
+}
+
+/// Lets a phone whose bridge keeps failing tell "PC unreachable" apart from
+/// "this PC forgot me" (revoked), so the shell can offer to pair again.
+async fn device_status(Query(q): Query<BridgeQ>) -> Json<Value> {
+    let paired = devices::valid_id(&q.device)
+        && devices::list(super::app()).iter().any(|d| d.id == q.device);
+    Json(json!({ "paired": paired }))
 }
 
 #[derive(Deserialize)]
