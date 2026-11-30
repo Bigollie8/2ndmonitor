@@ -9,7 +9,8 @@ import { useKeepAwake } from 'expo-keep-awake';
 import * as Linking from 'expo-linking';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, BackHandler, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, BackHandler, FlatList, KeyboardAvoidingView, Platform, Pressable, ScrollView,
+  StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
@@ -156,8 +157,12 @@ function PairScreen({ initial, onPaired, onCancel }: {
     else if (text.startsWith('secondmonitor://')) setError('That pairing link is damaged or from a newer Hub.');
   };
 
+  // The fields sit below a 300px camera: keep them above the keyboard and let
+  // the page scroll on short (folded / cover) screens.
   return (
-    <View style={styles.page}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ScrollView contentContainerStyle={[styles.page, { flexGrow: 1 }]} keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets>
       <Text style={styles.title}>Pair a PC</Text>
       <Text style={styles.body}>On the PC: Settings → Phone → Pair a phone…, then point the camera at the code.</Text>
       <View style={styles.camera}>
@@ -179,13 +184,14 @@ function PairScreen({ initial, onPaired, onCancel }: {
         )}
       </View>
       <Text style={styles.label}>This phone's name (shown on the PC)</Text>
-      <TextInput value={name} onChangeText={setName} style={styles.input} placeholderTextColor="#666" maxLength={48} />
+      <TextInput value={name} onChangeText={setName} style={styles.input} placeholderTextColor="#666" maxLength={48} returnKeyType="done" />
       <Text style={styles.label}>Or paste the link from “Copy link”</Text>
       <TextInput value={manual} onChangeText={(t) => { setManual(t); onText(t); }} style={styles.input}
         placeholder="secondmonitor://pair?d=…" placeholderTextColor="#666" autoCapitalize="none" autoCorrect={false} />
       {error && <Text style={styles.error}>{error}</Text>}
       <Pressable style={styles.secondary} onPress={onCancel}><Text style={styles.secondaryText}>Back</Text></Pressable>
-    </View>
+    </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
