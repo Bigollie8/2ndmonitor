@@ -106,8 +106,15 @@ async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<
   try { return await run(ctl.signal); } finally { clearTimeout(timer); }
 }
 
+/** How long one address gets to answer. A phone's Tailscale tunnel can take
+ *  several seconds to wake for the first packet, so this is generous; the
+ *  common case does not wait for it (see pickHost). */
+export const PROBE_TIMEOUT_MS = 8000;
+/** Once some address answers, how long a better-ranked one may still win. */
+export const PREFER_GRACE_MS = 400;
+
 /** Is a Hub answering at host:port? */
-export async function probe(fetchImpl: Fetch, host: string, port: number, timeoutMs = 2500): Promise<boolean> {
+export async function probe(fetchImpl: Fetch, host: string, port: number, timeoutMs = PROBE_TIMEOUT_MS): Promise<boolean> {
   try {
     return await withTimeout(timeoutMs, async (signal) => {
       const r = await fetchImpl(`http://${host}:${port}/api/info`, { signal });
@@ -120,12 +127,37 @@ export async function probe(fetchImpl: Fetch, host: string, port: number, timeou
   }
 }
 
-/** Probe every address at once; return the best-ranked one that answered. */
-export async function pickHost(fetchImpl: Fetch, hosts: string[], port: number, lastHost?: string): Promise<string | null> {
+/** Probe every address at once and return the best-ranked one that answers.
+ *  Returns as soon as the answer is settled: when an address answers and every
+ *  better-ranked one has already failed, or PREFER_GRACE_MS after the first
+ *  answer. Unreachable addresses (other subnets, a sleeping tunnel) never hold
+ *  up a working one. */
+export function pickHost(
+  fetchImpl: Fetch, hosts: string[], port: number, lastHost?: string,
+  opts: { timeoutMs?: number; graceMs?: number } = {},
+): Promise<string | null> {
   const order = rankHosts(hosts, lastHost);
-  const results = await Promise.all(order.map((h) => probe(fetchImpl, h, port)));
-  const i = results.findIndex(Boolean);
-  return i >= 0 ? order[i]! : null;
+  if (order.length === 0) return Promise.resolve(null);
+  const results: (boolean | undefined)[] = order.map(() => undefined);
+  return new Promise((resolve) => {
+    let done = false;
+    let grace: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (grace) clearTimeout(grace);
+      const i = results.findIndex((r) => r === true);
+      resolve(i >= 0 ? order[i]! : null);
+    };
+    const settle = () => {
+      const best = results.findIndex((r) => r !== false);
+      if (best < 0 || results[best] === true || results.every((r) => r !== undefined)) { finish(); return; }
+      if (!grace && results.some((r) => r === true)) grace = setTimeout(finish, opts.graceMs ?? PREFER_GRACE_MS);
+    };
+    order.forEach((h, i) => {
+      void probe(fetchImpl, h, port, opts.timeoutMs).then((ok) => { results[i] = ok; settle(); });
+    });
+  });
 }
 
 export class PairError extends Error {}
@@ -134,7 +166,7 @@ export class PairError extends Error {}
 export async function pair(fetchImpl: Fetch, p: PairPayload, deviceName: string): Promise<{ hub: Hub; key: string }> {
   const host = await pickHost(fetchImpl, p.h, p.p);
   if (!host) {
-    throw new PairError(`Can't reach ${p.n}. Make sure this phone is on the same Wi-Fi as the PC (or on your Tailscale network).`);
+    throw new PairError(`Can't reach ${p.n}. Make sure Hub is running on the PC with phone access on, and that this phone is on the same Wi-Fi or connected to Tailscale. Tried ${p.h.join(', ')} on port ${p.p}.`);
   }
   const pkey = b64decode(p.k);
   const r = await withTimeout(10000, (signal) => fetchImpl(`http://${host}:${p.p}/api/pair`, {

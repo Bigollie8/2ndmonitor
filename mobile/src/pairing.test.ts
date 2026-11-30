@@ -62,6 +62,24 @@ test('picks the best reachable host', async () => {
   expect(await pickHost(fakePc([]).fetchImpl, payload.h, payload.p)).toBeNull();
 });
 
+test('a slow but working address is not abandoned (cold Tailscale tunnel)', async () => {
+  const slow = (url: string, init?: Init) => new Promise<Awaited<ReturnType<ReturnType<typeof fakePc>['fetchImpl']>>>((resolve, reject) => {
+    const t = setTimeout(() => resolve(fakePc(['100.72.197.4']).fetchImpl(url, init)), 300);
+    init?.signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); });
+  });
+  const lanDown = (url: string, init?: Init) => (new URL(url).hostname === '100.72.197.4' ? slow(url, init) : Promise.reject(new Error('no route')));
+  expect(await pickHost(lanDown, payload.h, payload.p, undefined, { timeoutMs: 1000 })).toBe('100.72.197.4');
+});
+
+test('returns as soon as the best address answers, without waiting for dead ones', async () => {
+  const hang = (url: string, init?: Init) => new URL(url).hostname === '192.168.1.200'
+    ? fakePc(['192.168.1.200']).fetchImpl(url, init)
+    : new Promise<never>((_, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+  const t0 = Date.now();
+  expect(await pickHost(hang, payload.h, payload.p, undefined, { timeoutMs: 5000 })).toBe('192.168.1.200');
+  expect(Date.now() - t0).toBeLessThan(1000);
+});
+
 test('pairs, then refuses the same QR twice', async () => {
   const pc = fakePc(['192.168.1.200']);
   const { hub, key } = await pair(pc.fetchImpl, payload, 'Test phone');
