@@ -87,6 +87,41 @@ Microsoft documents shared GPU failure events and recovery in
 - The local test executable was launched for user testing. The installed app
   was not replaced during the audit.
 
+### Release verification — 0.9.23
+
+Published 2026-11-30 after [PR #15](https://github.com/Bigollie8/2ndmonitor/pull/15)
+(phone companion, Hub Remote) merged into `main` as `970cdd1`; tag `v0.9.23`
+points to that commit.
+
+- The [macOS PR check](https://github.com/Bigollie8/2ndmonitor/actions/runs/46386416929)
+  passed. Locally: 1,395 frontend tests, 220 Rust tests and 7 mobile tests passed;
+  end-to-end pairing, relay, per-phone layout and revoke checks ran against a
+  real desktop build.
+- The [release workflow](https://github.com/Bigollie8/2ndmonitor/actions/runs/46387675989)
+  built the Windows and universal macOS installers and the combined updater
+  manifest. Its mirror step failed again because `RELEASES_TOKEN` is still
+  absent; the public mirror was completed with the authenticated maintainer CLI.
+- Both updater signatures, their key IDs and trusted comments verified against
+  the public key pinned in `tauri.conf.json`, and each matches its manifest
+  entry. The manifest has Windows, Apple Silicon, Intel and universal entries
+  with public URLs.
+- All six artifacts were uploaded to a public-repository draft, downloaded
+  again and compared byte-for-byte before publishing as latest. Anonymous
+  downloads of the installer and updater archive return HTTP 200 and match.
+  The anonymous latest updater endpoint returns version `0.9.23`, identical to
+  the built manifest.
+
+| Artifact | SHA-256 |
+|---|---|
+| Windows setup EXE | `4dbf51fef5a3571598f7ad3ec3c78faceb15d026eb446fa473cbe5d9e94bb0c5` |
+| Universal DMG | `fef3477b679e58ca753a36b2c168979d9783a98e0f1b32139c4bb89721c86f9b` |
+| Universal updater archive | `d7e46e692599d1e330164d0076bb14f504024b525799b606ce779afc16f52316` |
+| Updater manifest | `28015d99719f3e9d043074ad6150d2fb2fccc7819c8d119f02b6984fb505fdf5` |
+
+[Public release and downloads](https://github.com/Bigollie8/2ndmonitor-releases/releases/tag/v0.9.23).
+Hub Remote (iOS) build 1 was submitted to App Store Connect (app 6840906108)
+for TestFlight the same day.
+
 ### Release verification — 0.9.22
 
 Published 2026-10-03 after [PR #14](https://github.com/Bigollie8/2ndmonitor/pull/14)
