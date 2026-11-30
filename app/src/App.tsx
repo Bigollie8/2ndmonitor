@@ -60,6 +60,8 @@ import { useAudioSource } from './state/useAudioSource';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isPhone } from './phone/env';
 import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
+import { PhoneDashboard } from './phone/PhoneDashboard';
+import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
 import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
@@ -576,7 +578,7 @@ export default function App() {
       : seedStarterProfiles();
     setProfiles(seeded);
     setTweak('activeProfileId', seeded[0]!.id);
-    if (isPhone) setTweak('onboardingDone', true);
+    if (isPhone) { setTweak('onboardingDone', true); setTweak('density', 'compact'); }
   }, [tweaksHydrated, t.profiles.length, t.activeProfileId, setTweak]);
 
   // First-ever launch: auto-open onboarding once the profile system is ready
@@ -1415,6 +1417,10 @@ export default function App() {
       p.id === activeProfile.id ? { ...p, ...patch } : p
     ));
   };
+  // Phone companion: this profile's phone list (derived from portrait until
+  // the phone first edits it).
+  const phoneTiles: PhoneTile[] = activeProfile.phone?.tiles ?? phoneTilesFrom(activeProfile.portrait.tiles);
+  const setPhoneTiles = (next: PhoneTile[]) => updateActiveProfile({ phone: { tiles: next } });
   const updateActiveOrientation = (patch: Partial<OrientationLayout>) => {
     updateActiveProfile({
       [orientation]: { ...activeOrientation, ...patch },
@@ -1452,6 +1458,7 @@ export default function App() {
   // type rather than no-op'ing — it backs ContentLibrary's "+ Add" button,
   // the catalog's restored counterpart to placing a tile outside edit mode.
   const addTileInstance = (type: TileType) => {
+    if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId: newId(), type })); return; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
     const preferred = isBundleTile(type) ? DEFAULT_BUNDLE_TILE_RECT[orientation] : defaults[type];
     const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
@@ -1876,7 +1883,36 @@ export default function App() {
         width: '100%', height: '100%',
         background: 'var(--surface-canvas, #06070a)', position: 'relative', overflow: 'hidden',
       }}>
-        <TopChrome
+        {isPhone && (
+          <PhoneDashboard
+            accent={accent}
+            profiles={t.profiles}
+            activeProfileId={activeProfile.id}
+            onSelectProfile={selectProfileManually}
+            onManageProfiles={() => setShowSwitcher(true)}
+            tiles={phoneTiles}
+            setTiles={setPhoneTiles}
+            renderTile={(pt) => (
+              <ErrorBoundary inline surface={pt.name ?? pt.type}>
+                <Suspense fallback={<TileSkeleton rows={3} />}>
+                  {renderTile({ instanceId: pt.instanceId, type: pt.type, config: pt.config, name: pt.name, rect: { x: 0, y: 0, w: 1, h: 1 } })}
+                </Suspense>
+              </ErrorBoundary>
+            )}
+            catalog={tileCatalog}
+            newId={newId}
+            editMode={editMode}
+            setEditMode={setEditMode}
+            menu={[
+              { label: 'Settings', onClick: () => setShowSettings(true) },
+              { label: 'Switch PC…', onClick: () => window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'hubs' })) },
+              { label: 'Notifications', onClick: () => setShowNotifications(true) },
+              { label: 'Community', onClick: () => setShowCommunity(true) },
+              { label: 'Your profile', onClick: () => setShowProfile(true) },
+            ]}
+          />
+        )}
+        {!isPhone && <TopChrome
           accent={accent} editMode={editMode} setEditMode={setEditMode}
           streamerMode={t.streamerMode}
           setStreamerMode={(b) => setTweak('streamerMode', b)}
@@ -1902,8 +1938,8 @@ export default function App() {
           onNotifications={() => setShowNotifications(true)}
           unread={unread}
           onShortcuts={() => setShowShortcuts(true)}
-        />
-        {topBarHidden && (
+        />}
+        {!isPhone && topBarHidden && (
           // 4px reveal strip (0.6.7 §3): invisible, sits at the very top edge
           // ONLY while the bar is hidden. Hovering it reveals the bar; it
           // unmounts whenever the bar is visible so it can never block the
@@ -1919,7 +1955,7 @@ export default function App() {
         {accentLinked && !showOnboarding && themeToast !== null && (
           <ThemeToast accent={accent} title={themeToast} />
         )}
-        {paintOrder(activeOrientation.tiles).map((instance) => {
+        {!isPhone && paintOrder(activeOrientation.tiles).map((instance) => {
           // Backdrop-blur suppression (0.9.13): blurring an ANIMATING
           // backdrop costs ~10x blurring a static one (measured — see
           // TileFrame). Tiles overlapping a viz rect drop their glass blur;
@@ -1954,18 +1990,18 @@ export default function App() {
             </TileFrame>
           );
         })}
-        <BottomStatus
+        {!isPhone && <BottomStatus
           accent={accent}
           onSwitcher={() => setShowSwitcher(true)}
           profileName={activeProfile.name}
           tileCount={visibleTileCount}
           audioSource={t.vizAudioSource}
           streamer={t.streamerMode}
-        />
+        />}
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
       </div>}
-      {editMode && (
+      {editMode && !isPhone && (
           <EditModeOverlay
             historyControls={<span className="feature-controls" style={{ display: 'contents' }}>
               <button disabled={!activeOrientation.tiles.length} title="Arrange tiles into a non-overlapping grid (undoable)" onClick={() => {
@@ -2101,6 +2137,7 @@ export default function App() {
               ...p,
               landscape: { tiles: removeTilesOfType(p.landscape.tiles, type) },
               portrait: { tiles: removeTilesOfType(p.portrait.tiles, type) },
+              ...(p.phone ? { phone: { tiles: p.phone.tiles.filter((pt) => pt.type !== type) } } : {}),
             })))}
             onAddTileInstance={addTileInstance}
             onVisualizerRemoved={onVisualizerRemoved}
@@ -2254,20 +2291,6 @@ export default function App() {
   );
 }
 
-/** True on the phone when the screen is too narrow for the desktop top bar. */
-function useNarrowPhone(): boolean {
-  const query = '(max-width: 599px)';
-  const [narrow, setNarrow] = useState(() => isPhone && typeof matchMedia !== 'undefined' && matchMedia(query).matches);
-  useEffect(() => {
-    if (!isPhone) return;
-    const mq = matchMedia(query);
-    const on = () => setNarrow(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  return narrow;
-}
-
 function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange }: {
   accent: string;
   editMode: boolean;
@@ -2312,8 +2335,6 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   const visibleProfiles = profiles.slice(0, 4);
   const overflow = Math.max(0, profiles.length - visibleProfiles.length);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Portrait phone: keep Edit, Settings and ⋯; marketplace shortcuts return in landscape.
-  const narrow = useNarrowPhone();
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   // Anchored ⋯ menu: outside pointerdown or Esc closes. The Esc handler lives
@@ -2384,7 +2405,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       // the exact element under the pointer, so every button stays clickable;
       // empty stretches (this root + the flex filler) drag the window, and
       // wry gives drag regions double-click-to-maximize for free.
-      {...(IS_MAC || isPhone || dragLocked ? {} : { 'data-tauri-drag-region': true })}
+      {...(IS_MAC || dragLocked ? {} : { 'data-tauri-drag-region': true })}
       style={{
         position: 'absolute', top: 0, left: 0, right: 0, height: 56,
         background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
@@ -2396,9 +2417,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ width: 16, height: 16, borderRadius: 5, background: `linear-gradient(135deg, ${accent}, ${accent}99)` }} />
-        {!narrow && <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.01em' }}>Hub</span>}
+        <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.01em' }}>Hub</span>
       </div>
-      {!narrow && <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)' }} />}
+      <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)' }} />
       <div style={{ display: 'flex', gap: 4 }}>
         {visibleProfiles.map((p) => {
           const active = p.id === activeProfileId;
@@ -2416,9 +2437,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           padding: '5px 8px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
           background: 'transparent', color: 'rgba(255,255,255,0.4)',
           border: '1px solid transparent', cursor: 'pointer',
-        }}>{overflow > 0 ? `+${overflow}${narrow ? '' : ' More'}` : narrow ? '⌃' : '⌃ More'}</button>
+        }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
       </div>
-      <div style={{ flex: 1 }} {...(IS_MAC || isPhone || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
+      <div style={{ flex: 1 }} {...(IS_MAC || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
       <button onClick={() => setEditMode(!editMode)} style={{
         ...ghostButton,
         display: 'flex', alignItems: 'center', gap: 7,
@@ -2427,13 +2448,12 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         border: editMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
       }}>
         <span>✎ Edit</span>
-        {!isPhone && <span style={{
+        <span style={{
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.35)',
           fontWeight: 500, letterSpacing: '.03em',
-        }}>⌘E</span>}
+        }}>⌘E</span>
       </button>
-      {!narrow && <>
       <button
         onClick={() => setStreamerMode(!streamerMode)}
         title="Streamer mode — hide location data"
@@ -2477,7 +2497,6 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         title="Your profile — marketplace account, creators you follow, favourites"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
       >☺</button>
-      </>}
       <button onClick={onSettings} title="Settings (⌘,)" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
@@ -2495,31 +2514,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             borderRadius: 8, padding: 4, zIndex: 30,
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
           }}>
-            {isPhone && (
-              <>
-                <button
-                  onClick={() => {
-                    setMenuOpen(false);
-                    // Back to Hub Remote's list of paired PCs (mobile/App.tsx).
-                    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'hubs' }));
-                  }}
-                  style={menuItem}
-                >
-                  <span>Switch PC…</span>
-                  <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>⇄</span>
-                </button>
-                {narrow && ([
-                  ['Notifications', onNotifications],
-                  ['Community', onCommunity],
-                  ['Your profile', onProfile],
-                ] as const).map(([label, fn]) => (
-                  <button key={label} onClick={() => { setMenuOpen(false); fn(); }} style={menuItem}>
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </>
-            )}
-            {!isPhone && <button
+            <button
               onClick={() => { setMenuOpen(false); onOnboarding(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
@@ -2527,8 +2522,8 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             >
               <span>Replay setup</span>
               <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>↻</span>
-            </button>}
-            {!isPhone && <button
+            </button>
+            <button
               onClick={() => { setMenuOpen(false); onShortcuts(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
@@ -2540,11 +2535,11 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
                 color: 'rgba(255,255,255,0.4)',
                 background: 'rgba(255,255,255,0.06)', borderRadius: 4, padding: '1px 6px',
               }}>?</span>
-            </button>}
+            </button>
           </div>
         )}
       </div>
-      {!IS_MAC && !isPhone && <WindowControls />}
+      {!IS_MAC && <WindowControls />}
     </div>
   );
 }
@@ -2808,19 +2803,15 @@ function BottomStatus({
           background: `${accent}15`, border: `1px solid ${accent}44`,
         }}>streamer</span>
       )}
-      {!isPhone && <>
-        <span title="App CPU usage">CPU {cpuText}</span>
-        <span title="App resident memory">RAM {ramText}</span>
-        <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
-        <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
-        <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
-      </>}
+      <span title="App CPU usage">CPU {cpuText}</span>
+      <span title="App resident memory">RAM {ramText}</span>
+      <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
+      <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
+      <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
-      {!isPhone && <>
-        <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
-        <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
-      </>}
+      <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
+      <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
     </div>
   );
 }
