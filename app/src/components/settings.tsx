@@ -22,6 +22,8 @@ import {
   LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
 } from '../state/marketplaceConfig';
 import { PresetCloudSync } from './PresetCloudSync';
+import { PhonePanel } from './PhonePanel';
+import { isPhone } from '../phone/env';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -179,7 +181,7 @@ export function SettingsWindow({
   const [query, setQuery] = useState('');
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
-  const panes: PaneDef[] = [
+  const allPanes: PaneDef[] = [
     { id: 'data-status', icon: '◉', title: 'Data status', rows: [
       { id: 'data-health', label: 'Live data status', hint: 'Connection errors, last successful checks, stale data and retry controls', stacked: true, control: <DataHealthPanel /> },
     ] },
@@ -611,7 +613,18 @@ export function SettingsWindow({
         },
       ],
     },
+    {
+      id: 'phone', icon: '▯', title: 'Phone',
+      rows: [
+        {
+          id: 'phone-companion', label: 'Phone companion', stacked: true,
+          hint: 'Show your own screen of tiles on your phone. Pair a phone, then lay it out on the phone itself',
+          control: <PhonePanel accent={accent} />,
+        },
+      ],
+    },
   ];
+  const panes = isPhone ? phonePanes(allPanes) : allPanes;
 
   const q = query.trim().toLowerCase();
   const searching = q.length > 0;
@@ -755,6 +768,21 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
   battery:  'DPR cap 1× · 30 fps · 15 Hz audio · pauses when nothing plays',
   custom:   'Tune each knob yourself — the presets above set these same three',
 };
+
+/** Rows that configure the PC itself (its window, OS integration, global
+ *  audio/weather state) — on the phone they would either do nothing or change
+ *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
+const PC_ONLY_ROWS = new Set([
+  'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
+  'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
+  'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'phone-companion',
+]);
+
+export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[] {
+  return panes
+    .map((p) => ({ ...p, rows: p.rows.filter((r) => !PC_ONLY_ROWS.has(r.id)) }))
+    .filter((p) => p.rows.length > 0);
+}
 
 function PaneHeading({ icon, title }: { icon: string; title: string }) {
   return (

@@ -28,7 +28,7 @@ import {
   clampRectFrac,
   renderRectFrac,
 } from './state/layout';
-import { seedStarterProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
+import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
@@ -58,8 +58,12 @@ import {
 } from './state/units';
 import { useAudioSource } from './state/useAudioSource';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { isPhone } from './phone/env';
+import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
+import { PhoneDashboard } from './phone/PhoneDashboard';
+import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
-import { useSysmon, useNowPlaying, useSpectrumRef } from './state/tauri';
+import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
@@ -390,7 +394,9 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
     // layout/hidden used to place every tile type (28 overlapping tiles).
     // A user with real legacy layout data keeps it as their Work profile;
     // Gaming/Chill are always fresh starters either way.
-    const starters = seedStarterProfiles();
+    const starters = isPhone
+      ? seedPhoneProfiles({ w: window.innerWidth, h: window.innerHeight })
+      : seedStarterProfiles();
     const hasLegacyLayout = Object.keys(legacyLayout).length > 0 || Object.keys(legacyHidden).length > 0;
     const seeded: Profile[] = hasLegacyLayout
       ? [
@@ -565,9 +571,14 @@ export default function App() {
     // list loading from the Tauri file.
     if (!tweaksHydrated) return;
     if (t.profiles.length > 0 && t.activeProfileId) return;
-    const seeded = seedStarterProfiles();
+    // A newly paired phone gets phone-sized starters and skips the desktop
+    // welcome flow (its profile cards describe monitor layouts).
+    const seeded = isPhone
+      ? seedPhoneProfiles({ w: window.innerWidth, h: window.innerHeight })
+      : seedStarterProfiles();
     setProfiles(seeded);
     setTweak('activeProfileId', seeded[0]!.id);
+    if (isPhone) { setTweak('onboardingDone', true); setTweak('density', 'compact'); }
   }, [tweaksHydrated, t.profiles.length, t.activeProfileId, setTweak]);
 
   // First-ever launch: auto-open onboarding once the profile system is ready
@@ -580,7 +591,7 @@ export default function App() {
   const onboardingAutoShownRef = useRef(false);
   useEffect(() => {
     if (onboardingAutoShownRef.current || !tweaksHydrated) return;
-    if (!t.onboardingDone && t.profiles.length > 0 && t.activeProfileId) {
+    if (!isPhone && !t.onboardingDone && t.profiles.length > 0 && t.activeProfileId) {
       onboardingAutoShownRef.current = true;
       setShowOnboarding(true);
     }
@@ -679,6 +690,8 @@ export default function App() {
   // the key comparison means steady playback posts nothing.
   const richPresenceKeyRef = useRef<string | null>(null);
   useEffect(() => {
+    // The PC's Discord status belongs to the desktop, not to a phone viewing it.
+    if (isPhone) return;
     const playing = livePlayback?.playing === true && !!track.title;
     const key = !t.discordRichPresence ? 'off' : playing ? `p|${track.title}|${track.artist}` : 'idle';
     if (key === richPresenceKeyRef.current) return;
@@ -737,6 +750,7 @@ export default function App() {
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
   useEffect(() => {
+    if (isPhone) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -760,6 +774,7 @@ export default function App() {
    *  below and the F11 handler, which must re-apply because Windows drops the
    *  DWM backdrop across a fullscreen transition. */
   const applyGlassNow = useCallback(async () => {
+    if (isPhone) return;
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('set_glass', {
@@ -1019,6 +1034,9 @@ export default function App() {
   // emits many tweak updates, and E-APO re-parses its config on every file
   // write. Failures are swallowed — eq_status drives the tile's messaging.
   useEffect(() => {
+    // PC-wide state the desktop owns: a phone's own settings must not
+    // overwrite it (same for the audio source, weather location, seeding).
+    if (isPhone) return;
     const id = window.setTimeout(() => {
       void (async () => {
         try {
@@ -1035,6 +1053,7 @@ export default function App() {
   // real outcome (fell back to mix, unsupported, etc.) comes back on the
   // `audio:source` event, not from this call, so failures are swallowed.
   useEffect(() => {
+    if (isPhone) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -1084,7 +1103,7 @@ export default function App() {
     void (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('seed_sync', { removed: t.catalogRemoved });
+        if (!isPhone) await invoke('seed_sync', { removed: t.catalogRemoved });
       } catch (err) {
         console.warn('seed_sync failed at startup:', err);
       } finally {
@@ -1184,11 +1203,25 @@ export default function App() {
 
   useEffect(() => {
     // Whenever the saved location changes (including initial load from disk),
-    // tell Rust so the next emit is for the right city.
+    // tell Rust so the next emit is for the right city. The weather poller is
+    // PC-wide, so a phone shows the PC's location rather than moving it.
+    if (isPhone) return;
     void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
       pushLocationToRust(t.weatherLocation),
     );
   }, [t.weatherLocation]);
+
+  // Phone companion (desktop side): run the commands paired phones relay
+  // through this webview. See src/phone/relay.ts.
+  useEffect(() => {
+    if (!isTauri || isPhone) return;
+    let un: (() => void) | undefined;
+    let cancelled = false;
+    void import('./phone/relay').then(({ startPhoneRelay }) => startPhoneRelay()).then((f) => {
+      if (cancelled) f(); else un = f;
+    }).catch((e) => console.warn('phone relay failed to start:', e));
+    return () => { cancelled = true; un?.(); };
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1384,6 +1417,10 @@ export default function App() {
       p.id === activeProfile.id ? { ...p, ...patch } : p
     ));
   };
+  // Phone companion: this profile's phone list (derived from portrait until
+  // the phone first edits it).
+  const phoneTiles: PhoneTile[] = activeProfile.phone?.tiles ?? phoneTilesFrom(activeProfile.portrait.tiles);
+  const setPhoneTiles = (next: PhoneTile[]) => updateActiveProfile({ phone: { tiles: next } });
   const updateActiveOrientation = (patch: Partial<OrientationLayout>) => {
     updateActiveProfile({
       [orientation]: { ...activeOrientation, ...patch },
@@ -1421,6 +1458,7 @@ export default function App() {
   // type rather than no-op'ing — it backs ContentLibrary's "+ Add" button,
   // the catalog's restored counterpart to placing a tile outside edit mode.
   const addTileInstance = (type: TileType) => {
+    if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId: newId(), type })); return; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
     const preferred = isBundleTile(type) ? DEFAULT_BUNDLE_TILE_RECT[orientation] : defaults[type];
     const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
@@ -1845,7 +1883,36 @@ export default function App() {
         width: '100%', height: '100%',
         background: 'var(--surface-canvas, #06070a)', position: 'relative', overflow: 'hidden',
       }}>
-        <TopChrome
+        {isPhone && (
+          <PhoneDashboard
+            accent={accent}
+            profiles={t.profiles}
+            activeProfileId={activeProfile.id}
+            onSelectProfile={selectProfileManually}
+            onManageProfiles={() => setShowSwitcher(true)}
+            tiles={phoneTiles}
+            setTiles={setPhoneTiles}
+            renderTile={(pt) => (
+              <ErrorBoundary inline surface={pt.name ?? pt.type}>
+                <Suspense fallback={<TileSkeleton rows={3} />}>
+                  {renderTile({ instanceId: pt.instanceId, type: pt.type, config: pt.config, name: pt.name, rect: { x: 0, y: 0, w: 1, h: 1 } })}
+                </Suspense>
+              </ErrorBoundary>
+            )}
+            catalog={tileCatalog}
+            newId={newId}
+            editMode={editMode}
+            setEditMode={setEditMode}
+            menu={[
+              { label: 'Settings', onClick: () => setShowSettings(true) },
+              { label: 'Switch PC…', onClick: () => window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'hubs' })) },
+              { label: 'Notifications', onClick: () => setShowNotifications(true) },
+              { label: 'Community', onClick: () => setShowCommunity(true) },
+              { label: 'Your profile', onClick: () => setShowProfile(true) },
+            ]}
+          />
+        )}
+        {!isPhone && <TopChrome
           accent={accent} editMode={editMode} setEditMode={setEditMode}
           streamerMode={t.streamerMode}
           setStreamerMode={(b) => setTweak('streamerMode', b)}
@@ -1871,8 +1938,8 @@ export default function App() {
           onNotifications={() => setShowNotifications(true)}
           unread={unread}
           onShortcuts={() => setShowShortcuts(true)}
-        />
-        {topBarHidden && (
+        />}
+        {!isPhone && topBarHidden && (
           // 4px reveal strip (0.6.7 §3): invisible, sits at the very top edge
           // ONLY while the bar is hidden. Hovering it reveals the bar; it
           // unmounts whenever the bar is visible so it can never block the
@@ -1888,7 +1955,7 @@ export default function App() {
         {accentLinked && !showOnboarding && themeToast !== null && (
           <ThemeToast accent={accent} title={themeToast} />
         )}
-        {paintOrder(activeOrientation.tiles).map((instance) => {
+        {!isPhone && paintOrder(activeOrientation.tiles).map((instance) => {
           // Backdrop-blur suppression (0.9.13): blurring an ANIMATING
           // backdrop costs ~10x blurring a static one (measured — see
           // TileFrame). Tiles overlapping a viz rect drop their glass blur;
@@ -1923,18 +1990,18 @@ export default function App() {
             </TileFrame>
           );
         })}
-        <BottomStatus
+        {!isPhone && <BottomStatus
           accent={accent}
           onSwitcher={() => setShowSwitcher(true)}
           profileName={activeProfile.name}
           tileCount={visibleTileCount}
           audioSource={t.vizAudioSource}
           streamer={t.streamerMode}
-        />
+        />}
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
       </div>}
-      {editMode && (
+      {editMode && !isPhone && (
           <EditModeOverlay
             historyControls={<span className="feature-controls" style={{ display: 'contents' }}>
               <button disabled={!activeOrientation.tiles.length} title="Arrange tiles into a non-overlapping grid (undoable)" onClick={() => {
@@ -2070,6 +2137,7 @@ export default function App() {
               ...p,
               landscape: { tiles: removeTilesOfType(p.landscape.tiles, type) },
               portrait: { tiles: removeTilesOfType(p.portrait.tiles, type) },
+              ...(p.phone ? { phone: { tiles: p.phone.tiles.filter((pt) => pt.type !== type) } } : {}),
             })))}
             onAddTileInstance={addTileInstance}
             onVisualizerRemoved={onVisualizerRemoved}
@@ -2151,6 +2219,7 @@ export default function App() {
         )}
       </div>
 
+      {isPhone && <PhoneLinkBanner />}
       {showSettings && (
         <SettingsWindow
           values={t}

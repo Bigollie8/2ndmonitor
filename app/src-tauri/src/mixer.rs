@@ -78,6 +78,16 @@ static SENDER: Mutex<Option<Sender<MixerCmd>>> = const_mutex(None);
 /// actually mounted — the frontend flips this via `set_mixer_active`. Setter
 /// commands (volume/mute/default-output) keep working regardless.
 static MIXER_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Any connected phone showing a mixer tile (phone/demand.rs).
+static MIXER_PHONE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_phone_active(active: bool) {
+    MIXER_PHONE.store(active, Ordering::Relaxed);
+}
+
+fn mixer_active() -> bool {
+    MIXER_ACTIVE.load(Ordering::Relaxed) || MIXER_PHONE.load(Ordering::Relaxed)
+}
 
 fn send(cmd: MixerCmd) {
     if let Some(tx) = SENDER.lock().as_ref() {
@@ -148,7 +158,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
                 macimpl::apply_cmd(c);
             }
         }
-        if !MIXER_ACTIVE.load(Ordering::Relaxed) {
+        if !mixer_active() {
             continue;
         }
         let snap = macimpl::capture().unwrap_or_else(|_| MixerSnapshot {
@@ -186,7 +196,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
         // 1 s recv_timeout above doubles as the idle sleep (and still services
         // setter commands), so when the flag flips back on, the very next
         // iteration produces a fresh snapshot within ~1 s.
-        if !MIXER_ACTIVE.load(Ordering::Relaxed) {
+        if !mixer_active() {
             continue;
         }
         let snap = unsafe { winimpl::capture(&enumerator) }.unwrap_or_else(|_| MixerSnapshot {

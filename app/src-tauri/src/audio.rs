@@ -123,6 +123,20 @@ fn pairs_to_mono(pairs: &[f32], out: &mut Vec<f32>) {
 /// when audio is actively playing.
 static EMIT_HZ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(30);
 
+/// Merged demands of connected phones (phone/demand.rs). The desktop's own
+/// flags above are untouched; the analysis loop reads desktop OR phone (max
+/// for the rate), so neither side can switch off what the other is showing.
+static PHONE_WAVEFORM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PHONE_STEREO_WAVEFORM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PHONE_EMIT_HZ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_phone_demands(waveform: bool, stereo: bool, emit_hz: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    PHONE_WAVEFORM.store(waveform, Relaxed);
+    PHONE_STEREO_WAVEFORM.store(stereo, Relaxed);
+    PHONE_EMIT_HZ.store(emit_hz, Relaxed);
+}
+
 #[tauri::command]
 pub fn set_audio_emit_hz(hz: u64) {
     let clamped = hz.clamp(5, 120);
@@ -1155,7 +1169,9 @@ fn process_loop<R: Runtime>(
     let mut quiet_ticks: u32 = 0;
 
     loop {
-        let hz = EMIT_HZ.load(std::sync::atomic::Ordering::Relaxed);
+        let hz = EMIT_HZ
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .max(PHONE_EMIT_HZ.load(std::sync::atomic::Ordering::Relaxed));
         let frame_interval = if idle {
             Duration::from_millis(100)
         } else {
@@ -1165,7 +1181,7 @@ fn process_loop<R: Runtime>(
 
         // Window hidden (tray): nothing can display a spectrum — skip all
         // analysis and emits until it comes back.
-        if !crate::WINDOW_VISIBLE.load(Ordering::Relaxed) {
+        if !crate::window_visible() {
             idle = true;
             quiet_ticks = 0;
             continue;
@@ -1297,7 +1313,8 @@ fn process_loop<R: Runtime>(
         // unpacking. Since 0.8.7 it rides its OWN opt-in flag: only bundles
         // declaring "stereo": true consume it, and riding the mono flag made
         // every waveform consumer pay double the event traffic.
-        if STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+        if (STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || PHONE_STEREO_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed))
             && stereo_tail.len() >= WAVEFORM_LEN * 2
         {
             let tail = &stereo_tail[stereo_tail.len() - WAVEFORM_LEN * 2..];
@@ -1310,7 +1327,9 @@ fn process_loop<R: Runtime>(
             let _ = app.emit("audio:waveform_stereo", &stereo_wave);
         }
 
-        if WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+        if WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || PHONE_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed)
+        {
             wave.clear();
             wave.extend(samples[FFT_SIZE - WAVEFORM_LEN..].iter().map(|s| sample_to_byte(*s)));
             let _ = app.emit("audio:waveform", &wave);

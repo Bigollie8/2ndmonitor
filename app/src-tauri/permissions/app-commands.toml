@@ -271,4 +271,16 @@ commands.allow = [
   # `webview.label() != "main"` guard in sandbox.rs as well — the ACL is now the
   # outer gate, that check is the inner one.
   "sandbox_token",
+
+  # phone companion (src/phone/, src/components/PhonePanel.tsx). Settings →
+  # Phone turns the opt-in server on/off, pairs and revokes phones;
+  # phone_relay_reply returns the result of an invoke a paired phone asked the
+  # desktop webview to run (src/phone/relay.ts). The phone itself can never
+  # reach these: phone/route.rs denies every `phone_*` command.
+  "phone_status",
+  "phone_set_enabled",
+  "phone_begin_pairing",
+  "phone_cancel_pairing",
+  "phone_revoke",
+  "phone_relay_reply",
 ]

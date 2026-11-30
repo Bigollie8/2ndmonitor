@@ -1,3 +1,6 @@
+// Must stay the FIRST import: on the phone it installs the Tauri IPC stand-in
+// before any module captures `'__TAURI_INTERNALS__' in window` (src/phone/shim.ts).
+import './phone/shim';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';

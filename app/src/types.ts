@@ -20,6 +20,9 @@ export interface Profile {
   landscape: import('./state/layout').OrientationLayout;
   /** Portrait-orientation layout + visibility (active when viewport is taller than wide). */
   portrait: import('./state/layout').OrientationLayout;
+  /** The phone companion's layout for this profile (src/phone/phoneLayout.ts).
+   *  Only a phone's own settings carry it; absent → derived from `portrait`. */
+  phone?: import('./phone/phoneLayout').PhoneLayout;
 }
 export type AccentTheme = 'auto' | 'mint' | 'coral' | 'indigo' | 'amber' | 'ficus' | 'glasswing';
 

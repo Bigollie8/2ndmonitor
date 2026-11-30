@@ -1,0 +1,551 @@
+//! Phone companion: an opt-in server that lets a paired phone run the hub UI
+//! with its own layout. See docs/superpowers/specs/2026-11-30-phone-companion-design.md.
+//!
+//! - `server.rs` — HTTP (UI assets, /api/info, /api/pair) and the encrypted
+//!   WebSocket bridge.
+//! - `route.rs` — where each phone `invoke` goes (relay / native / denied).
+//! - `demand.rs` — per-phone "keep running" flags merged with the desktop's.
+//! - `devices.rs` — paired phones, their keys and their own settings.
+//! - `crypto.rs` — NaCl secretbox framing shared with the phone (tweetnacl).
+
+pub mod crypto;
+pub mod demand;
+pub mod devices;
+pub mod route;
+mod server;
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64URL, Engine};
+use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, EventId, Listener};
+use tokio::sync::{mpsc, oneshot};
+
+pub const DEFAULT_PORT: u16 = 47290;
+const PAIRING_TTL: Duration = Duration::from_secs(300);
+const RELAY_TIMEOUT: Duration = Duration::from_secs(60);
+/// Desktop webview event carrying relayed invokes (see app/src/phone/relay.ts).
+pub const RELAY_EVENT: &str = "phone://invoke";
+/// Tells the desktop Settings → Phone panel to refresh.
+pub const STATUS_EVENT: &str = "phone:status-changed";
+
+// ---------------------------------------------------------------- config
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    pub enabled: bool,
+    pub port: u16,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { enabled: false, port: DEFAULT_PORT }
+    }
+}
+
+fn config_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(devices::phone_dir(app)?.join("config.json"))
+}
+
+fn load_config(app: &AppHandle) -> Config {
+    config_path(app)
+        .ok()
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_config(app: &AppHandle, c: &Config) -> Result<(), String> {
+    devices::write_atomic(&config_path(app)?, &serde_json::to_vec_pretty(c).unwrap())
+}
+
+// ---------------------------------------------------------------- shared state
+
+/// What a connection's writer task sends. Events are dropped when a slow phone
+/// falls behind (a stale spectrum frame is worthless); results never are.
+pub(crate) enum Out {
+    Msg(Value),
+    Close,
+}
+
+pub(crate) struct Conn {
+    pub device: String,
+    pub tx: mpsc::Sender<Out>,
+    pub subs: HashSet<String>,
+}
+
+struct Pairing {
+    id: String,
+    key: crypto::Key,
+    expires: Instant,
+}
+
+struct ServerHandle {
+    shutdown: oneshot::Sender<()>,
+    port: u16,
+}
+
+#[derive(Default)]
+struct State {
+    conns: HashMap<u64, Conn>,
+    pending: HashMap<u64, oneshot::Sender<Result<Value, Value>>>,
+    pairing: Option<Pairing>,
+    server: Option<ServerHandle>,
+    last_error: Option<String>,
+}
+
+static STATE: once_cell::sync::Lazy<Mutex<State>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(State::default()));
+/// event name → (listener id, number of subscriptions). Deliberately a
+/// separate lock from STATE: Tauri may hold its own handler lock while calling
+/// `forward_event` (which takes STATE), so `listen_any`/`unlisten` must never
+/// run while STATE is held, or the two could deadlock.
+static LISTENERS: once_cell::sync::Lazy<Mutex<HashMap<String, (EventId, usize)>>> =
+    once_cell::sync::Lazy::new(|| Mutex::new(HashMap::new()));
+static APP: once_cell::sync::OnceCell<AppHandle> = once_cell::sync::OnceCell::new();
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+static CONNECTED: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn app() -> &'static AppHandle {
+    APP.get().expect("phone::init ran in setup")
+}
+
+fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// True while any phone has an authenticated session. Background work that
+/// idles when the desktop window is hidden keeps running for it.
+pub fn any_connected() -> bool {
+    CONNECTED.load(Ordering::Relaxed) > 0
+}
+
+fn notify_status() {
+    if let Some(app) = APP.get() {
+        let _ = app.emit_to("main", STATUS_EVENT, ());
+    }
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+pub fn init(app: AppHandle) {
+    let _ = APP.set(app.clone());
+    let cfg = load_config(&app);
+    if cfg.enabled {
+        start(cfg.port);
+    }
+}
+
+fn start(port: u16) {
+    stop();
+    let (tx, rx) = oneshot::channel();
+    match server::bind(port) {
+        Ok(listener) => {
+            tauri::async_runtime::spawn(server::serve(listener, rx));
+            let mut st = STATE.lock();
+            st.server = Some(ServerHandle { shutdown: tx, port });
+            st.last_error = None;
+        }
+        Err(e) => {
+            STATE.lock().last_error = Some(format!("Could not open port {port}: {e}"));
+        }
+    }
+}
+
+fn stop() {
+    let (server, conns) = {
+        let mut st = STATE.lock();
+        st.pairing = None;
+        let conns: Vec<_> = st.conns.values().map(|c| c.tx.clone()).collect();
+        (st.server.take(), conns)
+    };
+    for tx in conns {
+        let _ = tx.try_send(Out::Close);
+    }
+    if let Some(s) = server {
+        let _ = s.shutdown.send(());
+    }
+}
+
+// ---------------------------------------------------------------- connections
+
+pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> u64 {
+    let id = next_id();
+    STATE.lock().conns.insert(
+        id,
+        Conn { device: device.to_string(), tx, subs: HashSet::new() },
+    );
+    CONNECTED.fetch_add(1, Ordering::Relaxed);
+    notify_status();
+    id
+}
+
+pub(crate) fn unregister(conn_id: u64) {
+    let (device, subs) = {
+        let mut st = STATE.lock();
+        let Some(conn) = st.conns.remove(&conn_id) else { return };
+        let still = st.conns.values().any(|c| c.device == conn.device);
+        ((!still).then_some(conn.device), conn.subs)
+    };
+    for ev in subs {
+        release_listener(&ev);
+    }
+    CONNECTED.fetch_sub(1, Ordering::Relaxed);
+    if let Some(device) = device {
+        demand::DEMANDS.lock().remove_device(&device);
+        demand::apply();
+        devices::touch(app(), &device);
+    }
+    notify_status();
+}
+
+pub(crate) fn subscribe(conn_id: u64, event: &str) {
+    if !route::may_listen(event) {
+        return;
+    }
+    {
+        let mut st = STATE.lock();
+        let Some(conn) = st.conns.get_mut(&conn_id) else { return };
+        if !conn.subs.insert(event.to_string()) {
+            return;
+        }
+    }
+    let mut listeners = LISTENERS.lock();
+    if let Some(entry) = listeners.get_mut(event) {
+        entry.1 += 1;
+        return;
+    }
+    let name = event.to_string();
+    let id = app().listen_any(event, move |e| forward_event(&name, e.payload()));
+    listeners.insert(event.to_string(), (id, 1));
+}
+
+pub(crate) fn unsubscribe(conn_id: u64, event: &str) {
+    let removed = STATE
+        .lock()
+        .conns
+        .get_mut(&conn_id)
+        .map(|c| c.subs.remove(event))
+        .unwrap_or(false);
+    if removed {
+        release_listener(event);
+    }
+}
+
+fn release_listener(event: &str) {
+    let mut listeners = LISTENERS.lock();
+    if let Some(entry) = listeners.get_mut(event) {
+        entry.1 -= 1;
+        if entry.1 == 0 {
+            let (id, _) = listeners.remove(event).unwrap();
+            app().unlisten(id);
+        }
+    }
+}
+
+fn forward_event(event: &str, payload: &str) {
+    let payload: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
+    let st = STATE.lock();
+    for c in st.conns.values().filter(|c| c.subs.contains(event)) {
+        let _ = c.tx.try_send(Out::Msg(json!({ "t": "event", "event": event, "payload": payload })));
+    }
+}
+
+// ---------------------------------------------------------------- invoke
+
+pub(crate) async fn handle_invoke(device: &str, cmd: &str, args: Value) -> Result<Value, Value> {
+    use route::Route;
+    match route::route(cmd) {
+        Route::Relay => relay(cmd, args).await,
+        Route::TweaksLoad => devices::load_tweaks(app(), device).map_err(Value::from),
+        Route::TweaksSave => {
+            let value = args.get("value").cloned().unwrap_or(Value::Null);
+            devices::save_tweaks(app(), device, &value)
+                .map(|_| Value::Null)
+                .map_err(Value::from)
+        }
+        Route::Demand(flag) => {
+            let v = demand::value_from_args(flag, &args)
+                .ok_or_else(|| Value::from(format!("bad arguments for {cmd}")))?;
+            demand::DEMANDS.lock().set(device, flag, v);
+            demand::apply();
+            Ok(Value::Null)
+        }
+        Route::SandboxToken => Ok(Value::from(crate::sandbox::phone_token())),
+        Route::Deny(msg) => Err(Value::from(msg)),
+    }
+}
+
+async fn relay(cmd: &str, args: Value) -> Result<Value, Value> {
+    let rid = next_id();
+    let (tx, rx) = oneshot::channel();
+    STATE.lock().pending.insert(rid, tx);
+    if let Err(e) = app().emit_to("main", RELAY_EVENT, json!({ "rid": rid, "cmd": cmd, "args": args })) {
+        STATE.lock().pending.remove(&rid);
+        return Err(Value::from(format!("PC app is not ready: {e}")));
+    }
+    match tokio::time::timeout(RELAY_TIMEOUT, rx).await {
+        Ok(Ok(res)) => res,
+        _ => {
+            STATE.lock().pending.remove(&rid);
+            Err(Value::from(format!("{cmd} timed out on the PC")))
+        }
+    }
+}
+
+/// The desktop webview's answer to a relayed invoke (app/src/phone/relay.ts).
+#[tauri::command]
+pub fn phone_relay_reply(rid: u64, ok: bool, value: Option<Value>, error: Option<Value>) {
+    if let Some(tx) = STATE.lock().pending.remove(&rid) {
+        let _ = tx.send(if ok {
+            Ok(value.unwrap_or(Value::Null))
+        } else {
+            Err(error.unwrap_or(Value::Null))
+        });
+    }
+}
+
+// ---------------------------------------------------------------- pairing
+
+/// Called by `/api/pair` once the phone proved it holds the QR's key.
+/// Returns the pairing key (to seal the reply) and the new device + key.
+pub(crate) fn complete_pairing(
+    pairing_id: &str,
+    sealed: &str,
+) -> Result<(crypto::Key, devices::Device, crypto::Key), &'static str> {
+    let pkey = {
+        let mut st = STATE.lock();
+        let p = st.pairing.as_ref().ok_or("No pairing in progress")?;
+        if p.id != pairing_id {
+            return Err("This QR code is no longer valid");
+        }
+        if Instant::now() > p.expires {
+            st.pairing = None;
+            return Err("This QR code has expired");
+        }
+        p.key
+    };
+    let plain = crypto::open(&pkey, sealed).ok_or("Pairing proof did not verify")?;
+    let msg: Value = serde_json::from_slice(&plain).map_err(|_| "Bad pairing message")?;
+    let name = msg.get("name").and_then(Value::as_str).unwrap_or("Phone");
+    // One-time: consume before creating so a replay can't mint a second device.
+    {
+        let mut st = STATE.lock();
+        if st.pairing.as_ref().map(|p| p.id.as_str()) != Some(pairing_id) {
+            return Err("This QR code was already used");
+        }
+        st.pairing = None;
+    }
+    let (device, key) = devices::create(app(), name).map_err(|_| "Could not save the phone")?;
+    notify_status();
+    Ok((pkey, device, key))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairingInfo {
+    link: String,
+    svg: String,
+    expires_at: u64,
+}
+
+#[tauri::command]
+pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
+    let port = STATE
+        .lock()
+        .server
+        .as_ref()
+        .map(|s| s.port)
+        .ok_or("Turn on phone access first")?;
+    let id = crypto::random_b64(9).replace(['+', '/', '='], "");
+    let key = crypto::random_key();
+    let hosts: Vec<String> = local_hosts().into_iter().map(|h| h.addr).collect();
+    let payload = json!({
+        "v": 1,
+        "n": hub_name(),
+        "p": port,
+        "h": hosts,
+        "i": id,
+        "k": crypto::key_to_b64(&key),
+    });
+    let link = format!(
+        "secondmonitor://pair?d={}",
+        B64URL.encode(serde_json::to_vec(&payload).unwrap())
+    );
+    let svg = qrcode::QrCode::new(link.as_bytes())
+        .map_err(|e| e.to_string())?
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .quiet_zone(true)
+        .build();
+    STATE.lock().pairing = Some(Pairing { id, key, expires: Instant::now() + PAIRING_TTL });
+    let expires_at = devices::now_ms() + PAIRING_TTL.as_millis() as u64;
+    Ok(PairingInfo { link, svg, expires_at })
+}
+
+#[tauri::command]
+pub fn phone_cancel_pairing() {
+    STATE.lock().pairing = None;
+}
+
+// ---------------------------------------------------------------- status & settings
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Host {
+    pub addr: String,
+    /// "lan" | "tailscale"
+    pub kind: &'static str,
+}
+
+/// Addresses a phone could reach this PC at, best first: home-LAN ranges,
+/// then Tailscale (100.64.0.0/10). Loopback, link-local and public addresses
+/// are left out.
+pub fn classify(ip: Ipv4Addr) -> Option<(u8, &'static str)> {
+    let o = ip.octets();
+    if ip.is_loopback() || ip.is_link_local() || ip.is_unspecified() {
+        None
+    } else if o[0] == 192 && o[1] == 168 {
+        Some((0, "lan"))
+    } else if o[0] == 10 {
+        Some((1, "lan"))
+    } else if o[0] == 172 && (16..=31).contains(&o[1]) {
+        Some((2, "lan"))
+    } else if o[0] == 100 && (64..=127).contains(&o[1]) {
+        Some((3, "tailscale"))
+    } else {
+        None
+    }
+}
+
+pub fn local_hosts() -> Vec<Host> {
+    let mut found: Vec<(u8, Host)> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| match i.ip() {
+            std::net::IpAddr::V4(v4) => classify(v4).map(|(rank, kind)| {
+                (rank, Host { addr: v4.to_string(), kind })
+            }),
+            _ => None,
+        })
+        .collect();
+    found.sort_by_key(|(r, h)| (*r, h.addr.clone()));
+    found.dedup_by(|a, b| a.1.addr == b.1.addr);
+    found.into_iter().map(|(_, h)| h).collect()
+}
+
+pub fn hub_name() -> String {
+    // COMPUTERNAME on Windows; macOS GUI apps get no HOSTNAME, so ask the OS.
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(sysinfo::System::host_name)
+        .map(|n| n.trim_end_matches(".local").to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "My PC".into())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStatus {
+    #[serde(flatten)]
+    device: devices::Device,
+    connected: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    enabled: bool,
+    port: u16,
+    running: bool,
+    error: Option<String>,
+    hub_name: String,
+    hosts: Vec<Host>,
+    devices: Vec<DeviceStatus>,
+    pairing: bool,
+}
+
+#[tauri::command]
+pub fn phone_status(app: AppHandle) -> Status {
+    let cfg = load_config(&app);
+    let (running, error, connected, pairing) = {
+        let st = STATE.lock();
+        let connected: HashSet<String> = st.conns.values().map(|c| c.device.clone()).collect();
+        let pairing = st.pairing.as_ref().map(|p| Instant::now() < p.expires).unwrap_or(false);
+        (st.server.is_some(), st.last_error.clone(), connected, pairing)
+    };
+    Status {
+        enabled: cfg.enabled,
+        port: cfg.port,
+        running,
+        error,
+        hub_name: hub_name(),
+        hosts: local_hosts(),
+        devices: devices::list(&app)
+            .into_iter()
+            .map(|d| DeviceStatus { connected: connected.contains(&d.id), device: d })
+            .collect(),
+        pairing,
+    }
+}
+
+#[tauri::command]
+pub fn phone_set_enabled(app: AppHandle, enabled: bool, port: Option<u16>) -> Result<Status, String> {
+    let mut cfg = load_config(&app);
+    cfg.enabled = enabled;
+    if let Some(p) = port {
+        if p < 1024 {
+            return Err("Use a port from 1024 to 65535".into());
+        }
+        cfg.port = p;
+    }
+    save_config(&app, &cfg)?;
+    if enabled {
+        start(cfg.port);
+    } else {
+        stop();
+    }
+    notify_status();
+    Ok(phone_status(app))
+}
+
+#[tauri::command]
+pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
+    devices::revoke(&app, &id)?;
+    let txs: Vec<_> = STATE
+        .lock()
+        .conns
+        .values()
+        .filter(|c| c.device == id)
+        .map(|c| c.tx.clone())
+        .collect();
+    for tx in txs {
+        let _ = tx.try_send(Out::Close);
+    }
+    demand::DEMANDS.lock().remove_device(&id);
+    demand::apply();
+    notify_status();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_ranking() {
+        assert_eq!(classify("192.168.1.20".parse().unwrap()), Some((0, "lan")));
+        assert_eq!(classify("10.0.0.4".parse().unwrap()), Some((1, "lan")));
+        assert_eq!(classify("172.20.1.1".parse().unwrap()), Some((2, "lan")));
+        assert_eq!(classify("100.75.91.17".parse().unwrap()), Some((3, "tailscale")));
+        assert_eq!(classify("127.0.0.1".parse().unwrap()), None);
+        assert_eq!(classify("169.254.3.3".parse().unwrap()), None);
+        assert_eq!(classify("8.8.8.8".parse().unwrap()), None);
+        assert_eq!(classify("100.200.0.1".parse().unwrap()), None);
+    }
+}

@@ -30,6 +30,7 @@ mod news;
 mod crash_log;
 mod mixer;
 mod nowplaying;
+mod phone;
 mod marketplace;
 mod presets;
 mod presets_cloud;
@@ -57,6 +58,13 @@ mod command_thread_tests;
 /// emits the event; read in audio::process_loop.
 pub static WINDOW_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
+
+/// Whether anything can display live data right now: the desktop window, or
+/// a paired phone with an open session (phone/). Background loops that idle
+/// while hidden to the tray read this instead of WINDOW_VISIBLE directly.
+pub fn window_visible() -> bool {
+    WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) || phone::any_connected()
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -235,6 +243,12 @@ pub fn run() {
             tray::set_close_to_tray,
             glass::set_glass,
             sandbox::sandbox_token,
+            phone::phone_status,
+            phone::phone_set_enabled,
+            phone::phone_begin_pairing,
+            phone::phone_cancel_pairing,
+            phone::phone_revoke,
+            phone::phone_relay_reply,
         ])
         .setup(|app| {
             // Crash legibility (0.9.14): every Rust panic now lands in
@@ -265,6 +279,7 @@ pub fn run() {
             discord_rpc::spawn(app.handle().clone());
             spotify::spawn(app.handle().clone());
             tray::init(app.handle())?;
+            phone::init(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

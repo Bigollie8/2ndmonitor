@@ -1,6 +1,7 @@
 import type { Profile } from '../types';
-import type { BuiltinTileType, TileType } from './layout';
-import { ALL_TILE_TYPES, migrateLegacyProfileToOrientations, newId } from './layout';
+import type { BuiltinTileType, TileInstance, TileType } from './layout';
+import { ALL_TILE_TYPES, arrangeTiles, migrateLegacyProfileToOrientations, newId } from './layout';
+import { defaultSize } from '../phone/phoneLayout';
 
 /** Accent colors assigned to profiles in creation order (seeded three first,
  *  then user-created ones cycle through the rest). */
@@ -44,4 +45,27 @@ export function seedStarterProfiles(): Profile[] {
       hidden: hiddenAllExcept(set),
     }),
   );
+}
+
+/** Tiles a newly paired phone starts with (src/phone/). A phone screen fits
+ *  a handful of tiles, so each profile is a short stack, arranged to fit. */
+export const PHONE_STARTER_SETS: { name: string; set: BuiltinTileType[] }[] = [
+  { name: 'Phone', set: ['spotify', 'sysmon', 'clock', 'viz', 'mixer'] },
+  { name: 'Remote', set: ['spotify', 'streamDeck', 'mixer'] },
+];
+
+/** Profiles for a phone's first launch, laid out for its screen in both
+ *  orientations (`canvas` is the portrait viewport in CSS px). */
+export function seedPhoneProfiles(canvas: { w: number; h: number }): Profile[] {
+  const portrait = { w: Math.min(canvas.w, canvas.h), h: Math.max(canvas.w, canvas.h) };
+  const landscape = { w: portrait.h, h: portrait.w };
+  return PHONE_STARTER_SETS.map(({ name, set }, i) => {
+    const tiles = (): TileInstance[] => set.map((type) => ({ instanceId: newId(), type, rect: { x: 0, y: 0, w: 1, h: 1 } }));
+    return {
+      ...migrateLegacyProfileToOrientations({ id: newId(), name, color: PROFILE_DEFAULT_COLORS[i]! }),
+      portrait: { tiles: arrangeTiles(tiles(), portrait, 'portrait') },
+      landscape: { tiles: arrangeTiles(tiles(), landscape, 'landscape') },
+      phone: { tiles: set.map((type) => ({ instanceId: newId(), type, size: defaultSize(type) })) },
+    } as Profile;
+  });
 }

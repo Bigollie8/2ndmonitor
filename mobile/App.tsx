@@ -1,0 +1,313 @@
+// Hub Remote: pairs with Second-Monitor Hub on a PC and shows that PC's hub
+// UI full screen, with this phone's own layout. The UI itself is served by
+// the PC (see 2ndmonitor/app/src-tauri/src/phone); this app is the shell:
+// pairing, key storage, host selection, keep-awake.
+import './src/prng';
+import { StatusBar } from 'expo-status-bar';
+import { CameraView, useCameraPermissions } from 'expo-camera';
+import { useKeepAwake } from 'expo-keep-awake';
+import * as Linking from 'expo-linking';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator, Alert, BackHandler, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View,
+} from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
+import { injectedConfig, pair, parsePairLink, pickHost, type Hub, type PairPayload } from './src/pairing';
+import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
+
+const ACCENT = '#f59e0b';
+const BG = '#0b0c10';
+
+type Screen = { name: 'list' } | { name: 'pair'; payload?: PairPayload } | { name: 'hub'; hub: Hub };
+
+export default function App() {
+  const [hubs, setHubs] = useState<Hub[] | null>(null);
+  const [screen, setScreen] = useState<Screen>({ name: 'list' });
+
+  useEffect(() => { void loadHubs().then(setHubs); }, []);
+
+  // A pairing link opened from the system camera or a pasted URL.
+  const url = Linking.useURL();
+  useEffect(() => {
+    const p = url ? parsePairLink(url) : null;
+    if (p) setScreen({ name: 'pair', payload: p });
+  }, [url]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screen.name === 'list') return false;
+      setScreen({ name: 'list' });
+      return true;
+    });
+    return () => sub.remove();
+  }, [screen.name]);
+
+  const onPaired = useCallback(async (hub: Hub, key: string) => {
+    setHubs(await addHub(hub, key));
+    setScreen({ name: 'hub', hub });
+  }, []);
+
+  return (
+    <SafeAreaProvider>
+      <StatusBar style="light" hidden={screen.name === 'hub'} />
+      {screen.name === 'hub' ? (
+        <HubScreen
+          hub={screen.hub}
+          onExit={() => setScreen({ name: 'list' })}
+          onUnpaired={async () => {
+            setHubs(await removeHub(screen.hub.deviceId));
+            setScreen({ name: 'list' });
+          }}
+        />
+      ) : (
+        <SafeAreaView style={styles.root} edges={['top', 'bottom']}>
+          {screen.name === 'pair' ? (
+            <PairScreen initial={screen.payload} onPaired={onPaired} onCancel={() => setScreen({ name: 'list' })} />
+          ) : (
+            <ListScreen
+              hubs={hubs}
+              onOpen={(hub) => setScreen({ name: 'hub', hub })}
+              onPair={() => setScreen({ name: 'pair' })}
+              onRemove={(hub) => Alert.alert(`Forget ${hub.hubName}?`, 'You can pair again any time. To remove this phone from the PC as well, use Settings → Phone on the PC.', [
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Forget', style: 'destructive', onPress: async () => setHubs(await removeHub(hub.deviceId)) },
+              ])}
+            />
+          )}
+        </SafeAreaView>
+      )}
+    </SafeAreaProvider>
+  );
+}
+
+function ListScreen({ hubs, onOpen, onPair, onRemove }: {
+  hubs: Hub[] | null; onOpen: (h: Hub) => void; onPair: () => void; onRemove: (h: Hub) => void;
+}) {
+  return (
+    <View style={styles.page}>
+      <View style={styles.brandRow}>
+        <View style={styles.logo} />
+        <Text style={styles.title}>Hub Remote</Text>
+      </View>
+      {hubs === null ? <ActivityIndicator color={ACCENT} /> : hubs.length === 0 ? (
+        <View style={styles.empty}>
+          <Text style={styles.h2}>Your own screen of tiles, on your phone.</Text>
+          <Text style={styles.body}>
+            On your PC, open Second-Monitor Hub → Settings → Phone, turn on “Allow phones to connect” and press
+            “Pair a phone…”. Then scan the code here.
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          data={hubs}
+          keyExtractor={(h) => h.deviceId}
+          contentContainerStyle={{ gap: 10, paddingVertical: 8 }}
+          renderItem={({ item }) => (
+            <Pressable style={styles.card} onPress={() => onOpen(item)} onLongPress={() => onRemove(item)}>
+              <View style={[styles.dot, { backgroundColor: ACCENT }]} />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.cardTitle}>{item.hubName}</Text>
+                <Text style={styles.cardSub}>{item.lastHost ?? item.hosts[0]} · hold to forget</Text>
+              </View>
+              <Text style={styles.chev}>›</Text>
+            </Pressable>
+          )}
+        />
+      )}
+      <Pressable style={styles.primary} onPress={onPair}>
+        <Text style={styles.primaryText}>Pair a PC</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+function PairScreen({ initial, onPaired, onCancel }: {
+  initial?: PairPayload; onPaired: (hub: Hub, key: string) => void; onCancel: () => void;
+}) {
+  const [permission, requestPermission] = useCameraPermissions();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [manual, setManual] = useState('');
+  const [name, setName] = useState(Platform.OS === 'ios' ? 'iPhone' : 'Android phone');
+  const started = useRef(false);
+
+  const run = useCallback(async (p: PairPayload) => {
+    if (started.current) return;
+    started.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const { hub, key } = await pair(fetch, p, name.trim() || 'Phone');
+      onPaired(hub, key);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+      started.current = false;
+    } finally {
+      setBusy(false);
+    }
+  }, [name, onPaired]);
+
+  useEffect(() => { if (initial) void run(initial); }, [initial, run]);
+
+  const onText = (text: string) => {
+    const p = parsePairLink(text);
+    if (p) void run(p);
+    else if (text.startsWith('secondmonitor://')) setError('That pairing link is damaged or from a newer Hub.');
+  };
+
+  return (
+    <View style={styles.page}>
+      <Text style={styles.title}>Pair a PC</Text>
+      <Text style={styles.body}>On the PC: Settings → Phone → Pair a phone…, then point the camera at the code.</Text>
+      <View style={styles.camera}>
+        {busy ? (
+          <View style={styles.center}><ActivityIndicator color={ACCENT} size="large" /><Text style={styles.body}>Pairing…</Text></View>
+        ) : permission?.granted ? (
+          <CameraView
+            style={StyleSheet.absoluteFill}
+            facing="back"
+            barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+            onBarcodeScanned={({ data }) => onText(data)}
+          />
+        ) : (
+          <View style={styles.center}>
+            <Pressable style={styles.secondary} onPress={() => void requestPermission()}>
+              <Text style={styles.secondaryText}>Allow camera</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+      <Text style={styles.label}>This phone's name (shown on the PC)</Text>
+      <TextInput value={name} onChangeText={setName} style={styles.input} placeholderTextColor="#666" maxLength={48} />
+      <Text style={styles.label}>Or paste the link from “Copy link”</Text>
+      <TextInput value={manual} onChangeText={(t) => { setManual(t); onText(t); }} style={styles.input}
+        placeholder="secondmonitor://pair?d=…" placeholderTextColor="#666" autoCapitalize="none" autoCorrect={false} />
+      {error && <Text style={styles.error}>{error}</Text>}
+      <Pressable style={styles.secondary} onPress={onCancel}><Text style={styles.secondaryText}>Back</Text></Pressable>
+    </View>
+  );
+}
+
+type HubState = { s: 'finding' } | { s: 'offline' } | { s: 'open'; host: string; key: string };
+
+function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; onUnpaired: () => void }) {
+  useKeepAwake();
+  const [state, setState] = useState<HubState>({ s: 'finding' });
+  const [attempt, setAttempt] = useState(0);
+  // Parent passes a fresh callback each render; don't let that re-run the probe.
+  const unpairedRef = useRef(onUnpaired);
+  unpairedRef.current = onUnpaired;
+
+  useEffect(() => {
+    let cancelled = false;
+    setState({ s: 'finding' });
+    void (async () => {
+      const key = await hubKey(hub.deviceId);
+      if (!key) { unpairedRef.current(); return; }
+      const host = await pickHost(fetch, hub.hosts, hub.port, hub.lastHost);
+      if (cancelled) return;
+      if (!host) { setState({ s: 'offline' }); return; }
+      if (host !== hub.lastHost) void updateHub({ ...hub, lastHost: host });
+      setState({ s: 'open', host, key });
+    })();
+    return () => { cancelled = true; };
+  }, [hub, attempt]);
+
+  const onMessage = (e: WebViewMessageEvent) => {
+    let msg: { type?: string; state?: string };
+    try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
+    if (msg.type === 'hubs') onExit();
+    if (msg.type === 'link' && msg.state === 'unpaired') {
+      Alert.alert(`${hub.hubName} removed this phone`, 'Pair again from the PC to reconnect.', [
+        { text: 'OK', onPress: () => unpairedRef.current() },
+      ]);
+    }
+  };
+
+  if (state.s !== 'open') {
+    return (
+      <SafeAreaView style={[styles.root, styles.center]}>
+        {state.s === 'finding' ? (
+          <>
+            <ActivityIndicator color={ACCENT} size="large" />
+            <Text style={styles.body}>Finding {hub.hubName}…</Text>
+          </>
+        ) : (
+          <View style={[styles.page, { justifyContent: 'center' }]}>
+            <Text style={styles.h2}>Can't reach {hub.hubName}</Text>
+            <Text style={styles.body}>
+              Check that Hub is running on the PC with phone access turned on, and that this phone is on the same
+              Wi-Fi. Away from home, turn on Tailscale on both.
+            </Text>
+            <Pressable style={styles.primary} onPress={() => setAttempt((a) => a + 1)}><Text style={styles.primaryText}>Try again</Text></Pressable>
+            <Pressable style={styles.secondary} onPress={onExit}><Text style={styles.secondaryText}>Back</Text></Pressable>
+          </View>
+        )}
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <WebView
+        source={{ uri: `http://${state.host}:${hub.port}/` }}
+        injectedJavaScriptBeforeContentLoaded={injectedConfig(hub, state.key)}
+        onMessage={onMessage}
+        style={{ flex: 1, backgroundColor: BG }}
+        containerStyle={{ backgroundColor: BG }}
+        originWhitelist={[`http://${state.host}:${hub.port}`]}
+        javaScriptEnabled
+        domStorageEnabled
+        allowsInlineMediaPlayback
+        mediaPlaybackRequiresUserAction={false}
+        mixedContentMode="always"
+        setSupportMultipleWindows={false}
+        bounces={false}
+        overScrollMode="never"
+        onError={() => setState({ s: 'offline' })}
+        // Links out of the hub (news, marketplace pages) open in the system browser.
+        onShouldStartLoadWithRequest={(req) => {
+          if (req.url.startsWith(`http://${state.host}:${hub.port}`) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
+          if (req.isTopFrame === false) return true;
+          void Linking.openURL(req.url);
+          return false;
+        }}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: BG },
+  page: { flex: 1, padding: 20, gap: 14 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 },
+  logo: { width: 22, height: 22, borderRadius: 7, backgroundColor: ACCENT },
+  title: { color: '#fff', fontSize: 24, fontWeight: '800' },
+  h2: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  body: { color: 'rgba(255,255,255,0.65)', fontSize: 14, lineHeight: 20 },
+  empty: { flex: 1, justifyContent: 'center', gap: 10 },
+  card: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.08)',
+  },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  cardTitle: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  cardSub: { color: 'rgba(255,255,255,0.45)', fontSize: 12, marginTop: 2 },
+  chev: { color: 'rgba(255,255,255,0.35)', fontSize: 26 },
+  primary: { backgroundColor: ACCENT, borderRadius: 12, paddingVertical: 14, alignItems: 'center' },
+  primaryText: { color: '#000', fontSize: 16, fontWeight: '800' },
+  secondary: {
+    borderRadius: 12, paddingVertical: 12, paddingHorizontal: 18, alignItems: 'center',
+    borderWidth: 1, borderColor: 'rgba(255,255,255,0.15)',
+  },
+  secondaryText: { color: 'rgba(255,255,255,0.85)', fontSize: 15, fontWeight: '600' },
+  camera: { height: 300, borderRadius: 16, overflow: 'hidden', backgroundColor: '#000' },
+  label: { color: 'rgba(255,255,255,0.5)', fontSize: 12, marginBottom: -8 },
+  input: {
+    color: '#fff', fontSize: 14, padding: 12, borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.1)',
+  },
+  error: { color: '#fca5a5', fontSize: 13 },
+});

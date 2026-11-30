@@ -1,0 +1,331 @@
+//! HTTP + WebSocket side of the phone companion.
+//!
+//! Routes:
+//! - `GET  /api/info`             unauthenticated probe the shell uses to pick a host
+//! - `POST /api/pair`             one-time pairing, proven with the QR's key
+//! - `GET  /api/device?device=`   is this phone still paired (true/false)
+//! - `GET  /bridge?device=<id>`   encrypted WebSocket (protocol below)
+//! - `GET  /__vizsandbox/*`       scripted-visualizer sandbox document
+//! - `GET  /*`                    the hub UI (same embedded assets as the desktop)
+//!
+//! Bridge protocol. The server's first frame is plaintext
+//! `{"t":"hello","v":1,"challenge":<b64>}`. Every frame after that, both
+//! directions, is a secretbox under the device key (crypto.rs) of a JSON
+//! object carrying a strictly increasing `n`. The phone's first sealed frame
+//! must be `{"t":"auth","challenge":<same>,"n":1}`; the server answers
+//! `ready`. Then:
+//!   phone → `invoke {id, cmd, args}` · `listen {event}` · `unlisten {event}` · `ping`
+//!   PC    → `result {id, ok, value|error}` · `event {event, payload}` · `pong`
+//! A frame that fails to open, or replays/reorders `n`, ends the connection.
+
+use super::{crypto, devices, Out};
+use axum::body::Body;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::Query;
+use axum::http::{header, HeaderMap, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+
+/// The page the phone loads. Same policy shape as the desktop's
+/// tauri.conf.json CSP, minus Tauri's IPC origins, with the sandbox frame now
+/// same-origin (`/__vizsandbox/`).
+const PAGE_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+font-src 'self'; img-src 'self' data: blob: https: http:; connect-src 'self' ws: wss: https: http:; \
+media-src 'self' https:; object-src 'none'; frame-src 'self'";
+
+pub(super) fn bind(port: u16) -> std::io::Result<std::net::TcpListener> {
+    let l = std::net::TcpListener::bind(("0.0.0.0", port))?;
+    l.set_nonblocking(true)?;
+    Ok(l)
+}
+
+pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Receiver<()>) {
+    let listener = match tokio::net::TcpListener::from_std(listener) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("phone server: {e}");
+            return;
+        }
+    };
+    let app = Router::new()
+        .route("/api/info", get(info))
+        .route("/api/pair", post(pair))
+        .route("/api/device", get(device_status))
+        .route("/bridge", get(bridge))
+        .route("/__vizsandbox/{*rest}", get(sandbox))
+        .fallback(get(asset));
+    let _ = axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = shutdown.await;
+        })
+        .await;
+}
+
+async fn info() -> Json<Value> {
+    Json(json!({
+        "app": "second-monitor-hub",
+        "protocol": 1,
+        "name": super::hub_name(),
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+/// Lets a phone whose bridge keeps failing tell "PC unreachable" apart from
+/// "this PC forgot me" (revoked), so the shell can offer to pair again.
+async fn device_status(Query(q): Query<BridgeQ>) -> Json<Value> {
+    let paired = devices::valid_id(&q.device)
+        && devices::list(super::app()).iter().any(|d| d.id == q.device);
+    Json(json!({ "paired": paired }))
+}
+
+#[derive(Deserialize)]
+struct PairReq {
+    pairing: String,
+    proof: String,
+}
+
+async fn pair(Json(req): Json<PairReq>) -> Response {
+    match super::complete_pairing(&req.pairing, &req.proof) {
+        Ok((pkey, device, key)) => {
+            let reply = json!({
+                "deviceId": device.id,
+                "key": crypto::key_to_b64(&key),
+                "hub": super::hub_name(),
+            });
+            Json(json!({ "ok": true, "reply": crypto::seal(&pkey, reply.to_string().as_bytes()) }))
+                .into_response()
+        }
+        Err(msg) => (StatusCode::FORBIDDEN, Json(json!({ "ok": false, "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct BridgeQ {
+    device: String,
+}
+
+async fn bridge(ws: WebSocketUpgrade, Query(q): Query<BridgeQ>) -> Response {
+    let Some(key) = devices::key(super::app(), &q.device) else {
+        return (StatusCode::UNAUTHORIZED, "This phone is not paired with this PC").into_response();
+    };
+    ws.max_message_size(32 << 20)
+        .on_upgrade(move |socket| connection(socket, q.device, key))
+}
+
+fn open_json(key: &crypto::Key, frame: &str) -> Option<Value> {
+    serde_json::from_slice(&crypto::open(key, frame)?).ok()
+}
+
+async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
+    let (mut sink, mut stream) = socket.split();
+    let challenge = crypto::random_b64(16);
+    let hello = json!({ "t": "hello", "v": 1, "challenge": challenge }).to_string();
+    if sink.send(Message::Text(hello.into())).await.is_err() {
+        return;
+    }
+
+    // Authenticate: the first sealed frame must echo this connection's challenge.
+    let first = match tokio::time::timeout(Duration::from_secs(10), stream.next()).await {
+        Ok(Some(Ok(Message::Text(t)))) => t,
+        _ => return,
+    };
+    let Some(auth) = open_json(&key, first.as_str()) else { return };
+    if auth.get("t").and_then(Value::as_str) != Some("auth")
+        || auth.get("challenge").and_then(Value::as_str) != Some(challenge.as_str())
+    {
+        return;
+    }
+    let mut last_in = auth.get("n").and_then(Value::as_u64).unwrap_or(0);
+
+    let (tx, mut rx) = mpsc::channel::<Out>(512);
+    let conn_id = super::register(&device, tx.clone());
+
+    let wkey = key;
+    let writer = tokio::spawn(async move {
+        let mut n: u64 = 0;
+        while let Some(out) = rx.recv().await {
+            match out {
+                Out::Close => {
+                    let _ = sink.send(Message::Close(None)).await;
+                    break;
+                }
+                Out::Msg(mut v) => {
+                    n += 1;
+                    v["n"] = Value::from(n);
+                    let frame = crypto::seal(&wkey, v.to_string().as_bytes());
+                    if sink.send(Message::Text(frame.into())).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let _ = tx
+        .send(Out::Msg(json!({
+            "t": "ready",
+            "hub": super::hub_name(),
+            "version": env!("CARGO_PKG_VERSION"),
+            "deviceId": device,
+        })))
+        .await;
+
+    while let Some(Ok(frame)) = stream.next().await {
+        let text = match frame {
+            Message::Text(t) => t,
+            Message::Close(_) => break,
+            _ => continue,
+        };
+        let Some(msg) = open_json(&key, text.as_str()) else { break };
+        let n = msg.get("n").and_then(Value::as_u64).unwrap_or(0);
+        if n <= last_in {
+            break;
+        }
+        last_in = n;
+        match msg.get("t").and_then(Value::as_str) {
+            Some("invoke") => {
+                let id = msg.get("id").cloned().unwrap_or(Value::Null);
+                let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
+                let args = msg.get("args").cloned().unwrap_or_else(|| json!({}));
+                let tx = tx.clone();
+                let device = device.clone();
+                tokio::spawn(async move {
+                    let out = match super::handle_invoke(&device, &cmd, args).await {
+                        Ok(value) => json!({ "t": "result", "id": id, "ok": true, "value": value }),
+                        Err(error) => json!({ "t": "result", "id": id, "ok": false, "error": error }),
+                    };
+                    let _ = tx.send(Out::Msg(out)).await;
+                });
+            }
+            Some("listen") => {
+                if let Some(ev) = msg.get("event").and_then(Value::as_str) {
+                    super::subscribe(conn_id, ev);
+                }
+            }
+            Some("unlisten") => {
+                if let Some(ev) = msg.get("event").and_then(Value::as_str) {
+                    super::unsubscribe(conn_id, ev);
+                }
+            }
+            Some("ping") => {
+                let _ = tx.try_send(Out::Msg(json!({ "t": "pong" })));
+            }
+            _ => {}
+        }
+    }
+
+    super::unregister(conn_id);
+    let _ = tx.try_send(Out::Close);
+    drop(tx);
+    let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+}
+
+/// `Host` is echoed into a CSP header, so only hostname/IP/port characters pass.
+fn embedder_origin(headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(header::HOST)?.to_str().ok()?;
+    let ok = !host.is_empty()
+        && host.len() <= 255
+        && host.bytes().all(|b| b.is_ascii_alphanumeric() || b"-.:[]".contains(&b));
+    ok.then(|| format!("http://{host}"))
+}
+
+async fn sandbox(headers: HeaderMap) -> Response {
+    let Some(origin) = embedder_origin(&headers) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (parts, body) = crate::sandbox::phone_response(&origin).into_parts();
+    Response::from_parts(parts, Body::from(body))
+}
+
+fn mime_for(path: &str) -> &'static str {
+    match path.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "woff2" => "font/woff2",
+        "woff" => "font/woff",
+        "ttf" => "font/ttf",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+/// The embedded frontend in a packaged build; `app/dist` on disk in a debug
+/// build (where `tauri dev` serves the UI from Vite and embeds nothing —
+/// run `npm run build` once so the phone has something to load).
+fn load_asset(path: &str) -> Option<(Vec<u8>, String)> {
+    if let Some(a) = super::app().asset_resolver().get(path.to_string()) {
+        return Some((a.bytes().to_vec(), a.mime_type().to_string()));
+    }
+    if cfg!(debug_assertions) {
+        let p = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../dist"))
+            .join(path.trim_start_matches('/'));
+        if let Ok(bytes) = std::fs::read(&p) {
+            return Some((bytes, mime_for(path).to_string()));
+        }
+    }
+    None
+}
+
+async fn asset(uri: Uri) -> Response {
+    let path = uri.path();
+    if path.split('/').any(|seg| seg == ".." || seg.contains('\\')) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let path = if path == "/" { "/index.html" } else { path };
+    // SPA fallback: an unknown extensionless path is the app itself.
+    let found = load_asset(path).or_else(|| {
+        let last = path.rsplit('/').next().unwrap_or("");
+        (!last.contains('.')).then(|| load_asset("/index.html")).flatten()
+    });
+    let Some((bytes, mime)) = found else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let is_html = mime.starts_with("text/html");
+    let mut res = Response::new(Body::from(bytes));
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_TYPE, mime.parse().unwrap_or(header::HeaderValue::from_static("application/octet-stream")));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    if is_html {
+        h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(PAGE_CSP));
+        // A PC update must reach the phone on its next load.
+        h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    } else if path.starts_with("/assets/") {
+        // Vite's hashed build output.
+        h.insert(header::CACHE_CONTROL, header::HeaderValue::from_static("public, max-age=31536000, immutable"));
+    }
+    res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_header_is_sanitized() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, "192.168.1.20:8790".parse().unwrap());
+        assert_eq!(embedder_origin(&h).as_deref(), Some("http://192.168.1.20:8790"));
+        h.insert(header::HOST, "evil; script-src *".parse().unwrap());
+        assert_eq!(embedder_origin(&h), None);
+    }
+
+    #[test]
+    fn page_csp_has_no_ipc_origins() {
+        assert!(!PAGE_CSP.contains("ipc"));
+        assert!(PAGE_CSP.contains("frame-src 'self'"));
+        assert!(PAGE_CSP.contains("script-src 'self';"));
+    }
+}
