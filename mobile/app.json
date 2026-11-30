@@ -18,9 +18,7 @@
         "NSCameraUsageDescription": "Scan the pairing QR code shown in Second-Monitor Hub on your PC.",
         "NSLocalNetworkUsageDescription": "Connect to Second-Monitor Hub running on a PC on your network.",
         "NSAppTransportSecurity": {
-          "NSAllowsLocalNetworking": true,
-          "NSAllowsArbitraryLoads": true,
-          "NSAllowsArbitraryLoadsInWebContent": true
+          "NSAllowsArbitraryLoads": true
         }
       }
     },

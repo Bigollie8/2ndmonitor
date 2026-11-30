@@ -132,10 +132,15 @@ function PairScreen({ initial, onPaired, onCancel }: {
   const [manual, setManual] = useState('');
   const [name, setName] = useState(Platform.OS === 'ios' ? 'iPhone' : 'Android phone');
   const started = useRef(false);
+  // Last scanned/pasted code, so a failed attempt can be retried without
+  // rescanning (iOS shows its local-network prompt on the first attempt,
+  // and that attempt fails while the prompt is up).
+  const [lastPayload, setLastPayload] = useState<PairPayload | null>(initial ?? null);
 
   const run = useCallback(async (p: PairPayload) => {
     if (started.current) return;
     started.current = true;
+    setLastPayload(p);
     setBusy(true);
     setError(null);
     try {
@@ -189,6 +194,11 @@ function PairScreen({ initial, onPaired, onCancel }: {
       <TextInput value={manual} onChangeText={(t) => { setManual(t); onText(t); }} style={styles.input}
         placeholder="secondmonitor://pair?d=…" placeholderTextColor="#666" autoCapitalize="none" autoCorrect={false} />
       {error && <Text style={styles.error}>{error}</Text>}
+      {error && lastPayload && !busy && (
+        <Pressable style={styles.primary} onPress={() => void run(lastPayload)}>
+          <Text style={styles.primaryText}>Try again</Text>
+        </Pressable>
+      )}
       <Pressable style={styles.secondary} onPress={onCancel}><Text style={styles.secondaryText}>Back</Text></Pressable>
     </ScrollView>
     </KeyboardAvoidingView>
