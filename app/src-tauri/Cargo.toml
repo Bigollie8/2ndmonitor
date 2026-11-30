@@ -41,7 +41,15 @@ tiny_http = "0.12"
 png = "0.17"
 arboard = "3"
 urlencoding = "2"
-tokio = { version = "1", features = ["rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "sync", "time", "macros"] }
+# Phone companion (phone/): opt-in LAN/Tailscale server that serves the UI to
+# the phone shell and tunnels invoke/listen over an encrypted WebSocket.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+# NaCl secretbox (XSalsa20-Poly1305): byte-compatible with tweetnacl on the phone.
+crypto_secretbox = "0.1"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+if-addrs = "0.13"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38.2"

@@ -3,6 +3,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 static CONTENT_EDITING: AtomicBool = AtomicBool::new(false);
+/// Any connected phone with the content editor open (phone/demand.rs).
+static PHONE_EDITING: AtomicBool = AtomicBool::new(false);
+
+pub fn set_phone_editing(active: bool) { PHONE_EDITING.store(active, Ordering::Relaxed); }
 static CONTENT_REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// App-driven installs/removals/saves must not wait for the idle scan interval.
@@ -15,7 +19,7 @@ pub fn set_content_editing(active: bool) {
 }
 
 pub fn content_interval() -> u64 {
-    if CONTENT_EDITING.load(Ordering::Relaxed) { 2 } else { 10 }
+    if CONTENT_EDITING.load(Ordering::Relaxed) || PHONE_EDITING.load(Ordering::Relaxed) { 2 } else { 10 }
 }
 
 pub struct WorkSchedule {

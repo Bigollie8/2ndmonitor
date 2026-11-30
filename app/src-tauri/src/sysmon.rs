@@ -121,7 +121,7 @@ fn run<R: Runtime>(app: AppHandle<R>) {
     let mut schedule = crate::background::WorkSchedule::new();
     loop {
         thread::sleep(Duration::from_secs(1));
-        if !schedule.due(crate::WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed), 1, 5) {
+        if !schedule.due(crate::window_visible(), 1, 5) {
             continue;
         }
         let sample = collect(&state);

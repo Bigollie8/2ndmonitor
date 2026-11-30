@@ -90,6 +90,12 @@ const TAIL_BYTES: u64 = 64 * 1024;
 /// gate mixer.rs uses for its 1Hz COM enumeration. Most users never place
 /// this tile; they paid for the scan on every tick anyway.
 static CLAUDE_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Any connected phone showing a Claude tile (phone/demand.rs).
+static CLAUDE_PHONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_phone_active(active: bool) {
+    CLAUDE_PHONE.store(active, std::sync::atomic::Ordering::Relaxed);
+}
 
 #[tauri::command]
 pub fn set_claude_active(active: bool) {
@@ -145,7 +151,9 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         let mut last_emitted: Option<Vec<ClaudeSession>> = None;
         loop {
-            if CLAUDE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            if CLAUDE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+                || CLAUDE_PHONE.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 let sessions = scan();
                 // Identical scans (the common idle case) are not re-emitted:
                 // each emit serializes the whole list into the webview, and

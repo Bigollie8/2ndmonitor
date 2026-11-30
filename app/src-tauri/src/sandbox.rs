@@ -200,6 +200,31 @@ fn build_response(dev_origin: Option<&str>) -> Response<Vec<u8>> {
         .expect("static sandbox response is always well-formed")
 }
 
+/// A second per-process token for documents served to paired phones by
+/// `phone::server` at `/__vizsandbox/`. Separate from [`token`] so the value
+/// that guards the desktop's custom-scheme frame never crosses the network.
+pub fn phone_token() -> &'static str {
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| hex::encode(rand::random::<[u8; 16]>()))
+}
+
+/// The sandbox document as served to a phone. Same bytes and policy as the
+/// desktop frame; only the token and the one allowed embedder differ.
+pub fn phone_response(embedder_origin: &str) -> Response<Vec<u8>> {
+    let body = SANDBOX_HTML.replace(TOKEN_PLACEHOLDER, phone_token());
+    Response::builder()
+        .status(200)
+        .header("Content-Type", "text/html; charset=utf-8")
+        .header(
+            "Content-Security-Policy",
+            format!("{SANDBOX_CSP}; frame-ancestors {embedder_origin}"),
+        )
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "no-store")
+        .body(body.into_bytes())
+        .expect("static sandbox response is always well-formed")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

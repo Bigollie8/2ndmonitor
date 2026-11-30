@@ -1,0 +1,197 @@
+//! Paired phones and their own settings.
+//!
+//! `<app_data>/phone/devices.json` lists paired phones (no secrets). Each
+//! phone's 32-byte session key lives in the OS secret store via `secrets.rs`
+//! (DPAPI on Windows, Keychain on macOS) under `phone-device:<id>`. Each phone's
+//! settings blob — its profiles, layouts and tile settings — is
+//! `<app_data>/phone/devices/<id>/tweaks.json`, the phone's counterpart of the
+//! desktop's `tweaks.json`.
+
+use super::crypto::{self, Key};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use tauri::{AppHandle, Manager, Runtime};
+
+static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub created_at: u64,
+    #[serde(default)]
+    pub last_seen_at: u64,
+}
+
+pub fn phone_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("app_data_dir: {e}"))?
+        .join("phone");
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// Device ids are generated here as hex; anything else is refused before it
+/// can reach a path join or a secret-store key.
+pub fn valid_id(id: &str) -> bool {
+    (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn secret_key(id: &str) -> String {
+    format!("phone-device:{id}")
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("mkdir {}: {e}", parent.display()))?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut f = fs::File::create(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
+    f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+    f.sync_all().map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+    drop(f);
+    fs::rename(&tmp, path).map_err(|e| format!("rename to {}: {e}", path.display()))
+}
+
+fn list_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    Ok(phone_dir(app)?.join("devices.json"))
+}
+
+pub fn list<R: Runtime>(app: &AppHandle<R>) -> Vec<Device> {
+    let Ok(path) = list_path(app) else { return vec![] };
+    fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<Device>>(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| valid_id(&d.id))
+        .collect()
+}
+
+fn save_list<R: Runtime>(app: &AppHandle<R>, devices: &[Device]) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(devices).map_err(|e| e.to_string())?;
+    write_atomic(&list_path(app)?, &bytes)
+}
+
+/// Create a device and its key. Returns (device, key).
+pub fn create<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<(Device, Key), String> {
+    let _g = LOCK.lock();
+    let id = hex::encode(rand::random::<[u8; 8]>());
+    let key = crypto::random_key();
+    crate::secrets::secret_set_inner(app, &secret_key(&id), &crypto::key_to_b64(&key))?;
+    let device = Device {
+        id,
+        name: clean_name(name),
+        created_at: now_ms(),
+        last_seen_at: 0,
+    };
+    let mut all = list(app);
+    all.push(device.clone());
+    save_list(app, &all)?;
+    Ok((device, key))
+}
+
+pub fn clean_name(name: &str) -> String {
+    let n: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(48)
+        .collect::<String>()
+        .trim()
+        .to_string();
+    if n.is_empty() { "Phone".into() } else { n }
+}
+
+pub fn key<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<Key> {
+    if !valid_id(id) || !list(app).iter().any(|d| d.id == id) {
+        return None;
+    }
+    crate::secrets::secret_get_inner(app, &secret_key(id)).and_then(|s| crypto::key_from_b64(&s))
+}
+
+pub fn touch<R: Runtime>(app: &AppHandle<R>, id: &str) {
+    let _g = LOCK.lock();
+    let mut all = list(app);
+    if let Some(d) = all.iter_mut().find(|d| d.id == id) {
+        d.last_seen_at = now_ms();
+        let _ = save_list(app, &all);
+    }
+}
+
+/// Forget a phone: its key, its entry, and its settings.
+pub fn revoke<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("invalid device id".into());
+    }
+    let _g = LOCK.lock();
+    let all: Vec<Device> = list(app).into_iter().filter(|d| d.id != id).collect();
+    save_list(app, &all)?;
+    let _ = crate::secrets::secret_delete_inner(app, &secret_key(id));
+    let dir = phone_dir(app)?.join("devices").join(id);
+    if dir.exists() {
+        let _ = fs::remove_dir_all(dir);
+    }
+    Ok(())
+}
+
+fn tweaks_path<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<PathBuf, String> {
+    if !valid_id(id) {
+        return Err("invalid device id".into());
+    }
+    Ok(phone_dir(app)?.join("devices").join(id).join("tweaks.json"))
+}
+
+pub fn load_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<Value, String> {
+    let path = tweaks_path(app, id)?;
+    if !path.exists() {
+        return Ok(Value::Null);
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let v: Value = serde_json::from_slice(&bytes).map_err(|e| format!("parse: {e}"))?;
+    if !v.is_object() {
+        return Err("Saved settings must be a JSON object".into());
+    }
+    Ok(v)
+}
+
+pub fn save_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str, value: &Value) -> Result<(), String> {
+    if !value.is_object() {
+        return Err("Settings must be a JSON object".into());
+    }
+    let _g = LOCK.lock();
+    let path = tweaks_path(app, id)?;
+    write_atomic(&path, serde_json::to_string_pretty(value).unwrap().as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_hex_only() {
+        assert!(valid_id("0123456789abcdef"));
+        assert!(!valid_id("../../etc"));
+        assert!(!valid_id("abc"));
+        assert!(!valid_id("zzzzzzzzzzzz"));
+    }
+
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean_name("  Ollie's iPhone \n"), "Ollie's iPhone");
+        assert_eq!(clean_name(""), "Phone");
+        assert_eq!(clean_name(&"x".repeat(100)).len(), 48);
+    }
+}
