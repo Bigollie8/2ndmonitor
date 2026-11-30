@@ -440,9 +440,13 @@ pub fn local_hosts() -> Vec<Host> {
 }
 
 pub fn hub_name() -> String {
+    // COMPUTERNAME on Windows; macOS GUI apps get no HOSTNAME, so ask the OS.
     std::env::var("COMPUTERNAME")
-        .or_else(|_| std::env::var("HOSTNAME"))
-        .unwrap_or_else(|_| "My PC".into())
+        .ok()
+        .or_else(sysinfo::System::host_name)
+        .map(|n| n.trim_end_matches(".local").to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "My PC".into())
 }
 
 #[derive(Serialize)]

@@ -5,6 +5,30 @@ All notable changes to 2ndMonitor are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.9.23] - 2026-11-30
+
+### Added
+- **Your hub on your phone.** The new Hub Remote companion app shows your own
+  screen of tiles on a phone, with live data and controls from this PC. Turn it
+  on in Settings → Phone (off by default), press “Pair a phone…”, and scan the
+  code with Hub Remote.
+- **A layout made for the phone.** Each phone has its own profiles and its own
+  scrolling tile list, edited on the phone: drag to reorder, pick Small,
+  Medium or Large, add and remove tiles. Foldables show one column folded and
+  two columns, split at the fold, when unfolded.
+- **Phone-sized tiles.** System monitor, Now & forecast and the visualizer
+  have dedicated phone layouts; other tiles scale to fit the phone.
+- **Away from home over Tailscale.** If the PC is on Tailscale, the pairing
+  code includes its Tailscale address so a phone on your tailnet connects from
+  anywhere.
+
+### Security
+- Phone access is opt-in and listens only while enabled. Pairing uses a
+  one-time key from the QR code that expires after five minutes, and all
+  phone traffic is encrypted with a per-phone key kept in the system
+  credential store. Remove a phone in Settings → Phone at any time. Phones
+  cannot change this PC's window, tray, updater or pairing settings.
+
 ## [0.9.22] - 2026-10-03
 
 ### Fixed
