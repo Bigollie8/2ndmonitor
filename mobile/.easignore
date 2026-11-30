@@ -1,0 +1,15 @@
+# Uploaded to the Mac mini from mobile/ only (EAS_NO_VCS). Keep local data and build output out.
+node_modules/
+.expo/
+dist/
+web-build/
+/android
+/ios
+.env*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.claude/
+/build

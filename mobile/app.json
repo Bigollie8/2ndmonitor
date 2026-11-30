@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "Hub Remote",
+    "slug": "hub-remote",
+    "scheme": "secondmonitor",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b0c10",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.secondmonitor.hubremote",
+      "config": { "usesNonExemptEncryption": false },
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan the pairing QR code shown in Second-Monitor Hub on your PC.",
+        "NSLocalNetworkUsageDescription": "Connect to Second-Monitor Hub running on a PC on your network.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true,
+          "NSAllowsArbitraryLoads": true,
+          "NSAllowsArbitraryLoadsInWebContent": true
+        }
+      }
+    },
+    "android": {
+      "package": "com.secondmonitor.hubremote",
+      "adaptiveIcon": {
+        "backgroundColor": "#0b0c10",
+        "foregroundImage": "./assets/android-icon-foreground.png"
+      },
+      "permissions": ["android.permission.CAMERA"],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-camera",
+        { "cameraPermission": "Scan the pairing QR code shown in Second-Monitor Hub on your PC.", "recordAudioAndroid": false }
+      ],
+      [
+        "expo-build-properties",
+        { "android": { "minSdkVersion": 24, "usesCleartextTraffic": true } }
+      ]
+    ],
+    "owner": "bigollie8"
+  }
+}

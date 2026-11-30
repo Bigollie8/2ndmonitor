@@ -2495,7 +2495,31 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             borderRadius: 8, padding: 4, zIndex: 30,
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
           }}>
-            <button
+            {isPhone && (
+              <>
+                <button
+                  onClick={() => {
+                    setMenuOpen(false);
+                    // Back to Hub Remote's list of paired PCs (mobile/App.tsx).
+                    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'hubs' }));
+                  }}
+                  style={menuItem}
+                >
+                  <span>Switch PC…</span>
+                  <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>⇄</span>
+                </button>
+                {narrow && ([
+                  ['Notifications', onNotifications],
+                  ['Community', onCommunity],
+                  ['Your profile', onProfile],
+                ] as const).map(([label, fn]) => (
+                  <button key={label} onClick={() => { setMenuOpen(false); fn(); }} style={menuItem}>
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </>
+            )}
+            {!isPhone && <button
               onClick={() => { setMenuOpen(false); onOnboarding(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
@@ -2503,8 +2527,8 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             >
               <span>Replay setup</span>
               <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>↻</span>
-            </button>
-            <button
+            </button>}
+            {!isPhone && <button
               onClick={() => { setMenuOpen(false); onShortcuts(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
@@ -2516,7 +2540,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
                 color: 'rgba(255,255,255,0.4)',
                 background: 'rgba(255,255,255,0.06)', borderRadius: 4, padding: '1px 6px',
               }}>?</span>
-            </button>
+            </button>}
           </div>
         )}
       </div>
