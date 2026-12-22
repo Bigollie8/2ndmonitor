@@ -137,7 +137,7 @@ function OnbLocation({ accent, value, setValue }: {
 
   const field: React.CSSProperties = {
     width: '100%', padding: '10px 14px', fontSize: 14, borderRadius: 8,
-    background: 'rgba(0,0,0,0.3)', color: '#fff', outline: 'none',
+    background: 'rgba(0,0,0,0.3)', color: '#fff',
     border: '1px solid rgba(255,255,255,0.1)', fontFamily: 'inherit',
   };
   return (

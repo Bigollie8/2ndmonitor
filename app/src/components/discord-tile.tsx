@@ -581,7 +581,6 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
             padding: '7px 10px',
             fontSize: 12,
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-            outline: 'none',
           }}
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
         />

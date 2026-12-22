@@ -124,7 +124,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
   const fieldStyle: React.CSSProperties = {
     width: '100%', padding: '7px 9px', fontSize: 11.5, borderRadius: 7,
     background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.9)',
-    border: '1px solid rgba(255,255,255,0.1)', outline: 'none',
+    border: '1px solid rgba(255,255,255,0.1)',
     fontFamily: 'inherit', boxSizing: 'border-box',
   };
 
@@ -237,7 +237,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
         spellCheck={false}
         style={{
           width: '100%', maxWidth: 320, marginTop: 10, padding: '6px 9px', fontSize: 11.5,
-          background: 'rgba(255,255,255,0.05)', color: '#fff', outline: 'none',
+          background: 'rgba(255,255,255,0.05)', color: '#fff',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 7, boxSizing: 'border-box',
         }}
       />

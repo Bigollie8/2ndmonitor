@@ -46,7 +46,6 @@ export function MediaGallery({ item, accent, fallback }: {
         if (e.key === 'ArrowRight') { e.preventDefault(); setActive((i) => Math.min(refs.length - 1, i + 1)); }
         if (e.key === 'ArrowLeft') { e.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
       }}
-      style={{ outline: 'none' }}
     >
       <div style={frameStyle(accent)}>
         <PreviewImage

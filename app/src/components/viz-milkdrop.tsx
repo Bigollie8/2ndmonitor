@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useKeyboardFocusWithin } from './useKeyboardFocusWithin';
 import { type VizProps } from './viz';
 import { SandboxVizSurface } from './viz-sandbox-surface';
 import { MILKDROP_FRAME_CODE } from './milkdrop-code';
@@ -86,6 +87,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
   const [presetLabel, setPresetLabel] = useState('');
   const [toast, setToast] = useState('');
   const [hovered, setHovered] = useState(false);
+  const { focusWithin, focusProps } = useKeyboardFocusWithin();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(() => localStorage.getItem(LS_AUTO) !== 'off');
@@ -416,10 +418,10 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
         }}>{presetLabel}</div>
       )}
 
-      <div style={{
+      <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6, zIndex: 2,
-        opacity: hovered || pickerOpen ? 1 : 0, transition: 'opacity 160ms ease',
-        pointerEvents: hovered || pickerOpen ? 'auto' : 'none',
+        opacity: hovered || focusWithin || pickerOpen ? 1 : 0, transition: 'opacity 160ms ease',
+        pointerEvents: hovered || focusWithin || pickerOpen ? 'auto' : 'none',
       }}>
         {(() => {
           const current = libraryRef.current[indexRef.current];

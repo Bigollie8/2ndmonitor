@@ -160,7 +160,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
               maxLength={MAX + 40}
               style={{
                 flex: 1, minWidth: 0, padding: '6px 9px', fontSize: 11, borderRadius: 6,
-                background: 'rgba(255,255,255,0.05)', color: '#fff', outline: 'none',
+                background: 'rgba(255,255,255,0.05)', color: '#fff',
                 border: `1px solid ${over ? '#fb718544' : 'rgba(255,255,255,0.1)'}`,
               }}
             />

@@ -11,7 +11,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const fieldInputStyle: React.CSSProperties = {
   width: '100%', fontSize: 11.5, padding: '6px 9px', marginTop: 3,
   background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 6, color: '#fff', outline: 'none', boxSizing: 'border-box',
+  borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
   fontSize: 10.5, color: 'rgba(255,255,255,0.45)',

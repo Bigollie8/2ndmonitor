@@ -32,6 +32,35 @@ button {
   font-family: inherit;
 }
 
+/* Keyboard focus. White with a dark halo so it reads on dark tiles and over a
+   bright visualizer alike. An inline `outline: 'none'` beats this rule, so
+   don't write one; a control flush with a clipped edge sets a negative
+   `outlineOffset` inline instead. */
+:focus-visible {
+  outline: 2px solid var(--focus, #fff);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.6);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline-offset: 0;
+}
+/* Borderless input: the ring goes round its row. */
+.focus-row:focus-within {
+  outline: 2px solid var(--focus, #fff);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.focus-row input:focus-visible { box-shadow: none; }
+/* A control filled by positioned artwork, which would paint over an outline. */
+.focus-cover { position: relative; }
+.focus-cover:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px solid var(--focus, #fff);
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

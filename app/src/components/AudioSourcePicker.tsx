@@ -70,7 +70,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
           backgroundImage: 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'6\' viewBox=\'0 0 10 6\'><path fill=\'rgba(255,255,255,.5)\' d=\'M0 0h10L5 6z\'/></svg>")',
           backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6,
-          color: '#fff', outline: 'none', cursor: 'pointer',
+          color: '#fff', cursor: 'pointer',
           maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           textAlign: 'left',
         }}

@@ -94,7 +94,6 @@ export function Slider({
         height: 16,
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.35 : (dimmed ? 0.55 : 1),
-        outline: 'none',
         touchAction: 'none',
       }}
     >

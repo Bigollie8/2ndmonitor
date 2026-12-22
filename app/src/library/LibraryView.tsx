@@ -289,7 +289,7 @@ export function LibraryView({
                   padding: '5px 10px', paddingRight: query ? 24 : 10,
                   fontSize: 11, fontFamily: MONO, borderRadius: 6,
                   background: 'rgba(255,255,255,0.05)', color: '#fff',
-                  border: '1px solid rgba(255,255,255,0.12)', outline: 'none',
+                  border: '1px solid rgba(255,255,255,0.12)',
                 }}
               />
               {query && (

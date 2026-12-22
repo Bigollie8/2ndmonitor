@@ -85,7 +85,7 @@ export function MarketCard({
           ? `1px solid ${accent}aa`
           : item.installed ? `1px solid ${accent}33` : '1px solid rgba(255,255,255,0.07)',
         boxShadow: selected ? `0 0 0 1px ${accent}55` : undefined,
-        outline: 'none',
+        outlineOffset: -2, // carousels clip anything drawn outside the card
       }}
     >
       <div style={{

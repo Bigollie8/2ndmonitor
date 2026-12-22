@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { useKeyboardFocusWithin } from './useKeyboardFocusWithin';
 import type { VizProps } from './viz';
 import { SandboxVizSurface, type ScriptError } from './viz-sandbox-surface';
 import { newVizManifest, NEW_VIZ_CODE } from '../sandbox/template';
@@ -51,6 +52,7 @@ function ScriptedSurface(props: VizProps) {
   const [activeId, setActiveId] = useState<string | null>(() => localStorage.getItem(LS_ACTIVE));
   const [scriptError, setScriptError] = useState<ScriptError>(null);
   const [hovered, setHovered] = useState(false);
+  const { focusWithin, focusProps } = useKeyboardFocusWithin();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [loadNonce, setLoadNonce] = useState(0);
@@ -147,10 +149,10 @@ function ScriptedSurface(props: VizProps) {
         }}>{active.name} · v{active.version || '?'}</div>
       )}
 
-      <div style={{
+      <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6,
-        opacity: hovered || pickerOpen || editorOpen ? 1 : 0, transition: 'opacity 160ms ease',
-        pointerEvents: hovered || pickerOpen || editorOpen ? 'auto' : 'none',
+        opacity: hovered || focusWithin || pickerOpen || editorOpen ? 1 : 0, transition: 'opacity 160ms ease',
+        pointerEvents: hovered || focusWithin || pickerOpen || editorOpen ? 'auto' : 'none',
       }}>
         <button style={chip} title="Pick visualizer" onClick={() => setPickerOpen((o) => !o)}>
           {active ? `${active.name} ▾` : 'Pick ▾'}

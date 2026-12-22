@@ -262,7 +262,6 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
         borderRadius: 4,
         padding: '2px 6px',
         maxWidth: 180,
-        outline: 'none',
         cursor: 'pointer',
         accentColor: accent,
       }}

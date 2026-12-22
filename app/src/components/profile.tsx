@@ -361,7 +361,10 @@ function ProfileCard({
       boxShadow: active ? `0 12px 40px -8px ${profile.color}66` : 'none',
       display: 'flex', flexDirection: 'column',
     }}>
-      <button onClick={onSelect} style={{ all: 'unset', cursor: 'pointer', display: 'block' }}>
+      <button onClick={onSelect} aria-label={`Switch to ${profile.name}`} className="focus-cover" style={{
+        display: 'block', padding: 0, border: 'none', background: 'none',
+        color: 'inherit', textAlign: 'left', cursor: 'pointer',
+      }}>
         <LayoutPreview profile={profile} />
       </button>
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -393,7 +396,6 @@ function ProfileCard({
                 background: 'rgba(255,255,255,0.06)',
                 border: '1px solid rgba(255,255,255,0.12)',
                 color: '#fff', padding: '3px 6px', borderRadius: 4,
-                outline: 'none',
               }}
             />
           ) : (

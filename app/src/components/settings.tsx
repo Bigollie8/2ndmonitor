@@ -33,7 +33,7 @@ const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
 const fieldInputStyle: React.CSSProperties = {
   width: '100%', fontSize: 11.5, padding: '6px 9px', marginTop: 3,
   background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 6, color: '#fff', outline: 'none', boxSizing: 'border-box',
+  borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
   fontSize: 10.5, color: 'rgba(255,255,255,0.45)',
@@ -686,7 +686,7 @@ export function SettingsWindow({
               width: 200, fontSize: 11.5, padding: '5px 9px',
               background: 'var(--control-bg, rgba(0,0,0,0.3))',
               border: '1px solid var(--control-border, rgba(255,255,255,0.08))',
-              borderRadius: 'var(--control-radius, 6px)', color: '#fff', outline: 'none',
+              borderRadius: 'var(--control-radius, 6px)', color: '#fff',
             }}
           />
           <button
@@ -886,7 +886,7 @@ function SettingsSelect<T extends string>({ value, options, onChange }: {
         backgroundImage: 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'6\' viewBox=\'0 0 10 6\'><path fill=\'rgba(255,255,255,.5)\' d=\'M0 0h10L5 6z\'/></svg>")',
         backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center',
         border: '1px solid var(--control-border, rgba(255,255,255,0.1))', borderRadius: 'var(--control-radius, 6px)',
-        color: '#fff', outline: 'none', cursor: 'pointer', maxWidth: 220,
+        color: '#fff', cursor: 'pointer', maxWidth: 220,
       }}
     >
       {ungrouped.map((o) => (
@@ -1188,7 +1188,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
         style={{
           fontSize: 11.5, padding: '6px 9px',
           background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 6, color: '#fff', outline: 'none',
+          borderRadius: 6, color: '#fff',
         }}
       />
       {streamer && (
@@ -1274,7 +1274,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
   const inputStyle: React.CSSProperties = {
     fontSize: 11, padding: '6px 9px',
     background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-    borderRadius: 6, color: '#fff', outline: 'none', fontFamily: MONO,
+    borderRadius: 6, color: '#fff', fontFamily: MONO,
   };
 
   return (

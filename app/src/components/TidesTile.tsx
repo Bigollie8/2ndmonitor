@@ -225,7 +225,7 @@ const inputStyle: React.CSSProperties = {
   fontSize: 11, padding: '6px 10px', borderRadius: 4,
   background: 'rgba(255,255,255,0.04)', color: '#fff',
   border: '1px solid rgba(255,255,255,0.1)',
-  fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+  fontFamily: '"JetBrains Mono", ui-monospace, monospace',
 };
 
 function formatTime(ts: number, hour12: boolean): string {

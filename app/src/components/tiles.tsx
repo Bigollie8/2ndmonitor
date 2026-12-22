@@ -304,6 +304,7 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             cursor: 'pointer',
             transition: 'background 0.12s, border-color 0.12s, color 0.12s',
+            outlineOffset: -2, // the tabs touch the tile edge, which clips
           }}>{t.label}</button>
         );
       })}
@@ -433,7 +434,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           style={{
             background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 6, color: '#fff', padding: '7px 10px', fontSize: 12,
-            fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+            fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}
           onKeyDown={(e) => { if (e.key === 'Enter' && draftId.trim()) connect(draftId.trim()); }}
         />
@@ -607,7 +608,7 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
         spellCheck={false}
         style={{
           width: '100%', padding: '6px 10px', fontSize: 11, borderRadius: 6,
-          background: 'rgba(0,0,0,0.3)', color: '#fff', outline: 'none',
+          background: 'rgba(0,0,0,0.3)', color: '#fff',
           border: '1px solid rgba(255,255,255,0.08)', fontFamily: 'inherit',
         }}
       />
@@ -1203,7 +1204,7 @@ export function NotesTile({
             );
           })()}
         </div>
-        <div style={{
+        <div className="focus-row" style={{
           display: 'flex', alignItems: 'center', gap: 6, paddingTop: 6,
           borderTop: '1px solid rgba(255,255,255,0.06)', marginTop: 4, flexShrink: 0,
         }}>
