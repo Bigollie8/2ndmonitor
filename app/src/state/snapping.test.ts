@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridSnap, snapMove, snapResize, type Neighbour, type SnapContext, type SnapHold } from './snapping';
+import { gridSnap, neighboursOf, snapMove, snapResize, type Neighbour, type SnapContext, type SnapHold } from './snapping';
 import { CHROME_BOTTOM_PX, CHROME_TOP_PX, SNAP_FRAC } from './layout';
+import { starterTiles } from './starterProfiles';
 
 const canvas = { w: 1920, h: 1080 };
 const px = (x: number, y: number, w: number, h: number) =>
@@ -61,6 +62,41 @@ test('a backdrop offers its edges but no gap', () => {
   const s = snapMove(px(728, 700, 300, 200), ctx({ rect: viz, backdrop: true }), NONE);
   assert.ok(!s.guides.some((g) => g.kind === 'gap'));
   near(X(snapMove(px(716, 700, 300, 200), ctx({ rect: viz, backdrop: true }), NONE).rect), 713);
+});
+
+test('a visualizer beside a tile keeps a gap, one under other tiles does not', () => {
+  const dragged = (kind: 'work' | 'chill') => {
+    const tiles = starterTiles(kind, 'landscape');
+    const viz = tiles.find((t) => t.type === 'viz')!;
+    const moving = tiles.find((t) => t.type === 'clock')!;
+    return { viz, others: neighboursOf(moving.instanceId, tiles, canvas, CHROME_TOP_PX) };
+  };
+  const work = dragged('work');
+  const vizLeft = work.viz.rect.x * canvas.w;
+  const vizTop = work.viz.rect.y * canvas.h;
+  // Only the visualizer as a neighbour, so nothing else can explain the catch.
+  const beside = (others: Neighbour[]) => {
+    const viz = others.filter((o) => o.rect.w * o.rect.h === Math.max(...others.map((b) => b.rect.w * b.rect.h)));
+    return snapMove(px(vizLeft - 300 - 18, vizTop + 100, 300, 200), ctx(...viz), NONE);
+  };
+  assert.deepEqual(work.others.map((o) => o.backdrop), work.others.map(() => false));
+  const s = beside(work.others);
+  near(X(s.rect), vizLeft - 300 - 14);
+  assert.equal(s.hold.x?.kind, 'gap');
+
+  const chill = dragged('chill');
+  assert.equal(chill.others.filter((o) => o.backdrop).length, 1);
+});
+
+test('the dragged tile does not turn the visualizer under it into a backdrop', () => {
+  const tiles = [
+    { instanceId: 'v', type: 'viz' as const, rect: px(100, 100, 900, 600) },
+    { instanceId: 'c', type: 'clock' as const, rect: px(300, 300, 300, 200) },
+  ];
+  assert.equal(neighboursOf('c', tiles, canvas, CHROME_TOP_PX)[0]!.backdrop, false);
+  // Over the visualizer there is no gap to its neighbour to be centred in.
+  const s = snapMove(px(870, 311, 300, 200), ctx(px(100, 100, 900, 600), px(1050, 100, 400, 600)), NONE);
+  assert.ok(!(s.hold.x?.kind === 'gap' && s.hold.x.part === 'middle'));
 });
 
 test('tiles never leave the canvas for an alignment', () => {

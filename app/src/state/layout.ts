@@ -586,6 +586,12 @@ export function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
+/** A visualizer with tiles sitting on it is a backdrop, not a neighbour. */
+export function isBackdrop(tile: TileInstance, tiles: TileInstance[]): boolean {
+  return tile.type === 'viz' && tiles.some(({ rect: r, type }) => type !== 'viz'
+    && rectsOverlap(tile.rect, { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 1e-9, h: 1e-9 }));
+}
+
 /** Find a snap-aligned, non-overlapping rect close to `preferred`. If `preferred`
  *  is already empty, returns it unchanged. Otherwise scans snap-aligned positions
  *  for an empty slot of the same size, scoring by Euclidean distance from

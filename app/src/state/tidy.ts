@@ -7,7 +7,7 @@
  *  it has now, so a big tile stays the big one. */
 import {
   CHROME_BOTTOM_PX, CHROME_TOP_PX, MIN_SIZE_PX, SNAP_FRAC,
-  arrangeTiles, findEmptyRect, moveRectFrac, rectsOverlap, renderRectFrac,
+  arrangeTiles, findEmptyRect, isBackdrop, moveRectFrac, rectsOverlap, renderRectFrac,
   type Rect, type TileInstance,
 } from './layout';
 
@@ -109,12 +109,6 @@ function place(node: Node, area: Rect, out: Map<number, Rect>): void {
     place(part, { ...area, [axis]: at, [key]: sizes[i]! }, out);
     at += sizes[i]! + (node.gaps[i] ?? 0);
   });
-}
-
-/** A visualizer with tiles sitting on it is a backdrop, not a neighbour. */
-function isBackdrop(tile: TileInstance, tiles: TileInstance[]): boolean {
-  return tile.type === 'viz' && tiles.some(({ rect: r, type }) => type !== 'viz'
-    && rectsOverlap(tile.rect, { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 1e-9, h: 1e-9 }));
 }
 
 /** The box around `items`, kept inside `limit`. */

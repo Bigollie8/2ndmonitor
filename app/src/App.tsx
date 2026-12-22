@@ -82,6 +82,7 @@ import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH 
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
 import { isNudgeKey } from './state/nudgeKeys';
+import { neighboursOf } from './state/snapping';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
@@ -2316,8 +2317,7 @@ export default function App() {
               suppressBackdropBlur={overViz}
               editing={editMode}
               snap={t.editSnap}
-              neighbours={() => activeOrientation.tiles.filter((o) => o.instanceId !== instance.instanceId)
-                .map((o) => ({ rect: renderRectFrac(o.rect, canvas, topInsetPx), backdrop: o.type === 'viz' }))}
+              neighbours={() => neighboursOf(instance.instanceId, activeOrientation.tiles, canvas, topInsetPx)}
               topInsetPx={topInsetPx}
               selected={selectedInstanceId === instance.instanceId}
               highlight={spotlightId === instance.instanceId}

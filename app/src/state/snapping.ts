@@ -5,8 +5,8 @@
  *  Everything inside works in canvas pixels, because "8 px away" has to mean
  *  the same distance on both axes. */
 import {
-  CHROME_BOTTOM_PX, SNAP_FRAC, moveRectFrac, resizeRectFrac, snapFrac,
-  type Rect, type ResizeEdge,
+  CHROME_BOTTOM_PX, SNAP_FRAC, isBackdrop, moveRectFrac, renderRectFrac, resizeRectFrac, snapFrac,
+  type Rect, type ResizeEdge, type TileInstance,
 } from './layout';
 
 /** How near a line has to be to catch a tile, and to let it go again. The
@@ -23,6 +23,16 @@ export interface Neighbour {
   /** A visualizer that other tiles sit on: worth lining up with, but nothing
    *  keeps a gap to it. */
   backdrop: boolean;
+}
+
+/** What the tile `movingId` can line up with: every other tile, where it is
+ *  drawn. The moving tile does not count as sitting on a visualizer, or a
+ *  visualizer would stop being a neighbour as soon as you dragged over it. */
+export function neighboursOf(
+  movingId: string, tiles: TileInstance[], canvas: { w: number; h: number }, topInsetPx: number,
+): Neighbour[] {
+  const others = tiles.filter((t) => t.instanceId !== movingId);
+  return others.map((t) => ({ rect: renderRectFrac(t.rect, canvas, topInsetPx), backdrop: isBackdrop(t, others) }));
 }
 
 export interface SnapContext {
@@ -124,7 +134,8 @@ function targetsFor(me: Box, boxes: Box[], axis: Axis, parts: Part[], ctx: SnapC
     for (const gap of gaps) { add('start', span.end + gap, 'gap'); add('end', span.start - gap, 'gap'); }
   }
   const { before, after } = besides(me, boxes, axis);
-  if (before && after) add('middle', (before[axis].end + after[axis].start) / 2, 'gap');
+  // Only where it fits: a tile lying on its neighbour has no gap to sit in.
+  if (before && after && after[axis].start - before[axis].end >= me[axis].end - me[axis].start) add('middle', (before[axis].end + after[axis].start) / 2, 'gap');
   return out;
 }
 
