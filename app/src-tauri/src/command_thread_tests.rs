@@ -6,7 +6,7 @@
 fn window_thread_commands_are_limited_to_reviewed_short_operations() {
     let allowed = [
         // OS actions and foreground metadata; no network or directory walks.
-        "app_open_url", "app_copy_text", "app_send_hotkey", "foreground_get",
+        "app_copy_text", "app_send_hotkey", "foreground_get",
         // Atomic flags, cached state, or messages to existing workers.
         "set_audio_emit_hz", "set_waveform_enabled", "set_stereo_waveform_enabled",
         "set_content_editing", "set_claude_active", "set_close_to_tray",

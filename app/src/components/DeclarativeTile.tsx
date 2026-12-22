@@ -127,15 +127,14 @@ function useSecretValues(
  *  not from the bundle — the manifest/view.json only supplies the template,
  *  and the response's own field values fill it in. It must therefore be
  *  treated as fully untrusted input before it ever reaches `appActions.
- *  openUrl` (which shells out via `cmd /C start`, see actions.rs). `new
- *  URL(...)` is the parse; only `http:`/`https:` survive. A parse failure or
- *  any other scheme returns undefined — deliberately not "cleaned" or
- *  re-encoded, just refused (C3). */
+ *  openUrl` (external_url.rs re-checks it natively). `new URL(...)` is the
+ *  parse; only `http:`/`https:` survive, and the parsed form is what gets
+ *  opened. A parse failure or any other scheme returns undefined (C3). */
 function safeExternalUrl(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? raw : undefined;
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined;
   } catch {
     return undefined;
   }

@@ -18,10 +18,12 @@ mod audio_source;
 /// WASAPI process loopback.
 #[cfg(target_os = "macos")]
 mod audio_tap;
+mod child_process;
 mod claude;
 mod discord;
 mod discord_rpc;
 mod docker_tile;
+mod external_url;
 mod foreground;
 mod glass;
 mod lyrics;
@@ -116,6 +118,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             webtiles::position_tile,
             webtiles::close_tile,
+            nowplaying::nowplaying_current,
+            nowplaying::nowplaying_art,
             nowplaying::media_toggle,
             nowplaying::media_next,
             nowplaying::media_previous,
