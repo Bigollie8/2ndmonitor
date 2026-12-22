@@ -603,6 +603,10 @@ export function SettingsWindow({
           hint: 'The window close button hides to the system tray instead of quitting — quit from the tray menu',
           control: <Toggle checked={v.closeToTray} onChange={(c) => set('closeToTray', c)} accent={accent} />,
         },
+          ...(IS_MAC ? {
+            label: 'Keep running when the window is closed',
+            hint: 'The red close button hides the window instead of quitting. Click the Dock or menu bar icon to bring it back; quit from either menu',
+          } : {}),
         {
           id: 'system-rich-presence', label: 'Discord Rich Presence',
           hint: 'Show 2ndMonitor, and the song playing in your music app, on your Discord profile where other people can see it. Needs the Discord connection; off = nothing is published',

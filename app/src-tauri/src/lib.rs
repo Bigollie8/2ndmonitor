@@ -83,6 +83,18 @@ pub fn set_window_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible:
     }
 }
 
+/// Bring the main window back from wherever it is: hidden, minimized or behind
+/// other windows. Every way of reopening the app ends here.
+pub fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    use tauri::Manager;
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        set_window_visible(app, true);
+    }
+}
+
 /// What a resize or focus event says about the main window. Win32 calls a
 /// minimized window "visible", so both answers are needed. A window that just
 /// took focus is on screen whatever the getters say: macOS focuses a window
@@ -109,15 +121,7 @@ pub fn run() {
         // Single-instance must be the FIRST plugin registered so a second
         // launch is intercepted before any other plugin does work. The
         // callback re-surfaces the existing window instead of opening a new one.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            use tauri::Manager;
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-                set_window_visible(app, true);
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         // DECORATIONS excluded from saved state (0.9.6): the plugin restores
         // whatever the last run had, and every pre-0.9.6 install saved
         // decorated=true — which resurrected the native title bar on top of
@@ -364,8 +368,16 @@ pub fn run() {
                 _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Dock icon clicked, or the app opened again, while the window is
+            // hidden. AppKit only asks; nothing is shown unless we do it.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = _event {
+                show_main(_app);
+            }
+        });
 }
 
 #[cfg(test)]
