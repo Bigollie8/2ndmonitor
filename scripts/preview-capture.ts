@@ -12,6 +12,12 @@
 // Run:    npx --prefix app tsx scripts/preview-capture.ts
 // Then:   open http://127.0.0.1:5199/?all=1 and wait for title CAPTURE DONE
 //         (or /?id=<bundleId> to redo one).
+//
+// Gallery posters: /?id=<bundleId>&poster=1&frames=241 (a kick lands on the last
+// frame) writes app/src/assets/posters/
+// <id>.webp instead (one page load per id, so WebGL styles get a fresh canvas).
+// They are 16:9 and drawn at 960x540 before being halved, because styles look
+// sparse at thumbnail size.
 // ─────────────────────────────────────────────────────────────────────────────
 import { createServer } from 'node:http';
 import {
@@ -26,6 +32,7 @@ import { ffmpegAvailable, encodeWebp } from './encode-anim.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BUNDLES = join(ROOT, 'bundles');
+const POSTERS = join(ROOT, 'app', 'src', 'assets', 'posters');
 const PORT = 5199;
 const PREVIEW_CAP = 262_144; // 256 KiB — mirrors scripts/bundles.mjs and server/src/submit.rs
 const ANIM_CAP = 2 * 1024 * 1024; // 2 MB — mirrors server/src/media.rs
@@ -77,7 +84,12 @@ window.viz = Object.freeze({
   net: Object.freeze({ fetch: () => Promise.reject(new Error('no net in capture')) }),
   tauri: Object.freeze({ invoke: () => Promise.reject(new Error('no tauri in capture')) }),
 });
-const SIZE = { width: 576, height: 194 };
+const POSTER = new URLSearchParams(location.search).has('poster');
+const SIZE = POSTER ? { width: 960, height: 540 } : { width: 576, height: 194 };
+const OUT = POSTER ? { width: 480, height: 270 } : SIZE;
+canvas.width = SIZE.width; canvas.height = SIZE.height;
+document.getElementById('stage').style.width = SIZE.width + 'px';
+document.getElementById('stage').style.height = SIZE.height + 'px';
 // The Rust capture emits exactly 64 log-spaced bands (see app/src/sandbox/bins.ts
 // header) — synthesize 64, and let viz.bins() resample exactly like production.
 function synthFrame(i) {
@@ -86,17 +98,19 @@ function synthFrame(i) {
   for (let k = 0; k < 64; k++) {
     const f = k / 64;
     spectrum[k] = Math.max(0, Math.min(1,
-      (1 - f * 0.8) * (0.45 + 0.4 * Math.sin(t * 2.1 + k * 0.28)) * (0.6 + 0.4 * Math.sin(t * 0.9))
+      (1 - f * 0.8) * (0.45 + 0.4 * Math.sin(t * 2.1 + k * 0.28)) * (POSTER ? 1.15 : 0.6 + 0.4 * Math.sin(t * 0.9))
       + 0.12 * Math.sin(t * 7 + k)));
   }
-  const waveform = new Uint8Array(256);
-  for (let k = 0; k < 256; k++) waveform[k] = 128 + Math.round(90 * Math.sin(t * 4 + k * 0.12) * (0.5 + 0.5 * Math.sin(t * 1.3)));
+  const waveform = new Uint8Array(1024);
+  for (let k = 0; k < 1024; k++) waveform[k] = 128 + Math.round(90 * Math.sin(t * 4 + k * 0.03) * (0.5 + 0.5 * Math.sin(t * 1.3)));
+  // Channels that differ, or a stereo scope is a bare line.
+  const side = (shift) => waveform.map((v, k) => 128 + (v - 128) * 0.6 + 50 * Math.sin(k * 0.05 + shift));
   if (!ctx2d) { try { ctx2d = canvas.getContext('2d'); } catch (e) {} }
   return {
-    ctx: ctx2d, spectrum, waveform,
+    ctx: ctx2d, spectrum, waveform, waveformL: side(0), waveformR: side(1.2),
     bands: { bass: 0.55 + 0.35 * Math.sin(t * 2.1), mid: 0.45 + 0.3 * Math.sin(t * 1.7 + 1), treble: 0.4 + 0.35 * Math.sin(t * 2.9 + 2) },
     onset: { kick: (i % 15) < 2 ? 1 : 0, snare: (i % 30) < 2 ? 0.8 : 0, hat: (i % 7) < 1 ? 0.6 : 0 },
-    level: 0.5 + 0.3 * Math.sin(t * 1.1), dt: 1 / 30, size: SIZE,
+    level: POSTER ? 0.7 : 0.5 + 0.3 * Math.sin(t * 1.1), dt: 1 / 30, size: SIZE,
     theme: { accent: '#7cf5d4', accent2: '#a5b4fc' },
     track: { title: 'Preview', artist: 'Capture', album: '' },
     playback: { playing: true, position: 42, duration: 180 },
@@ -112,29 +126,31 @@ async function rasterize(useDom) {
     // particles) leave the canvas transparent, and a transparent preview
     // renders as whatever sits behind the <img> instead of the dark stage the
     // visualizer was designed against.
-    const out = document.createElement('canvas'); out.width = 576; out.height = 194;
-    const octx = out.getContext('2d');
-    octx.fillStyle = '#000'; octx.fillRect(0, 0, 576, 194);
-    octx.drawImage(canvas, 0, 0);
-    return out.toDataURL('image/png');
+    return finish(canvas);
   }
   const xml = new XMLSerializer().serializeToString(root);
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="576" height="194">'
-    + '<rect width="576" height="194" fill="#000"/>'
-    + '<foreignObject width="576" height="194">' + xml + '</foreignObject></svg>';
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + SIZE.width + '" height="' + SIZE.height + '">'
+    + '<rect width="100%" height="100%" fill="#000"/>'
+    + '<foreignObject width="100%" height="100%">' + xml + '</foreignObject></svg>';
   const img = new Image();
   await new Promise((res, rej) => {
     img.onload = res;
     img.onerror = () => rej(new Error('svg rasterize failed'));
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   });
-  const out = document.createElement('canvas'); out.width = 576; out.height = 194;
-  out.getContext('2d').drawImage(img, 0, 0);
-  return out.toDataURL('image/png');
+  return finish(img);
+}
+function finish(picture) {
+  const out = document.createElement('canvas'); out.width = OUT.width; out.height = OUT.height;
+  const octx = out.getContext('2d');
+  octx.imageSmoothingQuality = 'high';
+  octx.fillStyle = '#000'; octx.fillRect(0, 0, OUT.width, OUT.height);
+  octx.drawImage(picture, 0, 0, OUT.width, OUT.height);
+  return POSTER ? out.toDataURL('image/webp', 0.8) : out.toDataURL('image/png');
 }
 async function captureOne(id, frames) {
   frameCbs = []; root.textContent = '';
-  if (ctx2d) ctx2d.clearRect(0, 0, 576, 194);
+  if (ctx2d) ctx2d.clearRect(0, 0, SIZE.width, SIZE.height);
   const manifest = await (await fetch('/bundles/' + id + '/manifest.json')).json();
   const useDom = manifest.surface === 'dom';
   canvas.hidden = useDom; root.hidden = !useDom;
@@ -147,7 +163,7 @@ async function captureOne(id, frames) {
     await new Promise(r => setTimeout(r, 1000 / 30));
   }
   const dataUrl = await rasterize(useDom);
-  const resp = await fetch('/save?id=' + encodeURIComponent(id), { method: 'POST', body: dataUrl });
+  const resp = await fetch((POSTER ? '/save-poster?id=' : '/save?id=') + encodeURIComponent(id), { method: 'POST', body: dataUrl });
   if (!resp.ok) throw new Error(id + ': ' + await resp.text());
   return { useDom, frameOffset: frames };
 }
@@ -178,7 +194,7 @@ async function captureAnim(id, state) {
     status.textContent = 'capturing ' + id + '…';
     try {
       const state = await captureOne(id, frames);
-      if (WANT_ANIM) {
+      if (WANT_ANIM && !POSTER) {
         status.textContent = 'recording ' + id + '…';
         await captureAnim(id, state);
       }
@@ -225,6 +241,20 @@ const server = createServer((req, res) => {
         if (bytes.length > PREVIEW_CAP) { res.writeHead(400).end(`too large: ${bytes.length} > ${PREVIEW_CAP}`); return; }
         writeFileSync(join(BUNDLES, id, 'preview.png'), bytes);
         console.log(`saved ${id}/preview.png (${bytes.length} bytes)`);
+        res.writeHead(200).end('ok');
+      });
+    } else if (url.pathname === '/save-poster' && req.method === 'POST') {
+      const id = url.searchParams.get('id') ?? '';
+      if (!visualizerIds().includes(id)) { res.writeHead(400).end('bad id'); return; }
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const m = /^data:image\/webp;base64,(.+)$/.exec(Buffer.concat(chunks).toString('utf8'));
+        if (!m) { res.writeHead(400).end('not a webp data url'); return; }
+        const bytes = Buffer.from(m[1], 'base64');
+        mkdirSync(POSTERS, { recursive: true });
+        writeFileSync(join(POSTERS, `${id}.webp`), bytes);
+        console.log(`saved posters/${id}.webp (${bytes.length} bytes)`);
         res.writeHead(200).end('ok');
       });
     } else if (url.pathname === '/save-anim' && req.method === 'POST') {

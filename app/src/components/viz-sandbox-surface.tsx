@@ -102,7 +102,7 @@ export type ScriptError = { message: string; line: number | null } | null;
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
   paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
-  localSource, onData, dataSenderRef,
+  localSource, onData, dataSenderRef, onDrawn,
 }: VizProps & {
   bundleId: string | null;
   // Deliberately no `chrome` flag: this component renders only the iframe
@@ -131,6 +131,8 @@ export function SandboxVizSurface({
    *  (not instead of) the global cap — a single shared module flag would
    *  throttle the main hero surface too, which is not the goal. */
   maxFps?: number;
+  /** Called after every picture the frame has drawn. */
+  onDrawn?: () => void;
   /** First-party code to run instead of an installed bundle. When set, the
    *  surface skips visualizers_read and manifest validation entirely and grants
    *  NO broker permissions. MUST be a module-scope constant (stable identity). */
@@ -200,6 +202,8 @@ export function SandboxVizSurface({
   }, []);
   const onDataRef = useRef(onData);
   onDataRef.current = onData;
+  const onDrawnRef = useRef(onDrawn);
+  onDrawnRef.current = onDrawn;
   // Read via ref inside the [bundleId, reloadKey] effect: localSource is
   // documented as a module-scope constant, so it never *changes* — the ref
   // only dodges an exhaustive-deps entry that would re-init on every render
@@ -545,6 +549,7 @@ export function SandboxVizSurface({
         void handler({ rpc: msg.rpc, url: msg.url, command: msg.command, args: msg.args }).then(reply);
       } else if (msg?.type === 'drawn') {
         ledger.drawn(msg.seq);
+        onDrawnRef.current?.();
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
       } else if (msg?.type === 'context-lost') {

@@ -88,6 +88,15 @@ test('PREVIEW_ASPECT is the stage the capture harnesses rasterize', () => {
     'a preview is much wider than 16:9 — that mismatch was the cropping bug');
 });
 
+test('every official visualizer ships a gallery poster, and together they stay small', () => {
+  const posters = join(BUNDLES, '..', 'app', 'src', 'assets', 'posters');
+  const ids = readdirSync(BUNDLES).filter((d) => existsSync(join(BUNDLES, d, 'main.js')));
+  const missing = ids.filter((id) => !existsSync(join(posters, `${id}.webp`)));
+  assert.deepEqual(missing, [], 'run scripts/preview-capture.ts with poster=1 for these');
+  const total = readdirSync(posters).reduce((sum, f) => sum + readFileSync(join(posters, f)).length, 0);
+  assert.ok(total < 1_000_000, `posters add ${total} bytes to the installer`);
+});
+
 test('every captured preview.png actually has the stage dimensions', () => {
   const files = readdirSync(BUNDLES, { withFileTypes: true })
     .filter((d) => d.isDirectory() && d.name !== 'dist')
