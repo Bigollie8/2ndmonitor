@@ -25,9 +25,13 @@ pub const EQ_BANDS_HZ: [f32; 10] =
     [31.5, 63.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
 
 /// Marker + filename for everything we write. The include file is entirely
-/// ours; config.txt gets exactly one marked line appended, once.
+/// ours; config.txt gets exactly one line appended, the first time the EQ is
+/// turned on.
 pub const INCLUDE_FILE: &str = "2ndmonitor-eq.txt";
 pub const INCLUDE_LINE: &str = "Include: 2ndmonitor-eq.txt";
+/// Copy of the user's config.txt from just before our first edit to it.
+#[cfg(any(windows, test))]
+const BACKUP_FILE: &str = "config.txt.2ndmonitor-backup";
 
 pub fn clamp_gain(g: f32) -> f32 {
     if !g.is_finite() { return 0.0; }
@@ -63,20 +67,71 @@ pub fn build_eq_config(gains: &[f32], enabled: bool) -> String {
     out
 }
 
-/// Ensures config.txt pulls our include file in. Returns `None` when the
-/// line is already there (nothing to write), else the new content. Pure —
-/// unit-tested below.
-pub fn ensure_include(config: &str) -> Option<String> {
-    if config.lines().any(|l| l.trim() == INCLUDE_LINE) {
-        return None;
+/// What must be appended to config.txt so it pulls our include file in, or
+/// `None` when the line is already there. Works on raw bytes: the file belongs
+/// to the user and may be in any legacy encoding, so it is only ever appended
+/// to, never decoded and rewritten. UTF-16 is refused, because ASCII bytes
+/// appended to it would be garbage. Pure — unit-tested below.
+pub fn include_suffix(config: &[u8]) -> Result<Option<String>, String> {
+    if config.starts_with(&[0xFF, 0xFE]) || config.starts_with(&[0xFE, 0xFF]) {
+        return Err(
+            "Equalizer APO's config.txt is saved as UTF-16, so it was left untouched. \
+             Save it as UTF-8 or ANSI, then turn the equalizer on again"
+                .to_string(),
+        );
     }
-    let mut out = config.to_string();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
+    // Lossy is fine for *looking*: our line is ASCII and survives it intact.
+    let text = String::from_utf8_lossy(config);
+    if text.trim_start_matches('\u{feff}').lines().any(|l| l.trim() == INCLUDE_LINE) {
+        return Ok(None);
     }
-    out.push_str(INCLUDE_LINE);
-    out.push('\n');
-    Some(out)
+    let newline = if config.is_empty() || config.ends_with(b"\n") { "" } else { "\n" };
+    Ok(Some(format!("{newline}{INCLUDE_LINE}\n")))
+}
+
+/// Apply the EQ inside `dir` (Equalizer APO's `config` folder).
+///
+/// The boot-time push runs for everyone, so "disabled" must cost a user who
+/// never touched the EQ nothing: without our include file there is nothing to
+/// bypass and not one file is created or changed. config.txt is only touched
+/// when the EQ is on.
+#[cfg(any(windows, test))]
+fn apply_in(dir: &std::path::Path, gains: &[f32], enabled: bool) -> Result<(), String> {
+    use std::io::{ErrorKind, Write};
+
+    let include_path = dir.join(INCLUDE_FILE);
+    if !enabled && !include_path.exists() {
+        return Ok(());
+    }
+    std::fs::write(&include_path, build_eq_config(gains, enabled))
+        .map_err(|e| format!("could not write the EQ file: {e}"))?;
+    if !enabled {
+        return Ok(()); // the comment-only include file is the whole bypass
+    }
+
+    let cfg_path = dir.join("config.txt");
+    // Only "there is no such file" means empty. Any other failure (locked, no
+    // permission) says nothing about the contents, so stop there.
+    let existing = match std::fs::read(&cfg_path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("could not read Equalizer APO's config.txt: {e}")),
+    };
+    let Some(suffix) = include_suffix(existing.as_deref().unwrap_or_default())? else {
+        return Ok(());
+    };
+    let backup_path = dir.join(BACKUP_FILE);
+    if existing.is_some() && !backup_path.exists() {
+        std::fs::copy(&cfg_path, &backup_path)
+            .map_err(|e| format!("could not back up Equalizer APO's config.txt: {e}"))?;
+    }
+    // Append rather than replace: the user's own bytes are never rewritten.
+    std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&cfg_path)
+        .and_then(|mut f| f.write_all(suffix.as_bytes()))
+        .map_err(|e| format!("could not update Equalizer APO's config.txt: {e}"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -130,8 +185,7 @@ pub async fn eq_apply(gains: Vec<f32>, enabled: bool) -> Result<(), String> {
 
 #[cfg(windows)]
 mod windows_impl {
-    use super::{build_eq_config, ensure_include, INCLUDE_FILE};
-    use std::path::PathBuf;
+        use std::path::PathBuf;
 
     /// E-APO's installer records InstallPath under HKLM\SOFTWARE\EqualizerAPO.
     /// Fall back to the default install dirs for manual/portable setups.
@@ -196,19 +250,16 @@ mod windows_impl {
     }
 
     pub(super) fn apply(gains: &[f32], enabled: bool) -> Result<(), String> {
-        let dir = config_dir().ok_or_else(|| {
-            "Equalizer APO is not installed — install it (and run its Configurator once), then try again"
-                .to_string()
-        })?;
-        std::fs::write(dir.join(INCLUDE_FILE), build_eq_config(gains, enabled))
-            .map_err(|e| format!("could not write the EQ file: {e}"))?;
-        let cfg_path = dir.join("config.txt");
-        let cfg = std::fs::read_to_string(&cfg_path).unwrap_or_default();
-        if let Some(updated) = ensure_include(&cfg) {
-            std::fs::write(&cfg_path, updated)
-                .map_err(|e| format!("could not update config.txt: {e}"))?;
-        }
-        Ok(())
+        let Some(dir) = config_dir() else {
+            if !enabled {
+                return Ok(()); // nothing installed, nothing to bypass
+            }
+            return Err(
+                "Equalizer APO is not installed — install it (and run its Configurator once), then try again"
+                    .to_string(),
+            );
+        };
+        super::apply_in(&dir, gains, enabled)
     }
 }
 
@@ -249,17 +300,90 @@ mod tests {
     }
 
     #[test]
-    fn ensure_include_appends_once_and_only_once() {
-        let first = ensure_include("Device: all\n").expect("should append");
-        assert!(first.ends_with(&format!("{INCLUDE_LINE}\n")));
-        assert_eq!(ensure_include(&first), None, "second call must be a no-op");
-        // Whitespace-tolerant: an indented existing line still counts.
-        assert_eq!(ensure_include(&format!("  {INCLUDE_LINE}  \n")), None);
+    fn include_suffix_appends_once_and_only_once() {
+        let mut cfg = b"Device: all\n".to_vec();
+        let suffix = include_suffix(&cfg).unwrap().expect("should append");
+        cfg.extend_from_slice(suffix.as_bytes());
+        assert_eq!(cfg, format!("Device: all\n{INCLUDE_LINE}\n").into_bytes());
+        assert_eq!(include_suffix(&cfg), Ok(None), "second call must be a no-op");
+        // Whitespace-, CRLF- and BOM-tolerant: an existing line still counts.
+        assert_eq!(include_suffix(format!("  {INCLUDE_LINE}  \r\n").as_bytes()), Ok(None));
+        assert_eq!(include_suffix(format!("\u{feff}{INCLUDE_LINE}").as_bytes()), Ok(None));
     }
 
     #[test]
-    fn ensure_include_handles_missing_trailing_newline() {
-        let out = ensure_include("Preamp: -2 dB").unwrap();
-        assert!(out.contains("Preamp: -2 dB\nInclude:"), "{out}");
+    fn include_suffix_handles_missing_trailing_newline() {
+        assert_eq!(
+            include_suffix(b"Preamp: -2 dB"),
+            Ok(Some(format!("\n{INCLUDE_LINE}\n")))
+        );
+    }
+
+    /// A throwaway stand-in for Equalizer APO's config folder.
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let p = std::env::temp_dir().join(format!("2ndmonitor-eq-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            TempDir(p)
+        }
+        fn read(&self, f: &str) -> Vec<u8> { std::fs::read(self.0.join(f)).unwrap() }
+        fn write(&self, f: &str, b: &[u8]) { std::fs::write(self.0.join(f), b).unwrap() }
+        fn has(&self, f: &str) -> bool { self.0.join(f).exists() }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+
+    // "Lautsprecher für Büro" saved as ANSI: not valid UTF-8.
+    const LATIN1: &[u8] = b"# Lautsprecher f\xFCr B\xFCro\r\nPreamp: -3 dB";
+
+    #[test]
+    fn a_legacy_encoded_config_is_kept_byte_for_byte_and_backed_up() {
+        let d = TempDir::new("latin1");
+        d.write("config.txt", LATIN1);
+        apply_in(&d.0, &[1.0; 10], true).unwrap();
+        let after = d.read("config.txt");
+        assert!(after.starts_with(LATIN1));
+        assert_eq!(&after[LATIN1.len()..], format!("\n{INCLUDE_LINE}\n").as_bytes());
+        assert_eq!(d.read(BACKUP_FILE), LATIN1);
+
+        apply_in(&d.0, &[2.0; 10], true).unwrap();
+        assert_eq!(d.read("config.txt"), after, "the line is added once");
+    }
+
+    #[test]
+    fn disabled_and_never_used_touches_nothing() {
+        let d = TempDir::new("unused");
+        d.write("config.txt", LATIN1);
+        apply_in(&d.0, &[0.0; 10], false).unwrap();
+        assert_eq!(d.read("config.txt"), LATIN1);
+        assert!(!d.has(INCLUDE_FILE) && !d.has(BACKUP_FILE));
+    }
+
+    #[test]
+    fn turning_the_eq_off_still_bypasses_it() {
+        let d = TempDir::new("off");
+        apply_in(&d.0, &[3.0; 10], true).unwrap();
+        assert_eq!(d.read("config.txt"), format!("{INCLUDE_LINE}\n").as_bytes());
+        assert!(!d.has(BACKUP_FILE), "no original, nothing to back up");
+        apply_in(&d.0, &[3.0; 10], false).unwrap();
+        assert_eq!(d.read(INCLUDE_FILE), build_eq_config(&[], false).as_bytes());
+    }
+
+    #[test]
+    fn an_unreadable_or_utf16_config_is_an_error_not_an_empty_file() {
+        let d = TempDir::new("unreadable");
+        // A directory in its place fails to read with something other than
+        // NotFound on every platform.
+        std::fs::create_dir(d.0.join("config.txt")).unwrap();
+        assert!(apply_in(&d.0, &[1.0; 10], true).is_err());
+
+        let d = TempDir::new("utf16");
+        let utf16 = b"\xFF\xFEP\0r\0e\0";
+        d.write("config.txt", utf16);
+        assert!(apply_in(&d.0, &[1.0; 10], true).unwrap_err().contains("UTF-16"));
+        assert_eq!(d.read("config.txt"), utf16);
     }
 }

@@ -1032,21 +1032,27 @@ export default function App() {
   // Push the EQ state to Equalizer APO whenever it changes (and once at
   // boot, so a persisted curve survives restarts). Debounced: a slider drag
   // emits many tweak updates, and E-APO re-parses its config on every file
-  // write. Failures are swallowed — eq_status drives the tile's messaging.
+  // write. Waits for the hydrate so the defaults are never pushed over a saved
+  // curve. A failure (config.txt unreadable, say) is shown in the EQ section.
+  const [eqError, setEqError] = useState<string | null>(null);
   useEffect(() => {
     // PC-wide state the desktop owns: a phone's own settings must not
     // overwrite it (same for the audio source, weather location, seeding).
-    if (isPhone) return;
+    if (isPhone || !isTauri || !tweaksHydrated) return;
+    let cancelled = false;
     const id = window.setTimeout(() => {
       void (async () => {
         try {
           const { invoke } = await import('@tauri-apps/api/core');
           await invoke('eq_apply', { gains: t.eqBands, enabled: t.eqEnabled });
-        } catch { /* browser dev, or E-APO not installed */ }
+          if (!cancelled) setEqError(null);
+        } catch (err) {
+          if (!cancelled) setEqError(String(err));
+        }
       })();
     }, 150);
-    return () => window.clearTimeout(id);
-  }, [t.eqEnabled, t.eqBands]);
+    return () => { cancelled = true; window.clearTimeout(id); };
+  }, [tweaksHydrated, t.eqEnabled, t.eqBands]);
 
   // Push the chosen audio source to Rust whenever it changes. The tweak
   // store stays the single source of truth; Rust is a follower here — the
@@ -1572,6 +1578,7 @@ export default function App() {
             onSetAudioSource={setAudioSource}
             eqEnabled={t.eqEnabled}
             eqBands={t.eqBands}
+            eqError={eqError}
             onSetEq={setEq}
           />
         );

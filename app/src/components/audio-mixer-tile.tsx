@@ -18,7 +18,7 @@ import { Slider } from './Slider';
 
 export function AudioMixerTile({
   density, accent, accent2, spectrumRef, audioSource, onSetAudioSource,
-  eqEnabled, eqBands, onSetEq,
+  eqEnabled, eqBands, eqError, onSetEq,
 }: {
   density: Density;
   accent: string;
@@ -32,6 +32,8 @@ export function AudioMixerTile({
    *  owns pushing changes to Rust so they apply live and on boot. */
   eqEnabled: boolean;
   eqBands: number[];
+  /** Why the last push to Equalizer APO failed, or null when it worked. */
+  eqError: string | null;
   onSetEq: (enabled: boolean, bands: number[]) => void;
 }) {
   const state = useMixerState();
@@ -68,7 +70,7 @@ export function AudioMixerTile({
           audioSource={audioSource}
           onSetAudioSource={onSetAudioSource}
         />
-        <EqSection accent={accent} accent2={accent2} enabled={eqEnabled} bands={eqBands} onSet={onSetEq} />
+        <EqSection accent={accent} accent2={accent2} enabled={eqEnabled} bands={eqBands} error={eqError} onSet={onSetEq} />
       </div>
     </HFTile>
   );
@@ -82,11 +84,12 @@ export function AudioMixerTile({
 const EQ_HZ_LABELS = ['31', '63', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 const EQ_GAIN_RANGE = 12; // ±dB, mirrors Rust's clamp_gain
 
-function EqSection({ accent, accent2, enabled, bands, onSet }: {
+function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
   accent: string;
   accent2: string;
   enabled: boolean;
   bands: number[];
+  error: string | null;
   onSet: (enabled: boolean, bands: number[]) => void;
 }) {
   const [status, setStatus] = useState<{ supported: boolean; installed: boolean } | null>(null);
@@ -153,6 +156,11 @@ function EqSection({ accent, accent2, enabled, bands, onSet }: {
             style={{ background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: accent, fontSize: 11, textDecoration: 'underline' }}
           >Equalizer APO</button>
           {' '}installed (run its Configurator once for your output device, then restart this app).
+        </div>
+      )}
+      {status.installed && error && (
+        <div role="alert" style={{ padding: '2px 12px 8px', fontSize: 11, lineHeight: 1.5, color: '#fb7185' }}>
+          The equalizer could not be updated: {error}
         </div>
       )}
       {open && status.installed && (
