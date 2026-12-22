@@ -2,7 +2,9 @@
   "id": "shaderlab",
   "name": "Shader Lab",
   "author": "official",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "api": 1,
-  "permissions": []
+  "permissions": [],
+  "hidpi": true,
+  "tags": ["flashing"]
 }
