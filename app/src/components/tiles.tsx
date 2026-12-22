@@ -1,6 +1,8 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
+import { playbackPosition } from '../state/playbackProgress';
+import { PlaybackProgress } from './playback-progress';
 import { getVizMaxFps } from './viz';
 import React, { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
@@ -85,14 +87,6 @@ const iconBtn = (): React.CSSProperties => ({
 });
 
 // ── Spotify ──────────────────────────────────────────────────────────────────
-function formatMMSS(seconds: number): string {
-  if (!isFinite(seconds) || seconds < 0) return '0:00';
-  const total = Math.floor(seconds);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
 /** Estimate "now" position from the last GSMTC sync, ticking 1Hz when playing. */
 function useLivePosition(playback: Playback | null): number {
   const [now, setNow] = useState(() => performance.now());
@@ -101,11 +95,7 @@ function useLivePosition(playback: Playback | null): number {
     const id = setInterval(() => setNow(performance.now()), 250);
     return () => clearInterval(id);
   }, [playback?.playing, playback?.syncedAt]);
-  if (!playback) return 0;
-  if (!playback.playing) return playback.positionAtSync;
-  const elapsed = (now - playback.syncedAt) / 1000;
-  const projected = playback.positionAtSync + elapsed;
-  return playback.duration > 0 ? Math.min(playback.duration, projected) : projected;
+  return playbackPosition(playback, now);
 }
 
 type SpotifyTab = 'now' | 'lyrics' | 'upnext';
@@ -344,12 +334,6 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
   sourceKind: MediaSourceKind;
   spectrumRef?: MutableRefObject<SpectrumState>;
 }) {
-  const position = useLivePosition(playback ?? null);
-  const duration = playback?.duration ?? 0;
-  const havePlayback = !!playback && duration > 0;
-  const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
-  const positionLabel = havePlayback ? formatMMSS(position) : '—';
-  const durationLabel = havePlayback ? formatMMSS(duration) : '—';
   return (
     <>
       {/* Big album art */}
@@ -381,23 +365,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
       </div>
       {/* Progress + time */}
       <div style={{ padding: '10px 14px 6px', flexShrink: 0 }}>
-        <div style={{ height: 3, background: 'rgba(255,255,255,0.1)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
-          <div style={{
-            position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progressPct}%`,
-            background: `linear-gradient(90deg, ${accent2}, ${accent})`,
-            borderRadius: 2,
-            transition: havePlayback ? 'width 0.25s linear' : 'none',
-          }} />
-          <div style={{
-            position: 'absolute', left: `${progressPct}%`, top: '50%', transform: 'translate(-50%,-50%)',
-            width: 9, height: 9, background: '#fff', borderRadius: 999,
-            boxShadow: `0 0 8px ${accent}`,
-            transition: havePlayback ? 'left 0.25s linear' : 'none',
-          }} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginTop: 4 }}>
-          <span>{positionLabel}</span><span>{durationLabel}</span>
-        </div>
+        <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="stacked" />
       </div>
       {/* Controls */}
       <MediaTransportRow playback={playback} />

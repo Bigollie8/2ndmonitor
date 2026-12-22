@@ -267,7 +267,7 @@ export interface VizTrackInfo { title: string; artist: string }
  *  Deliberately NOT the host's `Playback` shape. That type carries GSMTC sync
  *  internals (`positionAtSync` + `syncedAt`) that every consumer must
  *  interpolate to get a usable position; exposing them would make each bundle
- *  reimplement `useLivePos`. The host does the projection once per frame and
+ *  reimplement `playbackPosition`. The host does the projection once per frame and
  *  hands over a plain answer. */
 export interface VizPlayback {
   playing: boolean;

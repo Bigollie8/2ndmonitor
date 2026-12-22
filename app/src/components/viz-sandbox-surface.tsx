@@ -508,6 +508,12 @@ export function SandboxVizSurface({
   }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
 
   useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
+  // Recolour a held picture when the theme changes under it.
+  useEffect(() => {
+    gate.redraw();
+    wakePumpRef.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
+  }, [accent, accent2]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>

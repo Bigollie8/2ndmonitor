@@ -8,6 +8,7 @@ import { isAppHidden } from '../state/framePace';
 import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
 import { countVizFrame } from '../state/vizFrames';
+import { PlaybackProgress } from './playback-progress';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
@@ -368,28 +369,6 @@ const overlayBtn: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
 };
 
-function fmtMMSS(seconds: number): string {
-  if (!isFinite(seconds) || seconds < 0) return '0:00';
-  const total = Math.floor(seconds);
-  return `${Math.floor(total / 60)}:${(total % 60).toString().padStart(2, '0')}`;
-}
-
-/** Same 1Hz interpolation logic as the Spotify tile, hoisted so the overlay
- *  shows a smoothly ticking elapsed time between 2-second GSMTC syncs. */
-function useLivePos(playback: Playback | null): number {
-  const [now, setNow] = useState(() => performance.now());
-  useEffect(() => {
-    if (!playback?.playing) return;
-    const id = setInterval(() => setNow(performance.now()), 250);
-    return () => clearInterval(id);
-  }, [playback?.playing, playback?.syncedAt]);
-  if (!playback) return 0;
-  if (!playback.playing) return playback.positionAtSync;
-  const elapsed = (now - playback.syncedAt) / 1000;
-  const projected = playback.positionAtSync + elapsed;
-  return playback.duration > 0 ? Math.min(playback.duration, projected) : projected;
-}
-
 export function VizOverlay({
   track, mode, accent, accent2, playback, onConfigure, onToggleImmersive, immersive = false,
   videoEnabled = false, videoAvailable = false, onToggleVideo, catalogRemoved,
@@ -411,16 +390,10 @@ export function VizOverlay({
   /** The catalog removal list — see state/removedContent.ts. */
   catalogRemoved: string[];
 }) {
-  const position = useLivePos(playback ?? null);
   // Phone card (src/phone/tileBox.tsx): stack the now-playing bar instead of
   // squeezing title and transport side by side. Null on the desktop.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
-  const duration = playback?.duration ?? 0;
-  const havePlayback = !!playback && duration > 0;
-  const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
-  const positionLabel = havePlayback ? fmtMMSS(position) : '—';
-  const durationLabel = havePlayback ? fmtMMSS(duration) : '—';
   const playIcon = playback?.playing ? '⏸' : '⏵';
   // The merged catalog (not just BUILTIN_VIZ_STYLES) so an installed
   // `bundle:` style's label still shows in the "● Label" badge.
@@ -504,17 +477,7 @@ export function VizOverlay({
             <button title="Next" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{positionLabel}</span>
-            <div style={{ flex: 1, height: 3, background: 'rgba(255,255,255,0.15)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
-              <div style={{
-                position: 'absolute', left: 0, top: 0, bottom: 0,
-                width: `${progressPct}%`,
-                background: `linear-gradient(90deg, ${accent2}, ${accent})`,
-                borderRadius: 2,
-                transition: havePlayback ? 'width 0.25s linear' : 'none',
-              }} />
-            </div>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{durationLabel}</span>
+            <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="inline" />
           </div>
         </div>
       </div>
