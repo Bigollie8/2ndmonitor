@@ -103,3 +103,50 @@ test('coming back from an overlay moves the webview to its tile before showing i
   await act(async () => { tree.unmount(); await settle(); });
   Reflect.deleteProperty(globalThis, 'window');
 });
+
+test('the native view is reported where it really is, not where it was asked to go', async () => {
+  let failMove = false;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      invoke: (command: string) => (failMove && command.endsWith('set_webview_position') ? Promise.reject('no') : Promise.resolve()),
+    },
+  } });
+  Object.assign(globalThis, { requestAnimationFrame: (fn: () => void) => { fn(); return 1; }, cancelAnimationFrame: () => {} });
+  const { useBrowserWebview } = await import('./browserWebview');
+  const { hasNativeView, isAlertCovered, setAlertRect } = await import('./nativeView');
+  let bounds = { left: 0, top: 0, width: 800, height: 600 }, hidden = false;
+  function Probe() { useBrowserWebview({ enabled: true, url: 'https://example.com', hidden, bounds }); return null; }
+  const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  const update = () => act(async () => { tree.update(createElement(Probe)); await settle(); });
+  const warn = console.warn;
+  console.warn = () => {};
+  let tree!: ReactTestRenderer;
+  try {
+    setAlertRect({ left: 100, top: 500, width: 300, height: 90 });
+    await act(async () => { tree = create(createElement(Probe)); await settle(); });
+    assert.equal(isAlertCovered(), true);
+    failMove = true; bounds = { ...bounds, height: 400 };
+    await update();
+    assert.equal(isAlertCovered(), true, 'the move failed, so the alert is still behind the page');
+    failMove = false; bounds = { ...bounds, height: 401 };
+    await update();
+    assert.equal(isAlertCovered(), false);
+    bounds = { ...bounds, height: 600 };
+    await update();
+    assert.equal(isAlertCovered(), true);
+    hidden = true;
+    await update();
+    assert.equal(isAlertCovered(), false);
+    assert.equal(hasNativeView(), true);
+    hidden = false;
+    await update();
+    assert.equal(isAlertCovered(), true);
+  } finally {
+    await act(async () => { tree.unmount(); await settle(); });
+    console.warn = warn;
+    assert.equal(hasNativeView(), false);
+    setAlertRect(null);
+    Reflect.deleteProperty(globalThis, 'window');
+  }
+});

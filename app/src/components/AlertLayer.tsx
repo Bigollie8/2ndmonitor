@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { dismissAlert, readAlerts, subscribeAlerts, type HubAlert } from '../state/alerts';
 import { isAppHidden, subscribeVisibility } from '../state/framePace';
+import { hasNativeView, isAlertCovered, setAlertRect, subscribeNativeView } from '../state/nativeView';
 
 /** How long a new alert stays large before it shrinks to the dot. */
 const HOLD_MS = 20_000;
@@ -18,10 +19,14 @@ const CSS = `
 
 /** Shows state/alerts.ts over the whole hub: a glow around the window edge that
  *  can be caught from the corner of an eye, a large card, then a dot that stays
- *  until the alert is dealt with. While the window is hidden it waits. */
+ *  until the alert is dealt with. While the window is hidden, or the
+ *  streaming browser is still in front of the card, it waits. */
 export function AlertLayer({ accent, streamer }: { accent: string; streamer: boolean }) {
   const alerts = useSyncExternalStore(subscribeAlerts, readAlerts);
   const hidden = useSyncExternalStore(subscribeVisibility, isAppHidden);
+  const covered = useSyncExternalStore(subscribeNativeView, isAlertCovered);
+  const nativeView = useSyncExternalStore(subscribeNativeView, hasNativeView);
+  const box = useRef<HTMLElement | null>(null);
   /** 'new' glows and shrinks by itself; 'open' was asked for, so it stays. */
   const [view, setView] = useState<'new' | 'open' | 'dot'>('new');
   const newestSeq = useRef(0);
@@ -29,23 +34,40 @@ export function AlertLayer({ accent, streamer }: { accent: string; streamer: boo
   const current = alerts[alerts.length - 1];
   const seq = current?.seq;
 
+  // Tell the browser tile where the card or dot is. Before the effect below,
+  // which has to know whether it is covered. offset* because the card is still
+  // sliding in, and a transform would shift getBoundingClientRect.
+  useLayoutEffect(() => {
+    const el = box.current;
+    const frame = el?.offsetParent;
+    if (!el || !frame) return;
+    const report = () => {
+      const at = frame.getBoundingClientRect();
+      setAlertRect({ left: at.left + el.offsetLeft, top: at.top + el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
+    };
+    report();
+    const ro = new ResizeObserver(report);
+    ro.observe(el);
+    ro.observe(frame);
+    window.addEventListener('resize', report);
+    return () => { ro.disconnect(); window.removeEventListener('resize', report); setAlertRect(null); };
+  }, [seq, hidden, view, nativeView]);
+
   // Layout, so a new alert never paints one frame in the last one's view.
   useLayoutEffect(() => {
     if (!current || hidden) return;
     const markSeen = () => { seen.current.add(current.seq); current.onSeen?.(); };
     if (seen.current.has(current.seq)) { setView((v) => (v === 'open' ? v : 'dot')); return; }
-    if (current.seq < newestSeq.current) {
-      // Uncovered by dismissing the one in front: the user is right here.
-      setView('open');
-      markSeen();
-      return;
-    }
-    newestSeq.current = current.seq;
-    setView('new');
+    // Uncovered by dismissing the one in front: the user is right here.
+    const older = current.seq < newestSeq.current;
+    if (!older) newestSeq.current = current.seq;
+    setView(older ? 'open' : 'new');
+    if (isAlertCovered()) return;
+    if (older) { markSeen(); return; }
     const id = setTimeout(() => { setView('dot'); markSeen(); }, HOLD_MS);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seq, hidden]);
+  }, [seq, hidden, covered]);
 
   if (!current || hidden) return null;
   const color = current.color ?? accent;
@@ -65,15 +87,19 @@ export function AlertLayer({ accent, streamer }: { accent: string; streamer: boo
         }} />
       )}
       <div style={{
-        position: 'fixed', left: 16, right: 16, bottom: 'calc(56px + env(safe-area-inset-bottom, 0px))', zIndex: 2400,
+        position: 'fixed', left: 16, right: 16, zIndex: 2400,
+        // The dot can stay for hours, so with the streaming browser on it goes in
+        // the status bar, where it takes no room from the page.
+        bottom: view === 'dot' && nativeView ? 2 : 'calc(56px + env(safe-area-inset-bottom, 0px))',
         display: 'flex', justifyContent: 'center', pointerEvents: 'none',
       }}>
         {view === 'dot' ? (
           <button
+            ref={(el) => { box.current = el; }}
             onClick={() => setView('open')}
             title="Show the alert"
             style={{
-              pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 14px',
+              pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: 8, padding: nativeView ? '4px 14px' : '7px 14px',
               borderRadius: 999, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', color: 'rgba(255,255,255,0.9)',
               background: 'var(--surface-overlay, rgba(20,22,28,0.98))', border: `1px solid ${color}88`,
             }}
@@ -82,7 +108,7 @@ export function AlertLayer({ accent, streamer }: { accent: string; streamer: boo
             {alerts.length === 1 ? current.label : `${alerts.length} alerts`}
           </button>
         ) : (
-          <div key={current.seq} className="hub-alert-card" style={{
+          <div key={current.seq} ref={(el) => { box.current = el; }} className="hub-alert-card" style={{
             pointerEvents: 'auto', width: 560, maxWidth: '100%', boxSizing: 'border-box',
             padding: '18px 20px', borderRadius: 14, display: 'flex', flexDirection: 'column', gap: 14,
             background: 'var(--surface-overlay, rgba(20,22,28,0.98))', border: `1px solid ${color}88`,
