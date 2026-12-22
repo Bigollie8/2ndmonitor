@@ -13,6 +13,7 @@ export interface Shortcut {
 }
 
 export const SHORTCUTS = [
+  { id: 'palette', group: 'Everywhere', combos: ['mod+K'], desc: 'Find anything: tiles, settings, profiles, visualizers' },
   { id: 'viz', group: 'Everywhere', combos: ['V'], desc: 'Cycle visualizer style' },
   { id: 'edit', group: 'Everywhere', combos: ['mod+E'], desc: 'Edit layout' },
   { id: 'settings', group: 'Everywhere', combos: ['mod+,'], desc: 'Settings' },

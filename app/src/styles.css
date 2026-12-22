@@ -81,5 +81,11 @@ button {
 .feature-controls p { margin: 10px 0; line-height: 1.5; }
 .feature-controls summary { cursor: pointer; font-weight: 600; }
 
+/* Command palette: drops in from the top (components/CommandPalette.tsx). */
+@media (prefers-reduced-motion: no-preference) {
+  .palette-in { animation: palette-in 140ms ease-out; }
+}
+@keyframes palette-in { from { opacity: 0; transform: translateY(-10px) } }
+
 /* Lyrics tile: a new song's lines ease in (components/tiles.tsx). */
 @keyframes lyrics-in { from { opacity: 0 } to { opacity: 1 } }

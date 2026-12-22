@@ -301,7 +301,7 @@ function OnbReady({ accent, profile, profiles }: {
         <KbHint k={shortcutLabel('mod+E')} desc="Toggle edit mode" />
         <KbHint k={shortcutLabel('mod+1-9')} desc="Switch profiles" />
         <KbHint k="V" desc="Cycle viz mode" />
-        <KbHint k="Esc" desc="Close any overlay" />
+        <KbHint k={shortcutLabel('mod+K')} desc="Find anything" />
       </div>
     </div>
   );
