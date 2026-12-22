@@ -126,6 +126,43 @@ Every edit on the branch was reviewed by a second agent that had not written it.
 - **Balanced's pixel limit also reduces 2560x1600 (about 10%) and 3440x1440 (about 26%) monitors at 100% scaling.** Only 1080p and 1440p are promised unchanged. Confirm this is wanted.
 - **Uncapped mode has no frame-rate ceiling** (the unshipped September work added 120). Left as it is: it changes what the mode means.
 
+## The cost log is not yet fit for before/after comparison
+
+A fourth independent review (22 December, made-up event streams, its own probes) found that
+the per-row labels can still mislead. None of this is fixed. Until it is, use the log to look
+at a run, not to compare two runs, and read `sent` and `answered` rather than the labels.
+
+1. **A broken bundle logs a perfect rate.** A bundle whose code fails to load, or throws every
+   frame, still answers each frame, so its row reads about 60 a second with `ms=0`. "Answered"
+   does not mean "drawn". (Reasoned from the sandbox runtime, not run.)
+2. **The same stutter is labelled differently at different caps.** A skipped picture at 30 fps
+   or below makes the row `partial`; at 60 it reads as a lower rate. A 60-against-30 comparison
+   therefore shows more bad rows at 30 for the same fault. The sentence above that a regular
+   stutter "is a true lower rate and is not flagged" is only true at 60 and above.
+3. **With nine or more active surfaces, stalled rows are cut before steady ones**, and
+   `vizCut` does not say which kind was lost.
+4. **A hitch across a row boundary can vanish.** A 380 ms freeze straddling the tick gave two
+   clean rows; 600 and 900 ms freezes centred on it read `partial`, never `stalled`. So "one
+   300 ms hitch removes that row's rate" is false for some offsets.
+5. **Hiding or restoring a surface can add a `stalled` row**, and so can the app's own thread
+   blocking for 1.5 s with an answer queued, which contradicts the sentence above.
+6. **Averages of two rates still read clean** when the rate alternates every 100 to 300 ms
+   (60 and 30 read 44.5 to 46.5), for small changes (60 to 54 is never flagged) and at the
+   end of a short row.
+7. **The row's length is not recorded**, so `sent` and `answered` cannot be turned into rates
+   for a first row or a throttled one.
+8. **A held picture that is redrawn now and then reads `partial`**, so counting partial rows
+   counts resizes and theme changes as bad moments.
+9. Smaller: a 1 fps bundle reads `stalled`, not partial; the HUD lists rows the log cut; a
+   removed surface's last interval is never logged; a bundle name starting with `-`, `+` or
+   `@` could be read as a formula by a spreadsheet; two sentences in the export's notes are
+   untrue.
+
+Each review round has found new cases, because the labels are guesses from timing. The better
+fix is probably to log plain facts per row (its length, frames sent and answered, the longest
+wait without clipping, the fastest and slowest stretch, and whether the bundle reported an
+error) and leave the judging to whoever compares two runs, rather than to add more rules.
+
 ## Pending for a safe idle window
 
 None of this was done during preparation, because the PC was in use and short of disk (C: about 97% full).
