@@ -54,7 +54,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
         color: accent, textTransform: 'uppercase',
       }}>Marketplace</span>
 
-      <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
         {totalCount} item{totalCount === 1 ? '' : 's'}
       </span>
 
@@ -106,7 +106,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
             padding: '4px 10px', borderRadius: 999, flexShrink: 0,
             background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
             border: '1px solid rgba(255,255,255,0.12)',
-            cursor: 'pointer', fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap',
+            cursor: 'pointer', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
           }}
         >Community</button>
       )}

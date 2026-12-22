@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { type MapViewState, panBy, project, visibleTiles, zoomAt } from './slippy';
 import { BASEMAP_ATTRIBUTION, BASEMAP_DIM, baseTileUrl } from './basemap';
+import { Icon } from '../Icon';
 
 /** The basemap provider lives in ./basemap.ts (0.9.18: CARTO went key-only;
  *  now Esri's World Dark Gray canvas). Re-exported so existing imports of the
@@ -316,7 +317,9 @@ function MapViewImpl({
           provider module so it cannot drift from the tiles being drawn. */}
       <div style={{
         position: 'absolute', right: 3, bottom: 2, maxWidth: '85%',
-        fontSize: 8, lineHeight: 1.4, letterSpacing: 0.2, textAlign: 'right',
+        // Under the 11 px floor on purpose: legal small print that would
+        // otherwise cover a corner of a small map.
+        fontSize: '9px', lineHeight: 1.4, letterSpacing: 0.2, textAlign: 'right',
         color: 'var(--text-muted)',
         background: 'rgba(0,0,0,0.35)',
         padding: '0 4px', borderRadius: 3,
@@ -361,13 +364,13 @@ export function RecenterButton({ accent, onClick }: { accent: string; onClick: (
       title="Recenter map"
       style={{
         position: 'absolute', top: 6, right: 6, zIndex: 2,
-        padding: '3px 8px', fontSize: 10, fontWeight: 600, borderRadius: 5,
+        padding: '3px 8px', fontSize: 11, fontWeight: 600, borderRadius: 5,
         // stays opaque-dark: floats over map canvas (glass Sweep Map exclusion)
         background: 'rgba(8,9,12,0.78)', color: accent,
         border: `1px solid ${accent}55`, cursor: 'pointer',
       }}
     >
-      ⌖ recenter
+      <Icon name="crosshair" size={12} /> recenter
     </button>
   );
 }

@@ -37,6 +37,10 @@ import { ModalPanel } from './ModalPanel';
 import { DisplayPicker } from './DisplayPicker';
 import { GlobalHotkeysEditor, type GlobalHotkeySettings } from './GlobalHotkeysEditor';
 import { openProblemReport } from '../state/problemReport';
+import { useCanvas } from '../state/layout';
+import { UI_SCALE_MIN, holdSettingsScale, maxUiScale, unzoomedWindow } from '../state/uiScale';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -49,7 +53,7 @@ const fieldInputStyle: React.CSSProperties = {
   borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 10.5, color: 'var(--text-muted)',
+  fontSize: 11, color: 'var(--text-muted)',
 };
 
 export type PerfMode = 'uncapped' | 'high' | 'balanced' | 'battery' | 'custom';
@@ -176,7 +180,7 @@ interface RowDef {
 
 interface PaneDef {
   id: string;
-  icon: string;
+  icon: IconName;
   title: string;
   rows: RowDef[];
 }
@@ -226,15 +230,37 @@ export function SettingsWindow({
   useEffect(() => {
     if (initialRow) document.getElementById(`setting-${initialRow}-label`)?.scrollIntoView({ block: 'center' });
   }, [initialRow]);
+  // Re-read when the window changes size; the slider offers what fits.
+  useCanvas();
+  const scaleLimit = Math.floor(maxUiScale(unzoomedWindow()) * 20 + 0.1) / 20;
+  // The panel's size while the scale slider is held. The page behind it is
+  // being zoomed, and the slider must not move away from the pointer.
+  const [heldSize, setHeldSize] = useState<{ w: number; h: number } | null>(null);
+  const holdPanel = (e: React.PointerEvent<HTMLElement>) => {
+    const panel = e.currentTarget.closest<HTMLElement>('[data-modal-panel]');
+    if (panel) setHeldSize({ w: panel.offsetWidth, h: panel.offsetHeight });
+  };
+  useEffect(() => {
+    if (!heldSize) return;
+    const release = () => setHeldSize(null);
+    holdSettingsScale(true);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      holdSettingsScale(false);
+    };
+  }, [heldSize]);
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
   const caps = useCapabilities();
   const allPanes: PaneDef[] = [
-    { id: 'data-status', icon: '◉', title: 'Data status', rows: [
+    { id: 'data-status', icon: 'activity', title: 'Data status', rows: [
       { id: 'data-health', label: 'Live data status', hint: 'Connection errors, last successful checks, stale data and retry controls', stacked: true, control: <DataHealthPanel /> },
     ] },
     {
-      id: 'visualizer', icon: '◢', title: 'Visualizer',
+      id: 'visualizer', icon: 'audio-lines', title: 'Visualizer',
       rows: [
         {
           id: 'viz-style', label: 'Style',
@@ -348,7 +374,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'appearance', icon: '◐', title: 'Appearance',
+      id: 'appearance', icon: 'palette', title: 'Appearance',
       rows: [
         {
           id: 'appearance-surface', label: 'Surface',
@@ -405,10 +431,11 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-ui-scale', label: 'Interface scale',
-          hint: 'Resizes the whole interface — turn it down on lower-resolution monitors to fit more, up for readability. Applies instantly.',
+          hint: `Resizes the whole interface: down to fit more, up to read it from further away. This window has room for up to ${Math.round(scaleLimit * 100)}%.`,
           control: (
             <SliderControl
-              value={v.uiScale} min={0.75} max={1.5} step={0.05}
+              value={Math.min(v.uiScale, scaleLimit)} min={UI_SCALE_MIN} max={scaleLimit} step={0.05}
+              onHold={holdPanel}
               format={(x) => `${Math.round(x * 100)}%`}
               accent={accent}
               onChange={(x) => set('uiScale', x)}
@@ -470,7 +497,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'tiles', icon: '⊞', title: 'Tiles',
+      id: 'tiles', icon: 'layout-grid', title: 'Tiles',
       rows: [
         {
           id: 'content-library', label: 'Library',
@@ -480,7 +507,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'marketplace', icon: '⇄', title: 'Marketplace',
+      id: 'marketplace', icon: 'store', title: 'Marketplace',
       rows: [
         {
           id: 'market', label: 'Marketplace',
@@ -505,7 +532,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'accounts', icon: '⚿', title: 'Accounts',
+      id: 'accounts', icon: 'key-round', title: 'Accounts',
       rows: [
         {
           id: 'account-spotify', label: 'Spotify',
@@ -525,7 +552,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'weather', icon: '☂', title: 'Weather & location',
+      id: 'weather', icon: 'cloud-sun', title: 'Weather & location',
       rows: [
         {
           id: 'weather-location', label: 'Location', stacked: true,
@@ -568,7 +595,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'performance', icon: '⚡', title: 'Performance',
+      id: 'performance', icon: 'gauge', title: 'Performance',
       rows: [
         {
           id: 'performance-mode', label: 'Performance mode',
@@ -649,7 +676,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'system', icon: '⚙', title: 'System',
+      id: 'system', icon: 'monitor', title: 'System',
       rows: [
         {
           id: 'system-version', label: 'Version',
@@ -734,7 +761,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'shortcuts', icon: '⌨', title: 'Shortcuts',
+      id: 'shortcuts', icon: 'keyboard', title: 'Shortcuts',
       rows: [
         {
           id: 'shortcuts-global', label: 'Global shortcuts', stacked: true,
@@ -744,7 +771,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'privacy', icon: '◈', title: 'Privacy',
+      id: 'privacy', icon: 'lock', title: 'Privacy',
       rows: [
         {
           id: 'privacy-lyrics', label: 'Look up lyrics online',
@@ -764,7 +791,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'advanced', icon: '▸', title: 'Advanced',
+      id: 'advanced', icon: 'wrench', title: 'Advanced',
       rows: [
         {
           id: 'advanced-perfdebug', label: 'Perf debug HUD',
@@ -809,7 +836,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'phone', icon: '▯', title: 'Phone',
+      id: 'phone', icon: 'smartphone', title: 'Phone',
       rows: [
         {
           id: 'phone-companion', label: 'Phone companion', stacked: true,
@@ -841,11 +868,9 @@ export function SettingsWindow({
         // content pane scrolls internally, short categories leave calm empty
         // space, and the vh units keep it inside small viewports.
         width: 820, maxWidth: '90%', height: '82vh', maxHeight: 720,
-        // Counter-scale (0.9.7): interface scale zooms the whole webview —
-        // including this panel, which hosts the scale slider, so adjusting
-        // it resized the very UI being used ("makes setting scaling hard").
-        // App sets --ui-counter-scale to 1/zoom in the same tick as the
-        // zoom, cancelling it here: the dashboard scales, Settings doesn't.
+        ...(heldSize && { width: heldSize.w, maxWidth: 'none', height: heldSize.h, maxHeight: 'none', flexShrink: 0 }),
+        // Settings follows the interface scale, except while its own slider is
+        // held and below 100%: see settingsCounterScale in state/uiScale.ts.
         transform: 'scale(var(--ui-counter-scale, 1))',
         transformOrigin: 'center',
         display: 'flex', flexDirection: 'column',
@@ -863,7 +888,7 @@ export function SettingsWindow({
         }}>
           <div style={{ width: 8, height: 8, borderRadius: 2, background: accent }} />
           <h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Settings</h1>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>{shortcutLabel('mod+,')}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>{shortcutLabel('mod+,')}</span>
           <div style={{ flex: 1 }} />
           <input
             type="text" value={query}
@@ -914,7 +939,7 @@ export function SettingsWindow({
                     fontWeight: active ? 600 : 400,
                   }}
                 >
-                  <span aria-hidden style={{ width: 14, textAlign: 'center', fontSize: 12 }}>{p.icon}</span>
+                  <Icon name={p.icon} size={14} />
                   {p.title}
                 </button>
               );
@@ -1000,7 +1025,7 @@ export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[
 function AccountControl({ connected, onOpen, accent }: { connected: boolean; onOpen: () => void; accent: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 10.5, fontFamily: MONO, color: connected ? '#22c55e' : 'var(--text-muted)' }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: connected ? '#22c55e' : 'var(--text-muted)' }}>
         {connected ? 'Connected' : 'Not connected'}
       </span>
       <SettingsButton label={connected ? 'Show tile' : 'Set up'} onClick={onOpen} accent={accent} />
@@ -1023,14 +1048,14 @@ function HomeAssistantAccount(props: { onOpen: () => void; accent: string }) {
   return <AccountControl connected={!!token && !!getStoredUrl()} {...props} />;
 }
 
-function PaneHeading({ icon, title }: { icon: string; title: string }) {
+function PaneHeading({ icon, title }: { icon: IconName; title: string }) {
   return (
     <h2 style={{
       display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 4px',
-      fontSize: 10, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
+      fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
       color: 'var(--text-muted)',
     }}>
-      <span aria-hidden style={{ fontSize: 11 }}>{icon}</span>
+      <Icon name={icon} size={13} />
       {title}
     </h2>
   );
@@ -1196,7 +1221,7 @@ function AudioSourceStatusLine({ status, options }: {
       } catch (err) { console.error('audio_open_privacy_settings failed', err); }
     };
     return (
-      <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: 340, fontSize: 10.5, color: '#facc15', textAlign: 'right' }}>
+      <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: 340, fontSize: 11, color: '#facc15', textAlign: 'right' }}>
         <span>{problem}</span>
         {!isPhone && [
           ...(isAudioAccessProblem(status, IS_MAC) ? [{ label: 'Open System Settings', run: openPrivacy }] : []),
@@ -1206,7 +1231,7 @@ function AudioSourceStatusLine({ status, options }: {
             key={label}
             onClick={() => void run()}
             style={{
-              flexShrink: 0, padding: '2px 8px', fontSize: 10.5, cursor: 'pointer',
+              flexShrink: 0, padding: '2px 8px', fontSize: 11, cursor: 'pointer',
               background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.8)',
               border: '1px solid var(--control-border, rgba(255,255,255,0.1))', borderRadius: 4,
             }}
@@ -1220,7 +1245,7 @@ function AudioSourceStatusLine({ status, options }: {
     if (missing.length > 0) {
       const names = missing.map((exe) => options.find((o) => o.exe === exe)?.name ?? exe).join(', ');
       return (
-        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right' }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'right' }}>
           {names} {missing.length === 1 ? "isn't" : "aren't"} playing — contributing silence until it starts
         </div>
       );
@@ -1262,7 +1287,7 @@ export function Segmented<T extends string>({ value, options, onChange, accent, 
             key={o} type="button" onClick={() => onChange(o)}
             role="radio" aria-checked={active} tabIndex={active ? 0 : -1}
             style={{
-              padding: '4px 10px', fontSize: 10.5, borderRadius: 'var(--control-radius, 5px)',
+              padding: '4px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 5px)',
               background: active ? `${accent}22` : 'transparent',
               border: active ? `1px solid ${accent}44` : '1px solid transparent',
               color: active ? accent : 'rgba(255,255,255,0.55)',
@@ -1275,7 +1300,7 @@ export function Segmented<T extends string>({ value, options, onChange, accent, 
   );
 }
 
-function SliderControl({ value, min, max, step, format, accent, onChange }: {
+function SliderControl({ value, min, max, step, format, accent, onChange, onHold }: {
   value: number;
   min: number;
   max: number;
@@ -1283,17 +1308,20 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
   format: (v: number) => string;
   accent: string;
   onChange: (v: number) => void;
+  /** The thumb was grabbed with a pointer. */
+  onHold?: (e: React.PointerEvent<HTMLElement>) => void;
 }) {
   const naming = useRowNaming();
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)', minWidth: 40, textAlign: 'right' }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', minWidth: 40, textAlign: 'right' }}>
         {format(value)}
       </span>
       <input
         type="range" min={min} max={max} step={step} value={value}
         {...naming} aria-valuetext={format(value)}
         onChange={(e) => onChange(parseFloat(e.target.value))}
+        onPointerDown={onHold}
         style={{ width: 150, accentColor: accent }}
       />
     </div>
@@ -1318,7 +1346,7 @@ function CrashLogRow({ accent }: { accent: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
       <code style={{
-        flex: 1, minWidth: 0, fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.7)',
+        flex: 1, minWidth: 0, fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.7)',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', userSelect: 'text',
       }} title={path ?? ''}>{path ?? '…'}</code>
       <SettingsButton
@@ -1478,7 +1506,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <span>Current</span>
-        <span style={{ fontFamily: MONO, fontSize: 10.5, color: accent }}>{isPlaceholderLocation(current) ? 'Not set' : redactLocation(current.label, streamer)}</span>
+        <span style={{ fontFamily: MONO, fontSize: 11, color: accent }}>{isPlaceholderLocation(current) ? 'Not set' : redactLocation(current.label, streamer)}</span>
       </div>
       <input
         type="text" value={streamer ? REDACTED_TEXT : query}
@@ -1493,12 +1521,12 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
         }}
       />
       {streamer && (
-        <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           Turn off streamer mode to edit your location.
         </div>
       )}
-      {loading && <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Searching…</div>}
-      {err && <div style={{ fontSize: 10.5, color: '#fb7185' }}>{err}</div>}
+      {loading && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Searching…</div>}
+      {err && <div style={{ fontSize: 11, color: '#fb7185' }}>{err}</div>}
       {!streamer && results.length > 0 && (
         <div style={{
           display: 'flex', flexDirection: 'column', gap: 2,
@@ -1519,7 +1547,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
               }}
             >
               <div style={{ fontWeight: 500 }}>{r.label}</div>
-              <div style={{ fontSize: 9.5, color: 'var(--text-muted)', fontFamily: MONO }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
                 {r.lat.toFixed(3)}, {r.lon.toFixed(3)}
               </div>
             </button>
@@ -1609,7 +1637,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, onResto
           }}>
             <span style={{
               width: 22, height: 22, borderRadius: 4,
-              background: b.color, color: '#fff', fontWeight: 700, fontSize: 10,
+              background: b.color, color: '#fff', fontWeight: 700, fontSize: 11,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               flexShrink: 0,
             }}>{b.letters}</span>
@@ -1665,7 +1693,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, onResto
       <button
         onClick={onRestoreDefaults}
         style={{
-          fontSize: 10.5, color: 'var(--text-muted)', background: 'transparent',
+          fontSize: 11, color: 'var(--text-muted)', background: 'transparent',
           border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',
         }}
       >Restore default bookmarks</button>

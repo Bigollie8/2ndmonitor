@@ -82,7 +82,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
       ctx.fill();
       ctx.restore();
       if (view.zoom >= CALLSIGN_MIN_ZOOM) {
-        ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
+        ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         ctx.fillText((p.callsign || p.icao24).trim().slice(0, 8), pt.x + 7, pt.y + 3);
       }
@@ -91,7 +91,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
 
   const headRight = (
     <span style={{
-      fontSize: 10,
+      fontSize: 11,
       color: error ? '#fca5a5' : 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }} title={redacted ? undefined : (error ?? undefined)}>
@@ -128,7 +128,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
             {sorted.slice(0, 5).map((p) => (
               <div key={p.icao24} style={{
                 display: 'flex', alignItems: 'baseline', gap: 8,
-                fontSize: 10.5, padding: '2px 0',
+                fontSize: 11, padding: '2px 0',
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>
                 <span style={{ color: accent, fontWeight: 700, minWidth: 56 }}>
@@ -146,12 +146,12 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
               </div>
             ))}
             {sorted.length === 0 && !loading && !error && (
-              <div style={{ color: 'var(--text-muted)', fontSize: 10.5, padding: 4 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>
                 No aircraft within {RADIUS_KM} km.
               </div>
             )}
             {error && !loading && errInfo && (
-              <div style={{ color: '#fca5a5', fontSize: 10.5, padding: 4, lineHeight: 1.4 }}>
+              <div style={{ color: '#fca5a5', fontSize: 11, padding: 4, lineHeight: 1.4 }}>
                 {errInfo.label}
                 <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
                   {errInfo.hint}

@@ -200,7 +200,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
       <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>Staff</span>
       {caps && caps !== 'loading' && (
         <span style={{
-          fontSize: 9.5, fontFamily: MONO, fontWeight: 700, padding: '2px 7px',
+          fontSize: 11, fontFamily: MONO, fontWeight: 700, padding: '2px 7px',
           borderRadius: 999, background: `${accent}1f`, color: accent,
           border: `1px solid ${accent}44`, textTransform: 'uppercase',
         }}>{caps.role}</span>
@@ -258,7 +258,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
               <button disabled={!!busy} onClick={() => void mint(5)} style={smallBtn(true)}>
                 New code (5 uses)
               </button>
-              <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+              <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                 a code lets somebody register with no email at all
               </span>
             </div>
@@ -268,7 +268,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                 marginTop: 12, padding: '10px 12px', borderRadius: 9,
                 background: `${accent}14`, border: `1px solid ${accent}44`,
               }}>
-                <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   Send this to whoever you are inviting
                 </div>
                 <div style={{
@@ -303,7 +303,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                         letterSpacing: '0.05em', userSelect: 'all',
                         textDecoration: inv.revoked ? 'line-through' : 'none',
                       }}>{inv.code}</span>
-                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                         {inv.uses}/{inv.maxUses} used
                         {inv.createdBy ? ` · by @${inv.createdBy}` : ' · by shared token'}
                         {inv.revoked ? ' · revoked' : spent ? ' · spent' : ''}
@@ -347,26 +347,26 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     <div style={{ minWidth: 0, flex: 1 }}>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 7, flexWrap: 'wrap' }}>
                         <span style={{
-                          fontSize: 10.5, fontFamily: MONO, fontWeight: 700, color: accent,
+                          fontSize: 11, fontFamily: MONO, fontWeight: 700, color: accent,
                           textDecoration: e.undoneAt ? 'line-through' : 'none',
                         }}>{e.action}</span>
                         {target !== '' && (
-                          <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.6)' }}>
+                          <span style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.6)' }}>
                             {typeof target !== 'string' ? `#${target}` : e.args.handle != null ? `@${target}` : target}
                           </span>
                         )}
                         {e.args.badge != null && (
-                          <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                             {String(e.args.badge)}
                           </span>
                         )}
                         {e.args.role != null && (
-                          <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                             → {String(e.args.role)}
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 2 }}>
+                      <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 2 }}>
                         {/* No name means the shared token, which belongs to
                             whoever holds it. Said plainly rather than
                             invented. */}
@@ -376,7 +376,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     </div>
 
                     {e.undoneAt ? (
-                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>undone</span>
+                      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>undone</span>
                     ) : e.undoable ? (
                       <button
                         disabled={!!busy}
@@ -386,7 +386,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     ) : (
                       // No button rather than one that would fail — the log
                       // is honest about what cannot be reversed.
-                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                         not reversible
                       </span>
                     )}
@@ -442,13 +442,13 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                               onClick={() => onOpenCreator(u.handle!)}
                               style={{
                                 background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                                fontSize: 10.5, fontFamily: MONO, color: u.accent ?? accent,
+                                fontSize: 11, fontFamily: MONO, color: u.accent ?? accent,
                               }}
                             >@{u.handle} ›</button>
                           )}
                           {u.role !== 'user' && (
                             <span style={{
-                              fontSize: 8.5, fontFamily: MONO, fontWeight: 700, padding: '1px 6px',
+                              fontSize: 11, fontFamily: MONO, fontWeight: 700, padding: '1px 6px',
                               borderRadius: 999, background: 'rgba(255,255,255,0.06)',
                               color: 'rgba(255,255,255,0.7)', border: '1px solid rgba(255,255,255,0.14)',
                               textTransform: 'uppercase',
@@ -456,7 +456,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                           )}
                           {u.suspended && (
                             <span style={{
-                              fontSize: 8.5, fontFamily: MONO, fontWeight: 700, padding: '1px 6px',
+                              fontSize: 11, fontFamily: MONO, fontWeight: 700, padding: '1px 6px',
                               borderRadius: 999, background: 'rgba(251,113,133,0.15)',
                               color: '#fb7185', border: '1px solid rgba(251,113,133,0.35)',
                               textTransform: 'uppercase',
@@ -464,7 +464,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                           )}
                           <BadgeChips badges={u.badges} size="small" />
                         </div>
-                        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
+                        <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
                           {u.email} · {u.published} published · {u.reportsFiled} reports filed
                           {!u.verified && ' · unverified'}
                         </div>
@@ -510,7 +510,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                               { handle: u.handle, role: e.target.value },
                             )}
                             style={{
-                              fontSize: 10, padding: '3px 6px', borderRadius: 5,
+                              fontSize: 11, padding: '3px 6px', borderRadius: 5,
                               background: 'rgba(0,0,0,0.35)', color: 'rgba(255,255,255,0.75)',
                               border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer',
                             }}
@@ -534,7 +534,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                               );
                             }}
                             style={{
-                              fontSize: 10, padding: '3px 6px', borderRadius: 5,
+                              fontSize: 11, padding: '3px 6px', borderRadius: 5,
                               background: 'rgba(0,0,0,0.35)', color: 'rgba(255,255,255,0.75)',
                               border: '1px solid rgba(255,255,255,0.14)', cursor: 'pointer',
                             }}
@@ -570,18 +570,18 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                     <span style={{
-                      fontSize: 9, fontFamily: MONO, fontWeight: 700, padding: '1px 6px',
+                      fontSize: 11, fontFamily: MONO, fontWeight: 700, padding: '1px 6px',
                       borderRadius: 999, background: 'rgba(255,255,255,0.06)',
                       color: 'rgba(255,255,255,0.65)', border: '1px solid rgba(255,255,255,0.12)',
                       textTransform: 'uppercase',
                     }}>{r.targetKind}</span>
-                    <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.55)' }}>
+                    <span style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.55)' }}>
                       #{r.targetId}
                     </span>
                     <div style={{ flex: 1 }} />
                     {/* Never anonymous — somebody filing hundreds is itself
                         visible from this column. */}
-                    <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                    <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                       by {r.reportedBy ? `@${r.reportedBy}` : 'unknown'} · {new Date(r.createdAt * 1000).toLocaleDateString()}
                     </span>
                   </div>
@@ -636,7 +636,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
 }
 
 const smallBtn = (primary: boolean): React.CSSProperties => ({
-  padding: '3px 9px', fontSize: 10, fontWeight: 600, borderRadius: 5,
+  padding: '3px 9px', fontSize: 11, fontWeight: 600, borderRadius: 5,
   background: primary ? 'rgba(255,255,255,0.06)' : 'rgba(251,113,133,0.1)',
   color: primary ? 'rgba(255,255,255,0.75)' : '#fb7185',
   border: `1px solid ${primary ? 'rgba(255,255,255,0.14)' : 'rgba(251,113,133,0.3)'}`,

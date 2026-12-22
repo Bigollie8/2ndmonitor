@@ -36,7 +36,7 @@ export function FilterChips({ accent, facets, onRemove, onClear }: {
         <span key={c.key} style={{
           display: 'inline-flex', alignItems: 'center', gap: 5,
           padding: '3px 6px 3px 9px', borderRadius: 999,
-          fontSize: 10.5, fontFamily: MONO,
+          fontSize: 11, fontFamily: MONO,
           background: `${accent}18`, color: accent, border: `1px solid ${accent}33`,
         }}>
           {c.label}
@@ -53,7 +53,7 @@ export function FilterChips({ accent, facets, onRemove, onClear }: {
       <button
         onClick={onClear}
         style={{
-          padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontFamily: MONO,
+          padding: '3px 9px', borderRadius: 999, fontSize: 11, fontFamily: MONO,
           background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
         }}

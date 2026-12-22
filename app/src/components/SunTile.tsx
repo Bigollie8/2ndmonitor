@@ -77,7 +77,7 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: meta.color, fontFamily: MONO,
+      fontSize: 11, color: meta.color, fontFamily: MONO,
       textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, whiteSpace: 'nowrap',
     }}>{meta.label}</span>
   );
@@ -115,7 +115,7 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
           }}>
             {facts.map((f) => (
               <div key={f.label} style={{ minWidth: 0, whiteSpace: 'nowrap' }}>
-                <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>{f.label}</div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</div>
                 <div style={{ fontSize: 11, color: '#fff', fontFamily: MONO }}>
                   {f.value}{f.note && <span style={{ color: 'var(--text-muted)' }}> {f.note}</span>}
                 </div>
@@ -140,7 +140,7 @@ function DayArc({ lat, lon, now, w, top, horizon, bottom, rise, set, time }: {
   const peak = Math.max(top, horizon - w * 0.42);
   const { segments, marker, xAt } = sunArc(lat, lon, now, { w, top: peak, horizon, bottom, inset: 10 });
   const above = segments.filter((s) => s.band === 'day' || s.band === 'golden').map((s) => s.d.replace('M', 'L')).join('');
-  const label = { y: horizon + 14, fontSize: 10, fontFamily: MONO, fill: 'rgba(255,255,255,0.75)' };
+  const label = { y: horizon + 14, fontSize: 11, fontFamily: MONO, fill: 'rgba(255,255,255,0.75)' };
   const mid = rise && set ? (xAt(rise) + xAt(set)) / 2 : 0;
   // Under the arc, inside its ends; a short winter day in a narrow tile has
   // no room for both side by side, so there they are pushed out to fit.

@@ -37,7 +37,7 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{reading ? reading.observedAt.slice(11, 16) + ' UT' : '—'}</span>
   );
@@ -92,7 +92,7 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
                 fontSize: 11, color: severity.color, fontWeight: 600,
               }}>{severity.label}</span>
               <span style={{
-                fontSize: 9, color: 'var(--text-muted)', marginLeft: 'auto',
+                fontSize: 11, color: 'var(--text-muted)', marginLeft: 'auto',
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{reading.flux.toExponential(1)} W/m²</span>
             </>

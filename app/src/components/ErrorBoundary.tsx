@@ -1,5 +1,6 @@
 import React from 'react';
 import { redactDetail, reportError } from '../state/errorReport';
+import { Icon } from './Icon';
 import { isPhone } from '../phone/env';
 
 // Lazy: this file has to load whatever else is broken.
@@ -91,19 +92,19 @@ export class ErrorBoundary extends React.Component<Props, State> {
           background: 'rgba(40,8,10,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: '#fca5a5', marginBottom: 4 }}>
-            ⚠ {this.props.surface} hit an error
+            <Icon name="triangle-alert" size={12} /> {this.props.surface} hit an error
           </div>
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
+          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
             The rest of the dashboard is unaffected. Details are in the crash log (Settings → Advanced).
           </div>
           <pre style={{
-            fontSize: 9.5, color: '#fca5a5', margin: '0 0 8px', whiteSpace: 'pre-wrap',
+            fontSize: 11, color: '#fca5a5', margin: '0 0 8px', whiteSpace: 'pre-wrap',
             wordBreak: 'break-word', userSelect: 'text', maxHeight: 120, overflow: 'auto',
           }}>{String(error?.message || error)}</pre>
           <button
             onClick={this.retry}
             style={{
-              padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
               background: 'rgba(255,255,255,0.08)', color: '#fff',
               border: '1px solid var(--control-border, rgba(255,255,255,0.15))', cursor: 'pointer',
             }}
@@ -119,7 +120,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
         background: 'rgba(9,10,13,0.97)', padding: 24,
       }}>
         <div style={{ maxWidth: 560, lineHeight: 1.55 }}>
-          <div style={{ fontSize: 28, marginBottom: 10 }}>⚠</div>
+          <Icon name="triangle-alert" size={28} style={{ marginBottom: 10 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
             {this.props.allowReload ? 'The dashboard stopped' : `${this.props.surface} hit an error`}
           </div>

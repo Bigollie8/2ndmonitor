@@ -126,7 +126,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
                   />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                      <span style={{ fontSize: 10, fontFamily: MONO, color: tint }}>
+                      <span style={{ fontSize: 11, fontFamily: MONO, color: tint }}>
                         {s.handle ? `@${s.handle}` : s.displayName ?? 'someone'}
                       </span>
                       <div style={{ flex: 1 }} />
@@ -152,12 +152,12 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
       </div>
 
       {failed && shouts != null && (
-        <div role="status" style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '0 14px 6px' }}>
+        <div role="status" style={{ fontSize: 11, color: 'var(--text-muted)', padding: '0 14px 6px' }}>
           Offline. These are the last shouts that arrived.
         </div>
       )}
-      {error && <div style={{ fontSize: 10.5, color: '#fb7185', padding: '0 14px 6px' }}>{error}</div>}
-      {note && <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '0 14px 6px' }}>{note}</div>}
+      {error && <div style={{ fontSize: 11, color: '#fb7185', padding: '0 14px 6px' }}>{error}</div>}
+      {note && <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '0 14px 6px' }}>{note}</div>}
 
       <div style={{ padding: '10px 14px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
         {signedIn ? (
@@ -178,7 +178,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
               onClick={() => void send()}
               disabled={busy || !draft.trim() || over || failed || cooldownLeft > 0}
               style={{
-                padding: '5px 11px', fontSize: 10.5, fontWeight: 700, borderRadius: 6,
+                padding: '5px 11px', fontSize: 11, fontWeight: 700, borderRadius: 6,
                 background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
                 cursor: busy || !draft.trim() || over || failed || cooldownLeft > 0 ? 'not-allowed' : 'pointer',
                 opacity: busy || !draft.trim() || over || failed || cooldownLeft > 0 ? 0.5 : 1,
@@ -187,7 +187,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
             >Shout</button>
           </div>
         ) : (
-          <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
             Sign in to shout.
           </div>
         )}
@@ -198,5 +198,5 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
 
 const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-  fontSize: 9, fontFamily: MONO, color: 'var(--text-muted)',
+  fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
 };

@@ -1,6 +1,11 @@
 import { useEffect } from 'react';
 
-export interface UndoOffer { message: string; undo: () => void }
+export interface UndoOffer {
+  message: string;
+  /** What the button does: takes the change back, unless `label` says otherwise. */
+  undo: () => void;
+  label?: string;
+}
 
 /** How long an undo stays on offer. */
 const OFFER_MS = 10_000;
@@ -41,7 +46,7 @@ export function UndoToast({ accent, offer, onDone }: { accent: string; offer: Un
           padding: '5px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6, cursor: 'pointer',
           background: `${accent}22`, color: accent, border: `1px solid ${accent}66`,
         }}
-      >Undo</button>
+      >{offer.label ?? 'Undo'}</button>
     </div>
   );
 }

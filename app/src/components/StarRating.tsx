@@ -103,7 +103,7 @@ export function StarRating({
         >★</span>
       ))}
       {view.countLabel && (
-        <span style={{ fontSize: 9, fontFamily: MONO, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {view.countLabel}
         </span>
       )}

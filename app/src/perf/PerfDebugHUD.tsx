@@ -89,7 +89,7 @@ export function PerfDebugHUD() {
         borderRadius: 8,
         color: 'rgba(255,255,255,0.85)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        fontSize: 10.5,
+        fontSize: 11,
         lineHeight: 1.55,
         pointerEvents: 'auto',
       }}
@@ -277,7 +277,7 @@ const hudBtn: React.CSSProperties = {
   border: '1px solid rgba(255,255,255,0.1)',
   color: 'rgba(255,255,255,0.7)',
   fontFamily: 'inherit',
-  fontSize: 10,
+  fontSize: 11,
   padding: '2px 6px',
   borderRadius: 3,
   cursor: 'pointer',
@@ -300,7 +300,7 @@ function Gauge({ label, value, color }: { label: string; value: string; color: s
       borderRadius: 4,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-start',
     }}>
-      <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</span>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</span>
       <span style={{ color, fontWeight: 700, fontSize: 12 }}>{value}</span>
     </div>
   );
@@ -311,7 +311,7 @@ function Section({ title, children, right }: { title: string; children: React.Re
     <div style={{ marginTop: 8 }}>
       <div style={{
         display: 'flex', alignItems: 'center',
-        fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em',
+        fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em',
         borderBottom: '1px solid rgba(255,255,255,0.06)',
         paddingBottom: 2, marginBottom: 4,
       }}>
@@ -351,7 +351,7 @@ function SpikeCard({ spike }: { spike: SpikeRecord }) {
       border: '1px solid rgba(251,113,133,0.3)',
       borderRadius: 4,
       background: 'rgba(251,113,133,0.05)',
-      fontSize: 10,
+      fontSize: 11,
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
         <span style={{ color: '#fb7185', fontWeight: 700 }}>
@@ -388,7 +388,7 @@ function SpikeCard({ spike }: { spike: SpikeRecord }) {
         </div>
       )}
       {spike.recentLongTasks.length > 0 && (
-        <div style={{ color: 'var(--text-muted)', fontSize: 9 }}>
+        <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
           longtask attribution: {Array.from(new Set(spike.recentLongTasks.map((t) => t.attributedTo ?? '?'))).join(', ')}
         </div>
       )}

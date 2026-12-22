@@ -49,7 +49,7 @@ export function WhatsNewCard({ accent, existingUser, onOpen }: {
           </div>
           {h.open && (
             <button onClick={() => { setEntry(null); onOpen(h.open!); }} style={{
-              padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6, flexShrink: 0,
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, flexShrink: 0,
               background: `${accent}22`, color: accent, border: `1px solid ${accent}55`, cursor: 'pointer',
             }}>Try it</button>
           )}

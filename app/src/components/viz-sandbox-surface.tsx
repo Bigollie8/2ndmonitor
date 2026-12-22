@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
+import { Icon } from './Icon';
 import { useWaveformRef } from '../state/waveform';
 import { useSpectrumDemand } from '../state/spectrumDemand';
 import { useVizSync } from '../state/vizSync';
@@ -705,14 +706,16 @@ export function SandboxVizSurface({
           fontSize: 11, color: 'rgba(255,180,180,0.95)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           display: 'flex', gap: 10, alignItems: 'baseline',
           // Must paint above a first-party host's pointer shield (viz-milkdrop.tsx's
-          // `data-pointer-shield` sits at zIndex 1) or the ✕ below is visible but
+          // `data-pointer-shield` sits at zIndex 1) or the cross below is visible but
           // unclickable. Milkdrop chrome is 2, the Scripted picker overlay is 5.
           zIndex: 3,
         }}>
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {scriptError.line != null ? `line ${scriptError.line}: ` : ''}{scriptError.message}
           </span>
-          <span style={{ cursor: 'pointer', opacity: 0.7 }} onClick={() => setScriptError(null)}>✕</span>
+          <button aria-label="Dismiss error" onClick={() => setScriptError(null)} style={{
+            background: 'none', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', opacity: 0.7,
+          }}><Icon name="x" /></button>
         </div>
       )}
     </div>

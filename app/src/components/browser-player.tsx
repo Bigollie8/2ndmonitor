@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useBrowserWebview } from '../state/browserWebview';
 import { clearOf, readAlertRect, subscribeNativeView } from '../state/nativeView';
 import { Launchpad } from './launchpad';
+import { Icon } from './Icon';
 
 export interface Bookmark {
   id: string;
@@ -153,7 +154,7 @@ function BrowserUnavailable({ error, onExit }: { error: string; onExit: () => vo
       fontSize: 13,
     }}>
       <div style={{ maxWidth: 380 }}>
-        <div style={{ fontSize: 32, marginBottom: 12 }}>⚠</div>
+        <Icon name="triangle-alert" size={32} style={{ marginBottom: 12 }} />
         <div style={{ fontWeight: 600, marginBottom: 6 }}>Browser unavailable</div>
         <div style={{
           color: 'rgba(255,255,255,0.55)', fontSize: 11,
@@ -199,9 +200,9 @@ function ChromeBar({ onHome, onExit }: {
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
       display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px',
     }}>
-      <button onClick={onHome} style={btn} title="Home" aria-label="Home">🏠</button>
+      <button onClick={onHome} style={btn} title="Home" aria-label="Home"><Icon name="house" size={14} /></button>
       <div style={{ flex: 1 }} />
-      <button onClick={onExit} style={btn} title="Exit to visualizer" aria-label="Exit to visualizer">✕</button>
+      <button onClick={onExit} style={btn} title="Exit to visualizer" aria-label="Exit to visualizer"><Icon name="x" size={14} /></button>
     </div>
   );
 }

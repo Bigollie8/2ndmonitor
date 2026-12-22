@@ -61,14 +61,14 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{parsed.symbols.length} {parsed.symbols.length === 1 ? 'ticker' : 'tickers'}</span>
       {(editing || showEdit) && (
         <button
           onClick={() => setShowEdit((v) => !v)}
           style={{
-            padding: '3px 8px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+            padding: '3px 8px', fontSize: 11, fontWeight: 600, borderRadius: 4,
             background: showEdit ? `${accent}22` : 'rgba(255,255,255,0.05)',
             color: showEdit ? accent : 'rgba(255,255,255,0.7)',
             border: showEdit ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.08)',

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { HFTile } from './tiles';
+import { Icon } from './Icon';
 import {
   type StreamDeckButton,
   type StreamDeckConfig,
@@ -175,13 +176,13 @@ function ButtonCell({
       {editing && (
         <span style={{
           position: 'absolute', top: 4, right: 6,
-          fontSize: 10, color: 'var(--text-muted)',
-        }}>✏</span>
+          fontSize: 11, color: 'var(--text-muted)',
+        }}><Icon name="pencil" size={12} /></span>
       )}
       <span style={{ fontSize: 22, lineHeight: 1 }}>{button.icon}</span>
       {button.label && (
         <span style={{
-          fontSize: 10, color: 'rgba(255,255,255,0.65)',
+          fontSize: 11, color: 'rgba(255,255,255,0.65)',
           textAlign: 'center',
           maxWidth: '100%',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -226,7 +227,7 @@ function SizeButton({ onClick, title, children }: { onClick: () => void; title: 
       title={title}
       aria-label={title}
       style={{
-        padding: '3px 6px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+        padding: '3px 6px', fontSize: 11, fontWeight: 600, borderRadius: 4,
         background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
         border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',

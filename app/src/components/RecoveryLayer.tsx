@@ -13,7 +13,7 @@ import type { Density } from '../types';
 export function PausedTile({ title, density, accent }: { title: string; density: Density; accent: string }) {
   return (
     <HFTile title={title} accent={accent} density={density} style={{ height: '100%' }}>
-      <TileEmpty icon="❚❚" line="Paused in safe mode" />
+      <TileEmpty icon="pause" line="Paused in safe mode" />
     </HFTile>
   );
 }

@@ -228,7 +228,7 @@ fn build_menu(app: &AppHandle, shape: Shape) -> tauri::Result<(Menu<Wry>, Built)
     }
     menu.append_items(&[
         &PredefinedMenuItem::separator(app)?,
-        &item("report", "Report a problemâ€¦")?,
+        &item("report", "Report a problem…")?,
         &item("settings", "Settings")?,
         &item("updates", "Check for updates")?,
         &autostart,

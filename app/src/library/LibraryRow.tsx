@@ -4,6 +4,7 @@ import { previewSourceFor } from '../components/previewSource';
 import { PreviewImage } from '../components/PreviewImage';
 import { catalogCardTags } from '../state/catalogTags';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { Glyph } from '../components/Icon';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -55,10 +56,10 @@ export function LibraryRow({
       version={item.availableVersion}
       kind={item.kind}
       url={cfgUrl()}
-      fallback={<span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>}
+      fallback={<span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={18} /></span>}
     />
   ) : (
-    <span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>
+    <span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={18} /></span>
   );
 
   return (
@@ -83,13 +84,13 @@ export function LibraryRow({
             }}>{item.name}</span>
             {tags.map((t) => (
               <span key={t.text} style={{
-                fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
+                fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
                 padding: '2px 5px', borderRadius: 4, flexShrink: 0,
                 color: t.color, background: t.bg, textTransform: 'uppercase',
               }}>{t.text}</span>
             ))}
             {placement && placement.count > 0 && (
-              <span style={{ fontSize: 10.5, fontWeight: 600, color: accent, flexShrink: 0 }}>
+              <span style={{ fontSize: 11, fontWeight: 600, color: accent, flexShrink: 0 }}>
                 On screen{placement.count > 1 ? ` (${placement.count})` : ''}
               </span>
             )}
@@ -101,7 +102,7 @@ export function LibraryRow({
           )}
           {/* A built-in tile has no version, and its description says what it is. */}
           {(item.kind !== 'tile' || version || plan.incompatibleNote) && (
-            <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+            <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
               {item.kind}{version ? ` · v${version}` : ''}
               {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
               {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
@@ -116,7 +117,7 @@ export function LibraryRow({
               onClick={() => onAction(a)}
               disabled={disabled}
               style={{
-                padding: '3px 10px', fontSize: 10, fontWeight: 600, borderRadius: 5,
+                padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
                 background: a === 'remove' || a === 'hide' ? 'rgba(255,255,255,0.04)' : `${accent}22`,
                 color: a === 'remove' || a === 'hide' ? 'rgba(255,255,255,0.65)' : accent,
                 border: a === 'remove' || a === 'hide'

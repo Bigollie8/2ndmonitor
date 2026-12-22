@@ -87,12 +87,12 @@ export function AvatarEditor({ accent, hasAvatar, onChanged }: {
             </button>
           )}
         </div>
-        <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+        <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', lineHeight: 1.5 }}>
           {hasAvatar
             ? 'PNG or JPEG. Cropped square and resized here before upload.'
             : 'Without one you get an identicon generated from your handle.'}
         </div>
-        {error && <div style={{ fontSize: 10.5, color: '#fb7185' }}>{error}</div>}
+        {error && <div style={{ fontSize: 11, color: '#fb7185' }}>{error}</div>}
       </div>
       <input
         ref={fileRef}

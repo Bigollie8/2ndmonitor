@@ -47,7 +47,7 @@ export function FlashNotice({ kind, accent, onAnswer }: {
 export function FlashingBadge() {
   return (
     <span title={FLASH_WARNING} style={{
-      padding: '2px 6px', fontSize: 9, fontWeight: 700, letterSpacing: '.05em', borderRadius: 4, whiteSpace: 'nowrap',
+      padding: '2px 6px', fontSize: 11, fontWeight: 700, letterSpacing: '.05em', borderRadius: 4, whiteSpace: 'nowrap',
       color: '#fbbf24', background: 'rgba(40,28,4,0.85)', border: '1px solid rgba(245,158,11,0.35)', textTransform: 'uppercase',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>Flashing</span>

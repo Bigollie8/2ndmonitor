@@ -23,6 +23,7 @@ import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { Icon } from './Icon';
 
 // Every style except the two engines is now a marketplace bundle rendered by
 // SandboxVizSurface — there is no per-style React component left to import.
@@ -419,7 +420,7 @@ function VizEmptyState({ accent }: { accent: string }) {
       alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24,
       textAlign: 'center', background: '#06070a',
     }}>
-      <div style={{ fontSize: 26, opacity: 0.5 }}>◢</div>
+      <Icon name="audio-lines" size={28} style={{ opacity: 0.5 }} />
       <div style={{ fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
         No visualizers installed
       </div>
@@ -428,9 +429,9 @@ function VizEmptyState({ accent }: { accent: string }) {
         one — or use Restore defaults to bring the originals back.
       </div>
       <div style={{
-        marginTop: 4, fontSize: 10, letterSpacing: '.06em', color: accent,
+        marginTop: 4, fontSize: 11, letterSpacing: '.06em', color: accent,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      }}>⚙ OPEN THE LIBRARY</div>
+      }}>OPEN THE LIBRARY</div>
     </div>
   );
 }
@@ -505,7 +506,7 @@ export function VizOverlay({
             cursor: 'pointer',
           }}
         >
-          <span style={{ color: accent }}>◈</span>
+          <Icon name="audio-lines" size={14} style={{ color: accent }} />
           {styleEntry?.label ?? 'Visualizer'}
         </button>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -526,8 +527,8 @@ export function VizOverlay({
               color: videoEnabled ? accent : (videoAvailable ? overlayBtn.color : 'var(--text-disabled)'),
               cursor: videoAvailable ? 'pointer' : 'not-allowed',
             }}
-          >📺</button>
-          <button onClick={onToggleImmersive} aria-label={immersive ? 'Show overlay' : 'Immersive mode'} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}>{immersive ? '⛶' : '⛶'}</button>
+          ><Icon name="tv" size={14} /></button>
+          <button onClick={onToggleImmersive} aria-label={immersive ? 'Show overlay' : 'Immersive mode'} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}><Icon name="maximize" size={14} /></button>
         </div>
       </div>
       <div style={{
@@ -541,7 +542,7 @@ export function VizOverlay({
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
           </CoverArt>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, transition: 'color var(--dur-track)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playing ? '● Now playing' : 'Paused'}</div>
+            <div style={{ fontSize: 11, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, transition: 'color var(--dur-track)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playing ? '● Now playing' : 'Paused'}</div>
             <TrackText song={`${track.title}|${track.artist}`}>
             <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[track.artist, track.album].filter(Boolean).join(' — ')}</div>
@@ -555,12 +556,12 @@ export function VizOverlay({
         )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
-            <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
+            <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}><Icon name="skip-back" size={13} solid /></button>
             <PlayButton
               playback={playback} size={16}
               style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999 }}
             />
-            <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
+            <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}><Icon name="skip-forward" size={13} solid /></button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
             <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="inline" />
@@ -682,7 +683,7 @@ function NoAudioChip({ accent, onOpenSettings }: { accent: string; onOpenSetting
     }}>
       <span>Not hearing your audio</span>
       <button onClick={onOpenSettings} style={{ ...btn, color: accent, fontWeight: 600 }}>See why</button>
-      <button onClick={() => setShown(false)} aria-label="Dismiss" title="Dismiss" style={{ ...btn, color: 'var(--text-muted)' }}>✕</button>
+      <button onClick={() => setShown(false)} aria-label="Dismiss" title="Dismiss" style={{ ...btn, color: 'var(--text-muted)' }}><Icon name="x" size={14} /></button>
     </div>
   );
 }
@@ -826,7 +827,7 @@ export function VizHero({
             border: '1px solid rgba(255,255,255,0.08)',
             color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 13,
           }}
-        >✕</button>
+        ><Icon name="x" size={14} /></button>
       )}
     </div>
   );

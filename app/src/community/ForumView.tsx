@@ -27,7 +27,7 @@ function Author({ handle, displayName, avatarSeed, accent, hasAvatar, fallbackAc
         alt="" width={20} height={20}
         style={{ borderRadius: 5, objectFit: 'cover', border: `1px solid ${tint}44` }}
       />
-      <span style={{ fontSize: 10.5, fontFamily: MONO, color: tint }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: tint }}>
         {handle ? `@${handle}` : displayName ?? 'someone'}
       </span>
     </span>
@@ -153,7 +153,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
           <Author {...open} fallbackAccent={accent} />
-          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {when(open.createdAt)}
           </span>
         </div>
@@ -179,7 +179,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
               <div key={r.id}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Author {...r} fallbackAccent={accent} />
-                  <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                  <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                     {when(r.createdAt)}
                   </span>
                   <div style={{ flex: 1 }} />
@@ -310,7 +310,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 }}>
                 <Author {...t} fallbackAccent={accent} />
-                <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   {t.replyCount} {t.replyCount === 1 ? 'reply' : 'replies'} · {when(t.lastAt)}
                 </span>
               </div>
@@ -324,7 +324,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
 
 const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-  fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
+  fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
 };
 
 const primaryBtn = (accent: string, disabled: boolean): React.CSSProperties => ({

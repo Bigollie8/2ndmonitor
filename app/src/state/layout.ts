@@ -340,9 +340,13 @@ export function resizeRectFrac(
   dx: number,
   dy: number,
   canvasPx: { w: number; h: number },
-  { snap, topInsetPx = CHROME_TOP_PX }: { snap: boolean; topInsetPx?: number },
+  { snap, topInsetPx = CHROME_TOP_PX }: {
+    /** true = the grid; a function places the edge itself (state/snapping.ts). */
+    snap: boolean | ((v: number, axis: 'x' | 'y') => number);
+    topInsetPx?: number;
+  },
 ): Rect {
-  const at = snap ? snapFrac : (v: number) => v;
+  const at = typeof snap === 'function' ? snap : snap ? snapFrac : (v: number) => v;
   // A tile already under the minimum (see renderRectFrac) keeps its size as its
   // own floor instead of jumping up to the minimum on the first pointer move.
   const minW = Math.min(orig.w, MIN_SIZE_PX.w / canvasPx.w);
@@ -351,15 +355,15 @@ export function resizeRectFrac(
   const bottom = orig.y + orig.h;
   const next = { ...orig };
   if (edge.includes('e')) {
-    next.w = Math.max(minW, Math.min(1, at(right + dx)) - orig.x);
+    next.w = Math.max(minW, Math.min(1, at(right + dx, 'x')) - orig.x);
   } else if (edge.includes('w')) {
-    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx)));
+    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx, 'x')));
     next.w = right - next.x;
   }
   if (edge.includes('s')) {
-    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy)) - orig.y);
+    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy, 'y')) - orig.y);
   } else if (edge.includes('n')) {
-    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy)));
+    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy, 'y')));
     next.h = bottom - next.y;
   }
   return next;
@@ -386,9 +390,9 @@ export function snapFrac(v: number): number {
  * payloads are preserved. An impossible minimum-size fit is reported, never
  * silently turned into overlapping tiles. */
 export function arrangeTiles(tiles: TileInstance[], canvas: { w: number; h: number },
-  orientation: Orientation): TileInstance[] {
+  orientation: Orientation, topInsetPx: number = CHROME_TOP_PX): TileInstance[] {
   if (!tiles.length) return tiles;
-  const rawTop = CHROME_TOP_PX / canvas.h;
+  const rawTop = topInsetPx / canvas.h;
   const rawBottom = 1 - CHROME_BOTTOM_PX / canvas.h;
   let best: Rect[] | null = null;
   let bestCost = Infinity;
@@ -420,9 +424,9 @@ export function arrangeTiles(tiles: TileInstance[], canvas: { w: number; h: numb
     if (best) break;
   }
   if (!best || !Number.isFinite(canvas.w) || !Number.isFinite(canvas.h) || canvas.w <= 0 || canvas.h <= 0) {
-    throw new Error('Not enough room to auto-fit these tiles. Enlarge the window or remove a tile.');
+    throw new Error('Not enough room for all these tiles. Enlarge the window or remove a tile.');
   }
-  return tiles.map((tile, i) => ({ ...tile, rect: clampRectFrac(best![i]!, canvas) }));
+  return tiles.map((tile, i) => ({ ...tile, rect: clampRectFrac(best![i]!, canvas, topInsetPx) }));
 }
 
 /** Display-time clamp against the fixed-pixel chrome bars (0.9.4).
@@ -588,6 +592,12 @@ export function migrateLegacyProfileToOrientations<T extends {
  *  never disagree about what "overlaps" means. */
 export function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/** A visualizer with tiles sitting on it is a backdrop, not a neighbour. */
+export function isBackdrop(tile: TileInstance, tiles: TileInstance[]): boolean {
+  return tile.type === 'viz' && tiles.some(({ rect: r, type }) => type !== 'viz'
+    && rectsOverlap(tile.rect, { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 1e-9, h: 1e-9 }));
 }
 
 /** Find a snap-aligned, non-overlapping rect close to `preferred`. If `preferred`

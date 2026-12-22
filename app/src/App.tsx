@@ -92,6 +92,7 @@ import { setWindowHidden } from './state/framePace';
 import { applyMotionSetting, exitMs, resolveMotionSetting, useReducedMotion } from './state/motion';
 import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm, setVizHeld } from './state/calmViz';
 import { isNudgeKey } from './state/nudgeKeys';
+import { neighboursOf } from './state/snapping';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps, easeViz } from './components/viz';
 import { EASE, type GameMode, type PowerView } from './state/powerMode';
 import { usePower } from './state/usePower';
@@ -152,6 +153,10 @@ import { SETTINGS_KEYWORDS } from './state/settingsSearch';
 import { bootInfo, pausedInSafeMode } from './state/recovery';
 import { countTypes, setReportContext } from './state/problemReport';
 import { PausedTile, RecoveryLayer } from './components/RecoveryLayer';
+import { BrandMark, Icon } from './components/Icon';
+import { TidyPreview, type TidyMode } from './components/TidyPreview';
+import { placeNewTile } from './state/tidy';
+import { appliedUiScale, effectiveUiScale, noteUiScale, unzoomedWindow } from './state/uiScale';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -376,8 +381,6 @@ const SEED_SETTLE_WATCHDOG_MS = 8_000;
  *  0.9.24, so nobody's existing window changes. */
 const SHORT_CANVAS_PX = 540;
 
-const clampScale = (scale: number) => Math.max(0.75, Math.min(1.5, scale || 1));
-
 const TWEAK_DEFAULTS: TweakState = {
   // Bars is a bundle now, not a built-in — this names the seed zip that
   // `seed_sync` installs on first run, so an out-of-the-box install still
@@ -537,7 +540,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
     // so the Notes tile isn't empty when a friend opens the app.
     if (isFirstLaunch) {
       next.todos = [
-        { id: newId(), text: 'Try clicking ⛶ on the visualizer for immersive mode', done: false, createdAt: Date.now() - 2000 },
+        { id: newId(), text: 'Try the expand button on the visualizer for immersive mode', done: false, createdAt: Date.now() - 2000 },
         { id: newId(), text: 'Press V to cycle visualizer styles', done: false, createdAt: Date.now() - 1000 },
       ];
     }
@@ -1115,28 +1118,31 @@ export default function App() {
   // zoom itself applies once, when the value settles. Also propagated to
   // the browser-player CHILD webview (0.9.6, "scaling for the media hub
   // doesnt apply") — children never inherit the main webview's zoom.
+  // The zoom in force. State as well as uiScale's own note, to redraw on.
   const [appliedScale, setAppliedScale] = useState(1);
+  const scaleWindow = useCanvas();
+  const scaleSetRef = useRef(false);
   useEffect(() => {
     const id = window.setTimeout(() => {
       void (async () => {
         try {
-          const factor = clampScale(t.uiScale);
-          // Counter-scale for chrome that must stay a CONSTANT apparent size
-          // while the dashboard zooms — the Settings panel consumes this so
-          // adjusting the slider doesn't resize the very surface holding it
-          // (0.9.7). Set it in the same tick as the zoom so both land in one
-          // relayout. Also set in browser dev (no tauri) so headless checks
-          // see it.
-          document.documentElement.style.setProperty('--ui-counter-scale', String(1 / factor));
+          const factor = effectiveUiScale(t.uiScale, unzoomedWindow());
+          // The window size is a dependency (the limit depends on it) and our
+          // own zoom changes it, so ignore the rounding that comes back.
+          if (scaleSetRef.current && Math.abs(factor - appliedUiScale()) < 0.01) return;
           const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-          await getCurrentWebview().setZoom(factor);
+          const webview = getCurrentWebview();
+          // Same tick as the zoom, so Settings and the page relayout together.
+          scaleSetRef.current = true;
+          noteUiScale(factor);
+          await webview.setZoom(factor);
           setBrowserPlayerZoom(factor);
           setAppliedScale(factor);
         } catch { /* browser dev — no tauri */ }
       })();
     }, 150);
     return () => window.clearTimeout(id);
-  }, [t.uiScale]);
+  }, [t.uiScale, scaleWindow.w, scaleWindow.h]);
 
   // Push the EQ state to Equalizer APO whenever it changes (and once at
   // boot, so a persisted curve survives restarts). Debounced: a slider drag
@@ -1645,7 +1651,7 @@ export default function App() {
   });
   // The larger of the wanted and the applied scale: while the two differ, a
   // window that is tall enough must not lose its bar for a moment.
-  const zoom = Math.max(appliedScale, clampScale(t.uiScale));
+  const zoom = Math.max(appliedScale, effectiveUiScale(t.uiScale, unzoomedWindow()));
   // A display this short (a bar display, 480 px tall) has no room for a
   // permanent bar, so it hides there whatever the setting says.
   const autoHideTopBar = t.autoHideTopBar || (!isPhone && canvas.h * zoom < SHORT_CANVAS_PX);
@@ -1673,6 +1679,10 @@ export default function App() {
     layoutHistory.move(activeProfile.id, orientation, direction);
   };
   const [checkpointNotice, setCheckpointNotice] = useState('');
+  // The arrangement being previewed in edit mode, if any.
+  const [tidyMode, setTidyMode] = useState<TidyMode | null>(null);
+  useEffect(() => { if (!editMode) setTidyMode(null); }, [editMode]);
+  useEffect(() => setTidyMode(null), [activeProfile.id, orientation]);
   useEffect(() => setCheckpointNotice(''), [activeProfile.id, orientation]);
   const historyAvailable = layoutHistory.available(activeProfile.id, orientation);
 
@@ -1767,6 +1777,23 @@ export default function App() {
 
   // Viewport fitting belongs to renderRectFrac. Keep preferred geometry intact
   // when moving to a smaller screen; returning restores the saved arrangement.
+  /** Point out a tile that was just added, and offer a way out if it had to
+   *  land on top of others. */
+  const showNewTile = (instanceId: string, fits: boolean) => {
+    setSelectedInstanceId(instanceId);
+    setSpotlightId(instanceId);
+    if (fits) return;
+    offerUndo({
+      message: 'There was no free space, so the new tile is on top of others',
+      label: 'Make room',
+      undo: () => {
+        if (openPanelRef.current) closePanel[openPanelRef.current]();
+        setShowMarket(false);
+        setEditMode(true);
+        setTidyMode('tidy');
+      },
+    });
+  };
   const addTileByType = (type: TileType) => {
     if (findInstance(activeOrientation.tiles, type)) return;
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
@@ -1776,12 +1803,12 @@ export default function App() {
     // Same empty-slot placement as addTileInstance (0.9.8) — this path used
     // the raw default rect and could bury the new tile inside an existing
     // one. occupiedRects excludes the viz backdrop on purpose.
-    const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
+    const { rect, fits } = placeNewTile(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
+    const instanceId = newId();
     updateActiveOrientation({
-      tiles: addInstance(activeOrientation.tiles, {
-        instanceId: newId(), type, rect,
-      }),
+      tiles: addInstance(activeOrientation.tiles, { instanceId, type, rect }),
     });
+    showNewTile(instanceId, fits);
   };
   // Places a new instance of `type` on the active orientation, in the first
   // empty snap-aligned slot near its default rect — the same placement logic
@@ -1798,10 +1825,11 @@ export default function App() {
     if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId, type })); return instanceId; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
     const preferred = isBundleTile(type) ? DEFAULT_BUNDLE_TILE_RECT[orientation] : defaults[type];
-    const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
+    const { rect, fits } = placeNewTile(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
     updateActiveOrientation({
       tiles: addInstance(activeOrientation.tiles, { instanceId, type, rect }),
     });
+    showNewTile(instanceId, fits);
     return instanceId;
   };
   // "Use now" / "Add to dashboard" from the Store and the Library. The decision
@@ -1812,17 +1840,11 @@ export default function App() {
   });
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   useEffect(() => {
-    if (spotlightId === null) return;
+    // It starts counting once nothing covers the tile.
+    if (spotlightId === null || openPanel !== null) return;
     const timer = setTimeout(() => setSpotlightId(null), 2500);
     return () => clearTimeout(timer);
-  }, [spotlightId]);
-  // Added behind the Library's dialog: pointed out once that is out of the way.
-  const addedInLibraryRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (showContentLibrary || addedInLibraryRef.current === null) return;
-    setSpotlightId(addedInLibraryRef.current);
-    addedInLibraryRef.current = null;
-  }, [showContentLibrary]);
+  }, [spotlightId, openPanel]);
   // A shared layout always becomes a new profile, never a change to one. Only
   // the arrangement is taken: colours and the visualizer are shared by every
   // profile, so applying the author's would restyle dashboards they never saw.
@@ -1971,7 +1993,7 @@ export default function App() {
       ({ id: `action:${id}`, group: 'Actions', label, run, hint, keywords });
     return [
       action('edit', editMode ? 'Finish editing' : 'Edit layout', () => setEditMode((m) => !m), shortcutLabel('mod+E'), 'move resize arrange tiles'),
-      action('fullscreen', isFullscreen ? 'Leave fullscreen' : 'Fullscreen', () => void toggleFullscreen(), 'F11', 'full screen'),
+      action('fullscreen', isFullscreen ? 'Leave fullscreen' : 'Fullscreen', () => void toggleFullscreen(), IS_MAC ? '⌃⌘F' : 'F11', 'full screen'),
       visualsPausedUntil === null
         ? action('pause', 'Pause visuals', () => pauseVisuals(null), undefined, 'stop freeze visualizer')
         : action('pause', 'Resume visuals', resumeVisuals, undefined, 'start visualizer'),
@@ -2480,6 +2502,7 @@ export default function App() {
               suppressBackdropBlur={overViz || instance === enlarged}
               editing={editMode}
               snap={t.editSnap}
+              neighbours={() => neighboursOf(instance.instanceId, activeOrientation.tiles, canvas, topInsetPx)}
               topInsetPx={topInsetPx}
               selected={selectedInstanceId === instance.instanceId}
               highlight={spotlightId === instance.instanceId}
@@ -2522,7 +2545,7 @@ export default function App() {
                   tileData.copy(tile.instanceId, copy.instanceId);
                   return copy;
                 }),
-                canvas, orientation,
+                canvas, orientation, topInsetPx,
               ),
             })}
             onUndo={() => layoutActionsRef.current('undo')}
@@ -2547,12 +2570,7 @@ export default function App() {
       {editMode && !isPhone && (
           <EditModeOverlay
             historyControls={<span className="feature-controls" style={{ display: 'contents' }}>
-              <button disabled={!activeOrientation.tiles.length} title="Arrange tiles into a non-overlapping grid (undoable)" onClick={() => {
-                try {
-                  updateActiveOrientation({ tiles: arrangeTiles(activeOrientation.tiles, canvas, orientation) });
-                  setCheckpointNotice('Tiles auto-fitted');
-                } catch (error) { setCheckpointNotice(String(error instanceof Error ? error.message : error)); }
-              }}>Auto-fit</button>
+              <button disabled={!activeOrientation.tiles.length} aria-pressed={tidyMode !== null} title="Even out the gaps and edges. Shows a preview first" onClick={() => setTidyMode(tidyMode ? null : 'tidy')}>Tidy</button>
               <button disabled={!historyAvailable.undo} onClick={() => layoutActionsRef.current('undo')} title={`Undo (${shortcutLabel('mod+Z')})`}>Undo</button>
               <button disabled={!historyAvailable.redo} onClick={() => layoutActionsRef.current('redo')} title={`Redo (${shortcutLabel('mod+Shift+Z')})`}>Redo</button>
               <button onClick={() => { updateActiveProfile({ layoutCheckpoints: { ...activeProfile.layoutCheckpoints, [orientation]: structuredClone(activeOrientation) } }); setCheckpointNotice('Checkpoint saved'); }} title="Keep this arrangement for recovery after a restart">Save checkpoint</button>
@@ -2585,6 +2603,17 @@ export default function App() {
             topInsetPx={topInsetPx}
           />
         )}
+      {editMode && !isPhone && tidyMode && (
+        <TidyPreview
+          accent={accent} tiles={activeOrientation.tiles} canvas={canvas} orientation={orientation} topInsetPx={topInsetPx}
+          mode={tidyMode} setMode={setTidyMode} onCancel={() => setTidyMode(null)}
+          labelFor={(tile) => tile.name ?? tileCatalog.find((e) => e.type === tile.type)?.meta.label ?? tile.type}
+          onApply={(tiles) => {
+            updateActiveOrientation({ tiles });
+            setTidyMode(null);
+          }}
+        />
+      )}
       </div>
         <Presence>
         {showSwitcher && (
@@ -2632,6 +2661,7 @@ export default function App() {
         {showOnboarding && (
           <ErrorBoundary surface="Setup" onClose={() => { setTweak('onboardingDone', true); setShowOnboarding(false); }}>
           <Onboarding
+            uiScale={t.onboardingDone ? t.uiScale : null}
             spectrumRef={spectrumRef}
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
             reduceFlashing={t.vizReduceFlashing}
@@ -2648,6 +2678,7 @@ export default function App() {
               // Location chosen in onboarding (0.9.6): the existing
               // t.weatherLocation effect pushes it to Rust, so every
               // location-aware tile updates from this one write.
+              if (result?.uiScale) setTweak('uiScale', result.uiScale);
               if (result?.weatherLocation) {
                 setTweak('weatherLocation', result.weatherLocation);
               }
@@ -2747,9 +2778,9 @@ export default function App() {
             onAddTileInstance={(type) => {
               const id = addTileInstance(type);
               setSelectedInstanceId(id);
-              addedInLibraryRef.current = id;
+              setSpotlightId(id); // also when it was there already
             }}
-            onShowTile={(type) => { addedInLibraryRef.current = null; setShowContentLibrary(false); showTile(type); }}
+            onShowTile={(type) => { setShowContentLibrary(false); showTile(type); }}
             initialKind={libraryForTiles ? 'tile' : 'all'}
             onUse={(item) => {
               if (!performUse(item)) return false;
@@ -3127,7 +3158,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   };
 
   const ghostButton: React.CSSProperties = {
-    padding: '5px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
+    minHeight: 28, padding: '5px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
     background: 'transparent', color: 'rgba(255,255,255,0.7)',
     border: '1px solid var(--control-border, rgba(255,255,255,0.1))',
     cursor: 'pointer', fontWeight: 600,
@@ -3176,7 +3207,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ width: 16, height: 16, borderRadius: 5, background: `linear-gradient(135deg, ${accent}, ${accent}99)` }} />
+        <BrandMark size={18} />
         <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.01em' }}>Hub</span>
       </div>
       <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)' }} />
@@ -3197,7 +3228,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           padding: '5px 8px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
           background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid transparent', cursor: 'pointer',
-        }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
+        }}>{overflow > 0 ? `+${overflow} More` : <><Icon name="chevrons-up-down" size={12} /> More</>}</button>
       </div>
       <div style={{ flex: 1 }} {...(IS_MAC || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
       <button onClick={() => setEditMode(!editMode)} style={{
@@ -3207,9 +3238,10 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         color: editMode ? '#000' : 'rgba(255,255,255,0.7)',
         border: editMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
       }}>
-        <span>✎ Edit</span>
+        <Icon name="pencil" size={13} />
+        <span>Edit</span>
         <span style={{
-          fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'var(--text-muted)',
           fontWeight: 500, letterSpacing: '.03em',
         }}>{shortcutLabel('mod+E')}</span>
@@ -3220,14 +3252,14 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           onClick={() => setStreamerMode(false)}
           title="Streamer mode is on: location, messages, window titles and notes are hidden. Click to turn it off"
           style={{ ...ghostButton, background: accent, color: '#000', border: '1px solid transparent', whiteSpace: 'nowrap' }}
-        >⊘ Streamer</button>
+        ><Icon name="eye-off" size={13} /> Streamer</button>
       )}
       {contentUpdates > 0 && (
         <button
           onClick={onContentUpdates}
           title={`${contentUpdates} installed ${contentUpdates === 1 ? 'item has an update' : 'items have updates'}. Open the Library`}
           style={{ ...ghostButton, padding: '5px 9px', color: accent, border: `1px solid ${accent}55` }}
-        >↑ {contentUpdates}</button>
+        ><Icon name="arrow-up" size={13} /> {contentUpdates}</button>
       )}
       <button
         onClick={onNotifications}
@@ -3235,12 +3267,12 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         style={{ ...ghostButton, padding: '5px 9px', position: 'relative' }}
       >
-        ✦
+        <Icon name="bell" size={15} />
         {unread > 0 && (
           <span style={{
-            position: 'absolute', top: 1, right: 1, minWidth: 13, height: 13,
+            position: 'absolute', top: -5, right: -5, minWidth: 16, height: 16,
             borderRadius: 999, background: accent, color: '#06070a',
-            fontSize: 8, fontWeight: 800, lineHeight: '13px', textAlign: 'center',
+            fontSize: 11, fontWeight: 800, lineHeight: '16px', textAlign: 'center',
             padding: '0 3px',
           }}>{unread > 99 ? '99+' : unread}</span>
         )}
@@ -3250,8 +3282,8 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         onClick={onMarket}
         title="Marketplace — new tiles, visualizers and presets"
         style={{ ...ghostButton, whiteSpace: 'nowrap' }}
-      >⇄ Marketplace</button>
-      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
+      ><Icon name="store" size={15} /> Marketplace</button>
+      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}><Icon name="settings" size={15} /></button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
@@ -3262,7 +3294,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             ...ghostButton, padding: '5px 9px', whiteSpace: 'nowrap',
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
           }}
-        >⋯{compact ? '' : ' Menu'}</button>
+        ><Icon name="ellipsis" size={15} />{compact ? '' : ' Menu'}</button>
         <Presence>
         {menuOpen && (
           <div style={{
@@ -3279,7 +3311,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Find anything</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{shortcutLabel('mod+K')}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{shortcutLabel('mod+K')}</span>
             </button>
             <button
               onClick={() => { closeMenuForDialog(); onCommunity(); }}
@@ -3288,7 +3320,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Community</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>creators, forum</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>creators, forum</span>
             </button>
             <button
               onClick={() => { closeMenuForDialog(); onProfile(); }}
@@ -3297,7 +3329,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Your profile</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>marketplace account</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>marketplace account</span>
             </button>
             {onAdmin && (
             <button
@@ -3307,7 +3339,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Staff</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>users and reports</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>users and reports</span>
             </button>
             )}
             <button
@@ -3318,7 +3350,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Streamer mode</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{streamerMode ? 'On' : 'Off'}</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{streamerMode ? 'On' : 'Off'}</span>
             </button>
             <div style={{ height: 1, margin: '4px 6px', background: 'rgba(255,255,255,0.08)' }} />
             <button
@@ -3328,7 +3360,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Replay setup</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>↻</span>
+              <Icon name="rotate-ccw" size={12} style={{ color: 'var(--text-muted)' }} />
             </button>
             <button
               onClick={() => { closeMenuForDialog(); onShortcuts(); }}
@@ -3338,7 +3370,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             >
               <span>Keyboard shortcuts</span>
               <span style={{
-                fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+                fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 color: 'var(--text-muted)',
                 background: 'rgba(255,255,255,0.06)', borderRadius: 4, padding: '1px 6px',
               }}>?</span>
@@ -3406,21 +3438,21 @@ function WindowControls({ closeTitle, onClose }: { closeTitle: string; onClose: 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 6 }}>
       <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)', marginRight: 6 }} />
-      <button title="Minimize" aria-label="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}>─</button>
+      <button title="Minimize" aria-label="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}><Icon name="minus" size={14} /></button>
       <button
         title={maximized ? 'Restore' : 'Maximize'}
         aria-label={maximized ? 'Restore' : 'Maximize'}
         onClick={act('toggleMaximize')}
         style={{ ...base, fontSize: 11 }}
         {...hover('rgba(255,255,255,0.08)', '#fff')}
-      >{maximized ? '❐' : '☐'}</button>
+      ><Icon name={maximized ? 'copy' : 'square'} size={12} /></button>
       <button
         title={closeTitle}
         aria-label="Close window"
         onClick={onClose}
         style={base}
         {...hover('rgba(239,68,68,0.85)', '#fff')}
-      >✕</button>
+      ><Icon name="x" size={15} /></button>
     </div>
   );
 }
@@ -3441,14 +3473,14 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
     <div style={{
       position: 'absolute', top: 64, left: '50%', transform: 'translateX(-50%)',
       zIndex: 11, pointerEvents: 'none',
-      fontSize: 10, color: accent, padding: '4px 10px',
+      fontSize: 11, color: accent, padding: '4px 10px',
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(8px)',
       borderRadius: 5, border: `1px solid ${accent}44`,
       boxShadow: `0 4px 18px rgba(0,0,0,0.4), 0 0 12px ${accent}22`,
       letterSpacing: '.05em', whiteSpace: 'nowrap',
       opacity: visible ? 1 : 0, transition: 'opacity var(--dur-base) var(--ease-standard)',
     }}>
-      ◐ Theme synced to “{title}”
+      <Icon name="palette" size={12} /> Theme synced to “{title}”
     </div>
   );
 }
@@ -3479,14 +3511,14 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
             Keyboard shortcuts
           </span>
           <span style={{
-            fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+            fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             color: accent, background: `${accent}15`, border: `1px solid ${accent}44`,
             borderRadius: 4, padding: '1px 7px',
           }}>?</span>
         </div>
         {(['Everywhere', 'Editing'] as const).map((group) => (
           <Fragment key={group}>
-          <div style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text-muted)', padding: '10px 0 4px' }}>{group}</div>
+          <div style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text-muted)', padding: '10px 0 4px' }}>{group}</div>
           {SHORTCUTS.filter((s) => s.group === group).map(({ id, combos, desc }, i) => (
           <div key={id} style={{
             display: 'flex', alignItems: 'center', gap: 14, padding: '7px 0',
@@ -3635,7 +3667,7 @@ function BottomStatus({
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
       borderTop: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       display: 'flex', alignItems: 'center', padding: '0 18px', gap: 18, zIndex: 10,
-      fontSize: 10.5, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+      fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>
       <span style={{ color: accent }}>● {tileCount} tile{tileCount === 1 ? '' : 's'}</span>
       {streamer && (

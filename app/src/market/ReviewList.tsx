@@ -82,11 +82,11 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
             <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>{r.author}</span>
             {r.stars != null && (
-              <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+              <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                 {'★'.repeat(r.stars)}{'☆'.repeat(5 - r.stars)}
               </span>
             )}
-            <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+            <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
               {new Date(r.createdAt * 1000).toLocaleDateString()}
             </span>
             {r.id && (
@@ -94,7 +94,7 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
                 onClick={() => void doReport(r)}
                 style={{
                   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                  fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)',
+                  fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
                 }}
               >report</button>
             )}

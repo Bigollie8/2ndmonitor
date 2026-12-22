@@ -32,6 +32,7 @@ const LEGAL = join(APP, 'src-tauri', 'resources', 'legal');
 
 /** Things copied into the app that no package manager knows are there. */
 const PRESET_PACK = join(APP, 'src', 'components', 'milkdrop-starter-pack.json');
+const ICON_LICENCE = join(APP, 'src', 'components', 'iconPaths.LICENSE.txt');
 const FONTS = [
   { name: 'Inter', url: 'https://github.com/rsms/inter', file: 'OFL-Inter.txt' },
   { name: 'JetBrains Mono', url: 'https://github.com/JetBrains/JetBrainsMono', file: 'OFL-JetBrainsMono.txt' },
@@ -183,6 +184,7 @@ function build() {
       name: `${f.name} (font)`, version: '', texts: [readFileSync(join(APP, 'public', 'fonts', f.file), 'utf8')],
     })),
     { name: 'butterchurn-presets', version: '', texts: licenceTexts(presetPackDir) },
+    { name: 'Lucide (icons)', version: '', texts: [readFileSync(ICON_LICENCE, 'utf8')] },
   ];
   const presets = Object.keys(JSON.parse(readFileSync(PRESET_PACK, 'utf8')));
   const unknown = [...npm, ...cargo].filter((r) => r.license === 'UNKNOWN');
@@ -203,6 +205,11 @@ after changing dependencies. It covers the Windows and macOS builds together.
 Each is licensed under the SIL Open Font License 1.1.
 
 ${FONTS.map((f) => `- [${f.name}](${f.url})`).join('\n')}
+
+## Icons (bundled with the application)
+
+The interface icons are copied from [Lucide](https://lucide.dev) under the ISC
+licence. Some of them derive from Feather, under the MIT licence.
 
 ## MilkDrop presets (bundled with the application)
 

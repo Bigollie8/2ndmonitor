@@ -30,7 +30,7 @@ export function PermissionList({ item, accent }: {
           display: 'flex', gap: 8, alignItems: 'baseline',
           fontSize: 11.5, color: 'rgba(255,255,255,0.7)',
         }}>
-          <span style={{ color: warn ? '#fbbf24' : accent, fontFamily: MONO, fontSize: 10 }}>▸</span>
+          <span style={{ color: warn ? '#fbbf24' : accent, fontFamily: MONO, fontSize: 11 }}>▸</span>
           <span>{describePermission(p)}</span>
         </li>
       ))}

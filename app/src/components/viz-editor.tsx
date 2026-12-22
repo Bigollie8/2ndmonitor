@@ -154,7 +154,7 @@ export function VizEditor({ id, accent, liveError, onClose }: {
       <div ref={hostRef} style={{ flex: 1, overflow: 'hidden' }} />
 
       <div style={{
-        padding: '5px 12px', fontSize: 10, color: 'var(--text-muted)',
+        padding: '5px 12px', fontSize: 11, color: 'var(--text-muted)',
         borderTop: '1px solid rgba(255,255,255,0.06)',
       }}>
         Saves hot-reload the tile behind this editor (~2s). API v1: viz.on('frame', cb) · viz.settings — see the template comments.

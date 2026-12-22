@@ -33,7 +33,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
     : gold.changePct > 0 ? '#22c55e' : (gold.changePct < 0 ? '#ef4444' : 'rgba(255,255,255,0.7)');
 
   const headRight = (
-    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
+    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
       Gold futures · USD
     </span>
   );
@@ -49,7 +49,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
           skeletonRows={2}
           errorLine="Can't reach the quote service."
           isEmpty={!gold}
-          empty={<TileEmpty icon="◉" line="No gold price available right now." />}
+          empty={<TileEmpty icon="coins" line="No gold price available right now." />}
         >
           {gold && (
           <>

@@ -13,6 +13,8 @@ import { redactLocation } from '../state/streamer';
 import { formatClockParts, formatHourLabel } from '../state/dateTime';
 import { formatTemp, type TempUnit, formatWind, type WindUnit } from '../state/units';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity, location, sceneMoving }: {
   density: Density; accent: string; accent2: string; streamer?: boolean;
@@ -62,7 +64,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       title="Now & forecast"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           {weather ? <span title={view?.staleText ?? undefined}>{redactLocation(weather.location, streamer)}</span> : ''}
         </span>
       }
@@ -104,10 +106,10 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             )}
             {weather && (
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
-                <Stat icon="☀" label="" value={weather.sunrise} />
-                <Stat icon="☾" label="" value={weather.sunset} />
-                <Stat icon="◐" label="" value={`${weather.humidity}%`} />
-                <Stat icon="≋" label="" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
+                <Stat icon="sunrise" label="" value={weather.sunrise} />
+                <Stat icon="sunset" label="" value={weather.sunset} />
+                <Stat icon="droplets" label="" value={`${weather.humidity}%`} />
+                <Stat icon="wind" label="" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
               </div>
             )}
           </div>
@@ -141,12 +143,12 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             {weather && (
               <div style={{
                 display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: '4px 14px',
-                fontSize: 10.5, color: 'rgba(255,255,255,0.65)',
+                fontSize: 11, color: 'rgba(255,255,255,0.65)',
               }}>
-                <Stat icon="☀" label="rise" value={weather.sunrise} />
-                <Stat icon="☾" label="set"  value={weather.sunset} />
-                <Stat icon="◐" label="hum"  value={`${weather.humidity}%`} />
-                <Stat icon="≋" label="wind" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
+                <Stat icon="sunrise" label="rise" value={weather.sunrise} />
+                <Stat icon="sunset" label="set"  value={weather.sunset} />
+                <Stat icon="droplets" label="hum"  value={`${weather.humidity}%`} />
+                <Stat icon="wind" label="wind" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
               </div>
             )}
           </div>
@@ -257,7 +259,7 @@ function HourlyCell({
       position: 'relative',
     }}>
       <span style={{
-        fontSize: 9, fontWeight: 600,
+        fontSize: 11, fontWeight: 600,
         color: isNow ? accent : 'rgba(255,255,255,0.55)',
         textTransform: 'uppercase', letterSpacing: '.06em',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -271,7 +273,7 @@ function HourlyCell({
       }}>{hour ? formatTemp(hour.temp_f, 'f', tempUnit) : '—'}</span>
       {showRain && hour && (
         <span style={{
-          fontSize: 8, color: '#60a5fa',
+          fontSize: 11, color: '#60a5fa',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{hour.precip_pct}%</span>
       )}
@@ -286,11 +288,11 @@ function hourLabelOf(hour: import('../state/tauri').HourForecast | null, hour12:
   return typeof hour.hour === 'number' ? formatHourLabel(hour.hour, hour12) : hour.time;
 }
 
-function Stat({ icon, label, value }: { icon: string; label: string; value: string }) {
+function Stat({ icon, label, value }: { icon: IconName; label: string; value: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: label ? 6 : 4, fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: 'nowrap' }}>
-      <span style={{ opacity: 0.7 }}>{icon}</span>
-      {label && <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
+      <Icon name={icon} size={13} style={{ opacity: 0.7 }} />
+      {label && <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
       <span style={{ color: '#fff' }}>{value}</span>
     </div>
   );
@@ -315,7 +317,7 @@ function ForecastDay({
       background: isToday ? `${accent}12` : 'transparent',
     }}>
       <span style={{
-        fontSize: 10, fontWeight: 600, color: isToday ? accent : 'rgba(255,255,255,0.55)',
+        fontSize: 11, fontWeight: 600, color: isToday ? accent : 'rgba(255,255,255,0.55)',
         textTransform: 'uppercase', letterSpacing: '.06em',
       }}>
         {day?.day_of_week ?? '—'}
@@ -325,7 +327,7 @@ function ForecastDay({
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}
         </span>
-        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           {day ? formatTemp(day.low_f, 'f', tempUnit) : ''}
         </span>
       </div>

@@ -31,7 +31,7 @@ export function ConsentDialog({ title, summary, heading, groups, confirmLabel, a
         <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.6)', marginTop: 6 }}>{summary}</div>
       )}
       <div style={{
-        fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+        fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
         color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 7px',
       }}>{heading}</div>
       {groups.map((g) => (

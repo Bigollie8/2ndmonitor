@@ -8,6 +8,8 @@ import {
   type DiscordGuild, type DiscordUser, type RpcNotification, type VoiceState,
   discordVoice, useDiscord, useDiscordRpc,
 } from '../state/tauri';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 const CDN = 'https://cdn.discordapp.com';
 
@@ -70,19 +72,19 @@ export function DiscordTile({ density, accent, askPresence = false, onAnswerPres
       badge={
         state.connected ? (
           <span style={{
-            fontSize: 9, color: '#22c55e', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: '#22c55e', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.3)',
             letterSpacing: '.05em',
           }}>● CONNECTED</span>
         ) : state.connecting ? (
           <span style={{
-            fontSize: 9, color: '#fbbf24', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: '#fbbf24', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.3)',
             letterSpacing: '.05em',
           }}>● AUTHORIZING</span>
         ) : (
           <span style={{
-            fontSize: 9, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
             letterSpacing: '.05em',
           }}>NOT CONNECTED</span>
@@ -93,7 +95,7 @@ export function DiscordTile({ density, accent, askPresence = false, onAnswerPres
           <button
             onClick={() => disconnect()}
             style={{
-              fontSize: 10, color: 'var(--text-muted)',
+              fontSize: 11, color: 'var(--text-muted)',
               background: 'transparent', border: 'none', cursor: 'pointer',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             }}
@@ -117,7 +119,7 @@ export function DiscordTile({ density, accent, askPresence = false, onAnswerPres
         ) : state.connected ? (
           // Signed in, but the profile has not arrived: the app was started
           // offline. The setup form here would read as "you were signed out".
-          state.error ? <TileError line={state.error} /> : <TileEmpty icon="◌" line="Loading your Discord profile…" />
+          state.error ? <TileError line={state.error} /> : <TileEmpty icon="message-circle" line="Loading your Discord profile…" />
         ) : (
           <ConnectView
             connecting={state.connecting}
@@ -190,13 +192,13 @@ function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clie
           flexShrink: 0,
         }}>
           <span style={{
-            fontSize: 9, color: rpcNeedsReauth ? '#fb7185' : 'rgba(251,191,36,0.9)',
+            fontSize: 11, color: rpcNeedsReauth ? '#fb7185' : 'rgba(251,191,36,0.9)',
             textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700,
             padding: '2px 6px', borderRadius: 3,
             background: rpcNeedsReauth ? 'rgba(251,113,133,0.12)' : 'rgba(251,191,36,0.12)',
             border: `1px solid ${rpcNeedsReauth ? 'rgba(251,113,133,0.35)' : 'rgba(251,191,36,0.35)'}`,
           }}>
-            {rpcNeedsReauth ? '⚠ NEEDS REAUTH' : '◌ RPC IDLE'}
+            {rpcNeedsReauth ? <><Icon name="triangle-alert" size={11} /> NEEDS REAUTH</> : 'RPC IDLE'}
           </span>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', flex: 1, lineHeight: 1.4 }}>
             {rpcNeedsReauth
@@ -240,7 +242,7 @@ function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clie
         ) : (
           <>
             <div style={{
-              fontSize: 9, color: 'var(--text-muted)',
+              fontSize: 11, color: 'var(--text-muted)',
               textTransform: 'uppercase', letterSpacing: '.08em',
               marginBottom: 8, fontWeight: 600,
               display: 'flex', justifyContent: 'space-between',
@@ -281,7 +283,7 @@ function PresenceQuestion({ accent, onAnswer }: { accent: string; onAnswer: (sha
         <div>Listening to Song title</div>
         <div>by Artist</div>
       </div>
-      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
         Music apps only, never browser videos. With no song playing it says “Watching the dashboard”.
         You can change this in Settings → System.
       </div>
@@ -320,7 +322,7 @@ function RpcStatusDot({ connected, error }: { connected: boolean; error: string 
         boxShadow: connected ? `0 0 8px ${color}` : 'none',
       }} />
       <span style={{
-        fontSize: 8, color: 'var(--text-muted)', letterSpacing: '.1em',
+        fontSize: 11, color: 'var(--text-muted)', letterSpacing: '.1em',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>RPC</span>
     </div>
@@ -364,7 +366,7 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
     }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
         <span style={{
-          fontSize: 9, color: '#22c55e',
+          fontSize: 11, color: '#22c55e',
           textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 700,
           padding: '2px 6px', borderRadius: 3,
           background: 'rgba(34,197,94,0.12)', border: '1px solid rgba(34,197,94,0.3)',
@@ -374,7 +376,7 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{voice.channel_name || '#unknown'}</span>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           {voice.members.length} {voice.members.length === 1 ? 'person' : 'people'}
         </span>
       </div>
@@ -384,7 +386,7 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
           onClick={() => setVoiceError(null)}
           title="Click to dismiss"
           style={{
-            fontSize: 10.5, color: '#fca5a5',
+            fontSize: 11, color: '#fca5a5',
             padding: '6px 8px', marginBottom: 8,
             background: 'rgba(239,68,68,0.08)',
             border: '1px solid rgba(239,68,68,0.25)',
@@ -392,25 +394,25 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}
         >
-          ⚠ {voiceError}
+          <Icon name="triangle-alert" size={12} /> {voiceError}
         </div>
       )}
       {/* Self controls — mute / deafen / leave */}
       <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
         <VoiceCtlButton
-          icon={muted ? '🔇' : '🎙'}
+          icon={muted ? 'mic-off' : 'mic'}
           label={muted ? 'Unmute' : 'Mute'}
           active={muted}
           onClick={onMute}
         />
         <VoiceCtlButton
-          icon={deafened ? '🔕' : '🎧'}
+          icon={deafened ? 'headphone-off' : 'headphones'}
           label={deafened ? 'Undeafen' : 'Deafen'}
           active={deafened}
           onClick={onDeaf}
         />
         <VoiceCtlButton
-          icon="✕"
+          icon="phone-off"
           label="Leave"
           danger
           onClick={onLeave}
@@ -429,7 +431,7 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
 }
 
 function VoiceCtlButton({ icon, label, active, danger, onClick }: {
-  icon: string;
+  icon: IconName;
   label: string;
   active?: boolean;
   danger?: boolean;
@@ -448,12 +450,12 @@ function VoiceCtlButton({ icon, label, active, danger, onClick }: {
       title={label}
       style={{
         display: 'flex', alignItems: 'center', gap: 6,
-        padding: '5px 10px', fontSize: 10.5, fontWeight: 600,
+        padding: '5px 10px', fontSize: 11, fontWeight: 600,
         background: bg, color, border: `1px solid ${border}`, borderRadius: 6,
         cursor: 'pointer', transition: 'background var(--dur-fast), border-color var(--dur-fast)',
       }}
     >
-      <span style={{ fontSize: 13, lineHeight: 1 }}>{icon}</span>
+      <Icon name={icon} size={14} />
       <span>{label}</span>
     </button>
   );
@@ -479,7 +481,7 @@ function VoiceMemberPill({ member, isSelf }: { member: import('../state/tauri').
         width: 22, height: 22, borderRadius: 999, position: 'relative',
         background: avatar ? `center / cover no-repeat url(${avatar})` : 'rgba(255,255,255,0.08)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: 'rgba(255,255,255,0.7)', fontSize: 10, fontWeight: 700,
+        color: 'rgba(255,255,255,0.7)', fontSize: 11, fontWeight: 700,
       }}>
         {!avatar && initial}
       </div>
@@ -487,8 +489,8 @@ function VoiceMemberPill({ member, isSelf }: { member: import('../state/tauri').
         fontSize: 11, color: '#fff', fontWeight: 500,
         maxWidth: 90, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }}>{name}</span>
-      {member.muted && <span style={{ fontSize: 11, color: '#fb7185' }} title="muted">🔇</span>}
-      {member.deafened && <span style={{ fontSize: 11, color: '#fb7185' }} title="deafened">🔕</span>}
+      {member.muted && <span style={{ color: '#fb7185' }} title="muted"><Icon name="mic-off" size={12} /></span>}
+      {member.deafened && <span style={{ color: '#fb7185' }} title="deafened"><Icon name="headphone-off" size={12} /></span>}
     </div>
   );
 }
@@ -503,7 +505,7 @@ function NotificationsSection({ notifications, accent }: { notifications: RpcNot
       overflow: 'auto',
     }}>
       <div style={{
-        fontSize: 9, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         textTransform: 'uppercase', letterSpacing: '.08em',
         marginBottom: 6, fontWeight: 600,
         display: 'flex', justifyContent: 'space-between',
@@ -542,9 +544,9 @@ function NotificationRow({ n, accent }: { n: RpcNotification; accent: string }) 
           <span style={{ fontSize: 11, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {hideText ? <Redacted width={80} /> : n.title || n.author || 'Notification'}
           </span>
-          <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>{ago}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>{ago}</span>
         </div>
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {hideText ? <Redacted width={170} /> : n.body}
         </div>
       </div>
@@ -587,7 +589,7 @@ function GuildIcon({ guild, accent }: { guild: DiscordGuild; accent: string }) {
         }}>{guildInitials(guild.name)}</div>
       )}
       <span style={{
-        fontSize: 9, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         maxWidth: 64, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         textAlign: 'center',
       }}>{guild.name}</span>
@@ -637,7 +639,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <label htmlFor={clientIdField} style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 }}>
+        <label htmlFor={clientIdField} style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 }}>
           Discord Application ID
         </label>
         <input
@@ -660,7 +662,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
         {/* Only nag once they've typed something — an empty field on first
             paint is the normal state, not a mistake. */}
         {clientId.trim() !== '' && idCheck.problem && (
-          <span style={{ fontSize: 10.5, color: '#fca5a5', lineHeight: 1.45 }}>
+          <span style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.45 }}>
             {idCheck.problem}
           </span>
         )}
@@ -714,7 +716,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
         </button>
       </div>
       {connecting && (
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
           Waiting for the browser — finish authorizing there, or Cancel to try a different ID.
         </div>
       )}

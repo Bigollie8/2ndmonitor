@@ -35,7 +35,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
   const items: OnThisDayItem[] = data ? data[tab] : [];
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'var(--text-muted)',
+      fontSize: 11, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{new Date(`${day}T12:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</span>
   );
@@ -60,7 +60,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
                 border: 'none',
                 borderBottom: active ? `2px solid ${accent}` : '2px solid transparent',
                 color: active ? accent : 'rgba(255,255,255,0.55)',
-                fontSize: 10, fontWeight: 600, letterSpacing: '.06em',
+                fontSize: 11, fontWeight: 600, letterSpacing: '.06em',
                 textTransform: 'uppercase',
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 cursor: 'pointer',
@@ -77,7 +77,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
             skeletonRows={5}
             errorLine="Can't reach Wikipedia."
             isEmpty={items.length === 0}
-            empty={<TileEmpty icon="◴" line="Nothing listed for today." />}
+            empty={<TileEmpty icon="calendar-days" line="Nothing listed for today." />}
           >
           {items.map((it, i) => (
             <div

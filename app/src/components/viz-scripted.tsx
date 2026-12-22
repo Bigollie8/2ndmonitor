@@ -4,6 +4,7 @@ import type { VizProps } from './viz';
 import { SandboxVizSurface, type ScriptError } from './viz-sandbox-surface';
 import { newVizManifest, NEW_VIZ_CODE } from '../sandbox/template';
 import { IS_MAC } from '../state/platform';
+import { Icon } from './Icon';
 
 const VizEditor = lazy(() => import('./viz-editor').then((m) => ({ default: m.VizEditor })));
 
@@ -142,7 +143,7 @@ function ScriptedSurface(props: VizProps) {
 
       {active && (
         <div style={{
-          position: 'absolute', left: 10, bottom: 8, fontSize: 10,
+          position: 'absolute', left: 10, bottom: 8, fontSize: 11,
           color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '55%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
@@ -155,10 +156,10 @@ function ScriptedSurface(props: VizProps) {
         pointerEvents: hovered || focusWithin || pickerOpen || editorOpen ? 'auto' : 'none',
       }}>
         <button style={chip} title="Pick visualizer" onClick={() => setPickerOpen((o) => !o)}>
-          {active ? `${active.name} ▾` : 'Pick ▾'}
+          {active ? active.name : 'Pick'} <Icon name="chevron-down" size={11} />
         </button>
-        {active && <button style={chip} title="Edit code" aria-label="Edit code" onClick={() => setEditorOpen(true)}>✎</button>}
-        {active && <button style={chip} title="Reload" aria-label="Reload visualizer" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}>↻</button>}
+        {active && <button style={chip} title="Edit code" aria-label="Edit code" onClick={() => setEditorOpen(true)}><Icon name="pencil" size={12} /></button>}
+        {active && <button style={chip} title="Reload" aria-label="Reload visualizer" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}><Icon name="refresh-cw" size={12} /></button>}
       </div>
 
       {pickerOpen && (
@@ -184,7 +185,7 @@ function ScriptedSurface(props: VizProps) {
                   color: f.manifest_error ? 'var(--text-muted)' : f.id === activeId ? accent : 'rgba(255,255,255,0.8)',
                   background: f.id === activeId ? 'rgba(255,255,255,0.06)' : 'transparent',
                 }}
-              >{f.manifest_error ? '⚠ ' : ''}{f.name} <span style={{ opacity: 0.7 }}>· {f.id}</span></div>
+              >{f.manifest_error && <><Icon name="triangle-alert" size={12} />{' '}</>}{f.name} <span style={{ opacity: 0.7 }}>· {f.id}</span></div>
             ))}
             <div
               onClick={() => { setPickerOpen(false); void createNew(); }}
@@ -218,7 +219,7 @@ function ScriptedPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {'{ scripted }'}
         </div>
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
           Your JS visualizers · sandboxed · hot reload
         </div>
       </div>

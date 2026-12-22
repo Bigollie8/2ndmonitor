@@ -90,7 +90,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'var(--text-muted)',
+      fontSize: 11, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{configured ? `${entities.length} ${entities.length === 1 ? 'entity' : 'entities'}` : loaded ? 'not connected' : ''}</span>
   );
@@ -145,7 +145,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
               skeletonRows={Math.min(entities.length, 6)}
               errorLine={poll.error}
               isEmpty={data?.length === 0}
-              empty={<TileEmpty icon="⌂" line="Home Assistant sent nothing back." />}
+              empty={<TileEmpty icon="house" line="Home Assistant sent nothing back." />}
             >
               {(data ?? []).map(({ entity_id, state }) => (state ? (
                 <EntityRow
@@ -181,7 +181,7 @@ function MissingRow({ id }: { id: string }) {
       }}
     >
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{id}</span>
-      <span style={{ fontSize: 10, color: '#fca5a5', flexShrink: 0 }}>not found</span>
+      <span style={{ fontSize: 11, color: '#fca5a5', flexShrink: 0 }}>not found</span>
     </div>
   );
 }
@@ -219,12 +219,12 @@ function EntityRow({
         flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }}>{friendly}</span>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         flexShrink: 0,
       }}>{state.state}</span>
       {error && (
-        <span role="alert" style={{ flexBasis: '100%', fontSize: 10, lineHeight: 1.4, color: '#fca5a5' }}>{error}</span>
+        <span role="alert" style={{ flexBasis: '100%', fontSize: 11, lineHeight: 1.4, color: '#fca5a5' }}>{error}</span>
       )}
     </button>
   );

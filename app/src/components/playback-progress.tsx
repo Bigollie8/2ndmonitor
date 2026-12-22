@@ -89,7 +89,7 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, track
 
   const inline = variant === 'inline';
   const time: React.CSSProperties = {
-    fontSize: 10, color: `rgba(255,255,255,${inline ? 0.5 : 0.4})`,
+    fontSize: 11, color: `rgba(255,255,255,${inline ? 0.5 : 0.4})`,
     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
   };
   // Left empty: the effect above owns this text.
@@ -180,7 +180,7 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, track
             <span style={{
               position: 'absolute', bottom: 'calc(100% - 3px)', left: `clamp(18px, ${hover * 100}%, calc(100% - 18px))`,
               transform: 'translateX(-50%)', pointerEvents: 'none', padding: '1px 5px', borderRadius: 4,
-              fontSize: 10, lineHeight: 1.4, color: '#fff', background: 'rgba(0,0,0,0.75)',
+              fontSize: 11, lineHeight: 1.4, color: '#fff', background: 'rgba(0,0,0,0.75)',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             }}>{fmtMMSS(seekPosition(hover * duration, duration))}</span>
           )}

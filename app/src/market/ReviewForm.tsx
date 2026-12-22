@@ -67,7 +67,7 @@ export function ReviewForm({ bundleId, accent, signedIn, onPosted, onError }: {
       />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{
-          fontSize: 10, fontFamily: MONO,
+          fontSize: 11, fontFamily: MONO,
           color: over ? '#ff9b9b' : 'var(--text-muted)',
         }}>{body.length}/{MAX_BODY}</span>
         <div style={{ flex: 1 }} />

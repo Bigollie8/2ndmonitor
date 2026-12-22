@@ -28,7 +28,7 @@ export function NetworkServicesList() {
             ))}
           </div>
           {s.hosts.length > 0 && (
-            <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 5, overflowWrap: 'anywhere' }}>
+            <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 5, overflowWrap: 'anywhere' }}>
               {s.hosts.join(' · ')}
             </div>
           )}

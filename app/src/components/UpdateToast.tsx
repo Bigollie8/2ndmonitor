@@ -91,7 +91,7 @@ export function UpdateToast({ accent }: { accent: string }) {
       <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
         {phase === 'ready' ? 'Update downloaded' : 'Update available'}
       </div>
-      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+      <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
         {phase === 'downloading' ? `Downloading v${offered.version}${percent === null ? '…' : ` · ${percent}%`}`
           : phase === 'installing' ? `Installing v${offered.version}…`
             : phase === 'ready' ? `Restart to finish installing v${offered.version}.`
@@ -124,7 +124,7 @@ export function UpdateToast({ accent }: { accent: string }) {
         }}>{showAll ? 'Show less' : 'See what is new'}</button>
       )}
       {error && (
-        <div style={{ fontSize: 10, color: '#fb7185' }}>
+        <div style={{ fontSize: 11, color: '#fb7185' }}>
           Update failed: {error}
         </div>
       )}
@@ -133,7 +133,7 @@ export function UpdateToast({ accent }: { accent: string }) {
           onClick={later}
           disabled={busy}
           style={{
-            padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6,
+            padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6,
             background: 'transparent', color: 'rgba(255,255,255,0.55)',
             border: '1px solid rgba(255,255,255,0.14)', cursor: busy ? 'not-allowed' : 'pointer',
           }}
@@ -142,7 +142,7 @@ export function UpdateToast({ accent }: { accent: string }) {
           onClick={() => { void (phase === 'ready' ? install() : download()); }}
           disabled={busy}
           style={{
-            padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6,
+            padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6,
             background: `${accent}22`, color: accent,
             border: `1px solid ${accent}55`, cursor: busy ? 'not-allowed' : 'pointer',
           }}

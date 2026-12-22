@@ -75,7 +75,7 @@ export function CardCarousel({ title, count, accent, children }: {
         <span style={{ fontSize: 12.5, fontWeight: 700, color: 'rgba(255,255,255,0.85)' }}>
           {title}
         </span>
-        <span style={{ fontSize: 10, fontFamily: MONO, color: accent }}>{count}</span>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>{count}</span>
       </div>
 
       <div style={{ position: 'relative' }}>

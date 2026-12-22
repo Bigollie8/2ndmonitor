@@ -25,14 +25,14 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'var(--text-muted)',
+      fontSize: 11, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{wordCount} w · {charCount} c</span>
   );
 
   return (
     <HFTile title="Scratchpad" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
-      {hideText ? <TileEmpty icon="✎" line="Notes are hidden in streamer mode." /> : <textarea
+      {hideText ? <TileEmpty icon="sticky-note" line="Notes are hidden in streamer mode." /> : <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         onBlur={() => { void flushTweaks(); }}

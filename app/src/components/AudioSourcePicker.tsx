@@ -95,7 +95,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
           />
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', margin: '4px 2px' }} />
           {rows.length === 0 && (
-            <div style={{ padding: '8px 10px', fontSize: 10.5, color: 'var(--text-muted)' }}>
+            <div style={{ padding: '8px 10px', fontSize: 11, color: 'var(--text-muted)' }}>
               No apps are playing audio
             </div>
           )}
@@ -117,7 +117,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
             );
           })}
           {atCap && (
-            <div style={{ padding: '6px 10px 4px', fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
+            <div style={{ padding: '6px 10px 4px', fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
               up to {MAX_AUDIO_APPS} apps
             </div>
           )}
@@ -159,7 +159,7 @@ function PickerRow({ checked, disabled, accent, label, icon, exclusive, onClick 
         border: `1px solid ${checked ? accent : 'rgba(255,255,255,0.25)'}`,
         background: checked ? accent : 'transparent',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 10, color: '#000', fontWeight: 700, lineHeight: 1,
+        fontSize: 11, color: '#000', fontWeight: 700, lineHeight: 1,
       }}>
         {checked ? '✓' : ''}
       </span>

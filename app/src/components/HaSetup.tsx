@@ -69,14 +69,14 @@ export function HaConnectPanel({ accent, initialUrl }: { accent: string; initial
         style={haInputStyle}
       />
       {problem && (
-        <div role="alert" style={{ fontSize: 10.5, color: '#fca5a5', lineHeight: 1.5 }}>
+        <div role="alert" style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.5 }}>
           {problem.text}
           {problem.canSave && (
             <>
               {' '}
               <button onClick={() => void save(false)} style={{
                 background: 'none', border: 'none', padding: 0, cursor: 'pointer',
-                color: accent, fontSize: 10.5, textDecoration: 'underline',
+                color: accent, fontSize: 11, textDecoration: 'underline',
               }}>Save anyway</button>
             </>
           )}
@@ -163,7 +163,7 @@ export function HaEntityPicker({ url, token, accent, selected, onPick, prefer }:
         {all && groups.byDomain.map(([domain, list]) => (
           <div key={domain}>
             <div style={{
-              fontSize: 9, color: 'var(--text-muted)', padding: '6px 6px 2px',
+              fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px 2px',
               textTransform: 'uppercase', letterSpacing: '.06em', fontFamily: MONO,
             }}>{domain.replace(/_/g, ' ')}</div>
             {list.map((e) => (
@@ -178,7 +178,7 @@ export function HaEntityPicker({ url, token, accent, selected, onPick, prefer }:
           <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: 8 }}>Nothing matches.</div>
         )}
         {groups.hidden > 0 && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', padding: 6 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: 6 }}>
             {groups.hidden} more. Search to narrow the list.
           </div>
         )}
@@ -206,7 +206,7 @@ function PickRow({ id, name, on, accent, onClick }: {
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
       {name !== id && (
         <span style={{
-          flexShrink: 1, minWidth: 0, maxWidth: '45%', fontSize: 9.5, color: 'var(--text-muted)', fontFamily: MONO,
+          flexShrink: 1, minWidth: 0, maxWidth: '45%', fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{id}</span>
       )}
@@ -222,7 +222,7 @@ export const haInputStyle: React.CSSProperties = {
 };
 
 export const haSmallBtnStyle: React.CSSProperties = {
-  padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+  padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
   background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
   border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
 };

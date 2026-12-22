@@ -29,6 +29,7 @@ import { busiestMetric, countTo, loadColor, sysmonLayout, type SysmonMetric } fr
 import { LARGE_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
+import { Icon } from './Icon';
 
 export function HFTile({
   title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, bodyPadding = 'normal',
@@ -112,7 +113,7 @@ export function HFTile({
                 color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 1,
                 opacity: hovered ? 1 : 0, transition: 'opacity var(--dur-fast)',
               }}
-            >⚙</button>
+            ><Icon name="settings" size={13} /></button>
           )}
         </div>
       )}
@@ -285,7 +286,7 @@ function SourceBadge({ source, playback }: { source: MediaSourceInfo; playback?:
   const tone = playing ? source.color : 'rgba(255,255,255,0.55)';
   return (
     <span style={{
-      fontSize: 9, fontWeight: 700, color: tone,
+      fontSize: 11, fontWeight: 700, color: tone,
       padding: '2px 7px', borderRadius: 4,
       background: tone + '18',
       border: `1px solid ${tone}55`,
@@ -344,7 +345,7 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
             background: active ? `${accent}10` : 'transparent',
             border: 'none', borderBottom: active ? `2px solid ${accent}` : '2px solid transparent',
             color: active ? accent : 'rgba(255,255,255,0.55)',
-            fontSize: 10, fontWeight: 600, letterSpacing: '.06em',
+            fontSize: 11, fontWeight: 600, letterSpacing: '.06em',
             textTransform: 'uppercase',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             cursor: 'pointer',
@@ -388,13 +389,13 @@ function MediaTransportRow({ playback, compact, bare, playOnly }: {
       padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      {!playOnly && <button title="Previous" aria-label="Previous track" onClick={() => press(mediaControls.previous)} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>}
+      {!playOnly && <button title="Previous" aria-label="Previous track" onClick={() => press(mediaControls.previous)} style={{ ...iconBtn(), width: side, height: side }}><Icon name="skip-back" size={13} solid /></button>}
       <PlayButton
         playback={playback} size={compact ? 13 : 16} onResult={report}
         style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)' }}
       />
-      {!playOnly && <button title="Next" aria-label="Next track" onClick={() => press(mediaControls.next)} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>}
-      {error && <div role="alert" style={{ flexBasis: '100%', textAlign: 'center', fontSize: 10.5, lineHeight: 1.4, color: '#fca5a5', padding: '0 8px' }}>{error}</div>}
+      {!playOnly && <button title="Next" aria-label="Next track" onClick={() => press(mediaControls.next)} style={{ ...iconBtn(), width: side, height: side }}><Icon name="skip-forward" size={13} solid /></button>}
+      {error && <div role="alert" style={{ flexBasis: '100%', textAlign: 'center', fontSize: 11, lineHeight: 1.4, color: '#fca5a5', padding: '0 8px' }}>{error}</div>}
     </div>
   );
 }
@@ -501,7 +502,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
       <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
       <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
       {track.album && (
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, ...ellipsis }}>{track.album}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, ...ellipsis }}>{track.album}</div>
       )}
       </TrackText>
     </div>
@@ -612,7 +613,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
         />
         {draftId.trim() !== '' && idCheck.problem && (
-          <span style={{ fontSize: 10.5, color: '#fca5a5', lineHeight: 1.45 }}>{idCheck.problem}</span>
+          <span style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.45 }}>{idCheck.problem}</span>
         )}
         <div style={{ display: 'flex', gap: 8 }}>
           <button
@@ -638,7 +639,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           )}
         </div>
         {state.connecting && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
             Waiting for the browser. Finish authorizing there, or Cancel to try a different ID.
           </div>
         )}
@@ -684,7 +685,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           background: 'transparent',
           border: '1px solid rgba(245, 158, 11, 0.55)',
           color: '#fbbf24',
-          fontSize: 10,
+          fontSize: 11,
           padding: '2px 8px',
           borderRadius: 4,
           cursor: 'pointer',
@@ -807,7 +808,7 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
       />
       {actionError && (
         <div style={{
-          marginTop: 6, fontSize: 10.5, lineHeight: 1.45, color: '#fca5a5',
+          marginTop: 6, fontSize: 11, lineHeight: 1.45, color: '#fca5a5',
           padding: '6px 8px', borderRadius: 5, background: 'rgba(239,68,68,0.08)',
           border: '1px solid rgba(239,68,68,0.25)',
         }}>{actionError}</div>
@@ -815,10 +816,10 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
       {query.trim() && (
         <div style={{ maxHeight: 180, overflowY: 'auto', marginTop: 4, borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: 4 }}>
           {searching && (
-            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '6px 6px' }}>Searching…</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px' }}>Searching…</div>
           )}
           {!searching && results && results.length === 0 && (
-            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '6px 6px' }}>No matches.</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px' }}>No matches.</div>
           )}
           {!searching && results?.map((t, i) => (
             <UpNextRow key={(t.id || t.title) + ':' + i} track={t} accent={accent}
@@ -835,7 +836,7 @@ function SpotifyConnectionHeader({ onDisconnect }: { onDisconnect: () => void })
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 10px 0' }}>
       <button onClick={onDisconnect} style={{
-        fontSize: 9, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         background: 'transparent', border: 'none', cursor: 'pointer',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>sign out</button>
@@ -873,7 +874,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
       )}
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 11.5, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
       </div>
       {onQueue && hover && (
         <button
@@ -887,8 +888,8 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
           }}
         >+</button>
       )}
-      <span style={{ fontSize: 10, color: hover && onPlay ? accent : 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
-        {hover && onPlay ? '⏵' : `${mins}:${String(secs).padStart(2, '0')}`}
+      <span style={{ fontSize: 11, color: hover && onPlay ? accent : 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
+        {hover && onPlay ? <Icon name="play" size={11} solid /> : `${mins}:${String(secs).padStart(2, '0')}`}
       </span>
     </div>
   );
@@ -924,13 +925,13 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
     return (
       <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         {view === 'loading' && <TileSkeleton rows={6} />}
-        {view === 'idle' && <TileEmpty icon="❝" line="Play a song to see its lyrics." />}
+        {view === 'idle' && <TileEmpty icon="mic-vocal" line="Play a song to see its lyrics." />}
         {view === 'skipped' && (
-          <TileEmpty icon="❝" line={lyrics.skipped === 'off'
+          <TileEmpty icon="mic-vocal" line={lyrics.skipped === 'off'
             ? 'Looking up lyrics is turned off. You can turn it on in Settings → Privacy.'
             : 'Lyrics are only looked up for music apps, so titles from browsers and other apps stay on this PC. You can change that in Settings → Privacy.'} />
         )}
-        {view === 'none' && <TileEmpty icon="❝" line="No lyrics found for this track." />}
+        {view === 'none' && <TileEmpty icon="mic-vocal" line="No lyrics found for this track." />}
         {view === 'unavailable' && (
           <TileError line="The lyrics service isn't answering. Trying again shortly." onRetry={retryLyrics} />
         )}
@@ -941,7 +942,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   if (lyrics.instrumental) {
     return (
       <div key={key} style={{ animation: LYRICS_FADE, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 14 }}>
-        ♪ Instrumental
+        <Icon name="music" size={13} /> Instrumental
       </div>
     );
   }
@@ -1048,11 +1049,11 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
         fontSize: 13,
         color: disabled ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
         flexShrink: 0,
-      }} aria-hidden>🔊</span>
+      }} ><Icon name="volume-2" size={15} /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
           display: 'flex', justifyContent: 'space-between',
-          fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase',
+          fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase',
           color: 'var(--text-muted)',
           marginBottom: 2, gap: 8,
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -1214,7 +1215,7 @@ export function NotesTile({
       title="Todos"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {undoneCount < todos.length && (
             <button
               onClick={() => removeTodos((t) => t.done)}
@@ -1289,7 +1290,7 @@ export function NotesTile({
                     setOverId(null);
                   }}
                   style={{
-                    cursor: 'grab', color: 'var(--text-muted)', fontSize: 10,
+                    cursor: 'grab', color: 'var(--text-muted)', fontSize: 11,
                     flexShrink: 0, touchAction: 'none', userSelect: 'none',
                     width: 10, textAlign: 'center',
                   }}
@@ -1303,11 +1304,11 @@ export function NotesTile({
                   background: todo.done ? accent : 'transparent',
                   borderRadius: 3, cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 9, color: '#000', fontWeight: 700, lineHeight: 1,
+                  fontSize: 11, color: '#000', fontWeight: 700, lineHeight: 1,
                 }}
                 aria-label={todo.done ? 'Mark not done' : 'Mark done'}
               >
-                {todo.done ? '✓' : ''}
+                {todo.done && <Icon name="check" size={9} />}
               </button>
               <span
                 title={hideText ? undefined : todo.text}
@@ -1322,15 +1323,15 @@ export function NotesTile({
                 if (todo.dueAt == null || todo.done) return null;
                 return (
                   <span style={{
-                    fontSize: 8.5, flexShrink: 0, lineHeight: 1,
+                    fontSize: 11, flexShrink: 0, lineHeight: 1,
                     color: urgency === 'overdue' ? '#f87171' : urgency === 'upcoming' ? '#fbbf24' : 'var(--text-muted)',
                     fontWeight: urgency === 'none' ? 400 : 700,
                   }}>{fmtDue(todo.dueAt, now)}</span>
                 );
               })()}
-              {/* the written-at fineprint — deliberately tiny and faint */}
+              {/* the written-at fineprint — deliberately faint */}
               <span style={{
-                fontSize: 8, color: 'rgba(255,255,255,0.22)', flexShrink: 0, lineHeight: 1,
+                fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, lineHeight: 1,
               }}>{fmtWhen(todo.createdAt, now)}</span>
               {hoveredId === todo.id && (
                 <>
@@ -1343,7 +1344,7 @@ export function NotesTile({
                       fontSize: 11, padding: '0 2px', lineHeight: 1,
                     }}
                     aria-label="Set reminder"
-                  >⏰</button>
+                  ><Icon name="alarm-clock" size={12} /></button>
                   <button
                     onClick={() => removeTodos((t) => t.id === todo.id)}
                     style={{
@@ -1376,7 +1377,7 @@ export function NotesTile({
                     if (isFinite(ms)) setTodos(setDue(todos, dueEditId, ms));
                   }}
                   style={{
-                    flex: 1, fontSize: 10, padding: '2px 4px', borderRadius: 3,
+                    flex: 1, fontSize: 11, padding: '2px 4px', borderRadius: 3,
                     background: 'rgba(255,255,255,0.06)', color: '#fff',
                     border: '1px solid rgba(255,255,255,0.12)', fontFamily: 'inherit',
                     colorScheme: 'dark',
@@ -1387,7 +1388,7 @@ export function NotesTile({
                     onClick={() => { setTodos(setDue(todos, dueEditId, null)); setDueEditId(null); }}
                     style={{
                       background: 'transparent', border: 'none', cursor: 'pointer',
-                      color: 'rgba(255,255,255,0.55)', fontSize: 10, lineHeight: 1,
+                      color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1,
                     }}
                   >clear</button>
                 )}
@@ -1395,7 +1396,7 @@ export function NotesTile({
                   onClick={() => setDueEditId(null)}
                   style={{
                     background: 'transparent', border: 'none', cursor: 'pointer',
-                    color: accent, fontSize: 10, fontWeight: 600, lineHeight: 1,
+                    color: accent, fontSize: 11, fontWeight: 600, lineHeight: 1,
                   }}
                 >done</button>
               </div>
@@ -1489,7 +1490,7 @@ function MetricName({ m, focused, onFocus }: { m: Metric; focused?: boolean; onF
       title={focused ? 'Show everything' : `Show only ${m.name}`}
       style={{
         background: 'none', border: 'none', padding: 0, cursor: 'pointer', flexShrink: 0,
-        fontSize: 10, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: MONO,
+        fontSize: 11, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: MONO,
       }}
     >{m.name}{focused ? ' ×' : ''}</button>
   );
@@ -1531,13 +1532,13 @@ function MetricCell({ m, variant, tight, onFocus }: {
       <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         <MetricChart m={m} color={warn ?? m.color} scale={variant === 'panel' && !tight} />
       </div>
-      <div style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0, ...ellipsis }}>{m.sub}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, ...ellipsis }}>{m.sub}</div>
     </div>
   );
 }
 
 function MetricChart({ m, color, scale }: { m: Metric; color: string; scale: boolean }) {
-  const mark: React.CSSProperties = { position: 'absolute', fontSize: 9, lineHeight: 1, color: 'var(--text-muted)', fontFamily: MONO };
+  const mark: React.CSSProperties = { position: 'absolute', fontSize: 11, lineHeight: 1, color: 'var(--text-muted)', fontFamily: MONO };
   return (
     <div style={{ position: 'absolute', inset: 0 }}>
       {scale && [0, 50, 100].map((y) => (
@@ -1579,7 +1580,7 @@ function MetricFocus({ m, w, h, pinned, onFocus }: {
         <MetricName m={m} focused={pinned} onFocus={onFocus} />
         {m.load === null && <div style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: MONO, lineHeight: 1, maxWidth: '100%', ...ellipsis }}>{m.value}</div>}
         {m.temp && <div style={{ fontSize: 17, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>}
-        <div title={m.sub} style={{ fontSize: 10, color: 'var(--text-muted)', maxWidth: '100%', ...ellipsis }}>{m.sub}</div>
+        <div title={m.sub} style={{ fontSize: 11, color: 'var(--text-muted)', maxWidth: '100%', ...ellipsis }}>{m.sub}</div>
         {w >= 260 && h >= 80 && (
           <div style={{ flex: 1, alignSelf: 'stretch', minHeight: 0, position: 'relative' }}>
             <MetricChart m={m} color={color} scale={h >= 150} />
@@ -1594,10 +1595,10 @@ function MetricFocus({ m, w, h, pinned, onFocus }: {
 function TopProcesses({ top, accent }: { top: { name: string; cpu: number }[]; accent: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
-      <div style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Top processes</div>
-      {top.length === 0 && <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>—</div>}
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Top processes</div>
+      {top.length === 0 && <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>—</div>}
       {top.slice(0, 4).map((p, i) => (
-        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10.5, fontFamily: MONO, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
+        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, fontFamily: MONO, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
           <span style={ellipsis}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
         </div>
       ))}
@@ -1641,7 +1642,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
         <span
           title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
           style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.88)', fontFamily: MONO, whiteSpace: 'nowrap' }}
-        >⚡ {watts}</span>
+        ><Icon name="zap" size={12} /> {watts}</span>
       ) : undefined}
       style={{ height: '100%' }}
     >
@@ -1666,7 +1667,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
           </div>
         )}
         {showChips && (
-          <div title={tempsTooltip(tempChips)} style={{ flexShrink: 0, fontSize: 10, fontFamily: MONO, ...ellipsis }}>
+          <div title={tempsTooltip(tempChips)} style={{ flexShrink: 0, fontSize: 11, fontFamily: MONO, ...ellipsis }}>
             {tempChips.map((c, i) => (
               <span key={c.label} style={{ color: c.color }}>
                 {i > 0 && <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}>·</span>}

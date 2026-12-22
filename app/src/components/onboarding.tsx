@@ -10,8 +10,10 @@ import { ModalPanel } from './ModalPanel';
 import { FLASH_WARNING } from './FlashNotice';
 import { DisplayPicker } from './DisplayPicker';
 import { canPlace, usePlacement, windowPlacement } from '../state/windowPlacement';
+import { BrandMark, Icon } from './Icon';
+import { appliedUiScale, maxUiScale, monitorSize, setupUiScale, unzoomedWindow } from '../state/uiScale';
 
-const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
+const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Text size', 'Ready'];
 
 export interface OnboardingResult {
   integrations?: ('discord' | 'claude')[];
@@ -21,9 +23,11 @@ export interface OnboardingResult {
   /** Chosen on the "Your location" step (0.9.6) — undefined means the user
    *  skipped it, and the location tiles ask for a city. */
   weatherLocation?: WeatherLocation;
+  /** Interface scale from the "Text size" step. */
+  uiScale?: number;
 }
 
-export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onAllowAudio, reduceFlashing, onReduceFlashing, onFinish }: {
+export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onAllowAudio, uiScale, reduceFlashing, onReduceFlashing, onFinish }: {
   /** Set while macOS has not been asked for audio access yet. */
   onAllowAudio?: () => void;
   spectrumRef: React.MutableRefObject<SpectrumState>;
@@ -32,6 +36,8 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
    *  visualizer plays. Applied at once: Skip must not lose it. */
   reduceFlashing: boolean;
   onReduceFlashing: (on: boolean) => void;
+  /** The scale in use, or null on a first run: then one is suggested. */
+  uiScale: number | null;
   accent: string;
   profiles: Profile[];
   onFinish: (result?: OnboardingResult) => void;
@@ -43,10 +49,14 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
   const [profile, setProfile] = useState<string | null>(null);
   const [location, setLocation] = useState<WeatherLocation | null>(null);
 
+  const [pickedScale, setPickedScale] = useState(uiScale);
+  const scale = setupUiScale(pickedScale, monitorSize());
+
   const buildResult = (): OnboardingResult => ({
     profileId: profile ?? undefined,
     integrations,
     weatherLocation: location ?? undefined,
+    uiScale: scale.value,
   });
 
   return (
@@ -63,7 +73,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
       <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 50%, transparent 30%, rgba(0,0,0,0.5) 100%)' }} />
       <div style={{ position: 'relative', zIndex: 2, padding: '32px 48px', display: 'flex', alignItems: 'center', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ width: 28, height: 28, borderRadius: 8, background: `linear-gradient(135deg, ${accent}, ${accent}aa)`, boxShadow: `0 0 20px ${accent}66` }} />
+          <BrandMark size={28} />
           <span style={{ fontSize: 16, fontWeight: 700 }}>Hub</span>
         </div>
         <div style={{ flex: 1 }} />
@@ -76,7 +86,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
                   background: i < step ? accent : 'transparent',
                   border: i === step ? `2px solid ${accent}` : (i < step ? 'none' : '2px solid rgba(255,255,255,0.15)'),
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 10, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'var(--text-muted)'),
+                  fontSize: 11, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'var(--text-muted)'),
                 }}>{i < step ? '✓' : i + 1}</div>
                 <span style={{ fontSize: 12, color: i <= step ? '#fff' : 'var(--text-muted)', fontWeight: i === step ? 600 : 400 }}>{s}</span>
               </div>
@@ -97,7 +107,8 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
         {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} onAllowAudio={onAllowAudio} integrations={integrations} setIntegrations={setIntegrations} />}
         {step === 3 && <OnbLocation accent={accent} value={location} setValue={setLocation} />}
-        {step === 4 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
+        {step === 4 && <OnbTextSize accent={accent} {...scale} setValue={setPickedScale} />}
+        {step === 5 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
       </div>
       <div style={{ position: 'relative', zIndex: 2, padding: '24px 48px', display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(255,255,255,0.04)' }}>
         <button onClick={() => step > 0 && goTo(step - 1)} disabled={step === 0} style={{
@@ -195,7 +206,7 @@ function OnbLocation({ accent, value, setValue }: {
                 color: selected ? accent : 'rgba(255,255,255,0.8)', fontSize: 13,
               }}
             >
-              <span style={{ fontSize: 14 }}>{selected ? '✓' : '📍'}</span>
+              <span style={{ fontSize: 14 }}><Icon name={selected ? 'check' : 'map-pin'} size={15} /></span>
               {r.label}
             </button>
           );
@@ -210,6 +221,50 @@ function OnbLocation({ accent, value, setValue }: {
   );
 }
 
+/** A second monitor usually sits further away than the main one, so its size
+ *  only suggests a starting point. The sample shows the text at the size it
+ *  will have; nothing is zoomed until setup finishes. */
+function OnbTextSize({ accent, value, suggested, options, setValue }: {
+  accent: string; value: number; suggested: number; options: number[]; setValue: (v: number) => void;
+}) {
+  const windowLimit = maxUiScale(unzoomedWindow());
+  const px = (n: number) => n * value / appliedUiScale();
+  return (
+    <div style={{ maxWidth: 640, width: '100%', textAlign: 'center' }}>
+      <h2 style={{ fontSize: 24, fontWeight: 700, margin: '0 0 10px' }}>Can you read this from where you sit?</h2>
+      <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.6, margin: '0 0 24px' }}>
+        Pick the size that is comfortable at your usual distance. You can change it
+        later in Settings, under Appearance.
+      </p>
+      <div role="group" aria-label="Text size" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+        {options.map((s) => (
+          <button key={s} onClick={() => setValue(s)} aria-pressed={s === value} style={{
+            padding: '9px 14px', fontSize: 13, fontWeight: 600, borderRadius: 8, cursor: 'pointer',
+            background: s === value ? `${accent}18` : 'transparent',
+            border: s === value ? `1px solid ${accent}66` : '1px solid rgba(255,255,255,0.1)',
+            color: s === value ? accent : 'rgba(255,255,255,0.8)',
+          }}>{Math.round(s * 100)}%{s === suggested && ' · suggested'}</button>
+        ))}
+      </div>
+      {value > windowLimit && (
+        <p role="status" style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)', margin: '12px 0 0' }}>
+          Shown at {Math.floor(windowLimit * 100)}% until you make the window larger.
+        </p>
+      )}
+      <div style={{ height: 210, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{
+          width: px(270), padding: px(12), borderRadius: px(14), textAlign: 'left', boxSizing: 'border-box',
+          background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)',
+        }}>
+          <div style={{ fontSize: px(11), fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.55)' }}>Now playing</div>
+          <div style={{ fontSize: px(16), fontWeight: 700, margin: `${px(6)}px 0 ${px(2)}px` }}>A song you like</div>
+          <div style={{ fontSize: px(12), color: 'rgba(255,255,255,0.65)' }}>The artist, and the album it is from</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: string; reduceFlashing: boolean; onReduceFlashing: (on: boolean) => void }) {
   return (
     <div style={{ maxWidth: 720, textAlign: 'center' }}>
@@ -219,7 +274,7 @@ function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: stri
         boxShadow: `0 20px 80px -10px ${accent}88`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ fontSize: 48, color: '#000', fontWeight: 800 }}>◢</span>
+        <Icon name="audio-lines" size={52} style={{ color: '#000' }} />
       </div>
       <h1 style={{ fontSize: 56, fontWeight: 800, margin: '0 0 16px 0', letterSpacing: '-0.03em' }}>
         Your second monitor, finally with a job.
@@ -230,13 +285,13 @@ function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: stri
       </p>
       <div style={{ display: 'flex', gap: 24, justifyContent: 'center', marginTop: 48 }}>
         {[
-          { i: '◢', label: 'Audio reactive' },
-          { i: '▤', label: 'System monitor' },
-          { i: '⊞', label: 'App tiles' },
-          { i: '◐', label: 'Theme-linked' },
+          { i: 'audio-lines' as const, label: 'Audio reactive' },
+          { i: 'cpu' as const, label: 'System monitor' },
+          { i: 'layout-grid' as const, label: 'App tiles' },
+          { i: 'palette' as const, label: 'Theme-linked' },
         ].map((f) => (
           <div key={f.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-            <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}>{f.i}</div>
+            <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}><Icon name={f.i} size={22} /></div>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</span>
           </div>
         ))}
@@ -330,7 +385,7 @@ function OnbReady({ accent, profile, profiles }: {
         boxShadow: `0 20px 80px -10px ${accent}88`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ fontSize: 48, color: '#000', fontWeight: 800 }}>✓</span>
+        <Icon name="check" size={52} style={{ color: '#000' }} />
       </div>
       <h1 style={{ fontSize: 48, fontWeight: 800, margin: '0 0 16px 0', letterSpacing: '-0.03em' }}>You're set.</h1>
       <p style={{ fontSize: 16, color: 'rgba(255,255,255,0.6)', lineHeight: 1.5, margin: '0 0 40px 0' }}>

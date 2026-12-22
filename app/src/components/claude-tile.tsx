@@ -16,7 +16,7 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
       badge={
         needsAttention > 0 ? (
           <span style={{
-            fontSize: 9, color: '#fb7185', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: '#fb7185', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(251,113,133,0.15)', border: '1px solid rgba(251,113,133,0.4)',
             letterSpacing: '.05em', fontWeight: 700,
           }}>
@@ -24,7 +24,7 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
           </span>
         ) : (
           <span style={{
-            fontSize: 9, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
             letterSpacing: '.05em',
           }}>
@@ -32,12 +32,12 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
           </span>
         )
       }
-      headRight={<span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
+      headRight={<span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {sessions.length === 0 ? (
-          <TileEmpty icon="❯" line="No active Claude Code sessions in the last 24 h." />
+          <TileEmpty icon="terminal" line="No active Claude Code sessions in the last 24 h." />
         ) : (
           sessions.slice(0, 6).map((s) => (
             <SessionRow key={`${s.project_path}/${s.session_id}`} session={s} accent={accent} />
@@ -74,13 +74,13 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
           <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hideText ? <Redacted width={90} /> : session.project}</span>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
         </div>
-        <div style={{ fontSize: 10.5, color: sty.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div style={{ fontSize: 11, color: sty.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {hideText ? PLAIN_STATUS[session.status] : session.status_detail}
         </div>
         {session.last_user_msg && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {hideText ? <Redacted width={160} /> : <>"{session.last_user_msg}"</>}
           </div>
         )}

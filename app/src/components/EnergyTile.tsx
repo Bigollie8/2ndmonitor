@@ -65,7 +65,7 @@ function EnergyTileImpl({ density, accent, accent2, editing, config, setConfig }
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{!loaded ? '' : !haReady ? 'not connected' : !configured ? 'no sensors' : poll.data && !poll.error ? 'live' : ''}</span>
   );
@@ -163,7 +163,7 @@ function Pillar({
     }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <span style={{
-          fontSize: 9, color: 'var(--text-muted)',
+          fontSize: 11, color: 'var(--text-muted)',
           textTransform: 'uppercase', letterSpacing: '.08em',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{label}</span>
@@ -172,7 +172,7 @@ function Pillar({
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{value != null ? value.toFixed(0) : '—'}</span>
         <span style={{
-          fontSize: 10, color: 'var(--text-muted)',
+          fontSize: 11, color: 'var(--text-muted)',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{reading?.note ?? unit}</span>
       </div>
@@ -180,7 +180,7 @@ function Pillar({
         {norm.length >= 2 ? (
           <Sparkline data={norm} color={color} height="100%" />
         ) : (
-          <div style={{ fontSize: 9, color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
             collecting…
           </div>
         )}

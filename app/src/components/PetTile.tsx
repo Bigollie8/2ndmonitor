@@ -91,7 +91,7 @@ export function PetTile({ density, accent, editing, state, setState }: PetTilePr
   };
 
   const headRight = (
-    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
+    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
       {ageDays === 0 ? 'new' : `${ageDays}d`}
     </span>
   );
@@ -194,7 +194,7 @@ function NameLine({ name, mood, editing, onRename }: {
         />
       )}
       <span style={{
-        fontSize: 10, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600,
       }}>{MOOD_LABELS[mood]}</span>
     </div>
@@ -206,7 +206,7 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
   return (
     <div style={{ flex: 1, minWidth: 0 }} title={`${label} ${pct}%`}>
       <div style={{
-        display: 'flex', justifyContent: 'space-between', fontSize: 9, marginBottom: 2,
+        display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 2,
         color: 'var(--text-muted)', fontFamily: MONO, letterSpacing: '0.06em',
       }}>
         <span>{label.toUpperCase()}</span><span>{pct}</span>
@@ -229,7 +229,7 @@ function ActionButton({ onClick, accent, primary, children }: {
     <button
       onClick={onClick}
       style={{
-        padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+        padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
         background: primary ? `${accent}22` : 'rgba(255,255,255,0.05)',
         color: primary ? accent : 'rgba(255,255,255,0.75)',
         border: primary ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.08)',
@@ -279,10 +279,10 @@ const PET_CSS = `
   animation: pet-shadow 3.6s ease-in-out infinite;
 }
 .pet-zz {
-  position: absolute; right: -2px; top: -4px; font: 700 11px ${MONO}; opacity: 0.8;
+  position: absolute; right: -2px; top: -4px; font: 700 14px ${MONO}; opacity: 0.8;
   animation: pet-zz 2.4s ease-in-out infinite;
 }
-.pet-zz span { font-size: 8px; margin-left: 1px; }
+.pet-zz span { font-size: 11px; margin-left: 1px; }
 .pet-crumb { position: absolute; left: 50%; bottom: 10px; width: 5px; height: 5px; border-radius: 50%; margin-left: -2px; animation: pet-crumb ${REACT_MS}ms ease-out forwards; }
 .pet-react-bounce { animation: pet-bounce ${REACT_MS}ms cubic-bezier(.3,1.4,.5,1) 1; }
 .pet-react-eat { animation: pet-chomp ${REACT_MS}ms ease-in-out 1; }

@@ -254,7 +254,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
             reopening this panel to tweak one config field doesn't also force
             re-entering every working credential. */}
         {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && editing && isPhone && configDecls.length === 0 && (
-          <TileEmpty icon="◇" line="Nothing to set here. Accounts for this tile are managed on the PC." />
+          <TileEmpty icon="puzzle" line="Nothing to set here. Accounts for this tile are managed on the PC." />
         )}
         {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && !(isPhone && configDecls.length === 0) && (editing || (needsSetup && setupOpen)) && (
           <TileCredentialPanel
@@ -287,7 +287,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
                 .then(() => setSecretsVersion((v) => v + 1));
             }}
             style={{
-              padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
               background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
               border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
               alignSelf: 'flex-start', flexShrink: 0,
@@ -325,7 +325,7 @@ export function ViewRenderer({
   const selected: unknown = spec.select ? resolvePath(data, spec.select) : data;
 
   if (data == null) {
-    return <TileEmpty icon="◻" line="No data yet." />;
+    return <TileEmpty icon="puzzle" line="No data yet." />;
   }
 
   switch (spec.view.type) {
@@ -338,7 +338,7 @@ export function ViewRenderer({
         );
       }
       if (selected.length === 0) {
-        return <TileEmpty icon="◻" line={spec.view.emptyText ?? 'Nothing to show.'} />;
+        return <TileEmpty icon="puzzle" line={spec.view.emptyText ?? 'Nothing to show.'} />;
       }
       return (
         <ListPrimitive
@@ -403,7 +403,7 @@ function ListPrimitive({
             }}>{title}</span>
             {right && (
               <span style={{
-                fontSize: 9.5, color: 'var(--text-muted)', flexShrink: 0,
+                fontSize: 11, color: 'var(--text-muted)', flexShrink: 0,
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{right}</span>
             )}
@@ -427,7 +427,7 @@ function StatPrimitive({
     }}>
       {label && (
         <span style={{
-          fontSize: 9, color: 'var(--text-muted)', letterSpacing: '0.08em',
+          fontSize: 11, color: 'var(--text-muted)', letterSpacing: '0.08em',
           textTransform: 'uppercase', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{label}</span>
       )}
@@ -494,7 +494,7 @@ function BadgePrimitive({
         padding: '4px 10px', borderRadius: 999, background: `${accent}22`, color: accent,
         fontSize: 12, fontWeight: 700, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{value}</span>
-      {label && <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{label}</span>}
+      {label && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{label}</span>}
     </div>
   );
 }

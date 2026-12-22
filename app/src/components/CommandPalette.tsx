@@ -78,7 +78,7 @@ export function CommandPalette({ items, accent, onPreviewViz, onClose }: {
           )}
           {groups.map((g) => (
             <div key={g.title} role="group" aria-label={g.title}>
-              <div aria-hidden style={{ padding: '10px 10px 4px', fontSize: 10, fontWeight: 600, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{g.title}</div>
+              <div aria-hidden style={{ padding: '10px 10px 4px', fontSize: 11, fontWeight: 600, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--text-muted)' }}>{g.title}</div>
               {g.items.map((item) => {
                 const on = item === selected;
                 return (

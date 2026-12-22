@@ -15,6 +15,7 @@ import { TRON_PALETTE, paletteFromAccents } from '../state/originals/palette';
 import { IS_MAC } from '../state/platform';
 import { visualsResting } from '../state/visualRest';
 import { PresetCloudSync } from './PresetCloudSync';
+import { Icon } from './Icon';
 
 /** Where user-dropped presets live, for the folder hint shown under the
  *  "Your presets" group. Real path per platform (see src-tauri's app-data-dir
@@ -435,7 +436,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, sensitivity, smoothing,
 
       {presetLabel && (
         <div style={{
-          position: 'absolute', left: 10, bottom: 8, fontSize: 10, zIndex: 2,
+          position: 'absolute', left: 10, bottom: 8, fontSize: 11, zIndex: 2,
           color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
@@ -465,11 +466,11 @@ function MilkdropSurface({ accent, accent2, spectrumRef, sensitivity, smoothing,
                 setTintVersion((v) => v + 1);
                 void loadAt(indexRef.current, 0.5);
               }}
-            >◐</button>
+            ><Icon name="palette" size={12} /></button>
           );
         })()}
         <button style={chip} title="Previous preset" aria-label="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
-        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
+        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}><Icon name="shuffle" size={12} /></button>
         <button style={chip} title="Next preset" aria-label="Next preset" onClick={() => advance('next', 1.0)}>›</button>
         <button
           style={{ ...chip, color: autoAdvance ? accent : 'rgba(255,255,255,0.85)' }}
@@ -479,8 +480,8 @@ function MilkdropSurface({ accent, accent2, spectrumRef, sensitivity, smoothing,
             ? 'Auto-advance on — follows the music (new song, energy shifts) — click to hold current preset'
             : 'Auto-advance off — click to follow the music (new song, energy shifts)'}
           onClick={toggleAuto}
-        >{autoAdvance ? '▶' : '⏸'}</button>
-        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}>☰</button>
+        ><Icon name={autoAdvance ? 'play' : 'pause'} size={12} solid /></button>
+        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}><Icon name="list-music" size={12} /></button>
       </div>
 
       {toast && (
@@ -528,7 +529,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
     return (
       <div key={source}>
         <div style={{
-          padding: '8px 12px 4px', fontSize: 10, fontWeight: 600, letterSpacing: '0.06em',
+          padding: '8px 12px 4px', fontSize: 11, fontWeight: 600, letterSpacing: '0.06em',
           textTransform: 'uppercase', color: 'var(--text-muted)',
         }}>{title}</div>
         {items.map(({ entry, index }) => {
@@ -545,7 +546,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
                 background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
-            >{failure ? '⚠ ' : ''}{entry.label}</div>
+            >{failure && <><Icon name="triangle-alert" size={12} />{' '}</>}{entry.label}</div>
           );
         })}
       </div>
@@ -571,7 +572,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
         {renderGroup('bundled', `Bundled · ${bundledCount}`)}
         {renderGroup('user', `Your presets — ${USER_PRESETS_HINT}`)}
         <div style={{
-          padding: '8px 12px', fontSize: 10, color: 'var(--text-muted)',
+          padding: '8px 12px', fontSize: 11, color: 'var(--text-muted)',
           borderTop: '1px solid rgba(255,255,255,0.06)',
         }}>
           Drop Butterchurn .json presets in the folder above. MilkDrop 2 presets only — .milk2 (MilkDrop 3) is not supported.
@@ -580,7 +581,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
           padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8,
         }}>
-          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', paddingTop: 5 }}>Cloud</div>
+          <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', paddingTop: 5 }}>Cloud</div>
           <PresetCloudSync accent={accent} />
         </div>
         <div style={{
@@ -613,7 +614,7 @@ function MilkdropPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         }}>
           MilkDrop
         </div>
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
           MilkDrop 2 presets · WebGL — renders live outside the gallery
         </div>
       </div>

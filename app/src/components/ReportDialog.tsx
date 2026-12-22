@@ -52,7 +52,7 @@ export function ReportDialog({ accent, onClose }: { accent: string; onClose: () 
           </summary>
           <pre tabIndex={0} style={{
             margin: '8px 0 0', padding: 10, maxHeight: 260, overflow: 'auto', userSelect: 'text',
-            fontSize: 10.5, lineHeight: 1.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+            fontSize: 11, lineHeight: 1.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             whiteSpace: 'pre-wrap', wordBreak: 'break-word', color: 'rgba(255,255,255,0.75)',
             background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6,
           }}>{report}</pre>

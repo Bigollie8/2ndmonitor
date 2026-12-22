@@ -12,6 +12,7 @@ import {
   type PhoneTile, type PhoneTileSize,
 } from './phoneLayout';
 import { PhoneTileBox } from './tileBox';
+import { Glyph, Icon } from '../components/Icon';
 
 export interface PhoneDashboardProps {
   accent: string;
@@ -149,13 +150,13 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         <button onClick={() => setSheet('profiles')} style={headerBtn} aria-label="Switch profile">
           <span style={{ width: 9, height: 9, borderRadius: 3, background: active?.color ?? accent }} />
           <span style={{ fontSize: 16, fontWeight: 700, color: '#fff' }}>{active?.name ?? 'Profile'}</span>
-          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>▾</span>
+          <Icon name="chevron-down" size={14} style={{ color: 'var(--text-muted)' }} />
         </button>
         <div style={{ flex: 1 }} />
         <button onClick={() => p.setEditMode(!editMode)} style={{
           ...pill, background: editMode ? accent : 'rgba(255,255,255,0.06)', color: editMode ? '#000' : 'rgba(255,255,255,0.85)',
-        }}>{editMode ? 'Done' : '✎ Edit'}</button>
-        <button onClick={() => setSheet('menu')} style={{ ...pill, padding: '7px 11px' }} aria-label="More">⋯</button>
+        }}>{editMode ? 'Done' : <><Icon name="pencil" size={13} /> Edit</>}</button>
+        <button onClick={() => setSheet('menu')} style={{ ...pill, padding: '7px 11px' }} aria-label="More"><Icon name="ellipsis" size={16} /></button>
       </header>
 
       <div data-phone-scroll style={{
@@ -204,7 +205,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
                   sc?.scrollTo({ top: sc.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
                 });
               }} style={{ ...row, opacity: disabled ? 0.4 : 1 }}>
-                <span style={{ width: 28, textAlign: 'center', fontSize: 16, color: accent }}>{e.meta.icon}</span>
+                <span style={{ width: 28, textAlign: 'center', fontSize: 16, color: accent }}><Glyph value={e.meta.icon} size={20} /></span>
                 <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
                   <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: '#fff' }}>{e.meta.label}</span>
                   <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.meta.description}</span>
@@ -272,12 +273,12 @@ function EditOverlay({ tile, accent, label, onGrip, onSize, onConfigure, onRemov
           <button onClick={onConfigure} aria-label={`Set up ${label}`} style={{
             minWidth: 38, padding: '7px 0', borderRadius: 8, fontSize: 14, fontWeight: 700,
             background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.85)', border: '1px solid rgba(255,255,255,0.12)',
-          }}>⚙</button>
+          }}><Icon name="settings" size={16} /></button>
         )}
         <button onClick={onRemove} aria-label="Remove tile" style={{
           minWidth: 38, padding: '7px 0', borderRadius: 8, fontSize: 14, fontWeight: 700,
           background: 'rgba(239,68,68,0.16)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.3)',
-        }}>✕</button>
+        }}><Icon name="x" size={16} /></button>
       </div>
     </div>
   );
