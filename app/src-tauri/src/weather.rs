@@ -37,14 +37,10 @@ pub struct WeatherLocation {
     pub lon: f64,
 }
 
-impl Default for WeatherLocation {
-    fn default() -> Self {
-        Self { label: "Knoxville, TN".into(), lat: 35.9606, lon: -83.9207 }
-    }
-}
-
 pub struct WeatherState {
-    pub location: Mutex<WeatherLocation>,
+    /// None until the frontend sends the user's city. Nothing is fetched before
+    /// that: a default here would be a forecast for somewhere they do not live.
+    pub location: Mutex<Option<WeatherLocation>>,
     /// Last successful payload, replayed to a late-attaching frontend via
     /// `weather_current`. Tauri events have no replay, so a webview that
     /// finishes booting after the first emit would otherwise see nothing
@@ -74,6 +70,8 @@ pub struct HourForecast {
     /// Raw 24-h hour (0-23), parsed from the same ISO timestamp as `time`.
     /// Additive in 0.7.2 so the UI can honor the clock-format setting.
     pub hour: u32,
+    /// Full city-local timestamp, so the UI can drop hours that have passed.
+    pub iso: String,
     pub temp_f: f32,
     pub code: u32,
     pub icon: String,
@@ -94,10 +92,16 @@ pub struct Weather {
     pub hourly: Vec<HourForecast>,
     pub forecast: Vec<DayForecast>,
     pub location: String,
+    /// Unix ms of this fetch, and the city's UTC offset, so the UI can tell how
+    /// old the payload is and which hour it is there now.
+    pub fetched_at_ms: u64,
+    pub utc_offset_seconds: i32,
 }
 
 #[derive(Deserialize)]
 struct OpenMeteoResp {
+    #[serde(default)]
+    utc_offset_seconds: i32,
     current: CurrentResp,
     hourly: HourlyResp,
     daily: DailyResp,
@@ -131,9 +135,31 @@ struct DailyResp {
     sunset: Vec<String>,
 }
 
+/// Block until the user's city is known, then return it. Also consumes any
+/// pending refetch request, since the caller is about to fetch anyway.
+fn wait_for_location(state: &WeatherState) -> WeatherLocation {
+    let mut refetch = state
+        .refetch_now
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    loop {
+        // Checked while holding the flag's lock: a setter stores the location
+        // first and takes this lock second, so its notify cannot be missed.
+        let loc = state.location.lock().clone();
+        if let Some(loc) = loc {
+            *refetch = false;
+            return loc;
+        }
+        refetch = state
+            .refetch_cv
+            .wait(refetch)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+}
+
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let state = Arc::new(WeatherState {
-        location: Mutex::new(WeatherLocation::default()),
+        location: Mutex::new(None),
         last: Mutex::new(None),
         refetch_now: StdMutex::new(false),
         refetch_cv: Condvar::new(),
@@ -143,7 +169,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         let mut failures: u32 = 0;
         loop {
-            let loc = state.location.lock().clone();
+            let loc = wait_for_location(&state);
             let wait_secs = match fetch(&loc) {
                 Ok(w) => {
                     failures = 0;
@@ -157,6 +183,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                     eprintln!("weather: {e}");
                     let d = retry_delay_secs(failures);
                     failures = failures.saturating_add(1);
+                    let _ = app.emit("weather:error", d);
                     d
                 }
             };
@@ -199,7 +226,7 @@ pub fn set_weather_location<R: Runtime>(
     state: State<'_, Arc<WeatherState>>,
     label: String, lat: f64, lon: f64,
 ) -> Result<(), String> {
-    *state.location.lock() = WeatherLocation { label, lat, lon };
+    *state.location.lock() = Some(WeatherLocation { label, lat, lon });
     *state
         .refetch_now
         .lock()
@@ -265,6 +292,7 @@ fn fetch(loc: &WeatherLocation) -> Result<Weather, String> {
             HourForecast {
                 time: format_hour_label(ts),
                 hour: parse_hour(ts).unwrap_or(0),
+                iso: ts.clone(),
                 temp_f: *resp.hourly.temperature_2m.get(i).unwrap_or(&0.0),
                 code,
                 icon: weather_icon(code).into(),
@@ -286,6 +314,11 @@ fn fetch(loc: &WeatherLocation) -> Result<Weather, String> {
         hourly,
         forecast,
         location: loc.label.clone(),
+        fetched_at_ms: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        utc_offset_seconds: resp.utc_offset_seconds,
     })
 }
 
@@ -377,7 +410,32 @@ fn format_clock(iso: Option<&String>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_hour_label, parse_hour, retry_delay_secs, POLL_INTERVAL_SECS};
+    use super::{
+        format_hour_label, parse_hour, retry_delay_secs, wait_for_location, WeatherLocation,
+        WeatherState, POLL_INTERVAL_SECS,
+    };
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn nothing_is_fetched_until_a_city_arrives() {
+        let state = Arc::new(WeatherState {
+            location: parking_lot::Mutex::new(None),
+            last: parking_lot::Mutex::new(None),
+            refetch_now: std::sync::Mutex::new(false),
+            refetch_cv: std::sync::Condvar::new(),
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = state.clone();
+        std::thread::spawn(move || tx.send(wait_for_location(&worker).label));
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+
+        *state.location.lock() = Some(WeatherLocation { label: "London".into(), lat: 51.5, lon: -0.12 });
+        *state.refetch_now.lock().unwrap() = true;
+        state.refetch_cv.notify_one();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "London");
+        assert!(!*state.refetch_now.lock().unwrap(), "the request is consumed, so it is fetched once");
+    }
 
     #[test]
     fn retry_delay_backs_off_then_caps() {

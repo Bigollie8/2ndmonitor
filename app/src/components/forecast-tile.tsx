@@ -2,13 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
 import type { Density } from '../types';
 import { type Weather, useWeather } from '../state/tauri';
+import { pollHealth } from '../state/pollHealth';
+import { weatherView, WEATHER_POLL_MS } from '../state/weatherView';
+import { CityPrompt } from './CityPrompt';
+import type { WeatherLocation } from '../types';
 import { redactLocation } from '../state/streamer';
 import { formatClockParts, formatHourLabel } from '../state/dateTime';
 import { formatTemp, type TempUnit, formatWind, type WindUnit } from '../state/units';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 
-function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit }: {
+function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity, onRetry }: {
   density: Density; accent: string; accent2: string; streamer?: boolean;
+  /** No city chosen yet — ask for one instead of loading forever. */
+  needsCity: boolean;
+  /** Absent on the phone, where the forecast is for the PC's city. */
+  onPickCity?: (loc: WeatherLocation) => void;
+  /** Fetches again now. Absent on the phone. */
+  onRetry?: () => void;
   /** Resolved platform clock format (0.7.2 §3) — resolveHour12 in App. */
   hour12: boolean;
   /** Resolved platform temperature unit — resolveTempUnit in App. */
@@ -16,7 +26,20 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   /** Resolved platform wind-speed unit (0.8.1) — resolveWindUnit in App. */
   windUnit: WindUnit;
 }) {
-  const weather = useWeather();
+  const { weather, failures } = useWeather();
+  const failed = failures > 0;
+  const asking = !weather && needsCity;
+  const fetchedAt = weather?.fetched_at_ms ?? null;
+  // The forecast is polled in Rust, not through usePoll, so it reports itself
+  // to Settings → Data status.
+  useEffect(() => {
+    pollHealth.put({
+      id: 'forecast', label: 'Weather forecast', intervalMs: WEATHER_POLL_MS,
+      updatedAt: fetchedAt, failed, pending: false, needsSetup: asking,
+      retry: () => { if (onRetry && !asking) { pollHealth.patch('forecast', { pending: true }); onRetry(); } },
+    });
+    return () => pollHealth.remove('forecast');
+  }, [fetchedAt, failures, asking, onRetry]);
   // Phone card (src/phone/tileBox.tsx): stack time over conditions and let
   // the hourly strip scroll, instead of two big blocks colliding side by side.
   const box = useTileBox();
@@ -28,6 +51,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   }, []);
   const clock = formatClockParts(time.getTime(), { hour12 });
   const ss = String(time.getSeconds()).padStart(2, '0');
+  const view = weather ? weatherView(weather, time.getTime()) : null;
   const dateLabel = time.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
   const grad = bgFor(weather, accent, accent2);
@@ -38,7 +62,8 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       density={density}
       headRight={
         <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
-          {redactLocation(weather?.location ?? 'Knoxville, TN', streamer)}
+          {view?.staleText && <span style={{ color: '#facc15' }}>{view.staleText} · </span>}
+          {weather ? redactLocation(weather.location, streamer) : ''}
         </span>
       }
       style={{ height: '100%' }}
@@ -69,7 +94,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </div>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{asking ? '' : failed ? 'Forecast unavailable, retrying' : 'Loading forecast…'}</span>
             )}
             {weather && (
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
@@ -145,14 +170,22 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{asking ? '' : failed ? 'Forecast unavailable, retrying' : 'Loading forecast…'}</span>
             )}
           </div>
         </div>
         )}
 
+        {asking && (
+          <div style={{ flex: 1, minHeight: 0, borderTop: '1px solid rgba(255,255,255,0.05)', background: 'rgba(0,0,0,0.12)' }}>
+            {onPickCity
+              ? <CityPrompt accent={accent} streamer={streamer} onPick={onPickCity} />
+              : <div style={{ padding: 14, fontSize: 11.5, textAlign: 'center', color: 'rgba(255,255,255,0.6)' }}>Set your city in Settings on the PC to see the forecast.</div>}
+          </div>
+        )}
+
         {/* MIDDLE — hourly strip (next 12 hours) fills what used to be dead space */}
-        <div style={{
+        {!asking && <><div style={{
           flex: 1, minHeight: 0, display: 'flex',
           padding: '4px 12px',
           gap: 0,
@@ -163,22 +196,22 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           // Phone: swipe through the hours instead of squeezing 12 into ~370px.
           overflowX: narrow ? 'auto' : 'hidden', overflowY: 'hidden',
         }}>
-          {(weather?.hourly ?? Array.from({ length: 12 }, () => null)).slice(0, 12).map((h, i) => (
-            <HourlyCell key={i} hour={h} accent={accent2} isNow={i === 0} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} />
+          {(view?.hourly.length ? view.hourly : Array.from({ length: 12 }, () => null)).slice(0, 12).map((h, i) => (
+            <HourlyCell key={i} hour={h} accent={accent2} isNow={i === 0 && view?.firstHourIsNow !== false} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} />
           ))}
         </div>
 
         {/* BOTTOM — 7-day forecast strip */}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: `repeat(${weather?.forecast.length ?? 7}, 1fr)`,
+          gridTemplateColumns: `repeat(${view?.forecast.length || 7}, 1fr)`,
           background: 'rgba(0,0,0,0.18)',
           flexShrink: 0,
         }}>
-          {(weather?.forecast ?? Array.from({ length: 7 }, () => null)).map((d, i) => (
-            <ForecastDay key={i} day={d} accent={accent} isFirst={i === 0} tempUnit={tempUnit} stacked={narrow} />
+          {(view?.forecast.length ? view.forecast : Array.from({ length: 7 }, () => null)).map((d, i) => (
+            <ForecastDay key={i} day={d} accent={accent} isFirst={i === 0} isToday={i === 0 && view?.firstDayIsToday !== false} tempUnit={tempUnit} stacked={narrow} />
           ))}
-        </div>
+        </div></>}
       </div>
     </HFTile>
   );
@@ -246,13 +279,14 @@ function Stat({ icon, label, value }: { icon: string; label: string; value: stri
 }
 
 function ForecastDay({
-  day, accent, isFirst, tempUnit, stacked,
+  day, accent, isFirst, isToday, tempUnit, stacked,
 }: {
   /** Phone: high over low, so seven days fit a narrow card. */
   stacked?: boolean;
   day: import('../state/tauri').DayForecast | null;
   accent: string;
   isFirst: boolean;
+  isToday: boolean;
   tempUnit: TempUnit;
 }) {
   return (
@@ -260,10 +294,10 @@ function ForecastDay({
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       padding: stacked ? '8px 2px' : '10px 6px', gap: 4, minWidth: 0,
       borderLeft: isFirst ? 'none' : '1px solid rgba(255,255,255,0.04)',
-      background: isFirst ? `${accent}12` : 'transparent',
+      background: isToday ? `${accent}12` : 'transparent',
     }}>
       <span style={{
-        fontSize: 10, fontWeight: 600, color: isFirst ? accent : 'rgba(255,255,255,0.55)',
+        fontSize: 10, fontWeight: 600, color: isToday ? accent : 'rgba(255,255,255,0.55)',
         textTransform: 'uppercase', letterSpacing: '.06em',
       }}>
         {day?.day_of_week ?? '—'}

@@ -13,7 +13,7 @@ export interface OnboardingResult {
   profileId?: string;      // id of profile chosen on the "Pick a profile" step
   hiddenForActive?: Partial<Record<string, boolean>>; // legacy — no longer collected; kept optional so App.tsx compiles
   /** Chosen on the "Your location" step (0.9.6) — undefined means the user
-   *  skipped it, and the labelled default stays. */
+   *  skipped it, and the location tiles ask for a city. */
   weatherLocation?: WeatherLocation;
 }
 
@@ -111,7 +111,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
 /** "Your location" (0.9.6) — every fresh install used to start on the
  *  hardcoded Knoxville default with nothing ever asking. One search step:
  *  the same Open-Meteo geocoder Settings uses, skippable (the footer's
- *  Continue works with nothing chosen; the copy says what the default is). */
+ *  Continue works with nothing chosen; the location tiles then ask). */
 function OnbLocation({ accent, value, setValue }: {
   accent: string;
   value: WeatherLocation | null;
@@ -146,8 +146,8 @@ function OnbLocation({ accent, value, setValue }: {
       <h2 style={{ fontSize: 24, fontWeight: 700, margin: '0 0 10px' }}>Where are you?</h2>
       <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.6, margin: '0 0 24px' }}>
         Weather, radar, sun, air quality and pollen tiles all key off one place.
-        Search your city — or skip and set it later in Settings (until then the
-        tiles show Knoxville, TN as a placeholder).
+        Search your city, or skip this and set it later. Until then those tiles
+        ask for a city.
       </p>
       <input
         value={query}

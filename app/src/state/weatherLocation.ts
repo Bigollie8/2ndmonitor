@@ -1,5 +1,16 @@
 import type { WeatherLocation } from '../types';
 
+/** What a profile holds until the user picks a city. The location tiles need
+ *  coordinates in their types, so "not chosen" is this exact value rather than
+ *  null — it must never be fetched for or shown as if it were the user's city.
+ *  Saves from before 0.9.24 carry it too, which is why it is recognised by
+ *  value; picking the real Knoxville yields the geocoder's longer label. */
+export const PLACEHOLDER_LOCATION: WeatherLocation = { label: 'Knoxville, TN', lat: 35.9606, lon: -83.9207 };
+
+export function isPlaceholderLocation(loc: WeatherLocation): boolean {
+  return loc.label === PLACEHOLDER_LOCATION.label && loc.lat === PLACEHOLDER_LOCATION.lat && loc.lon === PLACEHOLDER_LOCATION.lon;
+}
+
 export interface GeocodeResult {
   label: string;
   lat: number;

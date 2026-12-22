@@ -31,6 +31,8 @@ import { seedStarterProfiles, withStarterExtras, seedPhoneProfiles, PROFILE_DEFA
 import { shouldPinTopBar } from './state/topBar';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
+import { isPlaceholderLocation, PLACEHOLDER_LOCATION } from './state/weatherLocation';
+import { CityPrompt } from './components/CityPrompt';
 import { isBundleTile, bundleIdOf } from './tiles/tileRegistry';
 import { useTileCatalog } from './tiles/useTileCatalog';
 import type { Track, Profile, AccentTheme, VizMode, Density, Todo, WeatherLocation } from './types';
@@ -91,7 +93,7 @@ import { catalogKey, type CatalogKind } from './state/catalog';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
   SpotifyTile, MusicPlayerTile, MusicQueueTile, MusicLyricsTile, NotesTile,
-  SysMonTile,
+  SysMonTile, HFTile,
 } from './components/tiles';
 import { EditModeOverlay } from './components/edit';
 import { EmptyCanvas } from './components/EmptyCanvas';
@@ -111,6 +113,12 @@ import { parseStreamDeckConfig } from './state/actions';
 /** Shift+arrow step in canvas fractions — roughly one pixel at the design
  *  width, for the last nudge after the grid step has got you close (0.8.4). */
 const FINE_NUDGE_FRAC = 1 / 2560;
+
+/** Tiles that show a place, and so have nothing true to show without a city.
+ *  The forecast tile is not here: its clock works anyway, so it asks itself. */
+const NEEDS_CITY: ReadonlySet<TileType> = new Set<TileType>([
+  'weatherRadar', 'sun', 'aurora', 'airQuality', 'iss', 'pollen', 'lightning', 'aircraft',
+]);
 
 const VizGallery = lazy(() => import('./components/viz-gallery').then((m) => ({ default: m.VizGallery })));
 const ClaudeCodeTile = lazy(() => import('./components/claude-tile').then((m) => ({ default: m.ClaudeCodeTile })));
@@ -323,7 +331,7 @@ const TWEAK_DEFAULTS: TweakState = {
   glassStrength: DEFAULT_GLASS_STRENGTH,
   surfaceTheme: 'default',
   todos: [],
-  weatherLocation: { label: 'Knoxville, TN', lat: 35.9606, lon: -83.9207 },
+  weatherLocation: PLACEHOLDER_LOCATION,
   pomodoro: {
     state: { ...DEFAULT_POMODORO_STATE },
     settings: { ...DEFAULT_POMODORO_SETTINGS },
@@ -1259,11 +1267,13 @@ export default function App() {
     // Whenever the saved location changes (including initial load from disk),
     // tell Rust so the next emit is for the right city. The weather poller is
     // PC-wide, so a phone shows the PC's location rather than moving it.
-    if (isPhone) return;
+    // Rust fetches nothing until the first push, so hold it until the saved
+    // city has loaded and never send the placeholder.
+    if (isPhone || !tweaksHydrated || isPlaceholderLocation(t.weatherLocation)) return;
     void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
       pushLocationToRust(t.weatherLocation),
     );
-  }, [t.weatherLocation]);
+  }, [t.weatherLocation, tweaksHydrated]);
 
   // Phone companion (desktop side): run the commands paired phones relay
   // through this webview. See src/phone/relay.ts.
@@ -1604,7 +1614,23 @@ export default function App() {
   }, [setTweak]);
   const setVizModeStable = useCallback((m: VizMode) => setTweak('vizMode', m), [setTweak]);
 
+  const needsCity = isPlaceholderLocation(t.weatherLocation);
+  const pickCity = useCallback((loc: WeatherLocation) => setTweak('weatherLocation', loc), [setTweak]);
+  // Pushing the same city again is what makes the Rust poller fetch now.
+  const retryForecast = useCallback(() => {
+    void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
+      pushLocationToRust(liveTweaksRef.current.weatherLocation));
+  }, []);
+
   const renderTile = (instance: TileInstance) => {
+    // Hydration first: the saved city must not flash as missing at launch.
+    if (needsCity && tweaksHydrated && NEEDS_CITY.has(instance.type) && !isBundleTile(instance.type)) {
+      return (
+        <HFTile title={TILE_META[instance.type].label} density={t.density} style={{ height: '100%' }}>
+          <CityPrompt accent={accent} streamer={t.streamerMode} onPick={pickCity} />
+        </HFTile>
+      );
+    }
     switch (instance.type) {
       case 'discord':
         return <DiscordTile density={t.density} accent={accent} />;
@@ -1634,7 +1660,7 @@ export default function App() {
       case 'sysmon':
         return <SysMonTile density={t.density} accent={accent} accent2={accent2} tempUnit={tempUnit} />;
       case 'clock':
-        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} />;
+        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} needsCity={needsCity && tweaksHydrated} onPickCity={isPhone ? undefined : pickCity} onRetry={isPhone ? undefined : retryForecast} />;
       case 'viz':
         return (
           <VizHero

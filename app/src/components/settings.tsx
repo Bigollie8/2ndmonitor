@@ -10,7 +10,7 @@ import { effectiveSensitivity, sourceKey } from '../state/audioSource';
 import { AudioSourcePicker } from './AudioSourcePicker';
 import { useAudioSource } from '../state/useAudioSource';
 import type { AudioSourceState, SourceOption } from '../state/useAudioSource';
-import type { GeocodeResult } from '../state/weatherLocation';
+import { isPlaceholderLocation, type GeocodeResult } from '../state/weatherLocation';
 import { redactLocation, REDACTED_TEXT } from '../state/streamer';
 import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
@@ -1241,7 +1241,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <span>Current</span>
-        <span style={{ fontFamily: MONO, fontSize: 10.5, color: accent }}>{redactLocation(current.label, streamer)}</span>
+        <span style={{ fontFamily: MONO, fontSize: 10.5, color: accent }}>{isPlaceholderLocation(current) ? 'Not set' : redactLocation(current.label, streamer)}</span>
       </div>
       <input
         type="text" value={streamer ? REDACTED_TEXT : query}
