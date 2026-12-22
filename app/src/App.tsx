@@ -121,6 +121,9 @@ import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
 import { ModalPanel } from './components/ModalPanel';
+import { bootInfo, pausedInSafeMode } from './state/recovery';
+import { countTypes, setReportContext } from './state/problemReport';
+import { PausedTile, RecoveryLayer } from './components/RecoveryLayer';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -655,6 +658,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
   const [showBackups, setShowBackups] = useState(false);
+  const [showReport, setShowReport] = useState(false);
   /** Everything as it was before the last import or restore, while its Undo is on offer. */
   const [settingsUndo, setSettingsUndo] = useState<{ label: string; before: TweakState; at: number } | null>(null);
   // Which category Settings opens on; undefined = its default.
@@ -887,8 +891,10 @@ export default function App() {
   // hydration flips glassEnabled — acceptable, it matches today's boot frame).
   // Live glass settings, readable from callbacks (the F11 handler) without
   // making them depend on the tweak values.
-  const glassRef = useRef({ enabled: t.glassEnabled, strength: t.glassStrength });
-  glassRef.current = { enabled: t.glassEnabled, strength: t.glassStrength };
+  // Safe mode runs without glass, whatever the saved setting says.
+  const glassOn = t.glassEnabled && !bootInfo().safeMode;
+  const glassRef = useRef({ enabled: glassOn, strength: t.glassStrength });
+  glassRef.current = { enabled: glassOn, strength: t.glassStrength };
 
   /** Push the current glass state to the OS. Shared by the settings effect
    *  below and the F11 handler, which must re-apply because Windows drops the
@@ -909,13 +915,13 @@ export default function App() {
     // then the theme — which fills the surface vars only when glass isn't
     // holding them, and always contributes --hairline/--font-display. One
     // effect for both, so the two writers can never interleave stale.
-    const glassSurfaces = computeSurfaces(t.glassEnabled, t.glassStrength);
+    const glassSurfaces = computeSurfaces(glassOn, t.glassStrength);
     applySurfaces(glassSurfaces);
     applySurfaceTheme(resolveSurfaceTheme(t.surfaceTheme), glassSurfaces !== null);
     if (!tweaksHydrated) return;
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
-  }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+  }, [tweaksHydrated, glassOn, t.glassStrength, t.surfaceTheme, applyGlassNow]);
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -1367,7 +1373,7 @@ export default function App() {
   // key listener through a ref, so a panel missing from its deps cannot leave
   // it acting on old state (Esc ignored four panels that way).
   const openPanel = topOverlay({
-    closeChoice: closeChoice !== null, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    closeChoice: closeChoice !== null, report: showReport, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
     switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
     admin: showAdmin, profile: showProfile, market: showMarket,
     library: showContentLibrary, community: showCommunity,
@@ -1378,6 +1384,7 @@ export default function App() {
   const nudgeIdleRef = useRef<ReturnType<typeof setTimeout>>();
   const closePanel: Record<OverlayKind, () => void> = {
     closeChoice: cancelCloseChoice,
+    report: () => setShowReport(false),
     // Owns its own Esc, which waits while an upload is running (market/Dialog).
     publish: () => {},
     settings: () => setShowSettings(false),
@@ -1585,6 +1592,13 @@ export default function App() {
   const historyAvailable = layoutHistory.available(activeProfile.id, orientation);
 
   const visibleTileCount = activeOrientation.tiles.length;
+  // What a problem report says about the dashboard.
+  useEffect(() => {
+    setReportContext({
+      perfMode: t.perfMode, vizMode: t.vizMode, glass: t.glassEnabled, uiScale: t.uiScale,
+      window: `${window.innerWidth}x${window.innerHeight}`, tiles: countTypes(activeOrientation.tiles),
+    });
+  }, [t.perfMode, t.vizMode, t.glassEnabled, t.uiScale, activeOrientation.tiles, canvas]);
   useEffect(() => {
     if (selectedInstanceId && activeOrientation.tiles.some((t) => t.instanceId === selectedInstanceId)) return;
     setSelectedInstanceId(activeOrientation.tiles[0]?.instanceId ?? '');
@@ -1844,6 +1858,10 @@ export default function App() {
           <CityPrompt accent={accent} streamer={t.streamerMode} onPick={pickCity} />
         </HFTile>
       );
+    }
+    if (bootInfo().safeMode && pausedInSafeMode(instance.type)) {
+      const title = instance.name ?? (isBundleTile(instance.type) ? bundleIdOf(instance.type) ?? instance.type : TILE_META[instance.type].label);
+      return <PausedTile title={title} density={t.density} accent={accent} />;
     }
     switch (instance.type) {
       case 'discord':
@@ -2750,6 +2768,7 @@ export default function App() {
           onCancel={cancelCloseChoice}
         />
       )}
+      {!isPhone && <RecoveryLayer accent={accent} reporting={showReport} setReporting={setShowReport} onOpenBackups={() => setShowBackups(true)} />}
       {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (

@@ -46,6 +46,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'system-tray': ['quit', 'exit', 'minimize', 'background', 'x button'],
   'system-rich-presence': ['status', 'activity', 'privacy'],
   'system-rich-presence-all': ['discord', 'status', 'video', 'chrome', 'privacy'],
+  'system-report': ['bug', 'support', 'help', 'contact', 'feedback', 'crash', 'issue'],
   'system-bookmarks': ['youtube', 'netflix', 'video', 'browser', 'links', 'websites'],
   'advanced-perfdebug': ['fps', 'diagnostics', 'developer', 'log'],
   'advanced-audiodebug': ['sound', 'diagnostics', 'developer'],

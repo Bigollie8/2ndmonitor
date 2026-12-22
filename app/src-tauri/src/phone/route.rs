@@ -191,6 +191,11 @@ const PC_ONLY: &[(&str, &str)] = &[
     // The crash log describes this PC's app; a phone's own errors would mislead.
     ("log_frontend_error", "The crash log only records errors on the PC"),
     ("crash_log_path", UNKNOWN),
+    ("recovery_status", UNKNOWN),
+    ("recovery_restart", "The app is restarted on the PC"),
+    ("recovery_installing_update", UNKNOWN),
+    ("problem_report_info", "Problem reports are made on the PC"),
+    ("problem_report_save", "Problem reports are made on the PC"),
     // These take an address and a token, which a phone has neither of. It uses
     // the hub_ha_* commands, which only reach the address saved on the PC.
     ("ha_states", HOME_ASSISTANT),

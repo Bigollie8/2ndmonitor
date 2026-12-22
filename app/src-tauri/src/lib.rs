@@ -38,6 +38,8 @@ mod phone;
 mod marketplace;
 mod presets;
 mod presets_cloud;
+mod problem_report;
+mod recovery;
 mod sandbox;
 mod secrets;
 mod seed;
@@ -102,8 +104,12 @@ pub fn run() {
         // Single-instance must be the FIRST plugin registered so a second
         // launch is intercepted before any other plugin does work. The
         // callback re-surfaces the existing window instead of opening a new one.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             use tauri::Manager;
+            if args.iter().any(|a| a == recovery::SAFE_MODE_ARG) {
+                recovery::restart(app, true);
+                return;
+            }
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.unminimize();
@@ -130,6 +136,7 @@ pub fn run() {
             None,
         ))
         .plugin(crash_log::plugin())
+        .plugin(recovery::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -165,6 +172,11 @@ pub fn run() {
             news::fetch_news_headlines,
             crash_log::crash_log_path,
             crash_log::log_frontend_error,
+            recovery::recovery_status,
+            recovery::recovery_restart,
+            recovery::recovery_installing_update,
+            problem_report::problem_report_info,
+            problem_report::problem_report_save,
             market::fetch_tide_predictions,
             market::fetch_tide_stations_near,
             market::fetch_aircraft_states,
@@ -315,17 +327,21 @@ pub fn run() {
                     let _ = win.set_decorations(true);
                 }
             }
-            sysmon::spawn(app.handle().clone());
-            nowplaying::spawn(app.handle().clone());
-            lyrics::spawn(app.handle().clone());
-            audio::spawn(app.handle().clone());
+            // Safe mode leaves out the workers that call into Windows media,
+            // audio, GPU and Discord interfaces. Their commands still answer.
+            if !recovery::boot(app.handle()).safe_mode {
+                sysmon::spawn(app.handle().clone());
+                nowplaying::spawn(app.handle().clone());
+                lyrics::spawn(app.handle().clone());
+                audio::spawn(app.handle().clone());
+                mixer::spawn(app.handle().clone());
+                discord_rpc::spawn(app.handle().clone());
+            }
             visualizers::spawn_watcher(app.handle().clone());
             tiles::spawn_watcher(app.handle().clone());
-            mixer::spawn(app.handle().clone());
             claude::spawn(app.handle().clone());
             weather::spawn(app.handle().clone());
             discord::spawn(app.handle().clone());
-            discord_rpc::spawn(app.handle().clone());
             spotify::spawn(app.handle().clone());
             tray::init(app.handle())?;
             phone::init(app.handle().clone());

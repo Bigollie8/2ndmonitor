@@ -213,6 +213,14 @@ mod tests {
     }
 }
 
+/// The log as it is now, for a problem report. Empty when there is none.
+pub fn read<R: Runtime>(app: &AppHandle<R>) -> String {
+    let _guard = LOG_LOCK.lock();
+    log_path(app)
+        .and_then(|path| std::fs::read(path).ok())
+        .map_or_else(String::new, |bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Sparse lifecycle diagnostics, not a polling loop. Never records page URLs.
 pub fn record<R: Runtime>(app: &AppHandle<R>, message: &str) {
     if let Some(path) = log_path(app) {

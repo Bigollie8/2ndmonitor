@@ -106,6 +106,12 @@ commands.allow = [
   "fetch_news_headlines",
   "crash_log_path",
   "log_frontend_error",
+  # Safe mode and problem reports (src/state/{recovery,problemReport}.ts).
+  "recovery_status",
+  "recovery_restart",
+  "recovery_installing_update",
+  "problem_report_info",
+  "problem_report_save",
   "fetch_tide_predictions",
   "fetch_tide_stations_near",
   "fetch_aircraft_states",

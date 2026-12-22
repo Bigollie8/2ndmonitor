@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { downloadPercent } from './updater';
+import { announceUpdateInstall } from './recovery';
 import { flushTweaks } from './useTweaks';
 
 export interface AvailableUpdate {
@@ -51,7 +52,13 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
         // On Windows install() hands over to the installer and exits this
         // process, so a settings change still in its save delay would be lost.
         await flushTweaks();
-        await update.install();
+        await announceUpdateInstall(true);
+        try {
+          await update.install();
+        } catch (e) {
+          await announceUpdateInstall(false);
+          throw e;
+        }
         const { relaunch } = await import('@tauri-apps/plugin-process');
         await relaunch();
       },

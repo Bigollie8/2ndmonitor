@@ -30,6 +30,7 @@ import { NetworkServicesList } from './NetworkServicesList';
 import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
+import { openProblemReport } from '../state/problemReport';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -612,6 +613,11 @@ export function SettingsWindow({
           control: <Toggle checked={v.discordPresenceAllSources} onChange={(c) => set('discordPresenceAllSources', c)} accent={accent} />,
         }] : []),
         {
+          id: 'system-report', label: 'Report a problem',
+          hint: 'Puts what happened, facts about this PC and the crash log into one text you can read first. Nothing is sent by itself',
+          control: <SettingsButton label="Report…" onClick={openProblemReport} />,
+        },
+        {
           id: 'system-bookmarks', label: 'Streaming bookmarks', stacked: true,
           hint: 'Launchpad shortcuts for the streaming browser on the visualizer tile',
           control: (
@@ -667,7 +673,7 @@ export function SettingsWindow({
         },
         {
           id: 'advanced-crash-log', label: 'Crash log', stacked: true,
-          hint: 'Crashes and tile errors are logged here. Copy the path and attach the crash.log file to a bug report',
+          hint: 'Crashes and tile errors are logged here. System, Report a problem includes the newest lines',
           control: <CrashLogRow accent={accent} />,
         },
         {
@@ -858,7 +864,7 @@ const PC_ONLY_ROWS = new Set([
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
-  'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
+  'system-bookmarks', 'system-report', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
 export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[] {
