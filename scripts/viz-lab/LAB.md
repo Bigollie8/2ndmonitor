@@ -1,3 +1,9 @@
+> **Hold switch.** If `shoot.mjs` answers "ON HOLD", the owner is using the PC and every capture and timing run is paused. Do not retry, wait or work around it; do the checks that need no drawing and report the rest as not done. Only the lead lifts the hold, and only when the owner says so.
+
+> **Two more checks (added 22 December).** `--fallback` hides WebGL from the bundle so every capture mode shows its Canvas 2D fallback (`realWebGL2` is then false). `--reset-at <second>` with a single still (`--size … --at … --out …`) loses and restores the bundle's graphics contexts at that second, as a driver reset does; the still taken afterwards must be a healthy picture with `glErrors` 0 and no console errors.
+
+> **Graphics card rules (updated 22 December).** Captures run one at a time. **A capture no longer times anything.** Timing is a separate run, `shoot.mjs <id> --perf` (optionally with `--from`, `--theme`, `--dpr`), that waits until the card is idle, runs alone, and holds every capture back while it runs. Finish all look captures first, then do one `--perf` run. `--no-perf` is still accepted and does nothing. Never launch your own browser or run captures in parallel yourself.
+
 > **Read this first (added 2026-12-22 after the PC crashed).** Fourteen agents rendering 3D at once took the graphics driver down and the whole machine with it. `shoot.mjs` now lets only two captures use the graphics card at a time, so a run may print "waiting for a free graphics slot" and sit for a minute or two: that is normal, wait for it. **Use only `shoot.mjs` for anything that draws.** Do not launch your own browser, Playwright page or WebGL test, and never run several captures in parallel yourself. Keep capture counts sensible: look carefully at each one rather than firing many.
 
 # The capture lab

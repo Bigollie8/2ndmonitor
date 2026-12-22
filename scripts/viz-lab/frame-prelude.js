@@ -68,6 +68,8 @@
   function watch(proto) {
     var real = proto.getContext;
     proto.getContext = function (type) {
+      // --fallback: behave like a machine with no WebGL, so the bundle draws its 2D fallback.
+      if (lab.noWebgl && !lab.quiet && /webgl/i.test(String(type))) return null;
       var c = real.apply(this, arguments);
       if (c && !lab.quiet && !lab.contexts.some(function (x) { return x.ctx === c; })) {
         lab.contexts.push({ type: String(type), ctx: c, canvas: this });
@@ -196,6 +198,7 @@
   lab.time = function () { return nowMs / 1000; };
   lab.init = async function (o) {
     opt = o;
+    lab.noWebgl = o.fallback === true;
     deliver({ type: 'init', code: o.code, surface: o.manifest.surface, settings: o.settings || {}, theme: o.theme, size: o.size, dpr: o.dpr });
     if (o.manifest.sync === true) deliver({ type: 'sync', grid: syncGrid() });
     if (o.manifest.art === true && !(o.manifest.permissions || []).length) deliver({ type: 'art', bitmap: await cover(o.theme) });
@@ -260,6 +263,25 @@
       // Only canvases on the page: scratch canvases are drained by whoever draws them.
       else if (c.type === '2d' && c.canvas.isConnected && c.canvas.width && !c.canvas.hidden) drain2d(c.canvas);
     });
+  };
+  // --reset-at: what a graphics driver reset does to the bundle's contexts.
+  lab.loseGraphics = function () {
+    var n = 0;
+    lab.contexts.forEach(function (c) {
+      if (!/webgl/.test(c.type)) return;
+      var e = c.ctx.getExtension('WEBGL_lose_context');
+      if (e) { c.lose = e; e.loseContext(); n++; }
+    });
+    return n;
+  };
+  lab.restoreGraphics = function () {
+    var n = 0;
+    lab.contexts.forEach(function (c) {
+      if (!c.lose) return;
+      try { c.lose.restoreContext(); n++; } catch (e) { lab.errors.push('restoreContext: ' + e.message); }
+      c.lose = null;
+    });
+    return n;
   };
   lab.report = function () {
     var kinds = {}, renderer = null, glErrors = 0, webgl2 = false, keeps = true;

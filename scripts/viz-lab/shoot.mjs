@@ -31,35 +31,67 @@ const WATCHDOG_MS = Number(process.env.VIZ_LAB_TIMEOUT_MS) || 240_000;
 // the whole PC, down on 2026-12-22. Each run takes a slot before it starts a
 // browser and gives it back when it exits; a slot whose owner died is reclaimed.
 const LOCKS = join(SWARM, 'data', 'locks');
-const GPU_SLOTS = Number(process.env.VIZ_LAB_GPU_SLOTS) || 2;
+const GPU_SLOTS = Number(process.env.VIZ_LAB_GPU_SLOTS) || 1; // one capture at a time, by the owner's request
 const SLOT_STALE_MS = 6 * 60_000;
 let gpuSlot = null;
 function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
-function releaseGpu() { if (gpuSlot) { try { rmSync(gpuSlot, { recursive: true, force: true }); } catch { /* best effort */ } gpuSlot = null; } }
-async function acquireGpu() {
+function releaseGpu() {
+  if (gpuSlot) { try { rmSync(gpuSlot, { recursive: true, force: true }); } catch { /* best effort */ } gpuSlot = null; }
+  if (benchHeld) { try { rmSync(join(LOCKS, 'bench'), { recursive: true, force: true }); } catch { /* best effort */ } benchHeld = false; }
+}
+const BENCH = join(LOCKS, 'bench');
+let benchHeld = false;
+// True while a live owner holds the folder; clears it when the owner is gone.
+function lockHeld(dir) {
+  if (!existsSync(dir)) return false;
+  try {
+    const owner = JSON.parse(readFileSync(join(dir, 'owner.json'), 'utf8'));
+    if (pidAlive(owner.pid) && Date.now() - owner.at <= SLOT_STALE_MS) return true;
+    rmSync(dir, { recursive: true, force: true });
+    return false;
+  } catch {
+    // No readable owner yet: being written this instant, or its writer died.
+    try { if (Date.now() - statSync(dir).mtimeMs > 15_000) { rmSync(dir, { recursive: true, force: true }); return false; } } catch { return false; }
+    return true;
+  }
+}
+function tryTake(dir) {
+  try { mkdirSync(dir); writeFileSync(join(dir, 'owner.json'), JSON.stringify({ pid: process.pid, at: Date.now() })); return true; }
+  catch (e) { if (e.code !== 'EEXIST') throw e; lockHeld(dir); return false; }
+}
+const nap = () => new Promise((r) => setTimeout(r, 1500 + Math.random() * 1500));
+// A capture takes one of GPU_SLOTS slots, and never starts while a timing run
+// holds or is waiting for the card. A timing run (exclusive) announces itself
+// first, which stops new captures, then waits until every slot is empty, so it
+// is never measured against, or on top of, anything else this tool draws.
+async function acquireGpu(exclusive) {
   mkdirSync(LOCKS, { recursive: true });
   let told = false;
+  const tell = (why) => { if (!told) { console.error(why); told = true; } };
+  if (exclusive) {
+    while (!tryTake(BENCH)) { tell('waiting: another timing run is in progress (they run one at a time)'); await nap(); }
+    benchHeld = true;
+    for (;;) {
+      let busy = false;
+      for (let i = 0; i < GPU_SLOTS; i++) if (lockHeld(join(LOCKS, `gpu-${i}`))) busy = true;
+      if (!busy) return;
+      tell('waiting: captures are still running; the timing run starts when the graphics card is idle');
+      await nap();
+    }
+  }
   for (;;) {
-    for (let i = 0; i < GPU_SLOTS; i++) {
-      const dir = join(LOCKS, `gpu-${i}`);
-      try {
-        mkdirSync(dir);
-        writeFileSync(join(dir, 'owner.json'), JSON.stringify({ pid: process.pid, at: Date.now() }));
+    if (!lockHeld(BENCH)) {
+      for (let i = 0; i < GPU_SLOTS; i++) {
+        const dir = join(LOCKS, `gpu-${i}`);
+        if (!tryTake(dir)) continue;
+        // A timing run may have announced itself in the meantime: give way.
+        if (lockHeld(BENCH)) { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } break; }
         gpuSlot = dir;
         return;
-      } catch (e) {
-        if (e.code !== 'EEXIST') throw e;
-        try {
-          const owner = JSON.parse(readFileSync(join(dir, 'owner.json'), 'utf8'));
-          if (!pidAlive(owner.pid) || Date.now() - owner.at > SLOT_STALE_MS) rmSync(dir, { recursive: true, force: true });
-        } catch {
-          // No readable owner yet: either it is being written this instant, or its writer died.
-          try { if (Date.now() - statSync(dir).mtimeMs > 15_000) rmSync(dir, { recursive: true, force: true }); } catch { /* gone already */ }
-        }
       }
     }
-    if (!told) { console.error(`waiting for a free graphics slot (captures run ${GPU_SLOTS} at a time so the PC stays stable)`); told = true; }
-    await new Promise((r) => setTimeout(r, 1500 + Math.random() * 1500));
+    tell(`waiting for a free graphics slot (captures run ${GPU_SLOTS} at a time, and never during a timing run)`);
+    await nap();
   }
 }
 process.on('exit', releaseGpu);
@@ -77,8 +109,8 @@ const toolFault = (m) => new LabError(m, 2); // the command or the machine is wr
 
 // ── arguments ───────────────────────────────────────────────────────────────
 function parseArgs(argv) {
-  const switches = new Set(['publish', 'no-perf', 'reduced-motion', 'help']);
-  const values = new Set(['label', 'register', 'from', 'size', 'at', 'out', 'theme', 'settings', 'dpr']);
+  const switches = new Set(['publish', 'perf', 'no-perf', 'reduced-motion', 'fallback', 'help']);
+  const values = new Set(['label', 'register', 'from', 'size', 'at', 'out', 'theme', 'settings', 'dpr', 'reset-at']);
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -97,7 +129,10 @@ const USAGE = `usage:
   shoot.mjs <id> --label <before|after|wip> [--register <agent id>] [--from <folder>]
   shoot.mjs <id> --size 1920x1080 --at 9.5 --out <file.png>
   shoot.mjs <id> --publish [--out <folder> for a dry run]
-options: --theme default|dark|vivid  --settings '{"key":1}'  --reduced-motion  --dpr 2  --no-perf`;
+options: --theme default|dark|vivid  --settings '{"key":1}'  --reduced-motion  --dpr 2
+  --fallback   no WebGL: shows the bundle's Canvas 2D fallback
+  --reset-at 6   (single still only) lose and restore the graphics context at that second, as a driver reset does
+  --perf   timing run only, alone on the graphics card (never alongside a capture)`;
 
 function loadBundle(id, from) {
   const dir = from ? resolve(from) : join(ROOT, 'bundles', id);
@@ -154,7 +189,7 @@ async function openStage(lab, size, dpr) {
     const w = window.w = document.getElementById('f').contentWindow;
     // The frame must own these objects, as it does when they arrive by message.
     await w.__lab.init(w.JSON.parse(JSON.stringify(o)));
-  }, { code: lab.bundle.code, manifest: lab.bundle.manifest, theme: lab.theme, settings: lab.settings, reducedMotion: lab.reducedMotion, size, dpr });
+  }, { code: lab.bundle.code, manifest: lab.bundle.manifest, theme: lab.theme, settings: lab.settings, reducedMotion: lab.reducedMotion, fallback: lab.fallback, size, dpr });
   await collect(page, lab);
   return page;
 }
@@ -162,6 +197,8 @@ async function openStage(lab, size, dpr) {
 async function collect(page, lab) {
   const got = await page.evaluate(() => ({ msgs: window.__msgs, errs: w.__lab.errors }));
   for (const m of got.msgs) {
+    // With --reset-at the loss is ours; what matters is the state after the restore.
+    if (m.type === 'context-lost' && lab.resetExpected) { lab.out.sawContextLost = true; continue; }
     lab.bundleErrors.add(m.type === 'context-lost' ? 'the WebGL context was lost' : m.message + (m.line ? ` (main.js line ${m.line})` : ''));
   }
   for (const e of got.errs) lab.bundleErrors.add(e);
@@ -324,6 +361,18 @@ async function still(lab, args) {
   if (!(at > 0 && at <= SONG_END)) throw toolFault(`--at must be between 0 and ${SONG_END} seconds`);
   if (!args.out) throw toolFault('a single still needs --out <file.png>');
   const page = await openStage(lab, size, lab.dpr);
+  if (args['reset-at'] !== undefined) {
+    lab.resetExpected = true;
+    const resetAt = Number(args['reset-at']);
+    if (!(resetAt > 0 && resetAt < at - 0.5)) throw toolFault('--reset-at must be after 0 and at least half a second before --at');
+    await playTo(page, resetAt);
+    const lost = await page.evaluate(() => w.__lab.loseGraphics());
+    await page.waitForTimeout(300); // the lost event arrives on its own task
+    await page.evaluate(() => { for (let i = 0; i < 6; i++) w.__lab.step(1 / 60, true); }); // frames while the context is gone
+    const restored = await page.evaluate(() => w.__lab.restoreGraphics());
+    await page.waitForTimeout(500);
+    lab.out.reset = { at: resetAt, contextsLost: lost, restoreCalls: restored };
+  }
   await playTo(page, at);
   const png = await snap(lab, page);
   const file = resolve(args.out);
@@ -361,7 +410,6 @@ async function shootAll(lab, args) {
   lab.out.picture = await inspect(lab, hero, rows[1].shots[0].png);
   assertHealthy(lab);
   for (const r of rows) assertPicture(await inspect(lab, r.shots[3].png), `${r.name}, loud`);
-  if (!args['no-perf']) lab.out.frameMs = await measure(lab);
   assertHealthy(lab);
   if (args.register) {
     const r = spawnSync(process.execPath, [join(SWARM, 'viz.mjs'), 'shot', args.register, lab.bundle.id, label, lab.out.hero], { encoding: 'utf8' });
@@ -391,7 +439,7 @@ async function publish(lab, args) {
   }
   if (preview.length > PREVIEW_CAP) throw toolFault(`preview.png is ${preview.length} bytes, over the ${PREVIEW_CAP} limit`);
   let webp;
-  for (const quality of [0.8, 0.7, 0.6, 0.5, 0.4]) {
+  for (const quality of [0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.22, 0.15]) { // busy pictures need the low end to reach the goal
     webp = await encode(lab, poster, 480, 270, 'webp', 0, quality);
     if (webp.length <= POSTER_GOAL) break;
   }
@@ -417,15 +465,22 @@ async function main() {
   if (!(dpr >= 0.5 && dpr <= 4)) throw toolFault('--dpr must be between 0.5 and 4');
   const lab = {
     bundle, settings, themeName, theme: THEMES[themeName], dpr: bundle.manifest.hidpi === true ? dpr : 1,
-    reducedMotion: args['reduced-motion'] === true,
+    reducedMotion: args['reduced-motion'] === true, fallback: args.fallback === true,
     bundleErrors: new Set(), pageErrors: new Set(), consoleErrors: new Set(),
-    out: { ok: false, id, surface: bundle.manifest.surface ?? 'canvas', codeKb: Math.round(bundle.bytes / 102.4) / 10 },
+    out: { ok: false, id, fallbackForced: args.fallback === true || undefined, surface: bundle.manifest.surface ?? 'canvas', codeKb: Math.round(bundle.bytes / 102.4) / 10 },
   };
   let browser, server, watchdog;
   let failure = null;
   try {
     const { chromium } = createRequire(PW)('playwright');
-    await acquireGpu();
+    if (args.perf && (args.publish || args.size || args.at || args.out || args.label || args.register)) throw toolFault('--perf is a run of its own: do the look captures first, then one --perf run with no other option');
+    // The owner can put every capture and timing run on hold (for example while
+    // gaming). Nothing here decides for itself that the PC is free: only removing
+    // the HOLD file lifts it.
+    if (existsSync(join(LOCKS, 'HOLD'))) {
+      throw toolFault('ON HOLD: captures and timing runs are paused while the owner is using the PC. Do not retry and do not wait. Carry on with work that needs no drawing, and report this check as not done.');
+    }
+    await acquireGpu(args.perf === true);
     const s = await startServer(); server = s.server; lab.url = s.url;
     browser = await chromium.launch({
       channel: 'chrome', headless: true,
@@ -442,7 +497,8 @@ async function main() {
       });
       lab.out.hardwareGpu = !/swiftshader|software|basic render|no WebGL2/i.test(lab.out.gpu);
       if (bundle.bytes > CODE_CAP) throw bundleFault(`main.js is ${bundle.bytes} bytes, over the ${CODE_CAP} limit`);
-      if (args.publish) await publish(lab, args);
+      if (args.perf) lab.out.frameMs = await measure(lab);
+      else if (args.publish) await publish(lab, args);
       else if (args.size || args.at || args.out) await still(lab, args);
       else await shootAll(lab, args);
     })();
