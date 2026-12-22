@@ -196,6 +196,8 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("ha_states", HOME_ASSISTANT),
     ("ha_entities", HOME_ASSISTANT),
     ("ha_call_service", HOME_ASSISTANT),
+    // A game or the battery on the PC says nothing about the phone.
+    ("power_state", "Game mode only applies on the PC"),
     ("set_weather_location", "The PC's location is set on the PC"),
     // The status the PC shows on Discord describes the PC's screen.
     ("discord_rpc_set_activity", UNKNOWN),

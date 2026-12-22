@@ -156,6 +156,8 @@ commands.allow = [
   "lyrics_current",
   "lyrics_retry",
   "set_audio_emit_hz",
+  # Fullscreen app, battery, locked PC (src/state/usePower.ts).
+  "power_state",
   "eq_status",
   "eq_apply",
   "set_waveform_enabled",

@@ -98,6 +98,9 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Gdi",
     # eq.rs: locating the Equalizer APO install dir via HKLM.
     "Win32_System_Registry",
+    # power.rs: battery and display state, and whether the PC is locked.
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
 ] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

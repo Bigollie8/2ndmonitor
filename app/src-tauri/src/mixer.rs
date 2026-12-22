@@ -5,8 +5,8 @@
 //! On Windows, all COM work runs on a single apartment-threaded worker
 //! thread. The frontend posts setter commands via a static mpsc Sender (kept
 //! simple — these fire a few times per second at most, on slider drag).
-//! After every applied command we re-emit a fresh `mixer:state` snapshot,
-//! plus a steady 1 Hz heartbeat so external changes (Windows volume slider,
+//! After every applied command we re-emit a fresh `mixer:state` snapshot, and
+//! look again every second (emitting only what changed, see `Sent`) so external changes (Windows volume slider,
 //! sessions appearing/disappearing) show up in the UI within a second. The
 //! macOS worker mirrors this same command/snapshot loop (see `macimpl`) minus
 //! the COM apartment dance, which Core Audio's `AudioObject*` calls don't need.
@@ -21,10 +21,10 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MasterState {
     pub volume: f32,
     pub mute: bool,
@@ -32,14 +32,14 @@ pub struct MasterState {
     pub device_name: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OutputDevice {
     pub id: String,
     pub name: String,
     pub is_default: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppSession {
     pub pid: u32,
     pub name: String,
@@ -55,7 +55,7 @@ pub struct AppSession {
     pub exe: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MixerSnapshot {
     pub master: Option<MasterState>,
     pub devices: Vec<OutputDevice>,
@@ -82,11 +82,49 @@ static MIXER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static MIXER_PHONE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_phone_active(active: bool) {
-    MIXER_PHONE.store(active, Ordering::Relaxed);
+    // A tile that just appeared needs a snapshot even if nothing has changed.
+    if !MIXER_PHONE.swap(active, Ordering::Relaxed) && active {
+        send(MixerCmd::Refresh);
+    }
 }
 
 fn mixer_active() -> bool {
-    MIXER_ACTIVE.load(Ordering::Relaxed) || MIXER_PHONE.load(Ordering::Relaxed)
+    (MIXER_ACTIVE.load(Ordering::Relaxed) && crate::desktop_visible())
+        || MIXER_PHONE.load(Ordering::Relaxed)
+}
+
+/// The window can be seen again: catch up now instead of at the next look.
+pub fn desktop_returned() {
+    send(MixerCmd::Refresh);
+}
+
+/// What the tiles were last told, so a mixer nobody touches stays quiet instead
+/// of resending every icon and re-rendering the tile each second.
+#[derive(Default)]
+struct Sent(Option<(MixerSnapshot, Instant)>);
+
+impl Sent {
+    /// Repeat an unchanged snapshot now and then, for a listener that attached
+    /// just after the last one went out.
+    const RESYNC: Duration = Duration::from_secs(10);
+
+    /// Whether to emit `snap`. `forced`: someone asked, or changed something and
+    /// is waiting to see the result.
+    fn due(&mut self, snap: &MixerSnapshot, forced: bool, now: Instant) -> bool {
+        let same = self.0.as_ref().is_some_and(|(last, at)| {
+            last == snap && now.duration_since(*at) < Self::RESYNC
+        });
+        if same && !forced {
+            return false;
+        }
+        self.0 = Some((snap.clone(), now));
+        true
+    }
+
+    /// Nobody is looking; whoever looks next starts from nothing.
+    fn forget(&mut self) {
+        self.0 = None;
+    }
 }
 
 fn send(cmd: MixerCmd) {
@@ -121,7 +159,10 @@ pub fn mixer_refresh() {
 }
 #[tauri::command]
 pub fn set_mixer_active(active: bool) {
-    MIXER_ACTIVE.store(active, Ordering::Relaxed);
+    // The tile's own `mixer_refresh` can arrive before this does.
+    if !MIXER_ACTIVE.swap(active, Ordering::Relaxed) && active {
+        send(MixerCmd::Refresh);
+    }
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
@@ -148,10 +189,12 @@ fn worker<R: Runtime>(_app: AppHandle<R>, _rx: Receiver<MixerCmd>) -> Result<(),
 /// no per-app rows, device rows populated).
 #[cfg(target_os = "macos")]
 fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), String> {
+    let mut sent = Sent::default();
     loop {
-        // Block up to 1 second for a setter; emit a snapshot either way —
+        // Block up to 1 second for a setter; look at the state either way —
         // mirrors the Windows loop's coalescing behaviour.
         let cmd = rx.recv_timeout(Duration::from_secs(1));
+        let asked = cmd.is_ok();
         if let Ok(c) = cmd {
             macimpl::apply_cmd(c);
             while let Ok(c) = rx.try_recv() {
@@ -159,6 +202,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
             }
         }
         if !mixer_active() {
+            sent.forget();
             continue;
         }
         let snap = macimpl::capture().unwrap_or_else(|_| MixerSnapshot {
@@ -166,7 +210,9 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
             devices: vec![],
             sessions: vec![],
         });
-        let _ = app.emit("mixer:state", snap);
+        if sent.due(&snap, asked, Instant::now()) {
+            let _ = app.emit("mixer:state", snap);
+        }
     }
 }
 
@@ -182,9 +228,11 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
     let enumerator =
         unsafe { winimpl::create_enumerator() }.map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
 
+    let mut sent = Sent::default();
     loop {
-        // Block up to 1 second for a setter; emit a snapshot either way.
+        // Block up to 1 second for a setter; look at the state either way.
         let cmd = rx.recv_timeout(Duration::from_secs(1));
+        let asked = cmd.is_ok();
         if let Ok(c) = cmd {
             unsafe { winimpl::apply_cmd(&enumerator, c) };
             // Coalesce any other commands that piled up during slider drags.
@@ -197,6 +245,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
         // setter commands), so when the flag flips back on, the very next
         // iteration produces a fresh snapshot within ~1 s.
         if !mixer_active() {
+            sent.forget();
             continue;
         }
         let snap = unsafe { winimpl::capture(&enumerator) }.unwrap_or_else(|_| MixerSnapshot {
@@ -204,7 +253,9 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
             devices: vec![],
             sessions: vec![],
         });
-        let _ = app.emit("mixer:state", snap);
+        if sent.due(&snap, asked, Instant::now()) {
+            let _ = app.emit("mixer:state", snap);
+        }
     }
 }
 
@@ -1325,5 +1376,32 @@ mod macimpl {
     /// state, no sessions (see module docs for why).
     pub fn capture() -> Result<MixerSnapshot, String> {
         Ok(MixerSnapshot { master: None, devices: devices_snapshot()?, sessions: vec![] })
+    }
+}
+
+#[cfg(test)]
+mod sent_tests {
+    use super::{MixerSnapshot, OutputDevice, Sent};
+    use std::time::{Duration, Instant};
+
+    fn snapshot(device: &str) -> MixerSnapshot {
+        let d = OutputDevice { id: device.into(), name: device.into(), is_default: true };
+        MixerSnapshot { master: None, devices: vec![d], sessions: vec![] }
+    }
+
+    #[test]
+    fn only_news_goes_out() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let (a, b) = (snapshot("a"), snapshot("b"));
+        let mut sent = Sent::default();
+        assert!(sent.due(&a, false, at(0)), "the first look");
+        assert!(!sent.due(&a, false, at(1)));
+        assert!(sent.due(&b, false, at(2)), "something changed");
+        assert!(sent.due(&b, true, at(3)), "a new tile asked");
+        assert!(!sent.due(&b, false, at(12)));
+        assert!(sent.due(&b, false, at(13)), "resync ten seconds after the last one");
+        sent.forget();
+        assert!(sent.due(&b, false, at(14)), "looked at again after a pause");
     }
 }
