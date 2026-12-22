@@ -205,7 +205,7 @@ export function SettingsWindow({
         },
         {
           id: 'viz-artbg', label: 'Album-art backdrop',
-          hint: 'Blur the current album art behind the visualizer',
+          hint: 'Tint the visualizer with a soft blur of the current album art',
           control: <Toggle checked={v.vizArtBg} onChange={(c) => set('vizArtBg', c)} accent={accent} />,
         },
         {

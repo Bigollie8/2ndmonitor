@@ -8,6 +8,7 @@ import { isAppHidden } from '../state/framePace';
 import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
 import { countVizFrame } from '../state/vizFrames';
+import { ArtBackdrop } from './art-backdrop';
 import { PlaybackProgress } from './playback-progress';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
@@ -585,7 +586,7 @@ export function VizHero({
   track: Track;
   spectrumRef?: MutableRefObject<SpectrumState>;
   playback?: Playback | null;
-  /** When true, render a heavily blurred album-art backdrop behind the viz. */
+  /** When true, wash the heavily blurred album art over the viz. */
   showArtBg?: boolean;
   sensitivity?: number;
   smoothing?: number;
@@ -643,18 +644,6 @@ export function VizHero({
       border: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       boxShadow: 'var(--tile-shadow, 0 8px 24px -8px rgba(0,0,0,0.4))',
     }}>
-      {showArtBg && !showVideo && (
-        <div style={{
-          position: 'absolute', inset: '-8%',  // overscan so the blur edges don't show
-          background: track.cover,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          filter: 'blur(24px) saturate(1.4) brightness(0.45)',
-          transform: 'scale(1.12)',
-          pointerEvents: 'none',
-          zIndex: 0,
-        }} />
-      )}
       <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
         {showVideo ? (
           <BrowserPlayer
@@ -669,6 +658,7 @@ export function VizHero({
           <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
         )}
       </div>
+      {showArtBg && !showVideo && <ArtBackdrop cover={track.cover} />}
       {!showVideo && (
         <div style={{
           position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2,
