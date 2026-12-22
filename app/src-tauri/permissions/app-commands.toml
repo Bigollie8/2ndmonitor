@@ -135,6 +135,8 @@ commands.allow = [
   "set_weather_location",
   # Replays the last forecast to a webview that attached after the emit.
   "weather_current",
+  # Retry button and network-back signal of the forecast tile.
+  "weather_refetch",
   "set_audio_emit_hz",
   "eq_status",
   "eq_apply",

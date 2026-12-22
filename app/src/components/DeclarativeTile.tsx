@@ -267,7 +267,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
 
   const intervalMs = bundle?.spec.source.intervalMs ?? FALLBACK_INTERVAL_MS;
 
-  const { data, error, loading, refresh } = usePoll<unknown>(async () => {
+  const { data, error, loading, refresh, healthId } = usePoll<unknown>(async () => {
     if (!bundle) throw new Error('tile is not loaded yet');
     if (needsSetup) return null;
 
@@ -317,7 +317,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
   const title = bundle?.manifest.name ?? 'Tile';
 
   return (
-    <HFTile title={title} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title={title} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
         position: 'absolute', inset: 0, padding: 10,
         display: 'flex', flexDirection: 'column', gap: 6,

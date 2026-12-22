@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
 import type { Density } from '../types';
+import { RetryButton } from './tileStates';
 import { type Weather, useWeather } from '../state/tauri';
 import { redactLocation } from '../state/streamer';
 import { formatClockParts, formatHourLabel } from '../state/dateTime';
@@ -16,7 +17,8 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   /** Resolved platform wind-speed unit (0.8.1) — resolveWindUnit in App. */
   windUnit: WindUnit;
 }) {
-  const weather = useWeather();
+  const poll = useWeather();
+  const weather = poll.data;
   // Phone card (src/phone/tileBox.tsx): stack time over conditions and let
   // the hourly strip scroll, instead of two big blocks colliding side by side.
   const box = useTileBox();
@@ -38,10 +40,11 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       density={density}
       headRight={
         <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
-          {redactLocation(weather?.location ?? 'Knoxville, TN', streamer)}
+          {redactLocation(weather?.location ?? '', streamer)}
         </span>
       }
       style={{ height: '100%' }}
+      source={{ id: poll.healthId }}
     >
       <div style={{
         position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
@@ -69,7 +72,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </div>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+              <ForecastPending poll={poll} />
             )}
             {weather && (
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
@@ -145,7 +148,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+              <ForecastPending poll={poll} />
             )}
           </div>
         </div>
@@ -181,6 +184,17 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
         </div>
       </div>
     </HFTile>
+  );
+}
+
+/** Stands in for the conditions block; the clock beside it keeps working. */
+function ForecastPending({ poll }: { poll: { error: string | null; refresh: () => void } }) {
+  if (!poll.error) return <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, maxWidth: 170, textAlign: 'right' }}>
+      <span style={{ fontSize: 11, lineHeight: 1.4, color: '#fca5a5' }}>Can't reach the weather service.</span>
+      <RetryButton onRetry={poll.refresh} />
+    </div>
   );
 }
 

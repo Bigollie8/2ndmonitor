@@ -80,7 +80,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   );
 
   return (
-    <HFTile title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0, padding: 10,
         display: 'flex', flexDirection: 'column', gap: 4,

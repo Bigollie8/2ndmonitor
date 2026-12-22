@@ -94,6 +94,9 @@ pub struct Weather {
     pub hourly: Vec<HourForecast>,
     pub forecast: Vec<DayForecast>,
     pub location: String,
+    /// Unix milliseconds, so a webview that replays the cached copy knows how
+    /// old it is.
+    pub fetched_at: u64,
 }
 
 #[derive(Deserialize)]
@@ -155,6 +158,9 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                 }
                 Err(e) => {
                     eprintln!("weather: {e}");
+                    // No payload: the error text carries the request URL, and
+                    // with it the user's coordinates.
+                    let _ = app.emit("weather:error", ());
                     let d = retry_delay_secs(failures);
                     failures = failures.saturating_add(1);
                     d
@@ -206,6 +212,16 @@ pub fn set_weather_location<R: Runtime>(
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
     state.refetch_cv.notify_one();
     Ok(())
+}
+
+/// Fetch again now instead of waiting out the retry delay.
+#[tauri::command]
+pub fn weather_refetch(state: State<'_, Arc<WeatherState>>) {
+    *state
+        .refetch_now
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = true;
+    state.refetch_cv.notify_one();
 }
 
 /// Last successful forecast, or None if none has landed yet. Lets a freshly
@@ -286,6 +302,9 @@ fn fetch(loc: &WeatherLocation) -> Result<Weather, String> {
         hourly,
         forecast,
         location: loc.label.clone(),
+        fetched_at: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64),
     })
 }
 

@@ -79,7 +79,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
   );
 
   return (
-    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0, padding: 12,
         display: 'flex', flexDirection: 'column', gap: 6,

@@ -80,23 +80,28 @@ export function TileNeedsSetup({ line, buttonLabel = 'Set up →', onSetup, acce
   );
 }
 
+export function RetryButton({ onRetry }: { onRetry: () => void }) {
+  return (
+    <button
+      data-no-drag
+      onClick={onRetry}
+      style={{
+        pointerEvents: 'auto',
+        padding: '5px 12px', fontSize: 10, fontWeight: 600,
+        background: 'transparent', color: '#fca5a5',
+        border: '1px solid rgba(252,165,165,0.4)', borderRadius: 5,
+        cursor: 'pointer',
+        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+      }}
+    >Retry</button>
+  );
+}
+
 export function TileError({ line, onRetry }: { line: React.ReactNode; onRetry?: () => void; accent?: string }) {
   return (
     <div style={fill}>
       <div style={{ fontSize: 11, lineHeight: 1.5, color: '#fca5a5', maxWidth: 280 }}>{line}</div>
-      {onRetry && (
-        <button
-          onClick={onRetry}
-          style={{
-            pointerEvents: 'auto',
-            padding: '5px 12px', fontSize: 10, fontWeight: 600,
-            background: 'transparent', color: '#fca5a5',
-            border: '1px solid rgba(252,165,165,0.4)', borderRadius: 5,
-            cursor: 'pointer',
-            fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-          }}
-        >Retry</button>
-      )}
+      {onRetry && <RetryButton onRetry={onRetry} />}
     </div>
   );
 }

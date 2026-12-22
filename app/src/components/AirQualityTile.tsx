@@ -6,6 +6,7 @@ import {
   uvCategory,
 } from '../state/airquality';
 import { usePoll } from '../state/usePoll';
+import { TileBody } from './tileStates';
 import type { Density, WeatherLocation } from '../types';
 
 const REFRESH_MS = 15 * 60 * 1000;
@@ -19,7 +20,7 @@ export interface AirQualityTileProps {
 function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) {
   // fetchAirQuality returns null on failure; throw so usePoll backs off while
   // keeping the last good sample visible.
-  const { data: sample } = usePoll(
+  const poll = usePoll(
     async () => {
       const s = await fetchAirQuality(location.lat, location.lon);
       if (s == null) throw new Error('fetch failed');
@@ -29,6 +30,7 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
     [location.lat, location.lon],
     'Air quality',
   );
+  const sample = poll.data;
 
   const aqi = aqiCategory(sample?.usAqi ?? null);
   const uv = uvCategory(sample?.uvIndex ?? null);
@@ -47,12 +49,13 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
   const hint = aqi.hint || uv.hint;
 
   return (
-    <HFTile title="Air & UV" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Air & UV" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0, padding: 12,
         display: 'flex', flexDirection: 'column', gap: 8,
         overflow: 'hidden',
       }}>
+        <TileBody poll={poll} errorLine="Can't reach the air quality service.">
         {/* Big AQI + UV side-by-side */}
         <div style={{ display: 'flex', gap: 14, flex: 1, minHeight: 0 }}>
           <Pillar
@@ -79,6 +82,7 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
             {hint}
           </div>
         )}
+        </TileBody>
       </div>
     </HFTile>
   );

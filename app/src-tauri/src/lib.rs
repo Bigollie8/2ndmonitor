@@ -159,6 +159,7 @@ pub fn run() {
             tweaks::tweaks_import,
             weather::set_weather_location,
             weather::weather_current,
+            weather::weather_refetch,
             audio::set_audio_emit_hz,
             audio::set_waveform_enabled,
             eq::eq_status,
