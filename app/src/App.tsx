@@ -51,6 +51,7 @@ import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
 import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
 import { flushTweaks, useTweaks } from './state/useTweaks';
+import { tileData } from './state/tileData';
 import { planImport, storedProblem, type ImportPlan } from './state/settingsImport';
 import { createBackup, createBackupQuietly } from './state/settingsBackups';
 import { mergeSetupTiles } from './state/profileIO';
@@ -610,7 +611,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
 }
 
 export default function App() {
-  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem });
+  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem, sidecar: tileData });
   const saveProfiles = useCallback((profiles: Profile[]) => setTweak('profiles', profiles), [setTweak]);
   const layoutHistory = useLayoutHistory(t.profiles, saveProfiles, tweaksHydrated);
   const setProfiles = layoutHistory.setProfiles;
@@ -1623,6 +1624,7 @@ export default function App() {
   const applyImport = async (plan: ImportPlan) => {
     if (plan.kind === 'error') return;
     await createBackup('import');
+    const before = { ...t, ...tileData.saved(t) };
     let label = 'Settings imported.';
     if (plan.kind === 'settings') replaceTweaks(plan.values);
     else if (plan.kind === 'profile') {
@@ -1638,18 +1640,20 @@ export default function App() {
       label = `Added ${added} tile${added === 1 ? '' : 's'}${dropped ? `, ${dropped} did not fit` : ''}.`;
     }
     setImportPlan(null);
-    offerSettingsUndo({ label, before: t, at: Date.now() });
+    offerSettingsUndo({ label, before, at: Date.now() });
   };
   // Settings → Backups. Both reject, with nothing changed, when the current
   // settings could not be copied first.
   const restoreAll = async (values: Record<string, unknown>) => {
     await createBackup('restore');
+    const before = { ...t, ...tileData.saved(t) };
     tweaksStorage.restore(values);
     setShowBackups(false);
-    offerSettingsUndo({ label: 'Backup restored.', before: t, at: Date.now() });
+    offerSettingsUndo({ label: 'Backup restored.', before, at: Date.now() });
   };
   const restoreProfile = async (profile: Profile) => {
     await createBackup('restore');
+    tileData.adoptProfile(profile);
     setProfiles(t.profiles.some((p) => p.id === profile.id)
       ? t.profiles.map((p) => (p.id === profile.id ? profile : p))
       : [...t.profiles, profile]);
@@ -2336,7 +2340,11 @@ export default function App() {
             onUseTiles={(tiles) => updateActiveOrientation({ tiles })}
             onCopyOther={() => updateActiveOrientation({
               tiles: arrangeTiles(
-                activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => ({ ...structuredClone(tile), instanceId: newId() })),
+                activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => {
+                  const copy = { ...structuredClone(tile), instanceId: newId() };
+                  tileData.copy(tile.instanceId, copy.instanceId);
+                  return copy;
+                }),
                 canvas, orientation,
               ),
             })}
@@ -2700,7 +2708,7 @@ export default function App() {
           onExportSettings={async () => {
             try {
               const { invoke } = await import('@tauri-apps/api/core');
-              await invoke('tweaks_export', { json: JSON.stringify(t) });
+              await invoke('tweaks_export', { json: JSON.stringify({ ...t, ...tileData.exported(t) }) });
             } catch (err) {
               console.warn('settings export/import failed:', err);
             }

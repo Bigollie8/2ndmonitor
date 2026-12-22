@@ -688,7 +688,7 @@ export function SettingsWindow({
         },
         {
           id: 'advanced-export', label: 'Export settings',
-          hint: 'Save all settings to a JSON file. API keys and tokens are stored separately (encrypted) and are never included.',
+          hint: 'Save your settings, layouts, to-dos and scratchpad notes to a JSON file. API keys, tokens and what you typed into installed tiles are not included',
           control: <SettingsButton label="Export…" onClick={() => onExportSettings?.()} />,
         },
         {

@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
+import { useTileData } from '../state/tileData';
+import { flushTweaks } from '../state/useTweaks';
 import type { Density } from '../types';
-
-const STORAGE_PREFIX = '2mh.scratch.';
 
 export interface ScratchpadTileProps {
   /** Per-instance storage key suffix; the same instance keeps its own buffer
@@ -12,19 +11,11 @@ export interface ScratchpadTileProps {
   accent: string;
 }
 
-/** Free-form text buffer. Persists per-instance via localStorage so multiple
- *  scratchpads on a profile keep distinct content. Auto-saves on every keystroke
- *  with no debounce — text is small and localStorage writes are synchronous. */
+/** Free-form text buffer, one per tile. Saved with the settings half a second
+ *  after typing stops, and at once when the text loses focus. */
 export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTileProps) {
-  const key = STORAGE_PREFIX + instanceId;
-  const [text, setText] = useState<string>(() => {
-    try { return localStorage.getItem(key) ?? ''; }
-    catch { return ''; }
-  });
-
-  useEffect(() => {
-    try { localStorage.setItem(key, text); } catch { /* ignore quota */ }
-  }, [key, text]);
+  const [stored, setText] = useTileData(instanceId, 'scratchpad');
+  const text = typeof stored === 'string' ? stored : '';
 
   const charCount = text.length;
   const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
@@ -41,6 +32,7 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onBlur={() => { void flushTweaks(); }}
         placeholder="Quick notes — saved per tile, persists across reloads."
         spellCheck={false}
         style={{

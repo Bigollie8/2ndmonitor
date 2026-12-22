@@ -11,6 +11,7 @@ import { TILE_META } from '../state/tileMeta';
 import { createBackupQuietly } from '../state/settingsBackups';
 import type { BuiltinTileType } from '../state/layout';
 import { shortcutLabel } from '../state/platform';
+import { tileData } from '../state/tileData';
 import { ModalPanel } from './ModalPanel';
 
 const CARD_PALETTE = [
@@ -63,7 +64,11 @@ export function ProfileSwitcher({
     const baseName = `Profile ${profiles.length + 1}`;
     // Clone source tiles with fresh instanceIds so the new profile is independent.
     const cloneTiles = (ts: TileInstance[]): TileInstance[] =>
-      ts.map((t) => ({ ...t, instanceId: newId() }));
+      ts.map((t) => {
+        const copy = { ...t, instanceId: newId() };
+        tileData.copy(t.instanceId, copy.instanceId);
+        return copy;
+      });
     const created: Profile = {
       id: newId(),
       name: baseName,

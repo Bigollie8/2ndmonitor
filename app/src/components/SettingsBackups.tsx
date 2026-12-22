@@ -86,7 +86,7 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
   return (
     <SafetyDialog title="Backups" width={720} onClose={onClose}>
       <div style={safetyTextStyle}>
-        A copy of your profiles, to-dos and preferences is kept every day, and before an import, a layout reset, a deleted profile or an app update. Passwords and tokens are never included.
+        A copy of your profiles, to-dos, scratchpad notes and preferences is kept every day, and before an import, a layout reset, a deleted profile or an app update. Saved sign-ins and tokens are never included, but the settings you typed into installed tiles are.
       </div>
       {error && <div role="alert" style={safetyErrorStyle}>{error}</div>}
       <div style={{ overflowY: 'auto', marginTop: 12, minHeight: 60 }}>
