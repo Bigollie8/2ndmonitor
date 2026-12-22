@@ -14,6 +14,7 @@ mod audio;
 mod audio_ring;
 mod audio_loopback;
 mod audio_source;
+mod audio_spectrum;
 /// Core Audio process taps — the macOS counterpart to `audio_loopback`'s
 /// WASAPI process loopback.
 #[cfg(target_os = "macos")]
