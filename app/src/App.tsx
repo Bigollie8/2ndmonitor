@@ -2085,6 +2085,7 @@ export default function App() {
           />
         )}
         {showSwitcher && (
+          <ErrorBoundary surface="Profiles" onClose={() => setShowSwitcher(false)}>
           <ProfileSwitcher
             availableTiles={tileCatalogLoaded ? tileCatalog.map(entry => entry.type) : null}
             automationPanel={<ProfileAutomationPanel value={automationSettings} set={value => setTweak('profileAutomation', value)} profiles={t.profiles} activeProfileId={t.activeProfileId} uiScale={t.uiScale} paused={automation.paused} resume={automation.resume} status={automation.status} />}
@@ -2096,8 +2097,10 @@ export default function App() {
             orientation={orientation}
             onClose={() => setShowSwitcher(false)}
           />
+          </ErrorBoundary>
         )}
         {showOnboarding && (
+          <ErrorBoundary surface="Setup" onClose={() => { setTweak('onboardingDone', true); setShowOnboarding(false); }}>
           <Onboarding
             spectrumRef={spectrumRef}
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
@@ -2154,8 +2157,10 @@ export default function App() {
               setShowOnboarding(false);
             }}
           />
+          </ErrorBoundary>
         )}
         {showGallery && (
+          <ErrorBoundary surface="Visualizer gallery" onClose={() => setShowGallery(false)}>
           <Suspense fallback={null}>
             <VizGallery
               accent={vizAccent}
@@ -2170,8 +2175,10 @@ export default function App() {
               catalogRemoved={t.catalogRemoved}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
         {showContentLibrary && (
+          <ErrorBoundary surface="Library" onClose={() => setShowContentLibrary(false)}>
           <LibraryView
             accent={accent}
             catalogRemoved={t.catalogRemoved}
@@ -2186,6 +2193,7 @@ export default function App() {
             onVisualizerRemoved={onVisualizerRemoved}
             onClose={() => setShowContentLibrary(false)}
           />
+          </ErrorBoundary>
         )}
         {showMarket && (
           // Guarded (0.8.5): these overlays are lazy behind `fallback={null}`,
@@ -2211,6 +2219,7 @@ export default function App() {
           </ErrorBoundary>
         )}
         {showNotifications && (
+          <ErrorBoundary surface="Notifications" onClose={() => setShowNotifications(false)}>
           <Suspense fallback={null}>
             <NotificationsPanel
               accent={accent}
@@ -2222,8 +2231,10 @@ export default function App() {
               }}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
         {showAdmin && (
+          <ErrorBoundary surface="Staff panel" onClose={() => setShowAdmin(false)}>
           <Suspense fallback={null}>
             <AdminPanel
               accent={accent}
@@ -2235,8 +2246,10 @@ export default function App() {
               }}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
         {showCommunity && (
+          <ErrorBoundary surface="Community" onClose={() => setShowCommunity(false)}>
           <Suspense fallback={null}>
             <CommunityView
               accent={accent}
@@ -2250,8 +2263,10 @@ export default function App() {
               }}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
         {showProfile && (
+          <ErrorBoundary surface="Your profile" onClose={() => setShowProfile(false)}>
           <Suspense fallback={null}>
             <ProfileView
               accent={accent}
@@ -2259,11 +2274,13 @@ export default function App() {
               onClose={() => setShowProfile(false)}
             />
           </Suspense>
+          </ErrorBoundary>
         )}
       </div>
 
       {isPhone && <PhoneLinkBanner />}
       {showSettings && (
+        <ErrorBoundary surface="Settings" onClose={() => setShowSettings(false)}>
         <SettingsWindow
           values={t}
           // TweakState is a strict superset of SettingsValues (same keys, same
@@ -2321,6 +2338,7 @@ export default function App() {
           onOpenBackups={() => setShowBackups(true)}
           onClose={() => setShowSettings(false)}
         />
+        </ErrorBoundary>
       )}
 
       {tweaksStorage.problem && (
@@ -2330,10 +2348,12 @@ export default function App() {
         />
       )}
       {showBackups && (
+        <ErrorBoundary surface="Backups" onClose={() => setShowBackups(false)}>
         <BackupsDialog
           accent={accent} current={t} migrate={migrateTweaks}
           onRestoreAll={restoreAll} onRestoreProfile={restoreProfile} onClose={() => setShowBackups(false)}
         />
+        </ErrorBoundary>
       )}
       {importPlan && (
         <ImportDialog plan={importPlan} accent={accent} onApply={() => applyImport(importPlan)} onClose={() => setImportPlan(null)} />
