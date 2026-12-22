@@ -239,10 +239,7 @@ fn build_menu(app: &AppHandle, shape: Shape) -> tauri::Result<(Menu<Wry>, Built)
 }
 
 fn reload(app: &AppHandle) {
-    // The page that owned the web tile is going away and could not close it.
-    if let Some(tile) = app.get_webview("browser-tile") {
-        let _ = tile.close();
-    }
+    crate::webtiles::close_leftover(app);
     surface(app);
     if let Some(Err(e)) = app.get_webview("main").map(|page| page.reload()) {
         eprintln!("tray: reload failed: {e}");

@@ -105,6 +105,7 @@ pub fn on_failure(app: &AppHandle, label: &str, failure: Failure) {
             Action::Reload => {
                 if main {
                     RECOVERED.store(true, Ordering::Relaxed);
+                    crate::webtiles::close_leftover(&app);
                 }
                 if let Some(Err(e)) = app.get_webview(&label).map(|w| w.reload()) {
                     crate::crash_log::record(&app, &format!("recovery reload failed label={label}: {e}"));

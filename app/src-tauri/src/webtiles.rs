@@ -95,6 +95,14 @@ pub async fn browser_tile_open<R: Runtime>(
     Ok(())
 }
 
+/// For when the page that owned the tile is going away and cannot close it: the
+/// tile would stay on top of the new page, which could then not open its own.
+pub fn close_leftover<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(tile) = app.get_webview(LABEL) {
+        let _ = tile.close();
+    }
+}
+
 /// The buttons in the bar: back, reload, or open the page in the user's browser.
 #[tauri::command]
 pub async fn browser_tile_go<R: Runtime>(app: AppHandle<R>, action: String) -> Result<(), String> {
