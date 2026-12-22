@@ -62,6 +62,7 @@ import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { PhoneDashboard } from './phone/PhoneDashboard';
 import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
+import { WhatsNewCard } from './components/WhatsNewCard';
 import { CloseChoiceDialog } from './components/CloseChoiceDialog';
 import { UndoToast, type UndoOffer } from './components/UndoToast';
 import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
@@ -611,6 +612,9 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  // Which category Settings opens on; undefined = its default.
+  const [settingsPane, setSettingsPane] = useState<string | undefined>(undefined);
+  useEffect(() => { if (!showSettings) setSettingsPane(undefined); }, [showSettings]);
   const [showContentLibrary, setShowContentLibrary] = useState(false);
   // Market v2's full-bleed store. Deliberately one boolean beside the Content
   // Library's — the store is a sibling surface, not a mode of that modal.
@@ -2382,6 +2386,7 @@ export default function App() {
             }
           }}
           onClose={() => setShowSettings(false)}
+          initialPane={settingsPane}
         />
       )}
 
@@ -2403,6 +2408,17 @@ export default function App() {
       )}
       {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
       <UpdateToast accent={accent} />
+      {!isPhone && tweaksHydrated && (
+        <WhatsNewCard
+          accent={accent}
+          existingUser={t.onboardingDone}
+          onOpen={(target) => {
+            if (target === 'marketplace') { setShowMarket(true); return; }
+            setSettingsPane(target.settings);
+            setShowSettings(true);
+          }}
+        />
+      )}
     </div>
   );
 }

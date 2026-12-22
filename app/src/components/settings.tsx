@@ -155,7 +155,7 @@ interface PaneDef {
 
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
-  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onClose,
+  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onClose, initialPane = 'visualizer',
 }: {
   values: SettingsValues;
   set: SettingsSetter;
@@ -179,8 +179,10 @@ export function SettingsWindow({
   onExportSettings?: () => void;
   onImportSettings?: () => void;
   onClose: () => void;
+  /** The category to open on. */
+  initialPane?: string;
 }) {
-  const [activePane, setActivePane] = useState('visualizer');
+  const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();

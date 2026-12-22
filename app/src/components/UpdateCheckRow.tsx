@@ -1,12 +1,13 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { checkForUpdate, type UpdateCheckResult } from '../state/updaterClient';
+import { useUpdateInstall } from '../state/useUpdateInstall';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The Settings → System "Check for updates" control: a user-initiated check
 // with its result shown inline. Deliberately independent of UpdateToast's
 // snooze/session gating — a user who PRESSES the button wants the answer,
 // including one they snoozed an hour ago. Nothing downloads or installs
-// unless they then click "Update & restart".
+// unless they then click "Download", and nothing restarts until they say so.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -14,29 +15,19 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 type Phase =
   | { kind: 'idle' }
   | { kind: 'checking' }
-  | { kind: 'installing' }
   | UpdateCheckResult;
 
 export function UpdateCheckRow({ accent }: { accent: string }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
-  const installRef = useRef<(() => Promise<void>) | null>(null);
+  const update = useUpdateInstall();
+  const { offer } = update;
 
   const runCheck = useCallback(async () => {
     setPhase({ kind: 'checking' });
     const result = await checkForUpdate();
-    if (result.kind === 'update') installRef.current = result.install;
+    if (result.kind === 'update') offer(result);
     setPhase(result);
-  }, []);
-
-  const install = useCallback(async () => {
-    if (!installRef.current) return;
-    setPhase({ kind: 'installing' });
-    try {
-      await installRef.current();
-    } catch (e) {
-      setPhase({ kind: 'error', message: String(e instanceof Error ? e.message : e) });
-    }
-  }, []);
+  }, [offer]);
 
   const button = (label: string, onClick: () => void, disabled = false) => (
     <button
@@ -79,15 +70,22 @@ export function UpdateCheckRow({ accent }: { accent: string }) {
           Update check failed — {phase.message}
         </span>
       )}
-      {phase.kind === 'update' && status(`v${phase.version} available`, accent)}
-      {phase.kind === 'installing' && status('Downloading… the app restarts when done')}
+      {phase.kind === 'update' && (update.error
+        ? status(`Update failed: ${update.error}`, '#fb7185')
+        : status(update.phase === 'downloading' ? `Downloading${update.percent === null ? '…' : ` ${update.percent}%`}`
+          : update.phase === 'ready' ? `v${phase.version} downloaded`
+            : update.phase === 'installing' ? 'Installing…' : `v${phase.version} available`, accent))}
 
       {phase.kind === 'update'
-        ? button('Update & restart', () => { void install(); })
+        ? button(
+          update.phase === 'ready' || update.phase === 'installing' ? 'Restart now' : 'Download',
+          () => { void (update.phase === 'ready' ? update.install() : update.download()); },
+          update.phase === 'downloading' || update.phase === 'installing',
+        )
         : button(
           phase.kind === 'checking' ? 'Checking…' : 'Check for updates',
           () => { void runCheck(); },
-          phase.kind === 'checking' || phase.kind === 'installing',
+          phase.kind === 'checking',
         )}
     </div>
   );
