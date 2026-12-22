@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { HFTile } from './tiles';
 import {
   type Headline, type NewsCategory, type NewsRegion,
   NEWS_CATEGORIES, NEWS_REGIONS, fetchNewsHeadlines, parseNewsConfig, headlineAge, sourceBadge,
 } from '../state/news';
 import { usePoll } from '../state/usePoll';
+import { useNow } from '../state/clock';
 import { TileBody, TileEmpty } from './tileStates';
 import { appActions } from '../state/tauri';
 import type { Density } from '../types';
@@ -32,7 +33,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
     'News',
   );
   const headlines: Headline[] = poll.data?.headlines ?? [];
-  const [now] = useState(() => Date.now()); // ages re-derive on each poll render
+  const now = useNow(60_000);
 
   const setCategory = (category: NewsCategory) => {
     // Spread the existing blob — instance.config is shared storage, and
@@ -75,7 +76,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
   );
 
   return (
-    <HFTile title={`News · ${label}`} headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title={`News · ${label}`} headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         {/* Category strip — always visible, not gated on edit mode: switching
             what you read is daily use, not layout configuration. */}
