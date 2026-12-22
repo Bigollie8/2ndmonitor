@@ -72,7 +72,9 @@ async fn a_signed_in_user_can_post_and_read_a_review() {
     assert_eq!(status, StatusCode::OK);
     let r = &body["reviews"][0];
     assert_eq!(r["body"], "Works great.");
-    assert_eq!(r["author"], "rev***", "authors are masked, same as the index");
+    assert_eq!(r["author"], "urevexamplecom", "a name you can hold somebody to, never an address");
+    assert_eq!(r["handle"], "urevexamplecom");
+    assert!(!body.to_string().contains("rev@"));
     assert!(r["createdAt"].as_i64().unwrap_or(0) > 0);
 }
 
@@ -157,8 +159,9 @@ async fn hiding_a_review_requires_the_admin_token() {
 #[tokio::test]
 async fn a_review_carries_the_same_user_s_star_rating_when_there_is_one() {
     let app = router(test_state());
+    let author = make_user(&app, "author@example.com").await;
+    seed_approved_preset(&app, &author, "starred").await;
     let token = make_user(&app, "starred@example.com").await;
-    seed_approved_preset(&app, &token, "starred").await;
 
     call(&app, "POST", "/ratings", Some(&token),
         Some(serde_json::json!({"id": "starred", "stars": 4}))).await;
@@ -167,4 +170,68 @@ async fn a_review_carries_the_same_user_s_star_rating_when_there_is_one() {
 
     let (_, body) = call(&app, "GET", "/reviews?id=starred", None, None).await;
     assert_eq!(body["reviews"][0]["stars"], 4);
+}
+
+#[tokio::test]
+async fn posting_again_does_not_bring_back_a_review_a_moderator_hid() {
+    let app = router(test_state());
+    let token = make_user(&app, "back@example.com").await;
+    seed_approved_preset(&app, &token, "target").await;
+    call(&app, "POST", "/reviews", Some(&token),
+        Some(serde_json::json!({"id": "target", "body": "abusive"}))).await;
+    let (_, body) = call(&app, "GET", "/reviews?id=target", None, None).await;
+    let id = body["reviews"][0]["id"].clone();
+
+    // Through the panel's route, by the id the list handed out.
+    let (st, _) = call(&app, "POST", "/admin/moderate", Some("test-admin"),
+        Some(serde_json::json!({"action": "hide-review", "id": id}))).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _) = call(&app, "POST", "/reviews", Some(&token),
+        Some(serde_json::json!({"id": "target", "body": "abusive again"}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (_, body) = call(&app, "GET", "/reviews?id=target", None, None).await;
+    assert_eq!(body["reviews"], serde_json::json!([]));
+
+    // Undo brings back what was hidden, not what they tried to replace it with.
+    let (_, log) = call(&app, "GET", "/admin/audit", Some("test-admin"), None).await;
+    let (st, _) = call(&app, "POST", "/admin/undo", Some("test-admin"),
+        Some(serde_json::json!({"id": log["entries"][0]["id"]}))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/reviews?id=target", None, None).await;
+    assert_eq!(body["reviews"][0]["body"], "abusive");
+}
+
+#[tokio::test]
+async fn suspending_somebody_withdraws_their_reviews_and_their_stars() {
+    let app = router(test_state());
+    let author = make_user(&app, "author@example.com").await;
+    seed_approved_preset(&app, &author, "bombed").await;
+    let bomber = make_user(&app, "bomber@example.com").await;
+    let fair = make_user(&app, "fair@example.com").await;
+    for (t, stars) in [(&bomber, 1), (&fair, 5)] {
+        let (st, _) = call(&app, "POST", "/ratings", Some(t),
+            Some(serde_json::json!({"id": "bombed", "stars": stars}))).await;
+        assert_eq!(st, StatusCode::OK);
+        call(&app, "POST", "/reviews", Some(t),
+            Some(serde_json::json!({"id": "bombed", "body": format!("{stars} stars")}))).await;
+    }
+    call(&app, "POST", "/admin/moderate", Some("test-admin"),
+        Some(serde_json::json!({"action": "suspend", "handle": "ubomberexamplecom"}))).await;
+
+    let (_, r) = call(&app, "GET", "/ratings", None, None).await;
+    assert_eq!(r["bombed"], serde_json::json!({"avg": 5.0, "count": 1}));
+    let (_, body) = call(&app, "GET", "/reviews?id=bombed", None, None).await;
+    assert_eq!(body["reviews"].as_array().unwrap().len(), 1);
+    assert_eq!(body["reviews"][0]["body"], "5 stars");
+}
+
+#[tokio::test]
+async fn nobody_rates_their_own_work() {
+    let app = router(test_state());
+    let author = make_user(&app, "author@example.com").await;
+    seed_approved_preset(&app, &author, "mine").await;
+    let (st, _) = call(&app, "POST", "/ratings", Some(&author),
+        Some(serde_json::json!({"id": "mine", "stars": 5}))).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
 }

@@ -2,6 +2,7 @@
 //! The binary (main.rs) is a thin wrapper; integration tests build the same
 //! router against an in-memory database.
 
+pub mod account;
 pub mod admin;
 pub mod ai_review;
 pub mod auth;
@@ -19,10 +20,13 @@ pub mod forum;
 pub mod shouts;
 pub mod invites;
 pub mod notify;
+pub mod observe;
+pub mod page;
 pub mod roles;
 pub mod social;
 pub mod staff;
 pub mod keys;
+pub mod limits;
 pub mod manifest;
 pub mod media;
 pub mod presets;
@@ -32,23 +36,30 @@ pub mod state;
 pub mod submit;
 
 use axum::routing::{delete, patch, post};
-use axum::{routing::get, Json, Router};
+use axum::{routing::get, Router};
 use parking_lot::Mutex;
-use serde_json::json;
 use state::{AppState, Config};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/health", get(health))
+        .route("/health", get(observe::health))
+        .route("/ready", get(observe::ready))
         .route("/auth/register", post(auth::register))
         .route("/auth/verify", get(auth::verify))
         .route("/auth/login", post(auth::login))
         .route("/auth/request-reset", post(auth::request_reset))
-        .route("/auth/reset", post(auth::reset))
+        .route("/auth/resend-verification", post(auth::resend_verification))
+        .route("/auth/reset", get(auth::reset_page).post(auth::reset))
         .route("/auth/whoami", get(auth::whoami))
-        .route("/account", get(profiles::get_account).patch(profiles::patch_account))
+        .route("/auth/logout", post(account::logout))
+        .route("/auth/logout-all", post(account::logout_all))
+        .route(
+            "/account",
+            get(profiles::get_account).patch(profiles::patch_account).delete(account::delete),
+        )
+        .route("/account/export", get(account::export))
         .route("/account/handle", post(profiles::claim_handle))
         .route("/creators/:handle", get(profiles::get_creator))
         .route("/creators", get(directory::list))
@@ -108,11 +119,15 @@ pub fn router(state: AppState) -> Router {
                     axum::http::header::AUTHORIZATION,
                 ]),
         )
+        .layer(axum::middleware::from_fn_with_state(state.clone(), limits::middleware))
+        // Somebody sending a body one byte at a time does not get to hold a
+        // connection open for ever.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(30),
+        ))
+        .layer(axum::middleware::from_fn(observe::log_requests))
         .with_state(state)
-}
-
-async fn health() -> Json<serde_json::Value> {
-    Json(json!({ "ok": true }))
 }
 
 pub fn build_state(cfg: Config, conn: rusqlite::Connection, seed: [u8; 32]) -> AppState {
@@ -124,6 +139,22 @@ pub fn build_state(cfg: Config, conn: rusqlite::Connection, seed: [u8; 32]) -> A
         signing_seed: seed,
         review_fn: None,
     }
+}
+
+/// Forget what has expired: rate-limit counters every minute, tokens every
+/// hour. A plain thread, because both hold a blocking lock.
+pub fn housekeeping(state: AppState) {
+    std::thread::spawn(move || {
+        for minute in 1u64.. {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            limits::sweep(&mut state.limiter.lock());
+            if minute % 60 == 0 {
+                if let Err(e) = db::purge_expired_tokens(&state.db.lock()) {
+                    eprintln!("[db] purging expired tokens: {e}");
+                }
+            }
+        }
+    });
 }
 
 /// Test harness: in-memory DB, test config, fixed seed.

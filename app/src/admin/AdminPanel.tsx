@@ -15,16 +15,15 @@ type Tab = 'users' | 'invites' | 'reports' | 'log';
 const GRANTABLE = ['founder', 'moderator', 'creator', 'verified', 'supporter', 'staff'];
 
 /** Report kind -> the moderation action that hides that kind of thing.
- *  Kinds with no entry (bundle, creator) are not hideable this way and get
- *  no button rather than a broken one. */
+ *  Kinds with no entry (creator) are not hideable this way and get no button
+ *  rather than a broken one. A bundle has its own button below: its id is a
+ *  string, and taking it down reaches further than hiding a comment. */
 const HIDE_ACTIONS: Record<string, string | undefined> = {
   comment: 'hide-comment',
   reply: 'hide-reply',
   topic: 'hide-topic',
   shout: 'hide-shout',
-  // No 'review' entry on purpose: hide-review is keyed by (bundleId, handle)
-  // rather than an id, so a button here would send the wrong arguments and
-  // fail -- which is the exact class of bug this map exists to remove.
+  review: 'hide-review',
 };
 
 /** The staff panel: people, and the queue of things reported about them.
@@ -121,7 +120,9 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
     if (!u.handle) return;
     // Generated rather than typed: an admin inventing a password on the spot
     // picks a weak one, and this is only ever a temporary credential.
-    const temp = `reset-${Math.random().toString(36).slice(2, 10)}`;
+    // crypto, not Math.random: this is a real password until they change it,
+    // and Math.random is predictable by design.
+    const temp = `reset-${Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
     setBusy(`pw-${u.id}`);
     setError('');
     setMinted('');
@@ -351,7 +352,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                         }}>{e.action}</span>
                         {target !== '' && (
                           <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.6)' }}>
-                            {typeof target === 'string' ? `@${target}` : `#${target}`}
+                            {typeof target !== 'string' ? `#${target}` : e.args.handle != null ? `@${target}` : target}
                           </span>
                         )}
                         {e.args.badge != null && (
@@ -598,10 +599,18 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                         onClick={() => void act(
                           `${r.targetKind} hidden`,
                           HIDE_ACTIONS[r.targetKind]!,
-                          { id: Number(r.targetId) },
+                          // A review's id is "bundle:user"; the rest are numbers.
+                          { id: r.targetKind === 'review' ? r.targetId : Number(r.targetId) },
                         )}
                         style={smallBtn(false)}
                       >Hide {r.targetKind}</button>
+                    )}
+                    {r.targetKind === 'bundle' && (
+                      <button
+                        disabled={!!busy}
+                        onClick={() => void act(`Took down ${r.targetId}`, 'hide-bundle', { id: r.targetId })}
+                        style={smallBtn(false)}
+                      >Take down {r.targetId}</button>
                     )}
                     {r.targetKind === 'creator' && caps.canManagePeople && (
                       <button

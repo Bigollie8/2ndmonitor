@@ -376,3 +376,24 @@ async fn the_creator_page_never_exposes_an_email() {
         "a public page must not carry the address, masked or otherwise"
     );
 }
+
+#[tokio::test]
+async fn a_display_name_cannot_carry_control_characters() {
+    let app = router(test_state());
+    let token = account(&app, "ctl@example.com").await;
+    let (st, _) = call(&app, "PATCH", "/account", Some(&token),
+        Some(serde_json::json!({ "displayName": "a\u{0001}b" }))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn profile_edits_are_limited_per_account() {
+    let app = router(test_state());
+    let token = account(&app, "edits@example.com").await;
+    let mut last = StatusCode::OK;
+    for i in 0..61 {
+        assert_eq!(last, StatusCode::OK, "{i}");
+        last = call(&app, "PATCH", "/account", Some(&token), Some(serde_json::json!({ "bio": "x" }))).await.0;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+}

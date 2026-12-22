@@ -12,7 +12,7 @@
 pub const RESERVED: &[&str] = &[
     "admin", "administrator", "official", "support", "help", "moderator",
     "mod", "root", "system", "api", "www", "2ndmonitor", "secondmonitor",
-    "marketplace", "staff", "security", "abuse",
+    "marketplace", "staff", "security", "abuse", "deleted", "deleted-user",
 ];
 
 pub const MIN_LEN: usize = 3;

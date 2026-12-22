@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { useMarketplaceAuth, register, verifyAccount } from '../state/marketplaceAuth';
+import { useMarketplaceAuth, register, verifyAccount, sendLink } from '../state/marketplaceAuth';
 import { cfgUrl } from '../state/marketplaceConfig';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -125,6 +125,28 @@ export function AccountSignIn({ accent }: { accent: string }) {
     }
   };
 
+  const handleSendLink = async (kind: 'reset' | 'verify') => {
+    const to = email.trim();
+    setRegisterError('');
+    setRegisterNote('');
+    if (!to) {
+      setRegisterError('Type your email address above first.');
+      return;
+    }
+    setRegistering(true);
+    try {
+      await sendLink(cfgUrl(), kind, to);
+      // "If": the server does not say whether the address has an account.
+      setRegisterNote(kind === 'reset'
+        ? `If ${to} has an account, an email with a link to choose a new password is on its way.`
+        : `If ${to} still needs confirming, a new link is on its way.`);
+    } catch (e) {
+      setRegisterError(String(e));
+    } finally {
+      setRegistering(false);
+    }
+  };
+
   if (state.status === 'signed-in') {
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -200,7 +222,21 @@ export function AccountSignIn({ accent }: { accent: string }) {
          here) — never a generic "sign-in failed". See login_status_message
          in marketplace.rs. */}
       {state.status === 'error' && (
-        <div style={{ color: '#fb7185', fontSize: 11 }}>{state.message}</div>
+        <div style={{ color: '#fb7185', fontSize: 11 }}>
+          {state.message}
+          {state.message.includes('not verified') && (
+            <button
+              disabled={busy}
+              onClick={() => void handleSendLink('verify')}
+              style={{
+                background: 'transparent', border: 'none', padding: 0, marginLeft: 8, cursor: 'pointer',
+                fontSize: 11, color: 'rgba(255,255,255,0.7)', textDecoration: 'underline',
+              }}
+            >
+              Send the link again
+            </button>
+          )}
+        </div>
       )}
       {registerError && (
         <div style={{ color: '#fb7185', fontSize: 11 }}>{registerError}</div>
@@ -235,6 +271,18 @@ export function AccountSignIn({ accent }: { accent: string }) {
         >
           {mode === 'sign-in' ? 'Create an account' : 'I already have an account'}
         </button>
+        {mode === 'sign-in' && (
+          <button
+            disabled={busy}
+            onClick={() => void handleSendLink('reset')}
+            style={{
+              background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+              fontSize: 11, color: 'rgba(255,255,255,0.5)', textDecoration: 'underline',
+            }}
+          >
+            Forgot password?
+          </button>
+        )}
       </div>
     </div>
   );

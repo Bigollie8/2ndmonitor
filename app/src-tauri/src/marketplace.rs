@@ -169,7 +169,7 @@ fn login_status_message(status: u16) -> Option<String> {
         200 => None,
         401 => Some("incorrect email or password".into()),
         403 => Some("account not verified — check your email for the verification link".into()),
-        429 => Some("too many sign-in attempts — wait a minute and try again".into()),
+        429 => Some("too many sign-in attempts — wait a while and try again".into()),
         other => Some(format!("marketplace server returned HTTP {other}")),
     }
 }
@@ -413,6 +413,40 @@ fn marketplace_verify_account_blocking(url: String, token: String) -> Result<(),
     Ok(())
 }
 
+/// Asks the server to email a link: `kind` is "reset" for a forgotten
+/// password or "verify" for a confirmation that never arrived. The server
+/// answers the same whether or not the address has an account, so success
+/// here means "asked", not "sent".
+#[tauri::command]
+pub async fn marketplace_send_link(url: String, kind: String, email: String) -> Result<(), String> {
+    let route = match kind.as_str() {
+        "reset" => "request-reset",
+        "verify" => "resend-verification",
+        _ => return Err("unknown link kind".into()),
+    };
+    let endpoint = format!("{}/auth/{route}", url.trim_end_matches('/'));
+    let body = serde_json::json!({ "email": email });
+    let (status, _) = tauri::async_runtime::spawn_blocking(move || {
+        post_capped_json(&endpoint, &body, AUTH_CAP, None)
+    })
+    .await
+    .map_err(|e| format!("send link task failed: {e}"))??;
+    match send_link_status_message(status) {
+        Some(msg) => Err(msg),
+        None => Ok(()),
+    }
+}
+
+fn send_link_status_message(status: u16) -> Option<String> {
+    match status {
+        200..=299 => None,
+        429 => Some("too many requests — wait a while and try again".into()),
+        // No mail relay configured. An admin can still set a new password.
+        503 => Some("this marketplace cannot send email right now — ask one of its admins for help".into()),
+        other => Some(format!("marketplace server returned HTTP {other}")),
+    }
+}
+
 /// Unauthenticated GET that reports the status rather than erroring on 4xx —
 /// verification needs to tell an expired link apart from a network failure.
 fn get_capped_status(url: &str, cap: usize) -> Result<(u16, Vec<u8>), String> {
@@ -482,17 +516,33 @@ pub async fn marketplace_login<R: Runtime>(
     crate::secrets::secret_set_inner(&app, SESSION_SECRET_KEY, &stored)
 }
 
-/// Clears the stored session. Idempotent — signing out when already signed
-/// out is not an error (mirrors `secret_delete_inner`'s own idempotence).
+/// Clears the stored session and tells the server to end it. Idempotent —
+/// signing out when already signed out is not an error (mirrors
+/// `secret_delete_inner`'s own idempotence).
 #[tauri::command]
-pub async fn marketplace_logout<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || marketplace_logout_blocking(app))
+pub async fn marketplace_logout<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || marketplace_logout_blocking(app, url))
         .await
         .map_err(|e| format!("marketplace_logout worker failed: {e}"))?
 }
 
-fn marketplace_logout_blocking<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    crate::secrets::secret_delete_inner(&app, SESSION_SECRET_KEY)
+fn marketplace_logout_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    let token = session_token(&app).ok();
+    let cleared = crate::secrets::secret_delete_inner(&app, SESSION_SECRET_KEY);
+    // Forgetting the token here would leave it working for anyone who has a
+    // copy, for up to 30 days. On its own thread and best effort: signing out
+    // has to be instant and has to work offline.
+    if let Some(token) = token {
+        std::thread::spawn(move || {
+            let endpoint = format!("{}/auth/logout", url.trim_end_matches('/'));
+            match post_capped_json(&endpoint, &serde_json::json!({}), AUTH_CAP, Some(&token)) {
+                Ok((200..=299, _)) => {}
+                Ok((status, _)) => eprintln!("marketplace sign-out: server returned HTTP {status}"),
+                Err(e) => eprintln!("marketplace sign-out: {e}"),
+            }
+        });
+    }
+    cleared
 }
 
 /// What the frontend is allowed to know about the session: whether one

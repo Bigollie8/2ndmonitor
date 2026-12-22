@@ -16,3 +16,23 @@ async fn health_returns_ok() {
     let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["ok"], true);
 }
+
+#[tokio::test]
+async fn ready_means_the_index_can_be_served_and_health_does_not() {
+    let state = test_state();
+    let app = router(state.clone());
+    let get = |uri: &'static str| {
+        let app = app.clone();
+        async move {
+            app.oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap()).await.unwrap()
+        }
+    };
+    // Empty is ready: a new server has to be able to come up.
+    let res = get("/ready").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers().contains_key("x-request-id"));
+
+    state.db.lock().execute("ALTER TABLE bundles RENAME TO gone", []).unwrap();
+    assert_eq!(get("/ready").await.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(get("/health").await.status(), StatusCode::OK);
+}

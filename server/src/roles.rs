@@ -27,7 +27,7 @@
 //! not a hypothetical.
 use axum::http::{HeaderMap, StatusCode};
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer, bearer_user};
 use crate::AppState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -84,13 +84,6 @@ impl Actor {
             Actor::Session { user_id, .. } => Some(user_id),
         }
     }
-}
-
-fn bearer<'a>(headers: &'a HeaderMap) -> Option<&'a str> {
-    headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
 }
 
 /// The caller's role for one account. Suspended accounts lose every

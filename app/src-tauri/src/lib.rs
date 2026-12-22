@@ -224,6 +224,7 @@ pub fn run() {
             marketplace::marketplace_fetch_creator,
             marketplace::marketplace_register,
             marketplace::marketplace_verify_account,
+            marketplace::marketplace_send_link,
             marketplace::marketplace_publish_layout,
             marketplace::marketplace_fetch_layout,
             marketplace::marketplace_follow_status,

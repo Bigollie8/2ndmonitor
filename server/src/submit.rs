@@ -2,20 +2,24 @@
 //! the entire review for pure data); visualizers/tiles land in the pending
 //! queue for the AI report + human decision.
 
-use crate::auth::bearer_user;
-use crate::db::now;
+use crate::auth::{bearer_user, rate_ok, user_key};
+use crate::db::{db_err, now};
 use crate::manifest::{validate, validate_view_spec, Perm};
 use crate::state::AppState;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use base64::Engine;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io::Write;
 
 pub const CODE_MAX: usize = 262_144; // 256 KB
+/// Everything a manifest legitimately carries fits several times over; the
+/// largest single field, `previewData`, is capped at 8 KB.
+pub const MANIFEST_MAX: usize = 32 * 1024;
 pub const PRESET_MAX: usize = 1_048_576; // 1 MiB
 pub const PREVIEW_CAP: usize = 262_144; // 256 KiB — mirrors the app's PREVIEW_CAP
 
@@ -150,6 +154,33 @@ fn validate_layout(v: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// How many submissions an account gets, counted from the rows themselves so
+/// a restart does not reset it and a refused attempt does not use one up.
+const SUBMIT_QUOTA: &[(i64, i64, &str)] = &[(3600, 10, "an hour"), (86_400, 50, "a day")];
+
+fn check_quota(db: &rusqlite::Connection, author_id: i64) -> Result<(), (StatusCode, String)> {
+    for (window, max, per) in SUBMIT_QUOTA {
+        // The one that has to age out before there is room again.
+        let blocking: Option<i64> = db
+            .query_row(
+                "SELECT created_at FROM bundles WHERE author_id = ?1 AND created_at > ?2
+                 ORDER BY created_at DESC LIMIT 1 OFFSET ?3",
+                rusqlite::params![author_id, now() - window, max - 1],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| (db_err("checking a submission quota")(e), "try again later".to_string()))?;
+        if let Some(at) = blocking {
+            crate::limits::set_retry_after((at + window - now()).max(1) as u64);
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("you can publish {max} things {per} -- try again later"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub async fn submit(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -157,20 +188,26 @@ pub async fn submit(
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let author_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".into()))?;
 
+    if !rate_ok(&state, &user_key(author_id), "submit") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
+
     // A handle is required to publish. Published work carries attribution on
     // every card and inside the signed index, and "oli***" is not attribution
     // — this requirement is what turns display_name from a column nothing
     // ever wrote into a real one.
-    let handle: Option<String> = state
-        .db
-        .lock()
-        .query_row("SELECT handle FROM users WHERE id = ?1", [author_id], |r| r.get(0))
-        .unwrap_or(None);
-    if handle.is_none() {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "choose a handle before publishing".into(),
-        ));
+    crate::auth::require_active_author(&state.db.lock(), author_id, "publishing")?;
+
+    // In bytes and before parsing: every other limit counts characters.
+    if body.manifest.len() > MANIFEST_MAX {
+        return Err((StatusCode::BAD_REQUEST, format!("manifest too large (max {MANIFEST_MAX} bytes)")));
+    }
+    // Staff publish the first-party catalogue, hundreds of bundles from one
+    // account. Resolved before any lock is held, like bearer_user.
+    let staff = crate::roles::role_of(&state, author_id) >= crate::roles::Role::Moderator;
+
+    if !staff {
+        check_quota(&state.db.lock(), author_id)?;
     }
 
     let validated = validate(&body.kind, &body.manifest)
@@ -236,11 +273,24 @@ pub async fn submit(
         &validated.permissions.iter().map(Perm::as_string).collect::<Vec<_>>(),
     ).unwrap();
 
+    // An id a moderator has pulled does not get to publish itself again: the
+    // next version waits for a person, or 1.0.1 would undo the takedown.
+    let pulled: bool = state
+        .db
+        .lock()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bundles WHERE id = ?1 AND status = 'removed')",
+            [&validated.id],
+            |r| r.get(0),
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
     // Layouts auto-approve alongside presets: both are pure DATA with no code
     // to review, and structural validation is the entire review. A layout's
     // free text (name, summary) is moderated the same way a review's is —
     // report and hide — rather than by a queue nobody would keep up with.
-    let auto_approve = body.kind == "preset" || body.kind == "layout";
+    let pure_data = body.kind == "preset" || body.kind == "layout";
+    let auto_approve = pure_data && !pulled;
     let (status, zip, sha, size) = if auto_approve {
         let (z, s, n) = zip_bundle(&body.manifest, payload_name, &payload);
         ("approved", Some(z), Some(s), Some(n))
@@ -270,14 +320,18 @@ pub async fn submit(
 
     {
         let db = state.db.lock();
-        let inserted = db.execute(
+        // Dropped without a commit, a transaction rolls back.
+        let tx = db.unchecked_transaction().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let inserted = tx.execute(
             "INSERT OR IGNORE INTO bundles (id, version, kind, name, author_id, status, permissions, manifest, code, sha256, size, zip, created_at, preview,
                  summary, description, category, tags, icon, changelog, min_app_version, approved_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
             rusqlite::params![
                 validated.id, validated.version, body.kind, validated.name, author_id,
                 status, perms_json, body.manifest,
-                if body.kind == "preset" { None::<String> } else { Some(payload.clone()) },
+                // An approved preset lives in its zip alone. A queued one has
+                // no zip yet, so `decide` needs the payload from here.
+                if body.kind == "preset" && auto_approve { None::<String> } else { Some(payload.clone()) },
                 sha, size, zip, now(), preview,
                 validated.meta.summary, validated.meta.description, validated.meta.category,
                 tags_json, validated.meta.icon, validated.meta.changelog,
@@ -287,10 +341,15 @@ pub async fn submit(
         if inserted == 0 {
             return Err((StatusCode::CONFLICT, "this id+version already exists".into()));
         }
+        if auto_approve {
+            crate::index::check_fits(&tx, (!staff).then_some(author_id))?;
+        }
+        tx.commit().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
 
     // Advisory AI review for queued kinds (never blocks; see ai_review.rs).
-    if !auto_approve {
+    // Pure data has no code to give an opinion on.
+    if !auto_approve && !pure_data {
         crate::ai_review::kick(&state, &validated.id, &validated.version);
     }
 
@@ -319,8 +378,8 @@ pub async fn mine(
             }))
         })
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_err("reading an author's submissions"))?;
     Ok(Json(json!({ "bundles": rows })))
 }
 
