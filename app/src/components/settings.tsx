@@ -410,7 +410,9 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-fullscreen', label: 'Fullscreen',
-          hint: 'Fill this monitor, taskbar included — F11 does the same from anywhere',
+          hint: IS_MAC
+            ? 'Fill this display. ⌃⌘F or the green button does the same'
+            : 'Fill this monitor, taskbar included — F11 does the same from anywhere',
           control: <Toggle checked={fullscreen} onChange={onToggleFullscreen} accent={accent} />,
         },
         {

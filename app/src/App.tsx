@@ -973,6 +973,9 @@ export default function App() {
     try {
       const { getCurrentWindow, currentMonitor, availableMonitors, PhysicalSize, PhysicalPosition } = await import('@tauri-apps/api/window');
       const win = getCurrentWindow();
+      // macOS keeps the menu bar and Dock above a borderless window, so it
+      // gets the real thing. The resize listener below records the result.
+      if (IS_MAC) { await win.setFullscreen(!(await win.isFullscreen())); return; }
       const prev = preFullscreenRef.current;
 
       if (prev) {
@@ -984,8 +987,7 @@ export default function App() {
         await win.setResizable(true);
         // Integrated titlebar (0.9.6): Windows lives undecorated for life —
         // re-adding decorations here would bring the double bar back after
-        // one F11 round trip. macOS still round-trips its native chrome.
-        if (IS_MAC) await win.setDecorations(true);
+        // one F11 round trip.
         await win.setSize(new PhysicalSize(prev.w, prev.h));
         await win.setPosition(new PhysicalPosition(prev.x, prev.y));
         // Position first, so a re-maximize happens on the monitor the
@@ -1124,6 +1126,21 @@ export default function App() {
       console.warn('F11 fullscreen failed:', err);
     }
   }, [applyGlassNow]);
+
+  // On macOS the green button and View > Toggle Full Screen change it too.
+  useEffect(() => {
+    if (!IS_MAC || !isTauri || isPhone) return;
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+      const win = getCurrentWindow();
+      const sync = () => void win.isFullscreen().then((on) => { if (!cancelled) setIsFullscreen(on); });
+      sync();
+      unlisten = await win.onResized(sync);
+      if (cancelled) unlisten();
+    }).catch((err) => console.warn('fullscreen tracking failed:', err));
+    return () => { cancelled = true; unlisten?.(); };
+  }, []);
 
   // Interface scale: webview zoom, applied at boot and on change. Clamped
   // defensively — a corrupted tweak must not zoom the UI into unusability
@@ -3211,7 +3228,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
               color: 'rgba(255,255,255,0.85)',
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
               borderRadius: 5, padding: '3px 8px',
-            }}>{shortcutLabel(combos[0])}</span>
+            }}>{id === 'fullscreen' && IS_MAC ? '⌃⌘F' /* the app menu's own shortcut */ : shortcutLabel(combos[0])}</span>
             <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)' }}>{desc}</span>
           </div>
           ))}
