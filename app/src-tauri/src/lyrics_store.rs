@@ -3,7 +3,7 @@
 //! the title is not in the file, but the words are, so this is still a listening
 //! history and Settings → Privacy can delete it.
 
-use crate::lyrics::{LrcResp, TrackInfo};
+use crate::lyrics::{song_name, LrcResp, TrackInfo};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,7 @@ struct Saved {
 }
 
 fn file(dir: &Path, t: &TrackInfo, secs: i64) -> PathBuf {
-    let id = format!("{}\0{}\0{secs}", t.artist.trim().to_lowercase(), t.title.trim().to_lowercase());
+    let id = format!("{}\0{secs}", song_name(t));
     dir.join(format!("{}.json", hex::encode(&Sha256::digest(id.as_bytes())[..16])))
 }
 
@@ -111,6 +111,8 @@ mod tests {
         save(&d, &song("Song", 199.6), &words("[00:01.00]a"), 0);
         let hit = load(&d, &song(" song ", 201.2), 0).unwrap().unwrap();
         assert_eq!((hit.synced_lyrics.as_deref(), hit.duration), (Some("[00:01.00]a"), Some(200.0)));
+        let with_guest = TrackInfo { artist: "Artist, Guest".into(), ..song("Song", 200.0) };
+        assert!(load(&d, &with_guest, 0).is_some(), "the other player lists every artist");
         assert!(load(&d, &song("Song", 320.0), 0).is_none(), "the live version");
         assert!(load(&d, &song("Song", 0.0), 0).is_none(), "length not known yet");
         assert!(clear(&d).is_ok());

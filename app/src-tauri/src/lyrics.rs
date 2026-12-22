@@ -197,9 +197,12 @@ struct Ahead {
 
 static AHEAD: Mutex<Ahead> = Mutex::new(Ahead { name: String::new(), duration_secs: 0.0, found: None });
 
-/// The queue and the media session may name different albums for one song.
-fn song_name(t: &TrackInfo) -> String {
-    format!("{}|{}", t.artist.trim().to_lowercase(), t.title.trim().to_lowercase())
+/// The queue and the media session may name different albums for one song, and
+/// may list its artists differently, so only the first artist counts. Where a
+/// comma is part of a name, both are cut at the same place.
+pub(crate) fn song_name(t: &TrackInfo) -> String {
+    let artist = t.artist.split([',', ';']).next().unwrap_or_default();
+    format!("{}|{}", artist.trim().to_lowercase(), t.title.trim().to_lowercase())
 }
 
 /// Look `next` up so its lyrics are there when it starts. Given another song,
@@ -776,6 +779,11 @@ mod tests {
         assert!(ready_ahead(&ahead, &now(312.0), true).is_none(), "really another version");
         assert!(ready_ahead(&ahead, &now(201.0), true).is_some());
         assert!(ready_ahead(&ahead, &TrackInfo { title: "B".into(), ..now(200.0) }, false).is_none());
+        let by = |artist: &str| TrackInfo { artist: artist.into(), ..now(200.0) };
+        for artist in ["Artist, Guest", "Artist; Guest"] {
+            assert!(ready_ahead(&ahead, &by(artist), true).is_some(), "{artist}");
+        }
+        assert!(ready_ahead(&ahead, &by("Guest"), true).is_none());
         ahead.found = None;
         assert!(ready_ahead(&ahead, &now(200.0), false).is_none(), "still looking");
     }
