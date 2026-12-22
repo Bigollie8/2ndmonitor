@@ -1498,17 +1498,21 @@ export default function App() {
   // A shared layout always becomes a new profile, never a change to one. Only
   // the arrangement is taken: colours and the visualizer are shared by every
   // profile, so applying the author's would restyle dashboards they never saw.
+  // Called after its tiles have installed, so it reads the profiles as they are
+  // then: the ones from the click would undo any change made meanwhile.
+  const profilesRef = useRef(t.profiles);
+  profilesRef.current = t.profiles;
   const addLayoutProfile = (name: string, layout: PublishedLayout) => {
     const applied = applyLayout(layout, newId);
     const accentHex = applied.theme?.accent ?? '';
     const created: Profile = {
       id: newId(),
-      name: uniqueLayoutName(name, t.profiles.map((p) => p.name)),
+      name: uniqueLayoutName(name, profilesRef.current.map((p) => p.name)),
       color: /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : '#a78bfa',
       landscape: { tiles: applied.landscape },
       portrait: { tiles: applied.portrait },
     };
-    setProfiles([...t.profiles, created]);
+    setProfiles([...profilesRef.current, created]);
     selectProfileManually(created.id);
   };
   const performUse = (item: CatalogItem): boolean => {
