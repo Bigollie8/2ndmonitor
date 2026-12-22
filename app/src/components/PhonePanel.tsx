@@ -207,8 +207,9 @@ export function PhonePanel({ accent }: { accent: string }) {
       <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.5 }}>
         Each phone has its own profiles and layout, edited on the phone. A paired phone can show tiles and control
         media and volume. Anything more is off until you allow it above. Accounts, saved keys and tokens stay on this PC.
-        Traffic between the phone and this PC is encrypted with the key exchanged when you pair.
-        The page itself loads over your local network, so pair only on a network you trust.
+        What tiles show and what you tap is encrypted with a key exchanged when you pair. The page itself is not:
+        it loads over plain HTTP each time you open it, so someone who controls the network could change it.
+        Use this on networks you trust. Over Tailscale everything is encrypted.
       </div>
       {error && <div style={{ fontSize: 10.5, color: '#fca5a5' }}>{error}</div>}
     </div>

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { phonePanes } from '../components/settings';
 import { seenLabel } from '../components/PhonePanel';
 import { seedPhoneProfiles } from '../state/starterProfiles';
-import { isPhone } from './env';
+import { isPhone, routeLabel } from './env';
 
 test('outside the phone shell nothing is phone mode', () => {
   assert.equal(isPhone, false);
@@ -19,6 +19,11 @@ test('phone settings drop PC-only rows and empty panes', () => {
     { id: 'system', rows: [{ id: 'system-version' }] },
     { id: 'visualizer', rows: [{ id: 'viz-style' }] },
   ]);
+});
+
+test('says which network the phone came over', () => {
+  assert.match(routeLabel('100.75.91.17'), /Tailscale/);
+  for (const h of ['192.168.1.20', '100.200.0.1', '10.0.0.4']) assert.match(routeLabel(h), /home network/);
 });
 
 test('seen labels', () => {

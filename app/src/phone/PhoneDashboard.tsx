@@ -11,6 +11,7 @@ import {
   type PhoneTile, type PhoneTileSize,
 } from './phoneLayout';
 import { PhoneTileBox } from './tileBox';
+import { postToShell, routeLabel } from './env';
 
 export interface PhoneDashboardProps {
   accent: string;
@@ -60,6 +61,9 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
   const tilesRef = useRef(tiles);
   tilesRef.current = tiles;
   const active = p.profiles.find((x) => x.id === p.activeProfileId);
+
+  // The shell may load the page again from another address; not mid-edit.
+  useEffect(() => { postToShell({ type: 'editing', on: editMode }); }, [editMode]);
 
   // Reorder by dragging a tile's handle: the tile under the finger becomes the
   // drop target; the list updates live so the page reflows as you move.
@@ -227,7 +231,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         </Sheet>
       )}
       {sheet === 'menu' && (
-        <Sheet title="" onClose={() => setSheet(null)}>
+        <Sheet title={routeLabel(location.hostname)} onClose={() => setSheet(null)}>
           {p.menu.map((m) => (
             <button key={m.label} onClick={() => { setSheet(null); m.onClick(); }} style={{ ...row, fontSize: 15, color: '#fff' }}>{m.label}</button>
           ))}

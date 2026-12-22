@@ -1,6 +1,6 @@
 import nacl from 'tweetnacl';
 import {
-  b64decode, b64encode, injectedConfig, open, pair, parsePairLink, pickHost, rankHosts, replacedBy, seal, type Hub, type PairPayload,
+  b64decode, b64encode, injectedConfig, open, pair, parsePairLink, pickHost, provesItself, rankHosts, replacedBy, seal, type Hub, type PairPayload,
 } from './pairing';
 
 const link = (p: object) =>
@@ -60,6 +60,24 @@ test('picks the best reachable host', async () => {
   const both = fakePc(['192.168.1.200', '100.72.197.4']);
   expect(await pickHost(both.fetchImpl, payload.h, payload.p)).toBe('192.168.1.200');
   expect(await pickHost(fakePc([]).fetchImpl, payload.h, payload.p)).toBeNull();
+});
+
+test('only the paired PC proves itself', async () => {
+  const id = '0123456789abcdef';
+  const key = nacl.randomBytes(32);
+  const pc = (answer: (nonce: string) => unknown) => (url: string) => {
+    const u = new URL(url);
+    if (u.pathname === '/api/info') return res(200, { app: 'second-monitor-hub' });
+    return u.pathname === '/api/prove' && u.searchParams.get('device') === id
+      ? res(200, answer(u.searchParams.get('nonce')!)) : res(404, {});
+  };
+  const pick = (f: ReturnType<typeof pc>) => pickHost(f, ['10.0.0.1'], 1, undefined, provesItself(id, b64encode(key)));
+  expect(await pick(pc((nonce) => ({ sealed: seal(key, { t: 'hub-proof', nonce }) })))).toBe('10.0.0.1');
+  // Another key, an answer kept from before, another kind of message, no proof.
+  expect(await pick(pc((nonce) => ({ sealed: seal(nacl.randomBytes(32), { t: 'hub-proof', nonce }) })))).toBeNull();
+  expect(await pick(pc(() => ({ sealed: seal(key, { t: 'hub-proof', nonce: '00'.repeat(16) }) })))).toBeNull();
+  expect(await pick(pc((nonce) => ({ sealed: seal(key, { t: 'event', nonce }) })))).toBeNull();
+  expect(await pick(pc(() => ({ ok: true })))).toBeNull();
 });
 
 test('pairs, then refuses the same QR twice', async () => {

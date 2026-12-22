@@ -146,6 +146,31 @@ test('audio frames arrive as the same events, in the same sequence as the rest',
   b.stop();
 });
 
+test('moving to another address reconnects there with what was waiting', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  const urls: string[] = [];
+  let use = pc.connect;
+  const b = new Bridge({ url: 'home', key, connect: (u) => { urls.push(u); return use(u); }, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  const old = pc.sock;
+  pc.sock.close();
+  await tick();
+  const save = b.invoke('tweaks_save', { value: {} }); // made while offline
+  use = next.connect;
+  b.moveTo('away');
+  await tick(); await tick();
+  assert.deepEqual(urls, ['home', 'away']);
+  const inv = next.received.find((m) => m.cmd === 'tweaks_save')!;
+  old.onmessage?.({ data: 'late' }); // the old socket has no say any more
+  next.push({ t: 'result', id: inv.id, ok: true, value: 1 });
+  assert.equal(await save, 1);
+  b.moveTo('away');
+  assert.equal(urls.length, 2);
+  b.stop();
+});
+
 /** Timers and a clock the test moves by hand. */
 function fakeClock() {
   let now = 0, next = 1;

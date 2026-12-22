@@ -10,8 +10,14 @@ so new tiles reach the phone with a PC update, not an app update. The shell does
 - **Pairing**: scan the QR from *Settings → Phone → Pair a phone…* on the PC
   (or open the `secondmonitor://pair?...` link, or paste it).
 - **Keys**: the per-phone key goes to the iOS Keychain / Android Keystore (`expo-secure-store`).
-- **Finding the PC**: probes every address from the QR (home LAN first, then
-  Tailscale) and remembers the one that worked.
+- **Finding the PC**: tries every saved address (home LAN first, then
+  Tailscale) and remembers the one that worked. The PC has to seal a fresh
+  number with this phone's key (`/api/prove`) before the page is loaded. That
+  stops a stranger at the same address, not someone on the path who relays the
+  question: the page is still plain HTTP.
+- **Changing networks** (`src/follow.ts`): when the page reports the link down
+  for a few seconds, the shell finds another address, moves the page's
+  WebSocket there, then loads the page from it unless the layout is being edited.
 - **Hub view**: full-screen WebView, keep-awake, `window.__HUB_PHONE__` injected
   before the page loads (`app/src/phone/shim.ts` picks it up).
 

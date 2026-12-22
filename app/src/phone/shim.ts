@@ -70,8 +70,9 @@ export function installPhoneShim(connect: (url: string) => SocketLike = openSock
   };
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const bridgeUrl = (host: string) => `${proto}//${host}/bridge?device=${encodeURIComponent(cfg.deviceId)}`;
   const bridge = new Bridge({
-    url: `${proto}//${location.host}/bridge?device=${encodeURIComponent(cfg.deviceId)}`,
+    url: bridgeUrl(location.host),
     key: cfg.key,
     connect,
     onState: setPhoneLinkState,
@@ -164,6 +165,9 @@ export function installPhoneShim(connect: (url: string) => SocketLike = openSock
   });
   (window as unknown as { isTauri: boolean }).isTauri = true;
   bridge.start();
+  window.__HUB_MOVE__ = (host) => {
+    if (/^[0-9.]+$/.test(host)) bridge.moveTo(bridgeUrl(`${host}:${location.port}`));
+  };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) bridge.wake(); });
 }
 

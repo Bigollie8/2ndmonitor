@@ -66,7 +66,10 @@ export class Bridge {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
 
+  private url: string;
+
   constructor(private readonly opts: BridgeOptions) {
+    this.url = opts.url;
     this.key = keyFromB64(opts.key);
     this.setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.now = opts.now ?? Date.now;
@@ -102,6 +105,17 @@ export class Bridge {
       this.reconnectTimer = null;
       this.open();
     }
+  }
+
+  /** Reconnect at another address of the same PC. Queued requests wait and are
+   *  sent there; the key still decides whether it really is the PC. */
+  moveTo(url: string): void {
+    if (this.stopped || url === this.url) return;
+    if (this.sock) this.drop(this.sock); // before the change: what follows is about the old address
+    this.url = url;
+    if (this.reconnectTimer) this.clearTimer(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this.open();
   }
 
   invoke(cmd: string, args: unknown): Promise<unknown> {
@@ -155,7 +169,7 @@ export class Bridge {
     this.setState('connecting');
     let sock: SocketLike;
     try {
-      sock = this.opts.connect(this.opts.url);
+      sock = this.opts.connect(this.url);
     } catch {
       this.scheduleReconnect();
       return;
@@ -276,12 +290,14 @@ export class Bridge {
     this.retries += 1;
     this.setState('offline');
     const delay = Math.min(5000, 500 * 2 ** Math.min(this.retries - 1, 4));
-    const go = () => { this.reconnectTimer = null; if (!this.stopped) this.open(); };
+    const url = this.url;
+    const go = () => { this.reconnectTimer = null; if (!this.stopped && !this.sock) this.open(); };
     if (this.retries === 3 && this.opts.isUnpaired) {
       void this.opts.isUnpaired().then((unpaired) => {
+        if (this.url !== url) return; // moved on meanwhile; that answer was about the old address
         if (unpaired) { this.stopped = true; this.setState('unpaired'); }
         else this.reconnectTimer = this.setTimer(go, delay);
-      }, () => { this.reconnectTimer = this.setTimer(go, delay); });
+      }, () => { if (this.url === url) this.reconnectTimer = this.setTimer(go, delay); });
       return;
     }
     this.reconnectTimer = this.setTimer(go, delay);

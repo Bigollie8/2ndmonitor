@@ -108,7 +108,10 @@ async function withTimeout<T>(ms: number, run: (signal: AbortSignal) => Promise<
   try { return await run(ctl.signal); } finally { clearTimeout(timer); }
 }
 
-/** Is a Hub answering at host:port? */
+type Check = (fetchImpl: Fetch, host: string, port: number, timeoutMs?: number) => Promise<boolean>;
+
+/** Is a Hub answering at host:port? Anything can say it is, so this is only
+ *  for pairing, where there is no key yet and the reply proves the PC. */
 export async function probe(fetchImpl: Fetch, host: string, port: number, timeoutMs = 2500): Promise<boolean> {
   try {
     return await withTimeout(timeoutMs, async (signal) => {
@@ -122,10 +125,34 @@ export async function probe(fetchImpl: Fetch, host: string, port: number, timeou
   }
 }
 
-/** Probe every address at once; return the best-ranked one that answered. */
-export async function pickHost(fetchImpl: Fetch, hosts: string[], port: number, lastHost?: string): Promise<string | null> {
+/** Is the PC this phone paired with answering at host:port? It has to seal a
+ *  fresh number with the key only it and this phone hold. Checked before the
+ *  page is loaded, because the page is handed that key. (Someone who controls
+ *  the network can still pass the question on to the real PC.) */
+export function provesItself(deviceId: string, keyB64: string): Check {
+  return async (fetchImpl, host, port, timeoutMs = 2500) => {
+    const nonce = Array.from(nacl.randomBytes(16), (b) => b.toString(16).padStart(2, '0')).join('');
+    try {
+      return await withTimeout(timeoutMs, async (signal) => {
+        const r = await fetchImpl(`http://${host}:${port}/api/prove?device=${deviceId}&nonce=${nonce}`, { signal });
+        if (!r.ok) return false;
+        const j = (await r.json()) as { sealed?: unknown };
+        if (typeof j.sealed !== 'string') return false;
+        const proof = open<{ t?: unknown; nonce?: unknown }>(b64decode(keyB64), j.sealed);
+        return proof?.t === 'hub-proof' && proof.nonce === nonce;
+      });
+    } catch {
+      return false;
+    }
+  };
+}
+
+/** Probe every address at once; return the best-ranked one that passed `check`. */
+export async function pickHost(
+  fetchImpl: Fetch, hosts: string[], port: number, lastHost?: string, check: Check = probe,
+): Promise<string | null> {
   const order = rankHosts(hosts, lastHost);
-  const results = await Promise.all(order.map((h) => probe(fetchImpl, h, port)));
+  const results = await Promise.all(order.map((h) => check(fetchImpl, h, port)));
   const i = results.findIndex(Boolean);
   return i >= 0 ? order[i]! : null;
 }
