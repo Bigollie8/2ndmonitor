@@ -120,6 +120,14 @@ export async function verifyAccount(url: string, token: string): Promise<void> {
   await invoke('marketplace_verify_account', { url, token });
 }
 
+/** Asks for an email with a link in it: to choose a new password, or to
+ *  confirm an address again. Resolves whether or not the address has an
+ *  account — the server never says which. */
+export async function sendLink(url: string, kind: 'reset' | 'verify', email: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('marketplace_send_link', { url, kind, email });
+}
+
 // ---------------------------------------------------------------------------
 // React binding.
 // ---------------------------------------------------------------------------

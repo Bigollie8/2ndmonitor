@@ -404,6 +404,40 @@ fn marketplace_verify_account_blocking(url: String, token: String) -> Result<(),
     Ok(())
 }
 
+/// Asks the server to email a link: `kind` is "reset" for a forgotten
+/// password or "verify" for a confirmation that never arrived. The server
+/// answers the same whether or not the address has an account, so success
+/// here means "asked", not "sent".
+#[tauri::command]
+pub async fn marketplace_send_link(url: String, kind: String, email: String) -> Result<(), String> {
+    let route = match kind.as_str() {
+        "reset" => "request-reset",
+        "verify" => "resend-verification",
+        _ => return Err("unknown link kind".into()),
+    };
+    let endpoint = format!("{}/auth/{route}", url.trim_end_matches('/'));
+    let body = serde_json::json!({ "email": email });
+    let (status, _) = tauri::async_runtime::spawn_blocking(move || {
+        post_capped_json(&endpoint, &body, AUTH_CAP, None)
+    })
+    .await
+    .map_err(|e| format!("send link task failed: {e}"))??;
+    match send_link_status_message(status) {
+        Some(msg) => Err(msg),
+        None => Ok(()),
+    }
+}
+
+fn send_link_status_message(status: u16) -> Option<String> {
+    match status {
+        200..=299 => None,
+        429 => Some("too many requests — wait a while and try again".into()),
+        // No mail relay configured. An admin can still set a new password.
+        503 => Some("this marketplace cannot send email right now — ask one of its admins for help".into()),
+        other => Some(format!("marketplace server returned HTTP {other}")),
+    }
+}
+
 /// Unauthenticated GET that reports the status rather than erroring on 4xx —
 /// verification needs to tell an expired link apart from a network failure.
 fn get_capped_status(url: &str, cap: usize) -> Result<(u16, Vec<u8>), String> {

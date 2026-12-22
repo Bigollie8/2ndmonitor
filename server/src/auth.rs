@@ -13,12 +13,14 @@
 //! control the marketplace has.
 
 use crate::db::{now, rand_token};
+use crate::page::html_page;
 pub use crate::limits::{client_ip, rate_ok, user_key};
 use crate::state::AppState;
 use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -95,14 +97,14 @@ fn deliver(state: &AppState, kind: &str, email: &str, token: &str) -> Result<Opt
                 Err(e) => {
                     // Loud, and a failure: silently swallowing this leaves the
                     // user staring at "check your email" forever.
-                    eprintln!("[email] {kind} to {email} failed: {e}");
+                    eprintln!("[email] {kind} mail to a user failed: {e}");
                     Err(StatusCode::SERVICE_UNAVAILABLE)
                 }
             }
         }
         EmailMode::Refuse => {
             eprintln!(
-                "[email] refusing to {kind} {email}: no SMTP_URL and DEV_EMAIL is not set. \
+                "[email] refusing to send a {kind} mail: no SMTP_URL and DEV_EMAIL is not set. \
                  Returning the token would let anyone self-verify an account."
             );
             Err(StatusCode::SERVICE_UNAVAILABLE)
@@ -119,6 +121,59 @@ fn email_ok(email: &str) -> bool {
         && !email
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\\'))
+}
+
+/// `deliver` for the endpoints that must not reveal whether an address has an
+/// account. The send happens on its own thread, because waiting for a relay
+/// only when the account exists would answer the question by stopwatch, and a
+/// failure is logged rather than returned. The person can ask again.
+fn deliver_quietly(state: &AppState, kind: &'static str, email: &str, token: &str) -> Option<String> {
+    let mode = crate::email::email_mode(state.cfg.smtp_url.as_deref(), state.cfg.dev_email);
+    if mode == crate::email::EmailMode::DevReturnToken {
+        return deliver(state, kind, email, token).unwrap_or(None);
+    }
+    let (state, email, token) = (state.clone(), email.to_string(), token.to_string());
+    std::thread::spawn(move || {
+        let _ = deliver(&state, kind, &email, &token);
+    });
+    None
+}
+
+/// What the two "send me an email" endpoints share: the checks that come
+/// before looking anybody up. `Ok(None)` means the address could not belong
+/// to an account, and gets the same answer as one that does not.
+fn mail_request(
+    state: &AppState,
+    headers: &HeaderMap,
+    route: &str,
+    raw_email: &str,
+) -> Result<Option<String>, StatusCode> {
+    if !rate_ok(state, &client_ip(headers), route) {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    // Checked BEFORE the account lookup, deliberately. "Cannot send mail at
+    // all" is a property of the server, not of this address, so failing here
+    // reveals nothing. Failing AFTER the lookup would 503 for addresses that
+    // exist and 200 for ones that don't — an account-enumeration oracle, and
+    // these endpoints return an identical body either way precisely to avoid
+    // being one.
+    if matches!(
+        crate::email::email_mode(state.cfg.smtp_url.as_deref(), state.cfg.dev_email),
+        crate::email::EmailMode::Refuse
+    ) {
+        eprintln!("[email] refusing {route}: no SMTP_URL and DEV_EMAIL is not set");
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let email = raw_email.trim().to_lowercase();
+    if !email_ok(&email) {
+        return Ok(None);
+    }
+    // Whoever is asking, and from however many places, one inbox only gets so
+    // many of these. Applies to addresses with no account too.
+    if !rate_ok(state, &format!("mail:{email}"), "mail") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    Ok(Some(email))
 }
 
 #[derive(Deserialize)]
@@ -176,6 +231,23 @@ pub async fn register(
 
     let user_id: i64 = {
         let db = state.db.lock();
+        // An address nobody ever confirmed, whose link has run out, is not
+        // taken. Otherwise signing up with somebody else's address, or losing
+        // one email, would lock it for good.
+        let lapsed: Option<i64> = db
+            .query_row(
+                "SELECT id FROM users u WHERE email = ?1 AND verified = 0 AND NOT EXISTS
+                   (SELECT 1 FROM tokens t WHERE t.user_id = u.id AND t.kind = 'verify' AND t.expires_at > ?2)",
+                rusqlite::params![email, now()],
+                |r| r.get(0),
+            )
+            .ok();
+        if let Some(id) = lapsed {
+            db.execute("DELETE FROM tokens WHERE user_id = ?1", [id])
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            db.execute("DELETE FROM users WHERE id = ?1", [id])
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        }
         match db.execute(
             "INSERT INTO users (email, pass_hash, created_at, verified) VALUES (?1, ?2, ?3, ?4)",
             rusqlite::params![email, hash, now(), i64::from(invited)],
@@ -221,23 +293,43 @@ pub struct VerifyQuery {
     token: String,
 }
 
+/// The link in the verification mail opens this in a browser; the app calls it
+/// itself in dev mode. A browser gets a page, the app keeps getting JSON.
 pub async fn verify(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Query(q): Query<VerifyQuery>,
-) -> Result<Json<Value>, StatusCode> {
+) -> Response {
+    let wants_page = headers
+        .get(axum::http::header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/html"));
+    let done = confirm(&state, &q.token);
+    if !wants_page {
+        return done.map(|()| Json(json!({ "ok": true }))).into_response();
+    }
+    let (status, body) = match done {
+        Ok(()) => (StatusCode::OK, VERIFIED_BODY),
+        Err(StatusCode::NOT_FOUND) => (StatusCode::NOT_FOUND, VERIFY_EXPIRED_BODY),
+        Err(status) => (status, VERIFY_FAILED_BODY),
+    };
+    html_page(status, "Ficus marketplace", ACCOUNT_CSS, body, "")
+}
+
+fn confirm(state: &AppState, token: &str) -> Result<(), StatusCode> {
     let db = state.db.lock();
     let user_id: i64 = db
         .query_row(
             "SELECT user_id FROM tokens WHERE token = ?1 AND kind = 'verify' AND expires_at > ?2",
-            rusqlite::params![q.token, now()],
+            rusqlite::params![token, now()],
             |r| r.get(0),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
     db.execute("UPDATE users SET verified = 1 WHERE id = ?1", [user_id])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    db.execute("DELETE FROM tokens WHERE token = ?1", [&q.token])
+    db.execute("DELETE FROM tokens WHERE token = ?1", [token])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -309,46 +401,50 @@ pub async fn request_reset(
     headers: HeaderMap,
     Json(body): Json<ResetRequestBody>,
 ) -> Result<Json<Value>, StatusCode> {
-    if !rate_ok(&state, &client_ip(&headers), "request-reset") {
-        return Err(StatusCode::TOO_MANY_REQUESTS);
-    }
-    // Checked BEFORE the account lookup, deliberately. "Cannot send mail at
-    // all" is a property of the server, not of this address, so failing here
-    // reveals nothing. Failing AFTER the lookup would 503 for addresses that
-    // exist and 200 for ones that don't — an account-enumeration oracle, and
-    // this endpoint returns an identical body either way precisely to avoid
-    // being one.
-    if matches!(
-        crate::email::email_mode(state.cfg.smtp_url.as_deref(), state.cfg.dev_email),
-        crate::email::EmailMode::Refuse
-    ) {
-        eprintln!("[email] refusing password reset: no SMTP_URL and DEV_EMAIL is not set");
-        return Err(StatusCode::SERVICE_UNAVAILABLE);
-    }
-    let email = body.email.trim().to_lowercase();
-    let user_id: Option<i64> = state
+    send_link(&state, &headers, "request-reset", "reset", &body.email)
+}
+
+/// Another verification mail, for somebody who lost the first or let it
+/// expire. Same promise as a reset: the answer never says whether the address
+/// has an account, or whether it is already verified.
+pub async fn resend_verification(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(body): Json<ResetRequestBody>,
+) -> Result<Json<Value>, StatusCode> {
+    send_link(&state, &headers, "resend-verification", "verify", &body.email)
+}
+
+fn send_link(
+    state: &AppState,
+    headers: &HeaderMap,
+    route: &str,
+    kind: &'static str,
+    raw_email: &str,
+) -> Result<Json<Value>, StatusCode> {
+    let nothing = Json(json!({ "ok": true }));
+    let Some(email) = mail_request(state, headers, route, raw_email)? else { return Ok(nothing) };
+    let user: Option<(i64, i64)> = state
         .db
         .lock()
-        .query_row("SELECT id FROM users WHERE email = ?1", [&email], |r| r.get(0))
+        .query_row("SELECT id, verified FROM users WHERE email = ?1", [&email], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .ok();
     // Same response either way — no account enumeration.
-    let Some(user_id) = user_id else {
-        return Ok(Json(json!({ "ok": true })));
-    };
+    let Some((user_id, verified)) = user else { return Ok(nothing) };
+    if kind == "verify" && verified != 0 {
+        return Ok(nothing);
+    }
     let token = rand_token();
     state.db.lock().execute(
-        "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, 'reset', ?3)",
-        rusqlite::params![token, user_id, now() + EMAIL_TOKEN_TTL],
+        "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![token, user_id, kind, now() + EMAIL_TOKEN_TTL],
     ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    // A send failure here returns 200 anyway, unlike register. Distinguishing
-    // "relay hiccuped for a real address" from "no such address" would leak
-    // account existence, which this endpoint is built not to do. It is logged
-    // loudly instead, and the user can press the button again.
-    let dev_token = deliver(&state, "reset", &email, &token).unwrap_or(None);
-    Ok(Json(match dev_token {
-        Some(t) => json!({ "ok": true, "reset_token": t }),
-        None => json!({ "ok": true }),
-    }))
+    Ok(match deliver_quietly(state, kind, &email, &token) {
+        Some(t) => Json(json!({ "ok": true, format!("{kind}_token"): t })),
+        None => nothing,
+    })
 }
 
 #[derive(Deserialize)]
@@ -381,13 +477,82 @@ pub async fn reset(
             |r| r.get(0),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    db.execute("UPDATE users SET pass_hash = ?1 WHERE id = ?2", rusqlite::params![hash, user_id])
+    // Holding this token proves the inbox, which is all verifying ever proved.
+    db.execute(
+        "UPDATE users SET pass_hash = ?1, verified = 1 WHERE id = ?2",
+        rusqlite::params![hash, user_id],
+    )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     // Reset consumes the token and every live session for the account.
     db.execute("DELETE FROM tokens WHERE user_id = ?1", [user_id])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({ "ok": true })))
 }
+
+/// Where the link in the reset mail lands: a form that posts back here.
+pub async fn reset_page() -> Response {
+    html_page(StatusCode::OK, "Choose a new password", ACCOUNT_CSS, RESET_BODY, RESET_JS)
+}
+
+const ACCOUNT_CSS: &str = r#"
+body{font-family:system-ui;background:#0b0c10;color:#ddd;max-width:380px;margin:12vh auto;padding:0 20px;line-height:1.5}
+h1{font-size:20px;color:#fff}
+label{display:block;margin:14px 0 4px;font-size:13px;color:#aab}
+input{box-sizing:border-box;width:100%;font:inherit;background:#15171d;color:#fff;border:1px solid #444;border-radius:8px;padding:9px 11px}
+button{font:inherit;margin-top:18px;background:#7cf5d4;color:#0b0c10;border:0;border-radius:8px;padding:9px 16px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#msg{min-height:1.5em}
+.bad{color:#ff9aa8}
+"#;
+
+const VERIFIED_BODY: &str = r#"<h1>Your address is confirmed</h1>
+<p>Your account is ready. Go back to the app and sign in. You can close this page.</p>"#;
+
+const VERIFY_EXPIRED_BODY: &str = r#"<h1>This link no longer works</h1>
+<p>It may have already been used, or be more than 24 hours old. Try signing in from the app: if your
+address still needs confirming, it will offer to send a new link.</p>"#;
+
+const VERIFY_FAILED_BODY: &str = r#"<h1>Something went wrong</h1>
+<p>That is a problem on our side. Please open the link again in a few minutes.</p>"#;
+
+const RESET_BODY: &str = r#"<h1>Choose a new password</h1>
+<form id="f">
+<label for="p1">New password (at least 8 characters)</label>
+<input id="p1" type="password" autocomplete="new-password" minlength="8" required autofocus>
+<label for="p2">The same again</label>
+<input id="p2" type="password" autocomplete="new-password" minlength="8" required>
+<button id="go">Save password</button>
+</form>
+<p id="msg" role="status"></p>"#;
+
+const RESET_JS: &str = r#"
+const $=id=>document.getElementById(id);
+const token=new URLSearchParams(location.search).get('token')||'';
+// The token is a credential. Do not leave it in the address bar or history.
+history.replaceState(null,'',location.pathname);
+function say(text,bad){$('msg').textContent=text;$('msg').className=bad?'bad':''}
+if(!token){$('f').hidden=true;say('This link is incomplete. Copy the whole address from the email.',true)}
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if($('p1').value!==$('p2').value){say('Those two do not match.',true);return}
+  $('go').disabled=true;say('Saving…');
+  let status=0;
+  try{
+    status=(await fetch('/auth/reset',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({token,password:$('p1').value})})).status;
+  }catch{}
+  if(status===200){
+    $('f').hidden=true;
+    say('Password changed. Go back to the app and sign in. Everywhere else has been signed out.');
+    return;
+  }
+  $('go').disabled=false;
+  say(status===404?'This link has expired or was already used. Ask for a new one from the app.'
+    :status===429?'Too many tries. Wait a minute and try again.'
+    :status===400?'Use at least 8 characters.'
+    :'That did not work. Check your connection and try again.',true);
+});
+"#;
 
 pub async fn whoami(
     State(state): State<AppState>,
