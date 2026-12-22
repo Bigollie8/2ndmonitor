@@ -186,7 +186,10 @@ window.addEventListener('error', function (ev) { reportError(ev.error || ev.mess
 // GL calls on a lost context do not throw, so without this the surface would
 // just stay black. The host replaces the whole frame, which is the only way to
 // a working context when a bundle keeps no way to rebuild its own.
+var contextLost = false;
+canvas.addEventListener('webglcontextrestored', function () { contextLost = false; });
 canvas.addEventListener('webglcontextlost', function () {
+  contextLost = true;
   parent.postMessage({ type: 'context-lost' }, '*');
 });
 
@@ -227,12 +230,18 @@ function queueFrame(msg) {
   pendingFrame = msg;
   if (!paintQueued) { paintQueued = true; nextPaint(paint); }
 }
+var threw = 0;
 function paint() {
   paintQueued = false;
   var msg = pendingFrame;
   pendingFrame = null;
   if (!msg) return;
-  var done = { type: 'drawn', seq: msg.seq, ms: drawFrame(msg) };
+  // A bundle that failed to load, or throws every time, answers all the same:
+  // the host must not wait for it. ran and threw tell the perf log so.
+  threw = 0;
+  var ms = drawFrame(msg);
+  var done = { type: 'drawn', seq: msg.seq, ms: ms, ran: frameCbs.length, threw: threw };
+  if (contextLost) done.lost = 1;
   if (stats && typeof stats === 'object') addStats(done);
   parent.postMessage(done, '*');
 }
@@ -281,7 +290,7 @@ function drawFrame(msg) {
   };
   var start = __now();
   for (var i = 0; i < frameCbs.length; i++) {
-    try { frameCbs[i](payload); } catch (e) { reportError(e); }
+    try { frameCbs[i](payload); } catch (e) { threw++; reportError(e); }
   }
   var ms = __now() - start;
   // Once per init: the host may be waiting to fade this frame in.

@@ -391,13 +391,62 @@ test('surface: data sender refuses to post to an unready frame', () => {
 test('surface: the cost report is read below the token gate, and only for perf debug', () => {
   const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
   const gate = tsx.indexOf('if (!readyRef.current) return;');
-  const use = tsx.indexOf('if (perfDebugOn()) recordCostRef.current(msg);');
+  const use = tsx.indexOf('if (perfDebugOn()) recordVizCost(costKey, costNameRef.current, msg);');
   assert.ok(gate > 0 && use > gate);
-  assert.ok(!/msg\.(ms|gpuMs|level|scale)\b/.test(tsx), 'a bundle writes these numbers: nothing here may act on them');
+  assert.ok(!/msg\.(ms|ran|threw|lost|gpuMs|level|scale)\b/.test(tsx), 'a bundle writes these numbers: nothing here may act on them');
 });
 
 test('surface: a new pixel limit reaches a held picture too', () => {
   const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
   assert.ok(tsx.includes('maxPixels: getVizMaxPixels()'));
   assert.ok(tsx.includes('onVizBudgetChange(nudge)') && tsx.includes('stopBudget();'));
+});
+
+test('surface: every perf call in the frame loop is behind the perf debug switch', () => {
+  const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
+  assert.match(tsx, /const tick = \(\): boolean => \{\s+if \(perfDebugOn\(\)\) recordVizTick\(/, 'a tick is counted before anything can turn it away');
+  for (const [, before] of tsx.matchAll(/^(.*)\brecordViz(?:Tick|Sent|Cost)\(/gm)) assert.ok(before!.includes('if (perfDebugOn())'), before);
+});
+
+// ── what an answer says about the handlers, run for real in a stub document ──
+
+function answers(...codes: string[]) {
+  const posts: Record<string, unknown>[] = [];
+  const rafs: (() => void)[] = [];
+  const on: Record<string, (ev: unknown) => void> = {};
+  const parent = { postMessage: (m: Record<string, unknown>) => { posts.push(m); } };
+  const canvas = { addEventListener: (name: string, cb: () => void) => { on[name] = cb; }, getContext: () => null };
+  const win: Record<string, unknown> = { addEventListener: (name: string, cb: (ev: unknown) => void) => { on[name] = cb; } };
+  new Function('window', 'document', 'parent', 'requestAnimationFrame', 'setInterval', 'clearInterval', 'navigator', /<script>([\s\S]*)<\/script>/.exec(buildSandboxHtml())![1]!)(
+    win, { getElementById: () => canvas }, parent, (cb: () => void) => rafs.push(cb), () => 1, () => {}, { userAgent: 'Chrome' });
+  (globalThis as Record<string, unknown>).viz = win.viz;
+  let seq = 0;
+  const frame = () => {
+    on.message!({ source: parent, data: { type: 'frame', seq: ++seq, dt: 0.02 } });
+    for (const cb of rafs.splice(0)) cb();
+    const { type, ms, ...rest } = posts.at(-1)!;
+    assert.equal(type, 'drawn');
+    assert.equal(typeof ms, 'number');
+    return rest;
+  };
+  const init = (code: string) => on.message!({ source: parent, data: { type: 'init', code } });
+  return { seen: codes.map((code) => { init(code); return frame(); }), on, frame };
+}
+
+test('runtime: an answer says how many handlers ran and how many threw', () => {
+  const { seen, on, frame } = answers(
+    'viz.on("frame", () => {})',
+    'this is not a program',
+    'throw new Error("while loading"); viz.on("frame", () => {})',
+    'viz.on("frame", () => { throw 1; })',
+    'viz.on("frame", () => { throw 1; }); viz.on("frame", () => {})',
+  );
+  assert.deepEqual(seen, [
+    { seq: 1, ran: 1, threw: 0 }, { seq: 2, ran: 0, threw: 0 }, { seq: 3, ran: 0, threw: 0 },
+    { seq: 4, ran: 1, threw: 1 }, { seq: 5, ran: 2, threw: 1 },
+  ]);
+  on.webglcontextlost!({});
+  assert.deepEqual(frame(), { seq: 6, ran: 2, threw: 1, lost: 1 });
+  on.webglcontextrestored!({});
+  assert.deepEqual(frame(), { seq: 7, ran: 2, threw: 1 });
 });

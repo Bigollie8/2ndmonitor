@@ -1,441 +1,431 @@
+// Every stream here is made up: no visualizer, display or clock is involved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACK_TIMEOUT_MS, createFrameLedger } from '../sandbox/backPressure';
-import { addDrawn, addSent, createVizCost, rateLabel, takeCost } from './vizCost';
-import * as debug from './debug';
+import { createFrameLedger } from '../sandbox/backPressure';
+import { addDrawn, addSent, addTick, createVizCost, takeRow, type VizCost, type VizCostSample } from './vizCost';
 
-test('viz cost: rate and handler time', () => {
-  const c = createVizCost('a', 0);
-  for (let i = 0; i < 90; i++) addDrawn(c, { ms: i % 2 ? 1 : 3, level: 1, scale: 0.85 }, 1920, 1080, i * (1000 / 30));
-  const r = takeCost(c, 3000, 3000);
-  assert.equal(r.fps, 30);
-  assert.equal(r.ms, 2);
-  assert.equal(r.maxMs, 3);
-  assert.deepEqual([r.width, r.height], [1920, 1080]);
-  assert.equal(r.gpuMs, null);
-  assert.deepEqual([r.level, r.scale], [1, 0.85]);
-});
+const OK = { ms: 1, ran: 1, threw: 0 };
+const near = (a: number | null | undefined, b: number, by: number, why: string) =>
+  assert.ok(a != null && Math.abs(a - b) <= by, `${why}: ${a} is not within ${by} of ${b}`);
 
-test('viz cost: the session log takes each stretch once', () => {
-  const c = createVizCost('a', 0);
-  for (let i = 0; i < 60; i++) addDrawn(c, { ms: 2, gpuMs: 4, level: 1, scale: 0.85 }, 100, 50, i * 33);
-  assert.deepEqual(takeCost(c, 2000, 2000), {
-    name: 'a', fps: 30, partial: false, stalled: false, sent: 0, answered: 60, ms: 2, maxMs: 2, gpuMs: 4, level: 1, scale: 0.85, width: 100, height: 50,
-  });
-  const next = takeCost(c, 2000, 4000);
-  assert.deepEqual([next.fps, next.partial], [0, false], 'drew nothing');
-  assert.equal(next.ms, null);
-  assert.deepEqual([next.gpuMs, next.level, next.scale], [null, null, null], 'a held picture has no current figures');
-  addDrawn(c, { ms: 1, gpuMs: 6, level: 2, scale: 0.7 }, 100, 50, 4100);
-  const again = takeCost(c, 2000, 6000);
-  assert.deepEqual([again.gpuMs, again.level, again.scale], [6, 2, 0.7], 'they return with the next picture');
-});
-
-/** Draw at `fps` from `from` until `to`. */
-function drawAt(c: ReturnType<typeof createVizCost>, fps: number, from: number, to: number) {
-  for (let i = 0; from + i * (1000 / fps) < to - 1e-6; i++) {
-    addDrawn(c, { ms: 1, gpuMs: 4, level: 1, scale: 0.85 }, 1, 1, from + i * (1000 / fps));
+/** The host's loop on a display of `hz` with a cap of `fps`, using the real
+ *  frame ledger. The bundle answers `delay` ms after a frame is sent, except
+ *  that nothing leaves it while `frozen(t)` gives the time it thaws: then the
+ *  newest frame is answered for all of them, as the sandbox runtime does. */
+class Host {
+  readonly c: VizCost;
+  readonly ledger = createFrameLedger();
+  readonly sentAt: number[] = [];
+  /** [arrival, seq] of answers on their way. */
+  private coming: [number, number][] = [];
+  private due = -Infinity;
+  t: number;
+  frozen: (t: number) => number | null = () => null;
+  hidden: (t: number) => boolean = () => false;
+  /** Until when the app's own thread is blocked at `t`. */
+  blocked: (t: number) => number | null = () => null;
+  constructor(readonly hz = 60, readonly fps = 60, readonly delay = 5, start = 0) {
+    this.c = createVizCost('a', start);
+    this.t = start;
+  }
+  private deliver(to: number) {
+    this.coming.sort((a, b) => a[0] - b[0]);
+    while (this.coming.length && this.coming[0]![0] <= to) {
+      const [at, seq] = this.coming.shift()!;
+      this.ledger.drawn(seq);
+      addDrawn(this.c, { ...OK, seq }, at);
+    }
+  }
+  play(to: number): void {
+    for (; this.t < to - 1e-6; this.t += 1000 / this.hz) {
+      const now = this.t;
+      this.deliver(now);
+      if (this.hidden(now) || this.blocked(now) !== null) continue;
+      addTick(this.c, now);
+      if (this.ledger.full(now) || now < this.due - 1e-6) continue;
+      this.due = Math.max(this.due + 1000 / this.fps, now);
+      const seq = this.ledger.sent(now);
+      this.sentAt[seq] = now;
+      addSent(this.c, seq, now, 100, 50);
+      let at = now + this.delay;
+      const thaw = this.frozen(at);
+      if (thaw !== null) {
+        at = thaw;
+        this.coming = this.coming.filter(([when]) => when !== thaw);
+      }
+      this.coming.push([this.blocked(at) ?? at, seq]);
+    }
+    this.deliver(to);
+  }
+  row(to: number): VizCostSample {
+    this.play(to);
+    return takeRow(this.c, to);
   }
 }
 
-test('viz cost: a steady rate is a rate, however low', () => {
-  for (const fps of [60, 30, 12, 3]) for (const phase of [0, 0.5, 0.95]) {
-    const c = createVizCost('a', 0);
-    drawAt(c, fps, (phase * 1000) / fps, 10_000);
-    takeCost(c, 2000, 10_000);
-    drawAt(c, fps, 10_000 + (phase * 1000) / fps, 12_000);
-    const r = takeCost(c, 2000, 12_000);
-    assert.equal(r.partial, false, `${fps} fps, phase ${phase}`);
-    assert.ok(Math.abs(r.fps! - fps) <= 0.5, `${fps} fps read as ${r.fps}`);
-  }
-});
-
-test('viz cost: a surface that did not draw the whole interval has no rate', () => {
-  const cases: [string, [number, number, number][]][] = [
-    ['resumed 0.4 s before the tick', [[60, 11_600, 12_000]]],
-    ['stopped 0.5 s in', [[60, 10_000, 10_500]]],
-    ['held for a second in the middle', [[60, 10_000, 10_500], [60, 11_500, 12_000]]],
-    ['held, with two redraws for a resize', [[60, 11_000, 11_030]]],
-    ['held, with redraws at both ends', [[60, 10_010, 10_020], [60, 11_980, 11_990]]],
-    ['idling at 12 fps, then stopped', [[12, 10_000, 11_400]]],
-  ];
-  for (const [why, runs] of cases) {
-    const c = createVizCost('a', 0);
-    drawAt(c, 60, 9000, 10_000);
-    takeCost(c, 2000, 10_000);
-    for (const [fps, from, to] of runs) drawAt(c, fps, from, to);
-    const r = takeCost(c, 2000, 12_000);
-    assert.deepEqual([r.fps, r.partial], [null, true], why);
-    assert.deepEqual([r.ms, r.maxMs, r.gpuMs, r.level, r.scale], [1, 1, 4, 1, 0.85], `${why}: per-frame figures stand`);
-    drawAt(c, 60, 12_000, 14_000);
-    const next = takeCost(c, 2000, 14_000);
-    assert.deepEqual([next.fps, next.partial], [60, false], `${why}: the next full interval is measured`);
-  }
-});
-
-test('viz cost: a new surface follows the same rule', () => {
-  for (const [born, partial] of [[8000, false], [8200, false], [8300, true], [9000, true], [9800, true]] as const) {
-    const c = createVizCost('a', 0);
-    drawAt(c, 60, born, 10_000);
-    const r = takeCost(c, 2000, 10_000);
-    assert.equal(r.partial, partial, `born ${born - 8000} ms in`);
-    assert.equal(r.fps === null, partial);
-  }
-});
-
-type Cost = ReturnType<typeof createVizCost>;
-
-test('viz cost: a rate is within 10% and one picture of the pace while drawing, or it is not given', () => {
-  // Where nothing is drawn, in ms of a 2 s interval.
-  const silences: [string, [number, number][]][] = [
-    ['none', []],
-    ['80 ms at each end', [[0, 80], [1920, 2000]]],
-    ['250 ms at each end', [[0, 250], [1750, 2000]]],
-    ['250 ms at each end and in the middle', [[0, 250], [900, 1150], [1750, 2000]]],
-    ['150 ms in the middle', [[900, 1050]]],
-    ['600 ms in the middle', [[700, 1300]]],
-    ['six pieces of 100 ms', [0, 1, 2, 3, 4, 5].map((i) => [150 + i * 300, 250 + i * 300])],
-    ['50 ms bursts, 250 ms holds', [0, 1, 2, 3, 4, 5, 6].map((i) => [i * 300, i * 300 + 250])],
-    ['the second half', [[1000, 2000]]],
-  ];
-  for (const fps of [144, 60, 30, 12, 2]) for (const [why, holes] of silences) for (const phase of [0, 0.5, 0.95]) {
-    // Bursts of a single picture are a slow steady rate.
-    if (why.includes('bursts') && fps < 60) continue;
-    const c = createVizCost('a', 0);
-    for (let t = (phase * 1000) / fps; t < 2000 - 1e-6; t += 1000 / fps) {
-      if (!holes.some(([a, b]) => t >= a && t < b)) addDrawn(c, { ms: 1 }, 1, 1, 10_000 + t);
-    }
-    const r = takeCost(c, 2000, 12_000);
-    const at = `${fps} fps, silent: ${why}, phase ${phase}, read ${r.fps}`;
-    if (r.fps !== null) assert.ok(Math.abs(r.fps - fps) <= fps * 0.1 + 0.5 + 1e-6, at);
-    const silent = holes.reduce((sum, [a, b]) => sum + b - a, 0);
-    if (silent === 0) assert.equal(r.partial, false, at);
-    if (silent >= 500 && fps >= 12) assert.deepEqual([r.fps, r.partial], [null, true], at);
-  }
-});
-
-test('viz cost: uneven pacing is drawing, not silence', () => {
-  // 60 a second on a 144 Hz display: waits of two and three refreshes.
+/** One row over `ms` of frames sent at these times and answered 2 ms later. */
+function rowOf(times: number[], ms = 2000): VizCostSample {
   const c = createVizCost('a', 0);
-  let t = 0;
-  for (let i = 0; t < 2000; i++) { addDrawn(c, { ms: 1 }, 1, 1, t); t += (i % 5 < 3 ? 2 : 3) * (1000 / 144); }
-  const r = takeCost(c, 2000, 2000);
-  assert.equal(r.partial, false);
-  assert.ok(Math.abs(r.fps! - 60) <= 1, `read ${r.fps}`);
-  // Every fifth picture skipped at 60: that is the rate on screen.
-  const d = createVizCost('b', 0);
-  for (let i = 0; i < 120; i++) if (i % 5) addDrawn(d, { ms: 1 }, 1, 1, (i * 1000) / 60);
-  assert.equal(takeCost(d, 2000, 2000).fps, 48);
-});
-
-test('viz cost: one picture a second or fewer is partial in a 2 s row', () => {
-  for (const fps of [1, 0.6]) {
-    const d = createVizCost('b', 0);
-    for (let t = 300; t < 2000; t += 1000 / fps) addDrawn(d, { ms: 1 }, 1, 1, t);
-    const r = takeCost(d, 2000, 2000);
-    assert.deepEqual([r.fps, r.partial, r.stalled], [null, true, false], `${fps} fps`);
-    assert.ok(r.answered >= 1, 'the count is there to go by');
-  }
-});
-
-/** The host's own loop at 60 a second, against a frame that answers the ones
- *  `answers` accepts, 5 ms after they were sent. */
-function pump(c: Cost, ledger: ReturnType<typeof createFrameLedger>, from: number, to: number, answers: (seq: number, now: number) => boolean) {
-  for (let i = 0; from + (i * 1000) / 60 < to - 6; i++) {
-    const now = from + (i * 1000) / 60;
-    if (ledger.full(now)) continue;
-    const seq = ledger.sent(now);
-    addSent(c, seq, now);
-    if (answers(seq, now)) {
-      ledger.drawn(seq);
-      addDrawn(c, { ms: 1, seq }, 1, 1, now + 5);
-    }
-  }
+  times.forEach((t, i) => { addSent(c, i + 1, t, 1, 1); addDrawn(c, { ...OK, seq: i + 1 }, t); });
+  return takeRow(c, ms);
 }
 
-test('viz cost: a held picture is idle, not stalled', () => {
-  const c = createVizCost('a', 0);
-  pump(c, createFrameLedger(), 0, 2000, () => true);
-  const drawing = takeCost(c, 2000, 2000);
-  assert.deepEqual([drawing.fps, drawing.sent, drawing.answered, drawing.partial, drawing.stalled], [60, 120, 120, false, false]);
-  for (let at = 4000; at <= 10_000; at += 2000) {
-    const r = takeCost(c, 2000, at);
-    assert.deepEqual([r.fps, r.sent, r.answered, r.partial, r.stalled], [0, 0, 0, false, false]);
-    assert.equal(rateLabel(r), 'idle');
-  }
-});
-
-test('viz cost: a frozen bundle is stalled for as long as it is asked', () => {
-  for (const intervals of [1, 2, 5]) {
-    const c = createVizCost('a', 0);
-    const ledger = createFrameLedger();
-    pump(c, ledger, 0, 2000, () => true);
-    takeCost(c, 2000, 2000);
-    for (let i = 0; i < intervals; i++) {
-      const from = 2000 + i * 2000;
-      // The host tries again every half second.
-      pump(c, ledger, from, from + 2000, () => false);
-      const r = takeCost(c, 2000, from + 2000);
-      const why = `${intervals} intervals, row ${i}`;
-      assert.deepEqual([r.fps, r.stalled, r.partial, r.answered], [null, true, false, 0], why);
-      assert.ok(r.sent > 0 && r.sent <= 6, `${why} sent ${r.sent}`);
-    }
-    const thaw = 2000 + intervals * 2000;
-    pump(c, ledger, thaw, thaw + 2000, () => true);
-    takeCost(c, 2000, thaw + 2000); // the host's half second runs out in it
-    pump(c, ledger, thaw + 2000, thaw + 4000, () => true);
-    const r = takeCost(c, 2000, thaw + 4000);
-    assert.deepEqual([r.fps, r.stalled, r.partial], [60, false, false], 'over');
-  }
-});
-
-test('viz cost: hidden or paused with two frames unanswered is idle, not stalled', () => {
-  for (const hidden of [1, 2, 5]) {
-    const c = createVizCost('a', 0);
-    const ledger = createFrameLedger();
-    pump(c, ledger, 0, 1950, () => true);
-    pump(c, ledger, 1950, 2000, () => false);
-    assert.equal(takeCost(c, 2000, 2000).fps !== null, true, 'they were only just sent');
-    for (let i = 1; i <= hidden; i++) {
-      const r = takeCost(c, 2000, 2000 + i * 2000);
-      assert.deepEqual([r.fps, r.stalled, r.partial, r.sent, r.answered], [0, false, false, 0, 0], `row ${i} of ${hidden}`);
-    }
-    // Shown again halfway through a row: the time hidden was not a wait.
-    const shown = 2000 + hidden * 2000 + 1000;
-    pump(c, ledger, shown, shown + 1000, () => true);
-    const back = takeCost(c, 2000, shown + 1000);
-    assert.deepEqual([back.fps, back.partial, back.stalled], [null, true, false], 'shown again');
-    pump(c, ledger, shown + 1000, shown + 3000, () => true);
-    assert.equal(takeCost(c, 2000, shown + 3000).fps, 60);
-  }
-  // The late answers arrive after all, with nothing asked: neither idle nor stalled.
-  const c = createVizCost('b', 0);
-  addSent(c, 1, 1990);
-  takeCost(c, 2000, 2000);
-  takeCost(c, 2000, 4000);
-  addDrawn(c, { ms: 1, seq: 1 }, 1, 1, 5000);
-  const late = takeCost(c, 2000, 6000);
-  assert.deepEqual([late.fps, late.partial, late.stalled, late.sent, late.answered], [null, true, false, 0, 1]);
-  assert.equal(takeCost(c, 2000, 8000).fps, 0);
-});
-
-/** One 2 s row of answers at these times (ms into the row). */
-function rowOf(times: number[]) {
-  const c = createVizCost('a', 0);
-  times.forEach((t, i) => {
-    addSent(c, i + 1, 10_000 + t - 2);
-    addDrawn(c, { ms: 1, seq: i + 1 }, 1, 1, 10_000 + t);
-  });
-  return takeCost(c, 2000, 12_000);
-}
-
-/** Waits repeated in turn, from `start` into the row. */
-function pattern(waits: number[], start: number, skip = 0): number[] {
+/** Times from `start`, each `wait(t)` after the one before. */
+function times(wait: (t: number, i: number) => number, start = 0, to = 2000): number[] {
   const out: number[] = [];
-  for (let t = start, i = skip; t < 2000 - 1e-6; i++) { out.push(t); t += waits[i % waits.length]!; }
+  for (let t = start, i = 0; t < to - 1e-6; t += wait(t, i++)) out.push(t);
   return out;
 }
 
-const V60 = 1000 / 60;
-const V144 = 1000 / 144;
+/** The slices counted the slow way. */
+function countSlices(at: number[], ms = 2000) {
+  const n = Math.floor(ms / 250);
+  const per = Array.from({ length: n }, (_, k) => at.filter((t) => t >= k * 250 && t < (k + 1) * 250).length);
+  return { ms: 250, n, minAnswered: Math.min(...per), maxAnswered: Math.max(...per), emptyCount: per.filter((x) => x === 0).length };
+}
 
-test('viz cost: a rate that changes inside the row is not given as one', () => {
-  for (const [a, b] of [[60, 30], [144, 60], [120, 60], [60, 25], [30, 12], [30, 60], [60, 144], [12, 60]] as const) {
-    for (const at of [500, 600, 900, 1000, 1100, 1500, 1600]) for (const phase of [0.1, 0.5, 0.9]) {
-      const times: number[] = [];
-      for (let t = (phase * 1000) / a; t < 2000; t += 1000 / (t < at ? a : b)) times.push(t);
-      const r = rowOf(times);
-      assert.deepEqual([r.fps, r.partial, r.stalled], [null, true, false], `${a} then ${b} at ${at}, phase ${phase}`);
-      assert.equal(r.answered, times.length);
+// ── 1 ────────────────────────────────────────────────────────────────────────
+
+test('1. a bundle with no frame handler answers every frame and handles none', () => {
+  const c = createVizCost('a', 0);
+  for (let i = 0; i < 120; i++) { addSent(c, i + 1, i * 16.6, 1, 1); addDrawn(c, { seq: i + 1, ms: 0, ran: 0, threw: 0 }, i * 16.6 + 1); }
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.answered, r.handled, r.noHandler, r.errors, r.ms, r.maxMs], [120, 0, 120, 0, null, null]);
+});
+
+test('1. a bundle whose handler throws every frame answers every frame and handles none', () => {
+  const c = createVizCost('a', 0);
+  for (let i = 0; i < 120; i++) { addSent(c, i + 1, i * 16.6, 1, 1); addDrawn(c, { seq: i + 1, ms: 0.1, ran: 2, threw: 2 }, i * 16.6 + 1); }
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.answered, r.handled, r.noHandler, r.errors, r.ms, r.maxMs], [120, 0, 0, 120, null, null]);
+});
+
+test('1. one handler of two throws: the answer is handled and has an error', () => {
+  const c = createVizCost('a', 0);
+  addDrawn(c, { ms: 4, ran: 2, threw: 1 }, 1);
+  addDrawn(c, { ms: 2, ran: 1, threw: 0, lost: 1 }, 2);
+  addDrawn(c, { ms: 9 }, 3); // says nothing about its handlers
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.answered, r.handled, r.errors, r.noHandler, r.contextLost, r.ms, r.maxMs], [3, 2, 1, 0, 1, 3, 4]);
+});
+
+// ── 2 ────────────────────────────────────────────────────────────────────────
+
+test('2. steady rates from 240 to 1 a second, at several phases against the row', () => {
+  for (const fps of [240, 144, 120, 60, 30, 12, 2, 1]) for (const phase of [0, 0.3, 0.6, 0.95]) {
+    const wait = 1000 / fps;
+    const c = createVizCost('a', 0);
+    let seq = 0;
+    const play = (from: number, to: number) => {
+      for (const t of times(() => wait, from, to)) { addSent(c, ++seq, t, 1, 1); addDrawn(c, { ...OK, seq }, t); }
+    };
+    play(phase * wait, 2000);
+    takeRow(c, 2000);
+    play(2000 + phase * wait, 4000);
+    const r = takeRow(c, 4000);
+    const why = `${fps} a second, phase ${phase}`;
+    near(r.answered, 2 * fps, 1, why);
+    assert.equal(r.sent, r.answered, why);
+    near(r.answeredPerSec, r.answered / 2, 0.006, why);
+    for (const g of [r.answerGap, r.sentGap]) {
+      near(g?.p50, wait, 0.011, why); near(g?.p95, wait, 0.011, why); near(g?.max, wait, 0.011, why);
+    }
+    assert.deepEqual([r.slices.ms, r.slices.n, r.tailMs], [250, 8, 0], why);
+    assert.ok(r.slices.minAnswered! >= Math.floor(fps / 4 - 1e-6) && r.slices.maxAnswered! <= Math.ceil(fps / 4 + 1e-6), why);
+    near(r.firstAnswerAtMs, phase * wait, 0.011, why);
+  }
+});
+
+test('2. ticks are the display, sent is the pacing: 60 a second on a 144 Hz display', () => {
+  const h = new Host(144, 60);
+  h.row(2000);
+  const r = h.row(4000);
+  near(r.ticks, 288, 1, 'ticks');
+  near(r.tickGap?.p50, 1000 / 144, 0.01, 'tick p50');
+  assert.ok(r.sentGap!.p95 <= 21 && r.sentGap!.p50 >= 13.8, 'two or three refreshes');
+  assert.deepEqual([r.width, r.height], [100, 50]);
+});
+
+// ── 3 ────────────────────────────────────────────────────────────────────────
+
+test('3. the same stutter at 60 and at 30 differs only by the rate', () => {
+  for (const every of [3, 4, 5, 8]) for (const phase of [0, 0.5]) {
+    const [at60, at30] = [60, 30].map((fps) => {
+      const v = 1000 / fps;
+      const at = times(() => v, phase * v).filter((_, i) => i % every !== every - 1);
+      const r = rowOf(at);
+      const why = `every ${every}th skipped at ${fps}, phase ${phase}`;
+      near(r.answeredPerSec, fps * (every - 1) / every, 1, why);
+      if (every > 3) near(r.answerGap?.p50, v, 0.011, why); // at 3 both waits are equally common
+      near(r.answerGap?.p95, 2 * v, 0.011, why);
+      near(r.answerGap?.max, 2 * v, 0.011, why);
+      assert.deepEqual(r.slices, countSlices(at), why);
+      return r;
+    });
+    near(at60!.answered / 2, at30!.answered, 1, 'half the pictures');
+    near(at60!.answerGap!.max / 1, at30!.answerGap!.max / 2, 0.011, 'half the wait');
+    assert.deepEqual(Object.keys(at60!), Object.keys(at30!));
+  }
+});
+
+// ── 4 ────────────────────────────────────────────────────────────────────────
+
+test('4. a freeze is measured in full in the row it ends in, and so far at each boundary before', () => {
+  for (const freeze of [300, 380, 600, 900, 5000]) {
+    for (const start of [2100, 3000, ...(freeze < 1900 ? [4000 - freeze / 2, 4000 - freeze + 40] : []), 3960, 3990, 4000]) {
+      const h = new Host();
+      const thaw = start + freeze;
+      h.frozen = (t) => (t >= start && t < thaw ? thaw : null);
+      const why = `${freeze} ms from ${start}`;
+      let ended = 0;
+      for (let end = 2000; end <= 12_000; end += 2000) {
+        const r = h.row(end);
+        if (end > start + 25 && end < thaw) {
+          near(r.oldestWaitingMs, end - start, 25, `${why}, boundary ${end}`);
+          assert.ok(r.waitingAtEnd >= 1, why);
+        }
+        if (thaw > end - 2000 && thaw <= end) {
+          ended++;
+          near(r.longestWaitMs, freeze, 25, `${why}, row to ${end}`);
+          near(r.answerGap?.max, freeze, 40, why);
+        } else if (r.longestWaitMs !== null) {
+          near(r.longestWaitMs, 5, 0.011, `${why}: no other row has it`);
+        }
+      }
+      assert.equal(ended, 1, why);
     }
   }
 });
 
-test('viz cost: a dip of half a second is a change of rate too', () => {
-  for (const from of [0, 250, 500, 777, 1100, 1500]) {
-    const times: number[] = [];
-    for (let t = 3; t < 2000; t += t >= from && t < from + 500 ? 2 * V60 : V60) times.push(t);
-    assert.equal(rowOf(times).partial, true, `at ${from}`);
+test('4. a wait stays exact while up to 63 newer frames wait behind it', () => {
+  for (const [behind, exact] of [[63, true], [64, false]] as const) {
+    const c = createVizCost('a', 0);
+    for (let seq = 1; seq <= behind + 2; seq++) addSent(c, seq, seq * 500, 1, 1);
+    const end = (behind + 2) * 500;
+    addDrawn(c, { ...OK, seq: 1 }, end);
+    const r = takeRow(c, end);
+    assert.equal(r.longestWaitMs, end - 500, 'the oldest is always exact');
+    assert.equal(r.waitingAtEnd, behind + 1);
+    assert.equal(r.oldestWaitingMs, end - (exact ? 1000 : 1500), 'beyond that, the oldest one still remembered');
   }
 });
 
-test('viz cost: a steady pace has a rate, even or not, wherever the row starts', () => {
-  const paces: [string, number[]][] = [
-    ['240', [1000 / 240]], ['144', [V144]], ['60', [V60]], ['30', [2 * V60]], ['25', [40]], ['12', [1000 / 12]], ['3', [1000 / 3]], ['2', [500]],
-    ['144 Hz, gaps of 7 and 14', [V144, 2 * V144]],
-    ['120 on 144 Hz', [V144, V144, V144, V144, 2 * V144]],
-    ['60 on 144 Hz', [2, 2, 2, 3, 3].map((n) => n * V144)],
-    ...[3, 4, 5, 10].flatMap((k): [string, number[]][] => [
-      [`60, every ${k}th skipped`, [...Array<number>(k - 2).fill(V60), 2 * V60]],
-      [`144, every ${k}th skipped`, [...Array<number>(k - 2).fill(V144), 2 * V144]],
-    ]),
-    ['7 fps, waits a tenth off', [130, 156]],
+// ── 5 ────────────────────────────────────────────────────────────────────────
+
+test('5. a rate that changes inside the row shows as a spread between slices', () => {
+  for (const [a, b] of [[60, 30], [144, 60], [60, 54]] as const) for (const at of [300, 700, 1100, 1800]) {
+    const list = times((t) => 1000 / (t < at ? a : b));
+    const r = rowOf(list);
+    const why = `${a} then ${b} at ${at}`;
+    assert.deepEqual(r.slices, countSlices(list), why);
+    near(r.slices.maxAnswered, a / 4, 1, why);
+    // The last slice of a change at 1.8 s still holds 50 ms of the old rate.
+    near(r.slices.minAnswered, at === 1800 ? a * 0.05 + b * 0.2 : b / 4, 1, why);
+    assert.equal(r.answeredPerSec, list.length / 2, 'the quotient is just the quotient');
+  }
+});
+
+test('5. alternation: slices show it from 400 ms up, and the waits show it at any speed', () => {
+  for (const every of [100, 250, 400]) for (const phase of [0, 60, 125]) {
+    const list = times((t) => 1000 / (Math.floor((t + phase) / every) % 2 ? 30 : 60));
+    const r = rowOf(list);
+    const why = `every ${every}, phase ${phase}`;
+    assert.deepEqual(r.slices, countSlices(list), why);
+    near(r.answerGap?.p50, 1000 / 60, 0.011, why);
+    near(r.answerGap?.p95, 1000 / 30, 0.011, why);
+    if (every === 400) assert.ok(r.slices.maxAnswered! >= 14 && r.slices.minAnswered! <= 9, why);
+  }
+});
+
+test('5. a ramp from 20 to 100 a second', () => {
+  const list = times((t) => 1000 / (20 + 0.04 * t));
+  const r = rowOf(list);
+  assert.deepEqual(r.slices, countSlices(list));
+  assert.ok(r.slices.minAnswered! <= 7 && r.slices.maxAnswered! >= 23);
+  assert.equal(r.answeredPerSec, list.length / 2);
+});
+
+// ── 6 ────────────────────────────────────────────────────────────────────────
+
+test('6. hidden for 30 s with zero, one or two frames unanswered, then shown', () => {
+  for (const owed of [0, 1, 2]) for (const lateFirst of [true, false]) {
+    const why = `${owed} owed, late answer ${lateFirst ? 'before' : 'after'} the next send`;
+    const c = createVizCost('a', 0);
+    let seq = 0;
+    for (let t = 0; t < 1900; t += 20) { addTick(c, t); addSent(c, ++seq, t, 1, 1); addDrawn(c, { ...OK, seq }, t + 5); }
+    for (let i = 0; i < owed; i++) { addTick(c, 1900 + i * 20); addSent(c, ++seq, 1900 + i * 20, 1, 1); }
+    const before = takeRow(c, 2000);
+    assert.deepEqual([before.waitingAtEnd, before.oldestWaitingMs], [owed, owed ? 100 : null], why);
+    for (let end = 4000; end <= 32_000; end += 2000) {
+      const r = takeRow(c, end);
+      assert.deepEqual([r.ticks, r.sent, r.answered, r.longestWaitMs], [0, 0, 0, null], why);
+      assert.deepEqual([r.waitingAtEnd, r.oldestWaitingMs], [owed, owed ? end - 1900 : null], why);
+      assert.deepEqual([r.tickGap, r.sentGap, r.answerGap, r.ms, r.slices.emptyCount], [null, null, null, null, 8], why);
+    }
+    const late = () => { if (owed) addDrawn(c, { ...OK, seq }, 32_100); };
+    const owedSeq = seq;
+    addTick(c, 32_100);
+    if (lateFirst) late();
+    addSent(c, ++seq, 32_100, 1, 1);
+    if (!lateFirst && owed) addDrawn(c, { ...OK, seq: owedSeq }, 32_100);
+    addDrawn(c, { ...OK, seq }, 32_105);
+    const r = takeRow(c, 34_000);
+    assert.deepEqual([r.ticks, r.sent, r.answered, r.waitingAtEnd], [1, 1, owed ? 2 : 1, 0], why);
+    assert.equal(r.longestWaitMs, owed ? 32_100 - 1900 : 5, why);
+    assert.equal(r.tickGap?.max, 32_100 - (owed ? 1880 + owed * 20 : 1880), why);
+  }
+});
+
+test('6. hidden in the middle of a row: nothing ticks, and the slices are empty', () => {
+  const h = new Host();
+  h.row(2000);
+  h.hidden = (t) => t >= 2500 && t < 3500;
+  const r = h.row(4000);
+  near(r.ticks, 60, 1, 'ticks'); near(r.sent, 60, 1, 'sent'); near(r.answered, 60, 1, 'answered');
+  near(r.tickGap?.max, 1000, 20, 'the gap');
+  // The answer to the last frame lands just after hiding, in the third slice.
+  assert.equal(r.slices.emptyCount, 3);
+  assert.equal(r.longestWaitMs, 5);
+});
+
+test('6. the app\'s own thread blocked for 1.5 s: a tick gap as long as the wait', () => {
+  const h = new Host();
+  h.row(2000);
+  // From just after a frame was sent, so its answer has to queue.
+  h.blocked = (t) => (t >= 2286 && t < 3786 ? 3786 : null);
+  const r = h.row(4000);
+  near(r.tickGap?.max, 1500, 35, 'ticks stopped too');
+  near(r.sentGap?.max, 1500, 35, 'nothing was sent');
+  near(r.longestWaitMs, 1500, 20, 'the answer was heard late');
+  near(r.ticks, 30, 1, 'ticks'); near(r.sent, 30, 1, 'sent');
+});
+
+// ── 7 ────────────────────────────────────────────────────────────────────────
+
+test('7. a held picture redrawn every 3 s or every 700 ms', () => {
+  for (const every of [3000, 700]) {
+    const c = createVizCost('a', 0);
+    let seq = 0, next = 100, total = 0;
+    for (let end = 2000; end <= 14_000; end += 2000) {
+      let n = 0;
+      for (; next < end; next += every, n++) { addTick(c, next); addSent(c, ++seq, next, 1, 1); addDrawn(c, { ...OK, seq }, next + 3); }
+      const r = takeRow(c, end);
+      total += r.answered;
+      assert.deepEqual([r.ticks, r.sent, r.answered, r.waitingAtEnd], [n, n, n, 0]);
+      if (n && seq > n) assert.equal(r.answerGap?.max, every);
+      assert.equal(r.longestWaitMs, n ? 3 : null);
+      assert.equal(r.slices.emptyCount, 8 - n);
+    }
+    assert.equal(total, seq);
+  }
+});
+
+// ── 9 ────────────────────────────────────────────────────────────────────────
+
+test('9. a row knows its own length, and the quotients follow it', () => {
+  const c = createVizCost('a', 1400);
+  let seq = 0;
+  const play = (from: number, to: number) => { for (const t of times(() => 20, from, to)) { addSent(c, ++seq, t, 1, 1); addDrawn(c, { ...OK, seq }, t); } };
+  let from = 1400;
+  // A first row, a throttled one, a short one, one with a tail, one of a slice exactly, one under it.
+  for (const [ms, n, tail] of [[600, 2, 100], [5000, 20, 0], [300, 1, 50], [2100, 8, 100], [250, 1, 0], [240, 0, 240], [0, 0, 0]] as const) {
+    play(from, from + ms);
+    from += ms;
+    const r = takeRow(c, from);
+    assert.deepEqual([r.elapsedMs, r.slices.n, r.tailMs], [ms, n, tail]);
+    if (ms < 250) assert.deepEqual([r.answeredPerSec, r.sentPerSec, r.slices.minAnswered, r.slices.maxAnswered], [null, null, null, null]);
+    else {
+      near(r.answeredPerSec, r.answered / (ms / 1000), 0.006, `${ms} ms`);
+      near(r.answeredPerSec, 50, 2, `${ms} ms`);
+      assert.equal(r.sentPerSec, r.answeredPerSec);
+    }
+  }
+});
+
+// ── 13 ───────────────────────────────────────────────────────────────────────
+
+/** Tick waits of these lengths, as the row reports them. */
+function gapsOf(waits: number[]) {
+  const c = createVizCost('a', 0);
+  let t = 0;
+  addTick(c, 0);
+  for (const w of waits) addTick(c, (t += w));
+  return takeRow(c, t).tickGap!;
+}
+
+test('13. p50 and p95 are within the stated resolution, and max is exact', () => {
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16_807) % 2_147_483_647) / 2_147_483_647;
+  const spreads: [string, () => number][] = [
+    ['even', () => 1 + 99 * rnd()],
+    ['exponential', () => 0.3 - 40 * Math.log(1 - rnd() * 0.999)],
+    ['log', () => 0.3 * 2 ** (14 * rnd())],
+    ['two rates', () => (rnd() < 0.8 ? 16.67 : 33.33)],
+    ['wobbling refresh', () => 6.94 + (rnd() - 0.5)],
   ];
-  for (const [why, waits] of paces) for (let skip = 0; skip < waits.length; skip++) for (const phase of [0, 0.3, 0.6, 0.9]) {
-    const r = rowOf(pattern(waits, phase * waits[skip]!, skip));
-    const mean = (1000 * waits.length) / waits.reduce((a, b) => a + b, 0);
-    assert.deepEqual([r.partial, r.stalled], [false, false], `${why}, phase ${skip + phase}`);
-    assert.ok(Math.abs(r.fps! - mean) <= 1, `${why} read as ${r.fps}`);
+  for (const [why, pick] of spreads) for (const n of [1, 2, 9, 200, 3000]) {
+    const waits = Array.from({ length: n }, pick);
+    const sorted = [...waits].sort((a, b) => a - b);
+    const rank = (q: number) => sorted[Math.ceil(q * n) - 1]!;
+    const g = gapsOf(waits);
+    for (const [got, want] of [[g.p50, rank(0.5)], [g.p95, rank(0.95)]] as const) {
+      const off = Math.max(got / want, want / got);
+      assert.ok(off <= 2 ** (1 / 3) + 0.02, `${why}, ${n}: ${got} for ${want}`);
+    }
+    near(g.max, sorted[n - 1]!, 0.0051, why);
   }
 });
 
-test('viz cost: answers that come in bunches are pictures all the same', () => {
-  for (const waits of [[0.5, 2 * V60 - 0.5], [3, 2 * V60 - 3], [0, 0, 3 * V60]]) for (const start of [0, 5, 14]) for (const skip of [0, 1]) {
-    const r = rowOf(pattern(waits, start, skip));
-    assert.equal(r.partial, false, `${waits}, start ${start}`);
-    assert.ok(Math.abs(r.fps! - 60) <= 1, `${waits} read as ${r.fps}`);
-    const held = rowOf(pattern(waits, start, skip).filter((t) => t < 900 || t >= 1150));
-    assert.deepEqual([held.fps, held.partial], [null, true], 'a hold of 250 ms still shows');
-  }
-  // A bunch lasts a few ms from its first answer, so a flood does not become one moment.
-  const flood = rowOf(pattern([1], 0));
-  assert.deepEqual([flood.fps, flood.partial], [1000, false]);
+test('13. a bucket is a third of a doubling, from 0.25 ms to 8.2 s', () => {
+  assert.equal(gapsOf([16.1, 20]).p50, 18.05, 'one bucket, given as its mean');
+  assert.equal(gapsOf([20.1, 20.2]).p50, 20.1, 'either side of an edge');
+  assert.equal(gapsOf([3000, 5000]).p50, 3000);
+  assert.equal(gapsOf([9000, 12_000]).p50, 10_500, 'everything longer is one bucket');
+  assert.equal(gapsOf([0.1, 0.3]).p50, 0.2, 'everything shorter is in the first');
+  assert.equal(gapsOf([0.3, 0.35]).p50, 0.3);
 });
 
-test('viz cost: one block or hold of a tenth of a second leaves the rate', () => {
-  for (const at of [100, 440, 500, 560, 940, 1000, 1310, 1500, 1700]) {
-    // The app's own thread was blocked: the answers come late, all at once.
-    const blocked = rowOf(pattern([V60], 3).map((t) => (t > at && t < at + 120 ? at + 120 + (t - at) * 0.001 : t)));
-    assert.deepEqual([blocked.fps, blocked.partial], [60, false], `blocked at ${at}`);
-    const held = rowOf(pattern([V60], 3).filter((t) => t < at || t >= at + 120));
-    assert.equal(held.partial, false, `held at ${at}`);
-    assert.ok(held.fps! >= 56 && held.fps! < 57, `read ${held.fps}`);
-    const longer = rowOf(pattern([V60], 3).filter((t) => t < at || t >= at + 250));
-    assert.equal(longer.partial, true, `held for longer at ${at}`);
-  }
-});
+// ── what a bundle may send ───────────────────────────────────────────────────
 
-test('viz cost: a freeze that starts or ends inside a row leaves it without a rate', () => {
+test('bundle figures belong to the row they came in', () => {
   const c = createVizCost('a', 0);
-  const ledger = createFrameLedger();
-  pump(c, ledger, 0, 1000, () => true);
-  pump(c, ledger, 1000, 2000, () => false);
-  const r = takeCost(c, 2000, 2000);
-  assert.deepEqual([r.fps, r.stalled], [null, true]);
-  assert.ok(r.answered >= 59, 'the pictures before it are counted');
-  // Asked 0.1 s before the row ends and not answered yet: neither idle nor stalled.
-  const late = createVizCost('b', 0);
-  addSent(late, 1, 1900);
-  const l = takeCost(late, 2000, 2000);
-  assert.deepEqual([l.fps, l.partial, l.stalled], [null, true, false]);
-  assert.ok(2000 - 1900 < ACK_TIMEOUT_MS);
-  addDrawn(late, { ms: 1, seq: 1 }, 1, 1, 2010);
-  takeCost(late, 2000, 4000);
-  assert.equal(takeCost(late, 2000, 6000).fps, 0, 'answered, then held');
+  addDrawn(c, { ...OK, gpuMs: 4, level: 1, scale: 0.85 }, 10);
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.gpuMs, r.level, r.scale], [4, 1, 0.85]);
+  addDrawn(c, OK, 2010);
+  const next = takeRow(c, 4000);
+  assert.deepEqual([next.gpuMs, next.level, next.scale], [null, null, null]);
 });
 
-test('viz cost: a bundle that answers one frame in ten is stalled', () => {
+test('whatever a bundle sends, the figures stay sane and small', () => {
   const c = createVizCost('a', 0);
-  const ledger = createFrameLedger();
-  pump(c, ledger, 0, 1000, () => true);
-  takeCost(c, 1000, 1000);
-  for (let from = 1000; from < 21_000; from += 2000) {
-    pump(c, ledger, from, from + 2000, (seq) => seq % 10 === 0);
-    const r = takeCost(c, 2000, from + 2000);
-    assert.deepEqual([r.fps, r.stalled], [null, true], `at ${from}: ${r.answered} of ${r.sent}`);
-  }
-  // Even if the host never held back, and the answers came evenly.
-  const even = createVizCost('b', 0);
-  for (let seq = 1; seq <= 120; seq++) {
-    addSent(even, seq, seq * 16);
-    if (seq % 10 === 0) addDrawn(even, { ms: 1, seq }, 1, 1, seq * 16 + 5);
-  }
-  const r = takeCost(even, 2000, 2000);
-  assert.deepEqual([r.fps, r.stalled, r.sent, r.answered], [null, true, 120, 12]);
+  addSent(c, 1, 0, 1, 1);
+  const junk = [null, undefined, 7, 'x', {}, { ms: NaN, ran: 1 }, { ms: -5, ran: 1, threw: 9 }, { ms: '9', ran: '1' }, { ran: 1.5 }, { ran: -1 },
+    { ran: Infinity }, { seq: 99 }, { seq: 0.5 }, { seq: 0 }, { ms: Infinity, gpuMs: -1, level: 1e9, scale: 1e9 }, { ms: 1e12, ran: 1, threw: NaN }];
+  junk.forEach((m, i) => addDrawn(c, m, i * 100));
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.answered, r.handled, r.errors, r.noHandler], [junk.length, 2, 1, 0]);
+  assert.deepEqual([r.ms, r.maxMs, r.gpuMs, r.level, r.scale], [10_000, 10_000, 0, 99, 8]);
+  assert.deepEqual([r.longestWaitMs, r.waitingAtEnd], [null, 1], 'none of them named the frame that was sent');
+  const size = JSON.stringify(c).length;
+  for (let i = 0; i < 50_000; i++) addDrawn(c, { ms: 0 }, 2000 + i);
+  assert.ok(JSON.stringify(c).length < size + 200, 'a flood of answers takes no more memory');
 });
 
-test('viz cost: two frames merged into one picture are not a stall', () => {
+test('perf debug switched on halfway: frames from before are not waited for', () => {
   const c = createVizCost('a', 0);
-  for (let seq = 1; seq <= 120; seq++) {
-    addSent(c, seq, seq * 16);
-    if (seq % 2 === 0) addDrawn(c, { ms: 14, seq }, 1, 1, seq * 16 + 5);
-  }
-  const r = takeCost(c, 2000, 2000);
-  assert.deepEqual([r.fps, r.stalled, r.partial, r.sent, r.answered], [30, false, false, 120, 60]);
+  addDrawn(c, { ...OK, seq: 5000 }, 90);
+  addSent(c, 5001, 100, 1, 1);
+  addDrawn(c, { ...OK, seq: 4999 }, 101);
+  addDrawn(c, { ...OK, seq: 5001 }, 110);
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.answered, r.longestWaitMs, r.waitingAtEnd, r.oldestWaitingMs], [3, 10, 0, null]);
 });
 
-test('viz cost: perf debug switched on, or a frame replaced, halfway through', () => {
+test('two frames merged into one picture: the older one\'s wait counts', () => {
   const c = createVizCost('a', 0);
-  addSent(c, 5001, 100);
-  addDrawn(c, { ms: 1, seq: 4999 }, 1, 1, 101);
-  addDrawn(c, { ms: 1, seq: 5001 }, 1, 1, 110);
-  assert.equal(takeCost(c, 2000, 2000).stalled, false);
-  assert.equal(takeCost(c, 2000, 4000).fps, 0, 'frames from before are not owed');
-  addSent(c, 5002, 4100); // lost with the old frame
-  addSent(c, 5003, 4200);
-  addDrawn(c, { ms: 1, seq: 5003 }, 1, 1, 4210);
-  takeCost(c, 2000, 6000);
-  assert.equal(takeCost(c, 2000, 8000).fps, 0, 'the newest answer settles the older ones');
-});
-
-test('viz cost: the HUD says what the row says', () => {
-  const c = createVizCost('a', 0);
-  assert.equal(rateLabel(c.row), '—', 'no row yet');
-  addSent(c, 1, 100);
-  const row = takeCost(c, 2000, 2000);
-  assert.equal(c.row, row);
-  assert.equal(rateLabel(row), 'stalled');
-  assert.equal(rateLabel({ ...row, stalled: false, partial: true }), 'partial');
-  assert.equal(rateLabel({ ...row, stalled: false, fps: 0 }), 'idle');
-  assert.equal(rateLabel({ ...row, stalled: false, fps: 59.96 }), '60.0/s');
-});
-
-test('viz cost: whatever a bundle sends, the figures stay sane and small', () => {
-  const c = createVizCost('a', 0);
-  const junk = [null, undefined, 7, 'x', {}, { ms: NaN }, { ms: -5 }, { ms: '9' }, { ms: { valueOf: () => 9 } },
-    { ms: Infinity, gpuMs: -1, level: 1e9, scale: 1e9 }];
-  junk.forEach((m, i) => addDrawn(c, m, 1, 1, i * 100));
-  const r = takeCost(c, 1000, 1000);
-  assert.equal(r.fps, junk.length);
-  assert.equal(r.ms, 0);
-  assert.deepEqual([r.gpuMs, r.level, r.scale], [0, 99, 8]);
-  addDrawn(c, { ms: 1e12, gpuMs: 1e12 }, 1, 1, 10);
-  assert.equal(takeCost(c, 1000, 2000).maxMs, 10_000);
-  for (let i = 0; i < 50_000; i++) addDrawn(c, { ms: 0 }, 1, 1, i);
-  assert.ok(JSON.stringify(c).length < 2000, 'a flood of answers takes no more memory');
-});
-
-test('debug: visualizer costs are kept only while perf debug is on', () => {
-  const key = {};
-  debug.recordVizCost(key, 'a', { ms: 1 }, 10, 10);
-  debug.recordVizSent(key, 'a', 1);
-  debug.enable();
-  try {
-    assert.deepEqual(debug.getSnapshot().vizCosts, []);
-    debug.recordVizCost(key, 'a', { ms: 1 }, 10, 10);
-    debug.recordVizCost({}, 'a', { ms: 1 }, 20, 20);
-    assert.equal(debug.getSnapshot().vizCosts.length, 2, 'same bundle, two surfaces');
-    assert.deepEqual(debug.getSnapshot().vizCosts.map(rateLabel), ['—', '—'], 'nothing to show before the first row');
-    const logged = debug.collectSessionSample().viz!;
-    assert.equal(logged.length, 2);
-    debug.recordVizCost(key, 'a', { ms: 9 }, 10, 10);
-    assert.deepEqual(debug.getSnapshot().vizCosts, logged, 'the HUD shows the newest log row, until the next one');
-    debug.recordVizCost(key, 'b', { ms: 1 }, 10, 10);
-    assert.deepEqual(debug.getSnapshot().vizCosts.map((c) => c.name).sort(), ['a', 'b'], 'a switch starts afresh');
-    const frozen = {};
-    debug.recordVizSent(frozen, 'c', 1);
-    assert.equal(debug.getSnapshot().vizCosts.length, 3, 'a bundle that never answers has a row too');
-    debug.dropVizCost(frozen);
-    debug.dropVizCost(key);
-    assert.equal(debug.getSnapshot().vizCosts.length, 1);
-  } finally {
-    debug.disable();
-  }
-  assert.deepEqual(debug.getSnapshot().vizCosts, []);
-});
-
-test('debug: a crowded sample keeps the rows that matter and says how many it left out', () => {
-  debug.enable();
-  try {
-    // Ten answered in the last interval and are held now; one owes an answer.
-    for (let i = 0; i < 10; i++) debug.recordVizCost({}, `held ${i}`, { ms: 1 }, 1, 1);
-    debug.collectSessionSample();
-    debug.recordVizSent({}, 'asked', 1);
-    const s = debug.collectSessionSample();
-    assert.equal(s.viz?.length, 8);
-    assert.equal(s.viz?.[0]?.name, 'asked');
-    assert.equal(s.vizCut, 3);
-  } finally {
-    debug.disable();
-  }
+  addSent(c, 1, 0, 1, 1); addSent(c, 2, 16, 1, 1);
+  addDrawn(c, { ...OK, seq: 2 }, 30);
+  const r = takeRow(c, 2000);
+  assert.deepEqual([r.sent, r.answered, r.longestWaitMs, r.waitingAtEnd], [2, 1, 30, 0]);
 });

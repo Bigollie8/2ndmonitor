@@ -81,7 +81,7 @@ test('shim: frames that arrive together are drawn once, with nothing lost', () =
   assert.equal(s.frames[0]!.onset.kick, 0.9, 'a kick in a skipped frame still shows');
   const [answer] = s.drawn();
   assert.equal(s.drawn().length, 1);
-  assert.deepEqual(answer, { type: 'drawn', seq: 3, ms: answer!.ms }, 'one new field and no more');
+  assert.deepEqual(answer, { type: 'drawn', seq: 3, ms: answer!.ms, ran: 1, threw: 0 }, 'nothing more');
   assert.ok(Number.isFinite(answer!.ms) && answer!.ms! >= 0);
   s.frame(4, 0.02, 0);
   s.paint();
@@ -138,11 +138,11 @@ test('shim: viz.stats passes on finite numbers it knows and nothing else', () =>
   s.init('viz.stats = { gpuMs: 4.5, level: 2, scale: 0.72, seq: 99, type: "ready", token: "x" }; viz.on("frame", () => {})');
   s.frame(1, 0.02, 0); s.paint();
   const a = s.drawn()[0]!;
-  assert.deepEqual(a, { type: 'drawn', seq: 1, ms: a.ms, gpuMs: 4.5, level: 2, scale: 0.72 });
+  assert.deepEqual(a, { type: 'drawn', seq: 1, ms: a.ms, ran: 1, threw: 0, gpuMs: 4.5, level: 2, scale: 0.72 });
 
   s.init('viz.on("frame", () => { viz.stats = { gpuMs: NaN, level: "2", scale: Infinity }; })');
   s.frame(2, 0.02, 0); s.paint();
-  assert.deepEqual(Object.keys(s.drawn()[1]!), ['type', 'seq', 'ms']);
+  assert.deepEqual(Object.keys(s.drawn()[1]!), ['type', 'seq', 'ms', 'ran', 'threw']);
 
   s.init('viz.stats = { get gpuMs() { throw new Error("no"); } }; viz.on("frame", () => {})');
   s.frame(3, 0.02, 0); s.paint();
@@ -150,7 +150,7 @@ test('shim: viz.stats passes on finite numbers it knows and nothing else', () =>
 
   s.init('viz.stats = 7; viz.on("frame", () => {})');
   s.frame(4, 0.02, 0); s.paint();
-  assert.deepEqual(Object.keys(s.drawn()[3]!), ['type', 'seq', 'ms']);
+  assert.deepEqual(Object.keys(s.drawn()[3]!), ['type', 'seq', 'ms', 'ran', 'threw']);
 });
 
 test('shim: a new init forgets the old bundle\'s stats', () => {
@@ -158,7 +158,7 @@ test('shim: a new init forgets the old bundle\'s stats', () => {
   s.init('viz.stats = { level: 3 }; viz.on("frame", () => {})');
   s.init();
   s.frame(1, 0.02, 0); s.paint();
-  assert.deepEqual(Object.keys(s.drawn()[0]!), ['type', 'seq', 'ms']);
+  assert.deepEqual(Object.keys(s.drawn()[0]!), ['type', 'seq', 'ms', 'ran', 'threw']);
 });
 
 test('shim: below 1x a hidpi bundle gets a smaller canvas and is told the truth', () => {
