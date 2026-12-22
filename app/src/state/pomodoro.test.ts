@@ -6,8 +6,10 @@ import {
   tickRemainingMs,
   nextPhase,
   advancePomodoro,
+  cleanPomodoro,
   todayDateString,
   DEFAULT_POMODORO_SETTINGS,
+  DEFAULT_POMODORO_STATE,
   type PomodoroState,
   type PomodoroSettings,
 } from './pomodoro';
@@ -155,4 +157,14 @@ test('advancePomodoro: yesterday\'s count does not carry over midnight', () => {
   const start = new Date(2026, 7, 18, 23, 50).getTime();
   const next = advancePomodoro(running({ startedAt: start }), SETTINGS, start + 25 * MIN)!;
   assert.equal(next.todayCount, 1);
+});
+
+test('cleanPomodoro: good values pass through, damaged ones become defaults', () => {
+  const good = { state: running(), settings: { ...SETTINGS, focusMin: 50, soundEnabled: false } };
+  assert.deepEqual(cleanPomodoro(good), good);
+  const defaults = { state: DEFAULT_POMODORO_STATE, settings: DEFAULT_POMODORO_SETTINGS };
+  for (const bad of [null, 'x', {}, { state: null }, { state: { phase: 'nap', status: 'running' }, settings: { focusMin: 'x', cycleLength: 0 } }]) {
+    assert.deepEqual(cleanPomodoro(bad), defaults);
+  }
+  assert.deepEqual(cleanPomodoro({ settings: { focusMin: 40 } }).settings, { ...DEFAULT_POMODORO_SETTINGS, focusMin: 40 });
 });

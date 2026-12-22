@@ -40,6 +40,7 @@ import type { Track, Profile, AccentTheme, VizMode, Density, Todo, WeatherLocati
 import {
   DEFAULT_POMODORO_STATE,
   DEFAULT_POMODORO_SETTINGS,
+  cleanPomodoro,
   type PomodoroState,
   type PomodoroSettings,
 } from './state/pomodoro';
@@ -432,6 +433,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
     loaded.vizSensitivityBySource = migrateSensitivity(loaded.vizSensitivityBySource);
   }
   migratePresence(loaded);
+  if (loaded.pomodoro !== undefined) loaded.pomodoro = cleanPomodoro(loaded.pomodoro);
   const profilesField = loaded.profiles;
   // True first launch: nothing was loaded from disk at all (no profiles, no
   // legacy layout, no todos). Used below to seed demo todos.

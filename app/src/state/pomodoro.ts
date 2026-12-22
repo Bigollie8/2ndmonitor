@@ -55,6 +55,34 @@ export const DEFAULT_POMODORO_STATE: PomodoroState = {
   todayDate: '',
 };
 
+/** Saved or imported values made safe to run on: useReminders reads them in App
+ *  on every profile, so a damaged one must not reach it. Good parts are kept. */
+export function cleanPomodoro(raw: unknown): { state: PomodoroState; settings: PomodoroSettings } {
+  const part = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' ? v as Record<string, unknown> : {});
+  const saved = part(raw), s = part(saved.state), c = part(saved.settings);
+  const num = (v: unknown, min: number, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v >= min ? v : fallback);
+  const D = DEFAULT_POMODORO_SETTINGS;
+  const phase = s.phase === 'shortBreak' || s.phase === 'longBreak' ? s.phase : 'focus';
+  const startedAt = typeof s.startedAt === 'number' && Number.isFinite(s.startedAt) ? s.startedAt : null;
+  const status = s.status === 'paused' || (s.status === 'running' && startedAt !== null) ? s.status : 'idle';
+  return {
+    state: {
+      phase, status, startedAt: status === 'running' ? startedAt : null,
+      pausedRemainingMs: num(s.pausedRemainingMs, 0, 0),
+      cycleIndex: num(s.cycleIndex, 0, 0),
+      todayCount: num(s.todayCount, 0, 0),
+      todayDate: typeof s.todayDate === 'string' ? s.todayDate : '',
+    },
+    settings: {
+      focusMin: num(c.focusMin, 1, D.focusMin),
+      shortBreakMin: num(c.shortBreakMin, 1, D.shortBreakMin),
+      longBreakMin: num(c.longBreakMin, 1, D.longBreakMin),
+      cycleLength: num(c.cycleLength, 1, D.cycleLength),
+      soundEnabled: typeof c.soundEnabled === 'boolean' ? c.soundEnabled : D.soundEnabled,
+    },
+  };
+}
+
 export function phaseDurationMs(phase: PomodoroPhase, settings: PomodoroSettings): number {
   if (phase === 'focus') return settings.focusMin * 60_000;
   if (phase === 'shortBreak') return settings.shortBreakMin * 60_000;
