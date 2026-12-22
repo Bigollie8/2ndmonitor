@@ -266,17 +266,19 @@ export interface PerfLogJSON {
   samples: PerfSample[];
 }
 
-/** How to read the visualizer figures. Both exports carry it: in the JSON as
- *  `notes`, in the CSV as `# ` lines above the column names. */
+/** How to read the visualizer figures: `notes` in the JSON export. Not in the
+ *  CSV, whose first line has to be the column names. */
 export const VIZ_NOTES: readonly string[] = [
   'viz: one entry for each visualizer on screen, over the time since the previous sample. The fps column of the sample itself is the app window, not a visualizer.',
-  'viz fps: pictures the visualizer acknowledged per second. Frames merged into one picture count once. Given only if it was drawing for at least 90% of the time; 0 means it was not asked to draw.',
+  'viz fps: pictures the visualizer acknowledged per second, over a row in which it drew steadily and throughout: silent for at most 10% of the time, and no part of about half a second more than 15% (and more than one picture) slower than another. Frames merged into one picture count once. A regular stutter is a steady rate. 0 means it was not asked to draw.',
   'viz ms, max (maxMs): time in the visualizer\'s own script per picture, mean and longest. This is not graphics card time.',
   'viz gpu (gpuMs), level, scale: reported by the visualizer itself. Empty until it reports them, which says nothing about its cost.',
-  'viz partial: it drew for only part of the time, or too few pictures to give a rate (always so at 1 a second or slower). The row has no rate. Count these rows, do not discard them.',
-  'viz stalled: it was sent frames and did not answer, or answered only a few: frozen, still loading, held back by the browser, or the app itself was blocked and heard it late (see longTasks). The row has no rate. Count these rows, do not discard them.',
+  'viz partial: it drew for only part of the time, its rate changed within the row (for example when game mode eased it) or it stuttered unevenly, or it drew too few pictures to give a rate (always so at 1 a second or slower). The row has no rate.',
+  'viz stalled: it was sent frames in that time and did not answer for half a second or more, or answered only a few: frozen, still loading, held back by the browser, hidden with a frame unanswered, or the app itself was blocked and heard it late (see longTasks). The row has no rate. With no frames sent a row is not stalled, even if older ones are still unanswered.',
+  'partial and stalled rows carry no rate, so an average of fps leaves them out. Count them in any comparison: a visualizer with fewer rated rows is not a faster one.',
   'viz sent, answered: frames sent to the visualizer and pictures it acknowledged in that time.',
   'vizCut: how many more visualizers there were than the sample had room for. Idle ones are left out first.',
+  'The perf debug HUD shows the newest of these rows under Viz cost, so it is up to one interval old. Its draw rates, long tasks and resizes cover the last 5 seconds.',
 ];
 
 export const CSV_COLUMNS = [
@@ -314,7 +316,7 @@ export function encodeVizCosts(list: readonly VizCostSample[] | undefined): stri
 }
 
 export function toCSV(samples: readonly PerfSample[]): string {
-  const lines: string[] = [...VIZ_NOTES.map((n) => `# ${n}`), CSV_COLUMNS.join(',')];
+  const lines: string[] = [CSV_COLUMNS.join(',')];
   for (const s of samples) {
     lines.push([
       s.t,

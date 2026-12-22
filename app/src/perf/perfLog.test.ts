@@ -248,7 +248,7 @@ test('toCSV emits a header row plus one flattened row per sample', () => {
     vizCut: 2,
   });
   const csv = toCSV([s]);
-  const lines = csv.split('\n').slice(VIZ_NOTES.length);
+  const lines = csv.split('\n');
   assert.equal(lines[0], CSV_COLUMNS.join(','));
   assert.equal(lines[1], [
     String(s.t), '2026-09-06T12:00:00.000Z', '12.35', '20', '60', 'balanced', 'milkdrop',
@@ -261,7 +261,7 @@ test('toCSV emits a header row plus one flattened row per sample', () => {
 
 test('toCSV leaves null gpu/memory cells empty and escapes commas in mode names', () => {
   const csv = toCSV([sample({ gpu: null, gpuMax: null, memory: null, perfMode: 'custom, 30fps', surfaces: [], topDrawers: [] })]);
-  const row = csv.split('\n')[VIZ_NOTES.length + 1]!;
+  const row = csv.split('\n')[1]!;
   assert.ok(row.includes('"custom, 30fps"'), row);
   const cells = row.split(',');
   // The quoted mode name holds one comma, so the raw split has one extra cell.
@@ -295,33 +295,32 @@ test('busiestVizCosts drops idle rows first, whatever the order they come in', (
   const idle = Array.from({ length: 9 }, (_, i) => ({ ...cost, name: `idle ${i}` }));
   const odd = [
     { ...cost, name: 'partial', fps: null, partial: true, answered: 1 },
-    { ...cost, name: 'stalled, not asked again', fps: null, stalled: true },
+    { ...cost, name: 'stalled', fps: null, stalled: true, sent: 4 },
     { ...cost, name: 'steady', fps: 60, sent: 120, answered: 120 },
   ];
   for (const list of [[...idle, ...odd], [...odd, ...idle]]) {
     const kept = busiestVizCosts(list);
     assert.equal(kept.length, MAX_VIZ_COSTS);
-    assert.deepEqual(kept.slice(0, 3).map((c) => c.name), ['steady', 'partial', 'stalled, not asked again']);
+    assert.deepEqual(kept.slice(0, 3).map((c) => c.name), ['steady', 'stalled', 'partial']);
     assert.equal(list.length, 12, 'the list itself is left alone');
   }
 });
 
-test('both exports explain the visualizer figures', () => {
+test('the JSON export explains the visualizer figures, and the CSV is only a table', () => {
   const text = VIZ_NOTES.join('\n');
   for (const word of ['fps', 'ms', 'gpuMs', 'level', 'scale', 'partial', 'stalled', 'sent', 'answered', 'vizCut']) {
     assert.match(text, new RegExp(`\\b${word}\\b`));
   }
   assert.ok(VIZ_NOTES.every((n) => !/[\r\n]/.test(n)));
-  const lines = toCSV([sample()]).split('\n');
-  assert.deepEqual(lines.slice(0, VIZ_NOTES.length), VIZ_NOTES.map((n) => `# ${n}`));
+  assert.deepEqual(toCSV([sample()]).split('\n').map((l) => l.split(',').length), [CSV_COLUMNS.length, CSV_COLUMNS.length, 1]);
   const log = new SessionLog({ collect: () => sample() });
   assert.deepEqual(log.toJSON().notes, VIZ_NOTES);
   const { notes: _, ...older } = log.toJSON();
   assert.equal(SessionLog.fromJSON(older).size, 0, 'an export without notes still loads');
 });
 
-test('toCSV of no samples is just the notes and the header', () => {
-  assert.equal(toCSV([]), [...VIZ_NOTES.map((n) => `# ${n}`), CSV_COLUMNS.join(',')].join('\n') + '\n');
+test('toCSV of no samples is just the header', () => {
+  assert.equal(toCSV([]), CSV_COLUMNS.join(',') + '\n');
 });
 
 // ─── SessionLog + JSON round-trip ────────────────────────────────────────────

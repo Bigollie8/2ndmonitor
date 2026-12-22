@@ -35,7 +35,7 @@ import {
   sortCounts,
   startSessionLog,
 } from './perfLog';
-import { addDrawn, addSent, createVizCost, recentCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
+import { addDrawn, addSent, createVizCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
 
 let resources: { cpu: number | null; ramMb: number | null; at: number } = { cpu: null, ramMb: null, at: -Infinity };
 export function recordAppResources(cpu: number, ramMb: number): void {
@@ -549,7 +549,8 @@ export interface PerfSnapshot {
   enabled: boolean;
   surfaces: string[];
   drawRatesByName: { name: string; perSec: number }[];
-  /** Per mounted visualizer, over the last 5 s. */
+  /** Per mounted visualizer, the row the session log took last, so the HUD and
+   *  the log cannot disagree. Without figures until the first one. */
   vizCosts: VizCostSample[];
   longTaskCountLast5s: number;
   longTaskMaxLast5s: number;
@@ -607,7 +608,7 @@ export function getSnapshot(): PerfSnapshot {
     enabled: state.enabled,
     surfaces: Array.from(state.surfaces.keys()),
     drawRatesByName,
-    vizCosts: Array.from(state.vizCosts.values(), (c) => recentCost(c, now)),
+    vizCosts: Array.from(state.vizCosts.values(), (c) => c.row),
     longTaskCountLast5s: longLast5.length,
     longTaskMaxLast5s: longTaskMax,
     resizesLast5s,

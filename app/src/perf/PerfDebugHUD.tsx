@@ -167,8 +167,9 @@ export function PerfDebugHUD() {
           </Section>
 
           {/* The visualizer's own report, see vizCost.ts. ms is script time per
-              frame; gpu, level and scale come from the viz kit's governor. */}
-          <Section title="Viz cost (last 5s)">
+              frame; gpu, level and scale come from the viz kit's governor.
+              These are the session log's own rows, unlike the sections above. */}
+          <Section title="Viz cost (newest log row, 2s)">
             {snap.vizCosts.length === 0 ? (
               <div style={{ color: 'var(--text-muted)' }}>no visualizer was asked to draw</div>
             ) : (
