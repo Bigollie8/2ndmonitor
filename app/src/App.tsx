@@ -121,6 +121,13 @@ import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
 import { ModalPanel } from './components/ModalPanel';
+import { discordVoice } from './state/tauri';
+import { stepId, type GlobalHotkeys } from './state/globalHotkeys';
+import { useGlobalHotkeys } from './state/useGlobalHotkeys';
+import { useHubActions } from './state/useHubActions';
+import { useTrayState } from './state/useTrayState';
+import { HubFlash, type Flash } from './components/HubFlash';
+import { requestUpdateCheck } from './state/updateCheckRequest';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -308,6 +315,9 @@ interface TweakState extends Record<string, unknown> {
   editGrid: boolean;
   /** The edit-mode shortcut hint has been dismissed. */
   editHintSeen: boolean;
+  /** Shortcuts that work while another program has the focus. Read through
+   *  parseGlobalHotkeys (state/globalHotkeys.ts). */
+  globalHotkeys: GlobalHotkeys;
 }
 
 /** How long the viz surface will wait for boot seeding before giving up and
@@ -382,6 +392,7 @@ const TWEAK_DEFAULTS: TweakState = {
   editGuides: true,
   editGrid: true,
   editHintSeen: false,
+  globalHotkeys: {},
 };
 
 
@@ -660,6 +671,9 @@ export default function App() {
   // Which category Settings opens on; undefined = its default.
   const [settingsPane, setSettingsPane] = useState<string | undefined>(undefined);
   useEffect(() => { if (!showSettings) setSettingsPane(undefined); }, [showSettings]);
+  // Settings reads its category once, so asking again while it is open remounts it.
+  const [settingsVisit, setSettingsVisit] = useState(0);
+  const openSettingsAt = (pane?: string) => { setSettingsPane(pane); setSettingsVisit((n) => n + 1); setShowSettings(true); };
   const [showContentLibrary, setShowContentLibrary] = useState(false);
   // Text a Settings search handed over to the library. Cleared on close.
   const [librarySearch, setLibrarySearch] = useState('');
@@ -1548,6 +1562,68 @@ export default function App() {
     select: id => setTweak('activeProfileId', id), setScale: scale => setTweak('uiScale', scale),
   });
   const selectProfileManually = (id: string) => { automation.pause(); setTweak('activeProfileId', id); };
+  // Reaching the hub from outside its window: global shortcuts and the tray.
+  const hotkeys = useGlobalHotkeys(t.globalHotkeys, tweaksHydrated);
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const showFlash = (text: string, color?: string) => setFlash({ text, color, at: performance.now() });
+  /** When the visualizer may move again: null = it may now, Infinity = when asked. */
+  const [visualsPausedUntil, setVisualsPausedUntil] = useState<number | null>(null);
+  useEffect(() => {
+    if (visualsPausedUntil === null || visualsPausedUntil === Infinity) return;
+    const timer = setTimeout(() => setVisualsPausedUntil(null), Math.max(0, visualsPausedUntil - Date.now()));
+    return () => clearTimeout(timer);
+  }, [visualsPausedUntil]);
+  const pauseVisuals = (minutes: number | null) => {
+    setVisualsPausedUntil(minutes === null ? Infinity : Date.now() + minutes * 60_000);
+    showFlash('Visuals paused');
+  };
+  const resumeVisuals = () => { setVisualsPausedUntil(null); showFlash('Visuals resumed'); };
+  const toggleDiscordMute = async () => {
+    try {
+      const voice = await discordVoice.getVoiceSettings();
+      if (!voice) return;
+      await discordVoice.setMute(!voice.mute);
+      showFlash(voice.mute ? 'Discord unmuted' : 'Discord muted');
+    } catch { showFlash('Discord is not connected'); }
+  };
+  const goToProfile = (id: string | null) => {
+    const profile = t.profiles.find((p) => p.id === id);
+    if (!profile) return;
+    selectProfileManually(profile.id);
+    showFlash(profile.name, profile.color);
+  };
+  useHubActions((id, arg) => {
+    if (!tweaksHydrated) return;
+    switch (id) {
+      case 'profile': goToProfile(arg); return;
+      case 'profileNext': goToProfile(stepId(t.profiles.map((p) => p.id), t.activeProfileId, 1)); return;
+      case 'profilePrev': goToProfile(stepId(t.profiles.map((p) => p.id), t.activeProfileId, -1)); return;
+      case 'vizNext': {
+        const next = vizStylesLoaded ? stepId(vizStyles.map((s) => s.id), t.vizMode, 1) : null;
+        if (next === null) return;
+        setTweak('vizMode', next as VizMode);
+        showFlash(vizStyles.find((s) => s.id === next)!.label);
+        return;
+      }
+      case 'streamer':
+        setTweak('streamerMode', !t.streamerMode);
+        showFlash(t.streamerMode ? 'Streamer mode off' : 'Streamer mode on');
+        return;
+      case 'discordMute': void toggleDiscordMute(); return;
+      case 'pauseVisuals': pauseVisuals(arg === null ? null : Number(arg)); return;
+      case 'resumeVisuals': resumeVisuals(); return;
+      case 'settings': openSettingsAt(); return;
+      case 'updates': requestUpdateCheck(); openSettingsAt('system'); return;
+      case 'fullscreen': void toggleFullscreen(); return;
+      // The tray moved the window, so the rectangle F11 would restore is stale.
+      case 'windowMoved': preFullscreenRef.current = null; setIsFullscreen(false); setF11Report(null); return;
+    }
+  });
+  useTrayState({
+    ready: tweaksHydrated, profiles: t.profiles, activeProfileId: t.activeProfileId,
+    visualsPaused: visualsPausedUntil !== null,
+    track: track && livePlayback?.playing ? [track.title, track.artist].filter(Boolean).join(' — ') : null,
+  });
   // Pin/hide decision for the auto-hiding top bar. Pinned ⇒ never hidden.
   // Hiding does NOT reflow tiles: the bar overlays the same reserved space
   // when revealed (like the Windows taskbar) — CHROME_TOP_PX stays as-is.
@@ -1917,7 +1993,7 @@ export default function App() {
             // Silence is not a reason to pause here: the visualizer follows
             // the audio itself (VizProps.followSound), so sound from an app
             // without a media session still moves it.
-            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen}
+            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen || visualsPausedUntil !== null}
             onConfigure={() => setShowGallery(true)}
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
@@ -2629,6 +2705,7 @@ export default function App() {
       {showSettings && (
         <ErrorBoundary surface="Settings" onClose={() => setShowSettings(false)}>
         <SettingsWindow
+          key={settingsVisit}
           values={t}
           // TweakState is a strict superset of SettingsValues (same keys, same
           // types), but TS can't prove the per-key correspondence across two
@@ -2699,6 +2776,7 @@ export default function App() {
           onOpenBackups={() => setShowBackups(true)}
           onClose={() => setShowSettings(false)}
           initialPane={settingsPane}
+          hotkeys={{ ...hotkeys, set: (next) => setTweak('globalHotkeys', next) }}
           onSearchLibrary={(query) => { setShowSettings(false); setLibrarySearch(query); setShowContentLibrary(true); }}
           onSetUpTile={(type) => { setShowSettings(false); addTileByType(type); }}
           fullscreen={isFullscreen}
@@ -2750,6 +2828,7 @@ export default function App() {
           onCancel={cancelCloseChoice}
         />
       )}
+      {flash && <HubFlash key={flash.at} flash={flash} accent={accent} onDone={() => setFlash(null)} />}
       {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (

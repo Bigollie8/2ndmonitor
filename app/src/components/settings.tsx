@@ -30,6 +30,7 @@ import { NetworkServicesList } from './NetworkServicesList';
 import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
+import { GlobalHotkeysEditor, type GlobalHotkeySettings } from './GlobalHotkeysEditor';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -166,7 +167,7 @@ interface PaneDef {
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
   onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onOpenBackups, onClose, initialPane = 'visualizer',
-  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen,
+  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen, hotkeys,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
@@ -199,6 +200,7 @@ export function SettingsWindow({
   onSetUpTile: (type: 'spotify' | 'discord' | 'homeAssistant') => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
+  hotkeys: GlobalHotkeySettings;
 }) {
   const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
@@ -633,6 +635,16 @@ export function SettingsWindow({
       ],
     },
     {
+      id: 'shortcuts', icon: '⌨', title: 'Shortcuts',
+      rows: [
+        {
+          id: 'shortcuts-global', label: 'Global shortcuts', stacked: true,
+          hint: 'These work from any program, also while the hub is hidden. Click one, then press the keys you want',
+          control: <GlobalHotkeysEditor {...hotkeys} accent={accent} />,
+        },
+      ],
+    },
+    {
       id: 'privacy', icon: '◈', title: 'Privacy',
       rows: [
         {
@@ -855,7 +867,7 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
 const PC_ONLY_ROWS = new Set([
   'appearance-fullscreen', 'account-spotify', 'account-discord', 'account-homeassistant',
-  'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
+  'shortcuts-global', 'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
   'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
