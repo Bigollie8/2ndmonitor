@@ -1,4 +1,4 @@
-import type { RailSection } from '../components/catalogRail';
+import { buildStrip, type RailSection } from '../components/catalogRail';
 import type { Facets } from '../state/catalogFilter';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -65,10 +65,9 @@ export function MarketSidebar({ accent, rows, activeFacets, width, onPick }: {
   );
 }
 
-/** The sidebar's replacement below 1100px: kind rows only, laid out
- *  horizontally above the grid. The category breakdown is reachable through
- *  the sidebar in `wide` and through search/chips everywhere else — it is the
- *  part worth dropping when there is no room for a rail. */
+/** The sidebar's replacement below 1100px: the kinds in one row, and the
+ *  chosen kind's categories in a second that scrolls sideways. Which rows go
+ *  where is `buildStrip`'s decision (components/catalogRail.ts). */
 export function MarketKindStrip({ accent, rows, activeFacets, onPick }: {
   accent: string;
   rows: RailSection[];
@@ -76,27 +75,34 @@ export function MarketKindStrip({ accent, rows, activeFacets, onPick }: {
   onPick: (f: Facets) => void;
 }) {
   const activeKey = facetKey(activeFacets);
-  const picked = rows.filter((r) => !r.heading && !r.id.includes(':'));
+  const { kinds, categories } = buildStrip(rows, activeFacets);
+  const pill = (r: RailSection) => {
+    // A kind stays lit while one of its categories is chosen.
+    const on = r.heading ? r.facets.kind === activeFacets.kind : facetKey(r.facets) === activeKey;
+    return (
+      <button
+        key={r.id}
+        onClick={() => onPick(r.facets)}
+        aria-pressed={on}
+        style={{
+          padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 600,
+          background: on ? `${accent}1f` : 'rgba(255,255,255,0.04)',
+          color: on ? accent : 'rgba(255,255,255,0.6)',
+          border: on ? `1px solid ${accent}44` : '1px solid rgba(255,255,255,0.08)',
+          cursor: 'pointer', flexShrink: 0, whiteSpace: 'nowrap',
+        }}
+      >{r.label} <span style={{ fontFamily: MONO, fontSize: 9.5, opacity: 0.6 }}>{r.count}</span></button>
+    );
+  };
   return (
-    <div style={{
-      display: 'flex', gap: 6, flexWrap: 'wrap', padding: '10px 18px 0',
-    }}>
-      {picked.map((r) => {
-        const on = facetKey(r.facets) === activeKey;
-        return (
-          <button
-            key={r.id}
-            onClick={() => onPick(r.facets)}
-            style={{
-              padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 600,
-              background: on ? `${accent}1f` : 'rgba(255,255,255,0.04)',
-              color: on ? accent : 'rgba(255,255,255,0.6)',
-              border: on ? `1px solid ${accent}44` : '1px solid rgba(255,255,255,0.08)',
-              cursor: 'pointer',
-            }}
-          >{r.label} <span style={{ fontFamily: MONO, fontSize: 9.5, opacity: 0.6 }}>{r.count}</span></button>
-        );
-      })}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '10px 18px 0', flexShrink: 0 }}>
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{kinds.map(pill)}</div>
+      {/* One category would only repeat the kind. */}
+      {categories.length > 1 && (
+        <div style={{ display: 'flex', gap: 6, overflowX: 'auto', scrollbarWidth: 'thin', paddingBottom: 2 }}>
+          {categories.map(pill)}
+        </div>
+      )}
     </div>
   );
 }
