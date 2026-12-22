@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadPreview, peekPreview, __resetPreviewCacheForTest } from './previewCache';
+import {
+  loadPreview, peekPreview, releasePreview, retryFailedPreviews, onPreviewRetry,
+  FETCH_CONCURRENCY, MISSING_RETRY_MS, RETRY_MS, __resetPreviewCacheForTest,
+} from './previewCache';
 
 // Recording stub — counts calls and returns/rejects a fixed value, so a test
 // can assert "not called again" rather than merely "the right value came
@@ -101,4 +104,72 @@ test('loadPreview: the in-flight entry is cleared on both resolve and reject, so
 test('peekPreview: undefined for a never-attempted key, distinct from a recorded null failure', () => {
   __resetPreviewCacheForTest();
   assert.equal(peekPreview('tile:never-asked@1.0.0'), undefined);
+});
+
+test('a network failure is asked again after half a minute, a missing picture only much later', async (t) => {
+  __resetPreviewCacheForTest();
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  await loadPreview('down', recordingRejector(new Error('request failed: timed out')).fetcher);
+  await loadPreview('none', recordingRejector(new Error('request failed: x: status code 404')).fetcher);
+  t.mock.timers.setTime(1_000_000 + RETRY_MS);
+  assert.equal(peekPreview('down'), undefined, 'worth asking again');
+  assert.equal(peekPreview('none'), null, 'still known to have no picture');
+  assert.equal(await loadPreview('down', recordingFetcher('data:ok').fetcher), 'data:ok');
+  t.mock.timers.setTime(1_000_000 + MISSING_RETRY_MS);
+  assert.equal(peekPreview('none'), undefined);
+});
+
+test('retryFailedPreviews forgets failures only, and tells what is on screen', async () => {
+  __resetPreviewCacheForTest();
+  await loadPreview('bad', recordingRejector(new Error('offline')).fetcher);
+  await loadPreview('good', recordingFetcher('data:good').fetcher);
+  let told = 0;
+  const off = onPreviewRetry(() => { told += 1; });
+  retryFailedPreviews();
+  off();
+  assert.equal(told, 1);
+  assert.equal(peekPreview('bad'), undefined);
+  assert.equal(peekPreview('good'), 'data:good');
+});
+
+test('the queue is bounded, serves the newest first, and drops what was released', async () => {
+  __resetPreviewCacheForTest();
+  const started: string[] = [];
+  const finish: Array<() => void> = [];
+  const ask = (key: string) => loadPreview(key, () => {
+    started.push(key);
+    return new Promise((resolve) => { finish.push(() => resolve(`data:${key}`)); });
+  });
+  const first = Array.from({ length: FETCH_CONCURRENCY }, (_, i) => ask(`run${i}`));
+  const older = ask('older');
+  const gone = ask('gone');
+  const newest = ask('newest');
+  assert.equal(started.length, FETCH_CONCURRENCY);
+
+  releasePreview('gone');
+  assert.equal(await gone, null);
+  assert.equal(peekPreview('gone'), undefined, 'dropped, not recorded as a failure');
+
+  finish[0]();
+  await first[0];
+  assert.deepEqual(started.slice(FETCH_CONCURRENCY), ['newest']);
+  finish[1]();
+  await first[1];
+  assert.deepEqual(started.slice(FETCH_CONCURRENCY), ['newest', 'older']);
+  for (const f of finish) f();
+  assert.deepEqual(await Promise.all([older, newest]), ['data:older', 'data:newest']);
+});
+
+test('one of two waiters leaving does not cancel the other', async () => {
+  __resetPreviewCacheForTest();
+  const finish: Array<() => void> = [];
+  const hold = (key: string) => loadPreview(key, () => new Promise((r) => { finish.push(() => r(key)); }));
+  for (let i = 0; i < FETCH_CONCURRENCY; i++) void hold(`h${i}`);
+  const a = hold('shared');
+  const b = hold('shared');
+  releasePreview('shared');
+  finish[0]();
+  await new Promise((r) => setTimeout(r, 0));
+  finish[finish.length - 1]();
+  assert.deepEqual(await Promise.all([a, b]), ['shared', 'shared']);
 });

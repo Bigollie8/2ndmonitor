@@ -24,6 +24,7 @@ import type { InstalledVizFolder } from './contentRegistry';
 import { useMarketplaceAuth } from './marketplaceAuth';
 import { cfgUrl } from './marketplaceConfig';
 import { getSecret, bundleSecretKey } from './secrets';
+import { retryFailedPreviews } from '../components/previewCache';
 import { fetchLiveIndex, readVerifiedCache, indexHasNews } from './marketIndex';
 import { buildVersionHistory, dateMapOf, type BundleHistory } from './catalogVersions';
 import type { DateMap } from './catalogSort';
@@ -229,9 +230,19 @@ export function useCatalogData(args: {
   const retryIndex = useCallback(async () => {
     setRetrying(true);
     const live = await fetchLiveIndex();
-    if (live) showLive(live);
+    if (live) {
+      showLive(live);
+      retryFailedPreviews();
+    }
     setRetrying(false);
   }, [showLive]);
+
+  // Windows reports the connection coming back; pictures that failed while it
+  // was down should not wait out their timers.
+  useEffect(() => {
+    window.addEventListener('online', retryFailedPreviews);
+    return () => window.removeEventListener('online', retryFailedPreviews);
+  }, []);
 
   const indexByKey = useMemo(() => {
     const m = new Map<string, IndexBundle>();

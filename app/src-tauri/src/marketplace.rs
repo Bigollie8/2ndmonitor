@@ -55,6 +55,14 @@ fn extract_bundles_str(raw: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+/// One agent for every unauthenticated read, so they share connections.
+/// `ureq::get` builds a new agent per call, which made each store preview pay
+/// for its own TCP and TLS handshake. Same defaults as `ureq::get` otherwise.
+fn shared_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().max_idle_connections_per_host(6).build())
+}
+
 /// Size-capped HTTPS fetch shared by the index, bundle, and preview fetches.
 ///
 /// `cap` is the CALLER's to choose, not a constant hardcoded in here — every
@@ -71,7 +79,8 @@ fn get_capped(url: &str, cap: usize) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("only https URLs are allowed".into());
     }
-    let resp = ureq::get(url)
+    let resp = shared_agent()
+        .get(url)
         .timeout(std::time::Duration::from_secs(10))
         .call()
         .map_err(|e| format!("request failed: {e}"))?;
@@ -2204,6 +2213,112 @@ pub fn sniff_media(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// How long a stored picture is used without asking again. Not forever: the
+/// server lets an existing version's picture be replaced, and preview
+/// backfills do exactly that, so the address alone does not pin the bytes.
+const PREVIEW_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+const PREVIEW_STORE_CAP: u64 = 100 * 1024 * 1024;
+
+/// A stored picture and whether it is still within `PREVIEW_MAX_AGE`. Re-checks
+/// the size cap and the magic number: the folder is ordinary user-writable
+/// disk, so what comes back is trusted no more than a download is.
+fn read_stored_image(
+    path: &std::path::Path,
+    cap: usize,
+    sniff: fn(&[u8]) -> Option<&'static str>,
+) -> Option<(Vec<u8>, bool)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > cap as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    sniff(&bytes)?;
+    // A time in the future (the clock moved back) reads as an error: not fresh.
+    let fresh = meta.modified().ok()
+        .and_then(|m| SystemTime::now().duration_since(m).ok())
+        .is_some_and(|age| age < PREVIEW_MAX_AGE);
+    Some((bytes, fresh))
+}
+
+/// Deletes the oldest files until the folder is within `cap` bytes.
+fn trim_store(dir: &std::path::Path, cap: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, len, path) in files {
+        if total <= cap {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+/// A store picture as a `data:` URL: from disk while fresh, otherwise from the
+/// network, and from an out-of-date copy when the network fails. Every disk
+/// problem falls through to a plain fetch.
+fn stored_or_fetched_image(
+    dir: Option<std::path::PathBuf>,
+    endpoint: &str,
+    cap: usize,
+    sniff: fn(&[u8]) -> Option<&'static str>,
+    refused: &str,
+    fetch: impl FnOnce(&str, usize) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let data_url = |bytes: &[u8]| -> Result<String, String> {
+        let mime = sniff(bytes).ok_or(refused)?;
+        Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    };
+    // The endpoint holds the server, id, version and index, so its hash is a
+    // key that no two pictures share and no input can turn into a path.
+    let path = dir.map(|d| d.join(hex::encode(Sha256::digest(endpoint.as_bytes()))));
+    let stored = path.as_deref().and_then(|p| read_stored_image(p, cap, sniff));
+    if let Some((bytes, true)) = &stored {
+        return data_url(bytes);
+    }
+    let bytes = match fetch(endpoint, cap) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            // "There is no picture" is an answer, not an outage.
+            let gone = e.contains("status code 404");
+            return match stored {
+                Some((bytes, _)) if !gone => data_url(&bytes),
+                _ => Err(e),
+            };
+        }
+    };
+    let url = data_url(&bytes)?;
+    if let Some(path) = path {
+        static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("tmp{n}"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            // The first write of each run, then now and again.
+            if n % 50 == 0 {
+                trim_store(parent, PREVIEW_STORE_CAP);
+            }
+        }
+    }
+    Ok(url)
+}
+
+fn preview_store<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    app.path().app_cache_dir().ok().map(|d| d.join("market-previews"))
+}
+
 /// Fetches a bundle's preview image and hands it to the frontend as an inert
 /// `data:` URL.
 ///
@@ -2229,7 +2344,7 @@ pub fn sniff_media(bytes: &[u8]) -> Option<&'static str> {
 /// on the main thread and the window stopped responding (2026-08-02 report
 /// from the first outside user).
 #[tauri::command]
-pub async fn marketplace_fetch_preview(url: String, id: String, version: String, kind: String) -> Result<String, String> {
+pub async fn marketplace_fetch_preview<R: Runtime>(app: AppHandle<R>, url: String, id: String, version: String, kind: String) -> Result<String, String> {
     if !is_safe_id(&id) {
         return Err("invalid bundle id".into());
     }
@@ -2245,10 +2360,9 @@ pub async fn marketplace_fetch_preview(url: String, id: String, version: String,
     }
     tauri::async_runtime::spawn_blocking(move || {
         let endpoint = format!("{base}/bundle/{id}/{version}/preview");
-        let bytes = get_capped(&endpoint, PREVIEW_CAP)?;
-        let mime = sniff_image(&bytes).ok_or("preview is not a PNG or JPEG")?;
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-        Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+        stored_or_fetched_image(
+            preview_store(&app), &endpoint, PREVIEW_CAP, sniff_image, "preview is not a PNG or JPEG", get_capped,
+        )
     })
     .await
     .map_err(|e| format!("fetch task failed: {e}"))?
@@ -2263,7 +2377,8 @@ pub async fn marketplace_fetch_preview(url: String, id: String, version: String,
 /// to the legacy blob there, so index 0 must keep taking the preview route or
 /// every pre-Market-v2 bundle loses its image.
 #[tauri::command]
-pub async fn marketplace_fetch_media(
+pub async fn marketplace_fetch_media<R: Runtime>(
+    app: AppHandle<R>,
     url: String,
     id: String,
     version: String,
@@ -2284,10 +2399,9 @@ pub async fn marketplace_fetch_media(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let endpoint = format!("{base}/bundle/{id}/{version}/media/{idx}");
-        let bytes = get_capped(&endpoint, MEDIA_CAP)?;
-        let mime = sniff_media(&bytes).ok_or("media is not a PNG, JPEG, GIF or WebP")?;
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-        Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+        stored_or_fetched_image(
+            preview_store(&app), &endpoint, MEDIA_CAP, sniff_media, "media is not a PNG, JPEG, GIF or WebP", get_capped,
+        )
     })
     .await
     .map_err(|e| format!("fetch task failed: {e}"))?
@@ -2495,6 +2609,60 @@ mod tests {
         // Recorded: a host the user never agreed to is dropped.
         write_installed_marker(&dir, "x", "1.0.0", "tile", "marketplace", &["net:a.com".to_string()]).unwrap();
         assert_eq!(permissions_in_force(&dir, &manifest), ["net:a.com"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1];
+    const JPG: &[u8] = &[0xFF, 0xD8, 0xFF, 2];
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "2ndmonitor-{tag}-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn age(path: &std::path::Path, by: std::time::Duration) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() - by).unwrap();
+    }
+
+    #[test]
+    fn a_stored_picture_is_reused_then_refreshed_and_survives_an_outage() {
+        let dir = scratch("previews");
+        let get = |fetch: &dyn Fn() -> Result<Vec<u8>, String>| {
+            stored_or_fetched_image(Some(dir.clone()), "https://m/bundle/x/1.0.0/preview", 1024, sniff_image, "no", |_, _| fetch())
+        };
+        let first = get(&|| Ok(PNG.to_vec())).unwrap();
+        assert!(first.starts_with("data:image/png;base64,"));
+        assert_eq!(get(&|| panic!("a fresh picture must not be fetched again")).unwrap(), first);
+
+        let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        age(&file, PREVIEW_MAX_AGE * 2);
+        // Offline: the old picture beats none. Withdrawn: it does not.
+        assert_eq!(get(&|| Err("request failed: timed out".into())).unwrap(), first);
+        assert!(get(&|| Err("request failed: https://m: status code 404".into())).is_err());
+        // Online: the replacement is picked up.
+        assert!(get(&|| Ok(JPG.to_vec())).unwrap().starts_with("data:image/jpeg"));
+
+        // Something else in the file is ignored rather than handed to the page.
+        std::fs::write(&file, b"<svg onload=alert(1)>").unwrap();
+        assert!(get(&|| Err("offline".into())).is_err());
+        assert!(get(&|| Ok(b"<html>".to_vec())).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_the_picture_store_drops_the_oldest_first() {
+        let dir = scratch("trim");
+        for (name, days) in [("old", 3u64), ("mid", 2), ("new", 1)] {
+            std::fs::write(dir.join(name), [0u8; 10]).unwrap();
+            age(&dir.join(name), std::time::Duration::from_secs(days * 86_400));
+        }
+        trim_store(&dir, 20);
+        assert!(!dir.join("old").exists() && dir.join("mid").exists() && dir.join("new").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
