@@ -27,7 +27,7 @@ pub fn init(conn: &Connection) {
             display_name TEXT
         );
         CREATE TABLE IF NOT EXISTS tokens (
-            token TEXT PRIMARY KEY,
+            token TEXT PRIMARY KEY,       -- never the token itself: `token_key`
             user_id INTEGER NOT NULL,
             kind TEXT NOT NULL,           -- 'session' | 'verify' | 'reset'
             expires_at INTEGER NOT NULL
@@ -326,6 +326,46 @@ fn migrate(conn: &Connection) {
     )
     .expect("create users_handle_unique");
     scrub_logged_passwords(conn);
+    hash_stored_tokens(conn);
+    if let Err(e) = purge_expired_tokens(conn) {
+        eprintln!("[db] purging expired tokens: {e}");
+    }
+}
+
+const TOKEN_PREFIX: &str = "sha256:";
+
+/// How a token is stored. A copy of the database is then not a set of working
+/// logins. Plain SHA-256 is enough here, unlike for a password: a token is 32
+/// random bytes, so there is nothing to guess.
+pub fn token_key(token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{TOKEN_PREFIX}{}", hex::encode(Sha256::digest(token.as_bytes())))
+}
+
+/// Tokens written before they were hashed. Converted in place, so everybody
+/// stays signed in. The prefix is what tells the two apart: both are 64 hex
+/// digits without it.
+fn hash_stored_tokens(conn: &Connection) {
+    let plain: Vec<String> = conn
+        .prepare("SELECT token FROM tokens WHERE token NOT LIKE 'sha256:%'")
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .expect("read stored tokens");
+    if plain.is_empty() {
+        return;
+    }
+    let tx = conn.unchecked_transaction().expect("begin hashing tokens");
+    for token in &plain {
+        tx.execute("UPDATE tokens SET token = ?1 WHERE token = ?2", [&token_key(token), token])
+            .expect("hash a stored token");
+    }
+    tx.commit().expect("commit hashed tokens");
+    println!("[security] hashed {} stored tokens; nobody was signed out", plain.len());
+}
+
+/// Expired tokens are ignored by every query already; this is so the table
+/// does not keep a record of every sign-in there ever was.
+pub fn purge_expired_tokens(conn: &Connection) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM tokens WHERE expires_at <= ?1", [now()])
 }
 
 /// Before this, resetting somebody's password wrote the new one into the audit
@@ -426,6 +466,28 @@ mod tests {
         assert_eq!(rows[0], r#"{"action":"set-password","handle":"bob"}"#);
         assert_eq!(rows[1], r#"{"handle":"bob","role":"admin"}"#, "other entries are untouched");
         init(&conn);
+    }
+
+    #[test]
+    fn tokens_stored_in_the_clear_are_hashed_once_and_expired_ones_go() {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn);
+        let live = rand_token();
+        conn.execute(
+            "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, 1, 'session', ?2), ('old', 1, 'session', 5)",
+            rusqlite::params![live, now() + 100],
+        )
+        .unwrap();
+        init(&conn);
+        init(&conn);
+        let stored: Vec<String> = conn
+            .prepare("SELECT token FROM tokens")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(stored, [token_key(&live)]);
     }
 
     // Uniqueness must be the DATABASE's job: two concurrent claims that both

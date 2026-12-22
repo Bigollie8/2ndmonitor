@@ -507,17 +507,33 @@ pub async fn marketplace_login<R: Runtime>(
     crate::secrets::secret_set_inner(&app, SESSION_SECRET_KEY, &stored)
 }
 
-/// Clears the stored session. Idempotent — signing out when already signed
-/// out is not an error (mirrors `secret_delete_inner`'s own idempotence).
+/// Clears the stored session and tells the server to end it. Idempotent —
+/// signing out when already signed out is not an error (mirrors
+/// `secret_delete_inner`'s own idempotence).
 #[tauri::command]
-pub async fn marketplace_logout<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || marketplace_logout_blocking(app))
+pub async fn marketplace_logout<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || marketplace_logout_blocking(app, url))
         .await
         .map_err(|e| format!("marketplace_logout worker failed: {e}"))?
 }
 
-fn marketplace_logout_blocking<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    crate::secrets::secret_delete_inner(&app, SESSION_SECRET_KEY)
+fn marketplace_logout_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
+    let token = session_token(&app).ok();
+    let cleared = crate::secrets::secret_delete_inner(&app, SESSION_SECRET_KEY);
+    // Forgetting the token here would leave it working for anyone who has a
+    // copy, for up to 30 days. On its own thread and best effort: signing out
+    // has to be instant and has to work offline.
+    if let Some(token) = token {
+        std::thread::spawn(move || {
+            let endpoint = format!("{}/auth/logout", url.trim_end_matches('/'));
+            match post_capped_json(&endpoint, &serde_json::json!({}), AUTH_CAP, Some(&token)) {
+                Ok((200..=299, _)) => {}
+                Ok((status, _)) => eprintln!("marketplace sign-out: server returned HTTP {status}"),
+                Err(e) => eprintln!("marketplace sign-out: {e}"),
+            }
+        });
+    }
+    cleared
 }
 
 /// What the frontend is allowed to know about the session: whether one

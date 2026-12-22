@@ -57,7 +57,8 @@ pub async fn users(
                       WHERE b.author_id = u.id AND b.status = 'approved'),
                     (SELECT COUNT(*) FROM reports r WHERE r.reporter_id = u.id)
              FROM users u
-             WHERE (?1 = '' OR LOWER(u.email) LIKE ?2 ESCAPE '\\'
+             WHERE u.email NOT LIKE 'deleted:%'
+               AND (?1 = '' OR LOWER(u.email) LIKE ?2 ESCAPE '\\'
                     OR COALESCE(u.handle, '') LIKE ?2 ESCAPE '\\'
                     OR LOWER(COALESCE(u.display_name, '')) LIKE ?2 ESCAPE '\\')
              ORDER BY u.suspended DESC, u.created_at DESC

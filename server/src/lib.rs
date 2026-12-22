@@ -2,6 +2,7 @@
 //! The binary (main.rs) is a thin wrapper; integration tests build the same
 //! router against an in-memory database.
 
+pub mod account;
 pub mod admin;
 pub mod ai_review;
 pub mod auth;
@@ -51,7 +52,13 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/resend-verification", post(auth::resend_verification))
         .route("/auth/reset", get(auth::reset_page).post(auth::reset))
         .route("/auth/whoami", get(auth::whoami))
-        .route("/account", get(profiles::get_account).patch(profiles::patch_account))
+        .route("/auth/logout", post(account::logout))
+        .route("/auth/logout-all", post(account::logout_all))
+        .route(
+            "/account",
+            get(profiles::get_account).patch(profiles::patch_account).delete(account::delete),
+        )
+        .route("/account/export", get(account::export))
         .route("/account/handle", post(profiles::claim_handle))
         .route("/creators/:handle", get(profiles::get_creator))
         .route("/creators", get(directory::list))
@@ -128,6 +135,22 @@ pub fn build_state(cfg: Config, conn: rusqlite::Connection, seed: [u8; 32]) -> A
         signing_seed: seed,
         review_fn: None,
     }
+}
+
+/// Forget what has expired: rate-limit counters every minute, tokens every
+/// hour. A plain thread, because both hold a blocking lock.
+pub fn housekeeping(state: AppState) {
+    std::thread::spawn(move || {
+        for minute in 1u64.. {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            limits::sweep(&mut state.limiter.lock());
+            if minute % 60 == 0 {
+                if let Err(e) = db::purge_expired_tokens(&state.db.lock()) {
+                    eprintln!("[db] purging expired tokens: {e}");
+                }
+            }
+        }
+    });
 }
 
 /// Test harness: in-memory DB, test config, fixed seed.

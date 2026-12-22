@@ -11,6 +11,7 @@ async fn main() {
     let seed = hub_marketplace::keys::load_or_generate(&cfg.data_dir);
     println!("index signing pubkey: {}", hub_marketplace::keys::pubkey_hex(&seed));
     let state = build_state(cfg.clone(), conn, seed);
+    hub_marketplace::housekeeping(state.clone());
 
     let addr = std::net::SocketAddr::from((cfg.bind_addr, cfg.port));
     println!("hub-marketplace listening on http://{addr}");

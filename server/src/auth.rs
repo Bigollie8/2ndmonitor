@@ -12,7 +12,7 @@
 //! self-verify unlimited accounts and email verification is the only sybil
 //! control the marketplace has.
 
-use crate::db::{now, rand_token};
+use crate::db::{now, rand_token, token_key};
 use crate::page::html_page;
 pub use crate::limits::{client_ip, rate_ok, user_key};
 use crate::state::AppState;
@@ -28,17 +28,20 @@ use serde_json::{json, Value};
 const SESSION_TTL: i64 = 30 * 24 * 3600;
 const EMAIL_TOKEN_TTL: i64 = 24 * 3600;
 
-/// Resolve `Authorization: Bearer <token>` to a user id.
-pub fn bearer_user(state: &AppState, headers: &HeaderMap) -> Result<i64, StatusCode> {
-    let token = headers
+pub fn bearer(headers: &HeaderMap) -> Option<&str> {
+    headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+}
+
+/// Resolve `Authorization: Bearer <token>` to a user id.
+pub fn bearer_user(state: &AppState, headers: &HeaderMap) -> Result<i64, StatusCode> {
+    let token = bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let db = state.db.lock();
     db.query_row(
         "SELECT user_id FROM tokens WHERE token = ?1 AND kind = 'session' AND expires_at > ?2",
-        rusqlite::params![token, now()],
+        rusqlite::params![token_key(token), now()],
         |r| r.get(0),
     )
     .map_err(|_| StatusCode::UNAUTHORIZED)
@@ -196,6 +199,13 @@ pub fn hash_password(password: &str) -> Result<String, ()> {
         .map_err(|_| ())
 }
 
+/// False for a stored value that is not a hash at all, which is how an
+/// account nobody may sign in to is written.
+pub fn password_matches(hash: &str, password: &str) -> bool {
+    PasswordHash::new(hash)
+        .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+}
+
 pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -267,7 +277,7 @@ pub async fn register(
     let token = rand_token();
     state.db.lock().execute(
         "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, 'verify', ?3)",
-        rusqlite::params![token, user_id, now() + EMAIL_TOKEN_TTL],
+        rusqlite::params![token_key(&token), user_id, now() + EMAIL_TOKEN_TTL],
     ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     // The user row is already inserted above, so a delivery failure has to
@@ -321,13 +331,13 @@ fn confirm(state: &AppState, token: &str) -> Result<(), StatusCode> {
     let user_id: i64 = db
         .query_row(
             "SELECT user_id FROM tokens WHERE token = ?1 AND kind = 'verify' AND expires_at > ?2",
-            rusqlite::params![token, now()],
+            rusqlite::params![token_key(token), now()],
             |r| r.get(0),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
     db.execute("UPDATE users SET verified = 1 WHERE id = ?1", [user_id])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    db.execute("DELETE FROM tokens WHERE token = ?1", [token])
+    db.execute("DELETE FROM tokens WHERE token = ?1", [token_key(token)])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(())
 }
@@ -371,11 +381,7 @@ pub async fn login(
             crate::limits::record(&state, &guesser, "login-failed");
             StatusCode::UNAUTHORIZED
         })?;
-    let parsed = PasswordHash::new(&hash).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    if Argon2::default()
-        .verify_password(body.password.as_bytes(), &parsed)
-        .is_err()
-    {
+    if !password_matches(&hash, &body.password) {
         crate::limits::record(&state, &guesser, "login-failed");
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -386,7 +392,7 @@ pub async fn login(
     let token = rand_token();
     state.db.lock().execute(
         "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, 'session', ?3)",
-        rusqlite::params![token, user_id, now() + SESSION_TTL],
+        rusqlite::params![token_key(&token), user_id, now() + SESSION_TTL],
     ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(Json(json!({ "token": token })))
 }
@@ -439,7 +445,7 @@ fn send_link(
     let token = rand_token();
     state.db.lock().execute(
         "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![token, user_id, kind, now() + EMAIL_TOKEN_TTL],
+        rusqlite::params![token_key(&token), user_id, kind, now() + EMAIL_TOKEN_TTL],
     ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     Ok(match deliver_quietly(state, kind, &email, &token) {
         Some(t) => Json(json!({ "ok": true, format!("{kind}_token"): t })),
@@ -473,7 +479,7 @@ pub async fn reset(
     let user_id: i64 = db
         .query_row(
             "SELECT user_id FROM tokens WHERE token = ?1 AND kind = 'reset' AND expires_at > ?2",
-            rusqlite::params![body.token, now()],
+            rusqlite::params![token_key(&body.token), now()],
             |r| r.get(0),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;

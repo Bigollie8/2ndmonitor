@@ -88,9 +88,9 @@ export async function login(url: string, email: string, password: string): Promi
   await invoke('marketplace_login', { url, email, password });
 }
 
-export async function logout(): Promise<void> {
+export async function logout(url: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('marketplace_logout');
+  await invoke('marketplace_logout', { url });
 }
 
 /** Creates an account.
@@ -196,7 +196,7 @@ export function useMarketplaceAuth(): UseMarketplaceAuthResult {
   const signOut = useCallback(async () => {
     if (isTauri) {
       try {
-        await logout();
+        await logout(cfgUrl());
       } catch (e) {
         // Logout clearing a local secret store has no meaningful failure
         // mode short of a disk error; fall through to reflecting signed-out
