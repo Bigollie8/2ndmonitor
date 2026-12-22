@@ -49,7 +49,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
   // the publisher list is derived from the selected region.
   const headRight = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: MONO }}>
+      <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
         {regionDef.publishers.join(' · ')}
       </span>
       <div style={{ display: 'flex', gap: 2 }}>
@@ -65,7 +65,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                 padding: '1px 6px', fontSize: 9, fontFamily: MONO, fontWeight: on ? 700 : 400,
                 borderRadius: 'var(--control-radius, 4px)', cursor: 'pointer',
                 background: on ? `${accent}22` : 'transparent',
-                color: on ? accent : 'rgba(255,255,255,0.45)',
+                color: on ? accent : 'var(--text-muted)',
                 border: `1px solid ${on ? `${accent}55` : 'rgba(255,255,255,0.1)'}`,
               }}
             >{r.label}</button>
@@ -95,7 +95,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                   padding: '2px 8px', fontSize: 9.5, fontFamily: MONO, fontWeight: on ? 700 : 400,
                   borderRadius: 999, cursor: 'pointer',
                   background: on ? `${accent}22` : 'transparent',
-                  color: on ? accent : 'rgba(255,255,255,0.5)',
+                  color: on ? accent : 'var(--text-muted)',
                   border: `1px solid ${on ? `${accent}55` : 'rgba(255,255,255,0.1)'}`,
                 }}
               >{c.label}</button>
@@ -135,7 +135,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                   display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
                 }}>{h.title}</span>
                 {age && (
-                  <span style={{ fontSize: 9, fontFamily: MONO, color: 'rgba(255,255,255,0.35)', flexShrink: 0 }}>
+                  <span style={{ fontSize: 9, fontFamily: MONO, color: 'var(--text-muted)', flexShrink: 0 }}>
                     {age}
                   </span>
                 )}

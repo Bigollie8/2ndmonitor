@@ -140,20 +140,20 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
                 <span style={{ color: 'rgba(255,255,255,0.7)' }}>
                   {Math.round(p.dist)} km
                 </span>
-                <span style={{ color: 'rgba(255,255,255,0.5)', minWidth: 50, textAlign: 'right' }}>
+                <span style={{ color: 'var(--text-muted)', minWidth: 50, textAlign: 'right' }}>
                   {Math.round(p.altitude)} m
                 </span>
               </div>
             ))}
             {sorted.length === 0 && !loading && !error && (
-              <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 10.5, padding: 4 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: 10.5, padding: 4 }}>
                 No aircraft within {RADIUS_KM} km.
               </div>
             )}
             {error && !loading && errInfo && (
               <div style={{ color: '#fca5a5', fontSize: 10.5, padding: 4, lineHeight: 1.4 }}>
                 {errInfo.label}
-                <div style={{ color: 'rgba(255,255,255,0.45)', marginTop: 2 }}>
+                <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
                   {errInfo.hint}
                 </div>
               </div>

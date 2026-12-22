@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { ModalPanel } from './ModalPanel';
 import type { ImportPlan } from '../state/settingsImport';
 
 /** Shared frame for the small dialogs that sit above Settings. Esc closes only
@@ -27,7 +28,7 @@ export function SafetyDialog({ title, width = 520, onClose, children }: {
       position: 'fixed', inset: 0, zIndex: 2050, background: 'rgba(0,0,0,0.55)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div role="dialog" aria-modal="true" aria-label={title} style={{
+      <ModalPanel label={title} style={{
         width, maxWidth: '90%', maxHeight: '82vh', display: 'flex', flexDirection: 'column',
         transform: 'scale(var(--ui-counter-scale, 1))', transformOrigin: 'center',
         background: 'var(--surface-overlay, rgba(20,22,28,0.98))', color: '#fff',
@@ -36,7 +37,7 @@ export function SafetyDialog({ title, width = 520, onClose, children }: {
       }}>
         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 12, flexShrink: 0 }}>{title}</div>
         {children}
-      </div>
+      </ModalPanel>
     </div>
   );
 }

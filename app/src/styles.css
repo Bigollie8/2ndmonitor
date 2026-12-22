@@ -2,6 +2,19 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Faint text. --text-muted is the floor for anything meant to be read: 4.5:1
+   or better on every surface theme (state/textContrast.test.ts). Rank text by
+   size and weight, not by fading it further. --text-disabled is for controls
+   that can't be used right now, and only those. */
+:root {
+  --text-muted: rgba(255, 255, 255, 0.56);
+  --text-disabled: rgba(255, 255, 255, 0.38);
+}
+/* Liquid glass lets the desktop through, so the floor has to be higher. */
+html[data-glass='1'] {
+  --text-muted: rgba(255, 255, 255, 0.7);
+}
+
 html, body {
   margin: 0;
   padding: 0;

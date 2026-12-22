@@ -81,6 +81,7 @@ import { setLyricsPolicy } from './state/lyrics';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
+import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
@@ -119,6 +120,7 @@ import { TileFrame } from './components/TileFrame';
 import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
+import { ModalPanel } from './components/ModalPanel';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -1410,8 +1412,8 @@ export default function App() {
       // own input still moves the caret. Controls that use the arrows
       // themselves keep them, and an open panel keeps its scrolling.
       const usesArrows = editing || !!target?.closest?.('select, [role="slider"], [role="listbox"]');
-      if (editMode && selectedInstanceId && !usesArrows && !cmd && !openPanelRef.current
-          && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (editMode && selectedInstanceId && !usesArrows && !cmd
+          && isNudgeKey(e, openPanelRef.current !== null || document.querySelector('[data-modal-panel]') !== null)) {
         e.preventDefault();
         // One snap cell by default; Shift gives a fine step for the last
         // pixel or two. Both go through moveRectFrac, so a nudged tile obeys
@@ -2184,6 +2186,9 @@ export default function App() {
         width: '100%', height: '100%',
         background: 'var(--surface-canvas, #06070a)', position: 'relative', overflow: 'hidden',
       }}>
+        {/* Goes inert while a dialog is open (see ModalPanel). display:contents
+            so the bars and tiles still lay out against the canvas root. */}
+        <div data-modal-background style={{ display: 'contents' }}>
         {isPhone && (
           <PhoneDashboard
             accent={accent}
@@ -2329,9 +2334,12 @@ export default function App() {
           streamer={t.streamerMode}
           spectrumRef={spectrumRef}
         />}
+        </div>
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
       </div>}
+      {/* Always mounted, so edit mode toggled under an open dialog is inert too. */}
+      <div data-modal-background style={{ display: 'contents' }}>
       {editMode && !isPhone && (
           <EditModeOverlay
             historyControls={<span className="feature-controls" style={{ display: 'contents' }}>
@@ -2373,6 +2381,7 @@ export default function App() {
             topInsetPx={topInsetPx}
           />
         )}
+      </div>
         {showSwitcher && (
           <ErrorBoundary surface="Profiles" onClose={() => setShowSwitcher(false)}>
           <ProfileSwitcher
@@ -2699,10 +2708,12 @@ export default function App() {
       )}
 
       {tweaksStorage.problem && (
+        <ModalPanel role="alertdialog" label="Settings could not be loaded">
         <SettingsRecovery
           problem={tweaksStorage.problem} accent={accent} current={TWEAK_DEFAULTS} migrate={migrateTweaks}
           onRetry={tweaksStorage.retry} onRestore={tweaksStorage.restore}
         />
+        </ModalPanel>
       )}
       {showBackups && (
         <ErrorBoundary surface="Backups" onClose={() => setShowBackups(false)}>
@@ -2843,6 +2854,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
     onMenuOpenChange?.(menuOpen);
   }, [menuOpen, onMenuOpenChange]);
 
+  /** For items that open a dialog: they unmount with the menu, so hand focus
+   *  to the menu button first and the dialog can give it back there. */
+  const closeMenuForDialog = () => {
+    setMenuOpen(false);
+    menuRef.current?.querySelector('button')?.focus();
+  };
+
   const ghostButton: React.CSSProperties = {
     padding: '5px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
     background: 'transparent', color: 'rgba(255,255,255,0.7)',
@@ -2870,7 +2888,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       // is treated as focus-left. Because focus can never land on an
       // invisible control, no aria-hidden/inert juggling is needed — the
       // bar is guaranteed visible before anything inside it can be focused.
-      onFocusCapture={onBarEnter}
+      // Keyboard focus only: a closing dialog hands focus back to the button
+      // that opened it, and for a mouse user that must not pin the bar open.
+      onFocusCapture={(e) => { if (e.target.matches(':focus-visible')) onBarEnter(); }}
       onBlurCapture={(e) => {
         const next = e.relatedTarget as Node | null;
         if (next === null || !e.currentTarget.contains(next)) onBarLeave();
@@ -2902,7 +2922,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             <button key={p.id} onClick={() => setActiveProfileId(p.id)} style={{
               padding: '5px 12px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
               background: active ? `${p.color}22` : 'transparent',
-              color: active ? p.color : 'rgba(255,255,255,0.5)',
+              color: active ? p.color : 'var(--text-muted)',
               border: active ? `1px solid ${p.color}66` : '1px solid transparent',
               cursor: 'pointer', fontWeight: active ? 600 : 400,
             }}>{p.name}</button>
@@ -2910,7 +2930,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         })}
         <button onClick={onSwitcher} title="Open profile switcher" style={{
           padding: '5px 8px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
-          background: 'transparent', color: 'rgba(255,255,255,0.4)',
+          background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid transparent', cursor: 'pointer',
         }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
       </div>
@@ -2925,13 +2945,15 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         <span>✎ Edit</span>
         <span style={{
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-          color: editMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.35)',
+          color: editMode ? 'rgba(0,0,0,0.55)' : 'var(--text-muted)',
           fontWeight: 500, letterSpacing: '.03em',
         }}>{shortcutLabel('mod+E')}</span>
       </button>
       <button
         onClick={() => setStreamerMode(!streamerMode)}
         title="Streamer mode — hide location data"
+        aria-label="Streamer mode"
+        aria-pressed={streamerMode}
         style={{
           ...ghostButton, padding: '5px 9px',
           background: streamerMode ? accent : 'transparent',
@@ -2949,6 +2971,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       <button
         onClick={onNotifications}
         title="Notifications"
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         style={{ ...ghostButton, padding: '5px 9px', position: 'relative' }}
       >
         ✦
@@ -2966,6 +2989,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         <button
           onClick={onAdmin}
           title="Staff — users and reports"
+          aria-label="Staff"
           style={{ ...ghostButton, padding: '5px 9px' }}
         >⚔</button>
       )}
@@ -2977,18 +3001,22 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       <button
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"
+        aria-label="Community"
         style={{ ...ghostButton, padding: '5px 9px' }}
       >❖</button>
       <button
         onClick={onProfile}
         title="Your profile — marketplace account, creators you follow, favourites"
+        aria-label="Your profile"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
       >☺</button>
-      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
+      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
           title="More"
+          aria-label="More options"
+          aria-expanded={menuOpen}
           style={{
             ...ghostButton, padding: '5px 9px',
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
@@ -3002,16 +3030,16 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
           }}>
             <button
-              onClick={() => { setMenuOpen(false); onOnboarding(); }}
+              onClick={() => { closeMenuForDialog(); onOnboarding(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Replay setup</span>
-              <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>↻</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>↻</span>
             </button>
             <button
-              onClick={() => { setMenuOpen(false); onShortcuts(); }}
+              onClick={() => { closeMenuForDialog(); onShortcuts(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
@@ -3019,7 +3047,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               <span>Keyboard shortcuts</span>
               <span style={{
                 fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-                color: 'rgba(255,255,255,0.4)',
+                color: 'var(--text-muted)',
                 background: 'rgba(255,255,255,0.06)', borderRadius: 4, padding: '1px 6px',
               }}>?</span>
             </button>
@@ -3085,15 +3113,17 @@ function WindowControls({ closeTitle, onClose }: { closeTitle: string; onClose: 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 6 }}>
       <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)', marginRight: 6 }} />
-      <button title="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}>─</button>
+      <button title="Minimize" aria-label="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}>─</button>
       <button
         title={maximized ? 'Restore' : 'Maximize'}
+        aria-label={maximized ? 'Restore' : 'Maximize'}
         onClick={act('toggleMaximize')}
         style={{ ...base, fontSize: 11 }}
         {...hover('rgba(255,255,255,0.08)', '#fff')}
       >{maximized ? '❐' : '☐'}</button>
       <button
         title={closeTitle}
+        aria-label="Close window"
         onClick={onClose}
         style={base}
         {...hover('rgba(239,68,68,0.85)', '#fff')}
@@ -3142,7 +3172,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div
+      <ModalPanel label="Keyboard shortcuts"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 420, maxWidth: 'calc(100vw - 48px)', maxHeight: 'calc(100vh - 48px)', overflowY: 'auto',
@@ -3163,7 +3193,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
         </div>
         {(['Everywhere', 'Editing'] as const).map((group) => (
           <Fragment key={group}>
-          <div style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'rgba(255,255,255,0.4)', padding: '10px 0 4px' }}>{group}</div>
+          <div style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text-muted)', padding: '10px 0 4px' }}>{group}</div>
           {SHORTCUTS.filter((s) => s.group === group).map(({ id, combos, desc }, i) => (
           <div key={id} style={{
             display: 'flex', alignItems: 'center', gap: 14, padding: '7px 0',
@@ -3181,7 +3211,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
           ))}
           </Fragment>
         ))}
-      </div>
+      </ModalPanel>
     </div>
   );
 }
@@ -3289,7 +3319,7 @@ function BottomStatus({
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
       borderTop: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       display: 'flex', alignItems: 'center', padding: '0 18px', gap: 18, zIndex: 10,
-      fontSize: 10.5, color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+      fontSize: 10.5, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>
       <span style={{ color: accent }}>● {tileCount} tile{tileCount === 1 ? '' : 's'}</span>
       {streamer && (
@@ -3304,8 +3334,8 @@ function BottomStatus({
       <span title="Visualizer frame rate" style={{ color: fpsColor }}>{fpsText}</span>
       <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />
-      <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
-      <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
+      <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
+      <span style={{ color: 'var(--text-muted)' }}>·</span>
       <span>{shortcutLabel('mod+E')} edit · V cycle viz · {shortcutLabel('mod+1-9')} profile</span>
     </div>
   );

@@ -427,7 +427,7 @@ function ListPrimitive({
             }}>{title}</span>
             {right && (
               <span style={{
-                fontSize: 9.5, color: 'rgba(255,255,255,0.4)', flexShrink: 0,
+                fontSize: 9.5, color: 'var(--text-muted)', flexShrink: 0,
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{right}</span>
             )}
@@ -451,7 +451,7 @@ function StatPrimitive({
     }}>
       {label && (
         <span style={{
-          fontSize: 9, color: 'rgba(255,255,255,0.45)', letterSpacing: '0.08em',
+          fontSize: 9, color: 'var(--text-muted)', letterSpacing: '0.08em',
           textTransform: 'uppercase', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{label}</span>
       )}
@@ -518,7 +518,7 @@ function BadgePrimitive({
         padding: '4px 10px', borderRadius: 999, background: `${accent}22`, color: accent,
         fontSize: 12, fontWeight: 700, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{value}</span>
-      {label && <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)' }}>{label}</span>}
+      {label && <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{label}</span>}
     </div>
   );
 }

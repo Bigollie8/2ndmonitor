@@ -60,7 +60,7 @@ export function EmptyCanvas({ accent, color, orientation, otherHasTiles, canUndo
               <LayoutPreview tiles={starterTiles(kind, orientation)} color={color} orientation={orientation} />
               <div style={{ padding: '10px 12px' }}>
                 <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 2 }}>{STARTER_INFO[kind].name}</div>
-                <div style={{ fontSize: 11, lineHeight: 1.4, color: 'rgba(255,255,255,0.5)' }}>{STARTER_INFO[kind].subtitle}</div>
+                <div style={{ fontSize: 11, lineHeight: 1.4, color: 'var(--text-muted)' }}>{STARTER_INFO[kind].subtitle}</div>
               </div>
             </button>
           ))}

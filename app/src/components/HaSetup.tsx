@@ -88,7 +88,7 @@ export function HaConnectPanel({ accent, initialUrl }: { accent: string; initial
         style={{
           padding: '7px 12px', fontSize: 11, fontWeight: 700,
           background: ready ? accent : 'rgba(255,255,255,0.06)',
-          color: ready ? '#000' : 'rgba(255,255,255,0.4)',
+          color: ready ? '#000' : 'var(--text-disabled)',
           border: 'none', borderRadius: 5, flexShrink: 0,
           cursor: ready ? 'pointer' : 'not-allowed',
         }}
@@ -163,7 +163,7 @@ export function HaEntityPicker({ url, token, accent, selected, onPick, prefer }:
         {all && groups.byDomain.map(([domain, list]) => (
           <div key={domain}>
             <div style={{
-              fontSize: 9, color: 'rgba(255,255,255,0.4)', padding: '6px 6px 2px',
+              fontSize: 9, color: 'var(--text-muted)', padding: '6px 6px 2px',
               textTransform: 'uppercase', letterSpacing: '.06em', fontFamily: MONO,
             }}>{domain.replace(/_/g, ' ')}</div>
             {list.map((e) => (
@@ -175,10 +175,10 @@ export function HaEntityPicker({ url, token, accent, selected, onPick, prefer }:
           </div>
         ))}
         {all && groups.byDomain.length === 0 && !typedId && (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', padding: 8 }}>Nothing matches.</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: 8 }}>Nothing matches.</div>
         )}
         {groups.hidden > 0 && (
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', padding: 6 }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', padding: 6 }}>
             {groups.hidden} more. Search to narrow the list.
           </div>
         )}
@@ -206,7 +206,7 @@ function PickRow({ id, name, on, accent, onClick }: {
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
       {name !== id && (
         <span style={{
-          flexShrink: 1, minWidth: 0, maxWidth: '45%', fontSize: 9.5, color: 'rgba(255,255,255,0.4)', fontFamily: MONO,
+          flexShrink: 1, minWidth: 0, maxWidth: '45%', fontSize: 9.5, color: 'var(--text-muted)', fontFamily: MONO,
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{id}</span>
       )}
@@ -218,7 +218,7 @@ export const haInputStyle: React.CSSProperties = {
   fontSize: 11, padding: '6px 10px', borderRadius: 4,
   background: 'rgba(255,255,255,0.04)', color: '#fff',
   border: '1px solid rgba(255,255,255,0.1)',
-  fontFamily: MONO, outline: 'none',
+  fontFamily: MONO,
 };
 
 export const haSmallBtnStyle: React.CSSProperties = {

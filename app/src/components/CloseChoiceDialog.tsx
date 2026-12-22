@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { IS_MAC } from '../state/platform';
+import { ModalPanel } from './ModalPanel';
 
 /** Asked once, the first time the window is closed: the app keeps running in
  *  the tray by default, which otherwise looks like a program that vanished. */
@@ -32,7 +33,7 @@ export function CloseChoiceDialog({ accent, returned, onKeep, onQuit, onCancel }
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div role="dialog" aria-modal="true" aria-label="Keep the hub running?" style={{
+      <ModalPanel label={returned ? 'The hub was still running' : 'Keep the hub running?'} style={{
         width: 440, maxWidth: 'calc(100vw - 48px)', padding: 22, borderRadius: 12,
         background: 'var(--surface-overlay, rgba(20,22,28,0.98))',
         border: '1px solid rgba(255,255,255,0.1)', boxShadow: '0 24px 80px rgba(0,0,0,0.6)',
@@ -54,7 +55,7 @@ export function CloseChoiceDialog({ accent, returned, onKeep, onQuit, onCancel }
             ...button, background: accent, color: '#000', border: '1px solid transparent',
           }}>Keep running</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

@@ -57,7 +57,7 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
           {failedBust === imageBust ? (
             <div style={{
               position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
-              fontSize: 11, color: 'rgba(255,255,255,0.45)',
+              fontSize: 11, color: 'var(--text-muted)',
             }}>Sun image unavailable</div>
           ) : (
             <img
@@ -92,7 +92,7 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
                 fontSize: 11, color: severity.color, fontWeight: 600,
               }}>{severity.label}</span>
               <span style={{
-                fontSize: 9, color: 'rgba(255,255,255,0.4)', marginLeft: 'auto',
+                fontSize: 9, color: 'var(--text-muted)', marginLeft: 'auto',
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{reading.flux.toExponential(1)} W/m²</span>
             </>

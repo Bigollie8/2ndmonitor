@@ -34,7 +34,7 @@ export function MarketShelf({
         <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
           {shelf.title}
         </span>
-        <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+        <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {shelf.items.length}
         </span>
         <div style={{ flex: 1 }} />

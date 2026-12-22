@@ -110,7 +110,7 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
             }}
           >
             {messages.length === 0 && (
-              <div style={{ color: 'rgba(255,255,255,0.4)', fontSize: 10, padding: 4 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: 10, padding: 4 }}>
                 {status.kind === 'connecting' ? 'connecting…'
                   : status.kind === 'connected' ? 'waiting for chatter…'
                   : 'disconnected.'}
@@ -180,7 +180,7 @@ function ConfigPanel({
         style={{
           padding: '7px 12px', fontSize: 11, fontWeight: 700,
           background: draft.trim() ? accent : 'rgba(255,255,255,0.06)',
-          color: draft.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+          color: draft.trim() ? '#000' : 'var(--text-disabled)',
           border: 'none', borderRadius: 5,
           cursor: draft.trim() ? 'pointer' : 'not-allowed',
         }}
@@ -193,5 +193,5 @@ const inputStyle: React.CSSProperties = {
   fontSize: 11, padding: '6px 10px', borderRadius: 4,
   background: 'rgba(255,255,255,0.04)', color: '#fff',
   border: '1px solid rgba(255,255,255,0.1)',
-  fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+  fontFamily: '"JetBrains Mono", ui-monospace, monospace',
 };

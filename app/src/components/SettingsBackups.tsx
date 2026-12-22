@@ -98,9 +98,9 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 12.5, fontWeight: 600 }}>
                   {when(b.createdAt)}
-                  <span style={{ fontWeight: 400, color: 'rgba(255,255,255,0.5)' }}> · {backupReasonLabel(b.reason)} · v{b.version}</span>
+                  <span style={{ fontWeight: 400, color: 'var(--text-muted)' }}> · {backupReasonLabel(b.reason)} · v{b.version}</span>
                 </div>
-                <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)', marginTop: 2 }}>{summaryOf(b)}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>{summaryOf(b)}</div>
               </div>
               <SafetyButton label={open?.id === b.id ? 'Hide' : 'Look inside'} disabled={busy} onClick={() => { void toggle(b.id); }} />
               <SafetyButton label="Restore everything" accent={accent} disabled={busy} onClick={() => {
@@ -182,7 +182,7 @@ export function SettingsRecovery({ problem, accent, current, migrate, onRetry, o
   const latest = backups[0];
 
   return (
-    <div role="alertdialog" aria-label="Settings could not be loaded" style={{
+    <div style={{
       position: 'fixed', inset: 0, zIndex: 3000, background: '#090a0d', color: '#fff',
       display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, boxSizing: 'border-box',
     }}>
@@ -200,7 +200,7 @@ export function SettingsRecovery({ problem, accent, current, migrate, onRetry, o
               : 'The file is there but could not be opened. Another program, such as a backup tool or antivirus, may be using it. Nothing has been overwritten.'}
         </div>
         {(problem.path || problem.reason) && (
-          <div style={{ ...safetyErrorStyle, color: 'rgba(255,255,255,0.45)', fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+          <div style={{ ...safetyErrorStyle, color: 'var(--text-muted)', fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
             {[problem.path, problem.reason].filter(Boolean).join(' · ')}
           </div>
         )}

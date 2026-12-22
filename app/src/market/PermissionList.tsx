@@ -16,7 +16,7 @@ export function PermissionList({ item, accent }: {
   const { permissions } = item;
   if (permissions.length === 0) {
     return (
-      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
         {describeNoPermissions(item.trust, item.id)}
       </div>
     );

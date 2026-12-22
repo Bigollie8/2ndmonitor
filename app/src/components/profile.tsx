@@ -11,6 +11,7 @@ import { TILE_META } from '../state/tileMeta';
 import { createBackupQuietly } from '../state/settingsBackups';
 import type { BuiltinTileType } from '../state/layout';
 import { shortcutLabel } from '../state/platform';
+import { ModalPanel } from './ModalPanel';
 
 const CARD_PALETTE = [
   '#a78bfa', '#f59e0b', '#22d3ee', '#22c55e',
@@ -184,7 +185,7 @@ export function ProfileSwitcher({
       background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(12px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <ModalPanel label="Switch profile" onClick={(e) => e.stopPropagation()} style={{
         width: 1600, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto', padding: 32, borderRadius: 18,
         background: 'var(--surface-overlay, rgba(15,17,22,0.95))',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -192,7 +193,7 @@ export function ProfileSwitcher({
       }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginBottom: 8 }}>
           <h2 style={{ fontSize: 28, margin: 0, fontWeight: 700, letterSpacing: '-0.02em' }}>Switch profile</h2>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{shortcutLabel('mod+1-9')}</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{shortcutLabel('mod+1-9')}</span>
         </div>
         <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.55)', margin: '0 0 32px 0' }}>
           Each profile owns its own tile layout and visibility. Other settings (todos, weather, viz) stay shared across profiles.
@@ -225,7 +226,7 @@ export function ProfileSwitcher({
           </button>
         </div>
         <div style={{ marginTop: 24, display: 'flex', gap: 12, alignItems: 'center' }}>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', flex: 1 }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', flex: 1 }}>
             Click a card name to rename. Click the swatch to recolor.
           </span>
           {importError && (
@@ -263,7 +264,7 @@ export function ProfileSwitcher({
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Import profile…</button>
           <button onClick={onClose} style={{
-            padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '10px 16px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Esc</button>
@@ -276,7 +277,7 @@ export function ProfileSwitcher({
           }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
               <span style={{ fontSize: 13, fontWeight: 600 }}>Export setup — {orientation}</span>
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 All tiles selected = the whole arrangement. Untick to share just a subset.
               </span>
             </div>
@@ -301,7 +302,7 @@ export function ProfileSwitcher({
                 );
               })}
               {activeTiles.length === 0 && (
-                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>This orientation has no tiles.</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>This orientation has no tiles.</span>
               )}
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
@@ -311,7 +312,7 @@ export function ProfileSwitcher({
                 style={{
                   padding: '8px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
                   background: setupPicker.size > 0 ? accent : 'rgba(255,255,255,0.06)',
-                  color: setupPicker.size > 0 ? '#000' : 'rgba(255,255,255,0.4)',
+                  color: setupPicker.size > 0 ? '#000' : 'var(--text-disabled)',
                   border: 'none', cursor: setupPicker.size > 0 ? 'pointer' : 'not-allowed',
                 }}
               >Export {setupPicker.size} tile{setupPicker.size === 1 ? '' : 's'}</button>
@@ -340,7 +341,7 @@ export function ProfileSwitcher({
             onCancel={() => setImportPending(null)}
           />
         )}
-      </div>
+      </ModalPanel>
     </div>
   );
 }
@@ -380,12 +381,15 @@ function ProfileCard({
       boxShadow: active ? `0 12px 40px -8px ${profile.color}66` : 'none',
       display: 'flex', flexDirection: 'column',
     }}>
-      <button onClick={onSelect} style={{ all: 'unset', cursor: 'pointer', display: 'block' }}>
+      <button onClick={onSelect} aria-label={`Switch to ${profile.name}`} className="focus-cover" style={{
+        display: 'block', padding: 0, border: 'none', background: 'none',
+        color: 'inherit', textAlign: 'left', cursor: 'pointer',
+      }}>
         <LayoutPreview tiles={profile.landscape.tiles} color={profile.color} />
       </button>
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label title="Profile color" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
+          <label title="Profile color" className="focus-row" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
             <span style={{
               width: 14, height: 14, borderRadius: 3, background: profile.color,
               border: '1px solid rgba(255,255,255,0.18)',
@@ -393,6 +397,7 @@ function ProfileCard({
             <input
               type="color"
               value={profile.color}
+              aria-label={`${profile.name} color`}
               onChange={(e) => onRecolor(e.target.value)}
               style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
             />
@@ -412,7 +417,6 @@ function ProfileCard({
                 background: 'rgba(255,255,255,0.06)',
                 border: '1px solid rgba(255,255,255,0.12)',
                 color: '#fff', padding: '3px 6px', borderRadius: 4,
-                outline: 'none',
               }}
             />
           ) : (
@@ -438,25 +442,27 @@ function ProfileCard({
           <button
             onClick={onExport}
             title="Export profile to a JSON file (map positions are stripped)"
+            aria-label={`Export ${profile.name}`}
             style={{
               fontSize: 13, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
-              color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
+              color: 'var(--text-muted)', cursor: 'pointer',
             }}
           >⇩</button>
           <button
             onClick={onDelete}
             disabled={!canDelete}
             title={canDelete ? 'Delete profile' : 'Cannot delete the only profile'}
+            aria-label={`Delete ${profile.name}`}
             style={{
               fontSize: 14, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
-              color: canDelete ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.15)',
+              color: canDelete ? 'var(--text-muted)' : 'var(--text-disabled)',
               cursor: canDelete ? 'pointer' : 'not-allowed',
             }}
           >🗑</button>
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}{shortcut && ` · ${shortcut}`}
         </div>
       </div>
@@ -487,7 +493,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
       background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <ModalPanel label={`Import ${parsed.name}`} onClick={(e) => e.stopPropagation()} style={{
         maxHeight: '88vh', overflowY: 'auto', width: 480, maxWidth: 'calc(100vw - 48px)', padding: 20, borderRadius: 12,
         background: 'var(--surface-overlay, rgba(20,22,28,0.96))',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -511,7 +517,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
         ))}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
           <button onClick={onCancel} style={{
-            padding: '8px 14px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '8px 14px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Cancel</button>
@@ -523,7 +529,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
             }}
           >Import</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

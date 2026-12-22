@@ -86,7 +86,7 @@ export function MarketCard({
           ? `1px solid ${accent}aa`
           : item.installed ? `1px solid ${accent}33` : '1px solid rgba(255,255,255,0.07)',
         boxShadow: selected ? `0 0 0 1px ${accent}55` : undefined,
-        outline: 'none',
+        outlineOffset: -2, // carousels clip anything drawn outside the card
       }}
     >
       <div style={{
@@ -136,7 +136,7 @@ export function MarketCard({
           <span key={b.text} title={b.title} style={{
             fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
             padding: '2px 5px', borderRadius: 4, textTransform: 'uppercase',
-            color: b.tone === 'warn' ? '#fbbf24' : 'rgba(255,255,255,0.5)',
+            color: b.tone === 'warn' ? '#fbbf24' : 'var(--text-muted)',
             background: b.tone === 'warn' ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.05)',
           }}>{b.text}</span>
         ))}
@@ -161,7 +161,7 @@ export function MarketCard({
         />
         <div style={{ flex: 1 }} />
         {item.downloads != null && (
-          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {item.downloads} installs
           </span>
         )}

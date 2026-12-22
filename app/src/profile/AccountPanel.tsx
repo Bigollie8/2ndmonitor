@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { cfgUrl } from '../state/marketplaceConfig';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -33,6 +33,7 @@ const PROFILE_COLOURS = [
 ];
 
 export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: boolean }) {
+  const fieldId = useId();
   const [account, setAccount] = useState<Account | null>(null);
   const [handleDraft, setHandleDraft] = useState('');
   const [name, setName] = useState('');
@@ -79,7 +80,7 @@ export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: b
 
   if (!signedIn) {
     return (
-      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
         Sign in above to set up your creator profile.
       </div>
     );
@@ -129,10 +130,10 @@ export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: b
   const field = {
     padding: '5px 9px', fontSize: 11.5, borderRadius: 6, width: '100%',
     background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.9)',
-    border: '1px solid rgba(255,255,255,0.1)', outline: 'none', fontFamily: 'inherit',
+    border: '1px solid rgba(255,255,255,0.1)', fontFamily: 'inherit',
   } as const;
   const label = {
-    display: 'block', fontSize: 10.5, color: 'rgba(255,255,255,0.45)', marginBottom: 3,
+    display: 'block', fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 3,
   } as const;
   const button = (enabled: boolean) => ({
     padding: '4px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
@@ -147,18 +148,18 @@ export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: b
           testing turned up. The masked email stays because it is the one
           identity fact the header does not carry. */}
       {account?.email && (
-        <div style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+        <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {account.email}
         </div>
       )}
 
       {account?.handle ? (
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
+        <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
           Your handle is set. Changing it would break links to your work, so an admin has to do it.
         </div>
       ) : (
         <div>
-          <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.5)', marginBottom: 5 }}>
+          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 5 }}>
             Choose a handle — 3–24 characters, letters, numbers, hyphens and underscores.
             You need one before you can publish, and it cannot be changed afterwards.
           </div>
@@ -179,31 +180,31 @@ export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: b
           moment you type, so a filled-in form became three unexplained
           boxes. */}
       <div>
-        <label style={label}>Display name</label>
-        <input value={name} onChange={(e) => setName(e.target.value)}
+        <label htmlFor={`${fieldId}-name`} style={label}>Display name</label>
+        <input id={`${fieldId}-name`} value={name} onChange={(e) => setName(e.target.value)}
           placeholder="Optional — your handle shows when blank" maxLength={40} style={field} />
       </div>
       <div>
-        <label style={label}>Bio</label>
-        <textarea value={bio} onChange={(e) => setBio(e.target.value)}
+        <label htmlFor={`${fieldId}-bio`} style={label}>Bio</label>
+        <textarea id={`${fieldId}-bio`} value={bio} onChange={(e) => setBio(e.target.value)}
           placeholder="A line about what you make" rows={2} maxLength={280}
           style={{ ...field, resize: 'vertical' }} />
-        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)', marginTop: 3 }}>
+        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
           {bio.length}/280
         </div>
       </div>
       <div>
-        <label style={label}>Links</label>
-        <textarea value={links} onChange={(e) => setLinks(e.target.value)}
+        <label htmlFor={`${fieldId}-links`} style={label}>Links</label>
+        <textarea id={`${fieldId}-links`} value={links} onChange={(e) => setLinks(e.target.value)}
           placeholder="https://example.com"
           rows={3} style={{ ...field, resize: 'vertical', fontFamily: MONO, fontSize: 10.5 }} />
-        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)', marginTop: 3 }}>
+        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
           One per line, up to three, https only
         </div>
       </div>
 
       <div>
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', marginBottom: 5 }}>
+        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 5 }}>
           Profile colour
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>

@@ -139,6 +139,8 @@ export function PomodoroTile({
       <button
         onClick={() => setSettings({ ...settings, soundEnabled: !settings.soundEnabled })}
         title={settings.soundEnabled ? 'Sound on' : 'Sound off'}
+        aria-label="Sound"
+        aria-pressed={settings.soundEnabled}
         style={iconBtnStyle(settings.soundEnabled, accent)}
       >
         {settings.soundEnabled ? '🔔' : '🔕'}
@@ -147,6 +149,8 @@ export function PomodoroTile({
         <button
           onClick={() => setShowSettings((s) => !s)}
           title="Settings"
+          aria-label="Pomodoro settings"
+          aria-expanded={showSettings}
           style={iconBtnStyle(showSettings, accent)}
         >⚙</button>
       )}
@@ -269,6 +273,7 @@ function SettingsPopover({
         <span style={{ fontSize: 11, fontWeight: 600, color: '#fff' }}>Settings</span>
         <button
           onClick={onClose}
+          aria-label="Close settings"
           style={{
             padding: '2px 7px', fontSize: 11, borderRadius: 4,
             background: 'transparent', color: 'rgba(255,255,255,0.55)',

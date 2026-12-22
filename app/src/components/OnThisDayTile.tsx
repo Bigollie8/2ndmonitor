@@ -35,7 +35,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
   const items: OnThisDayItem[] = data ? data[tab] : [];
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.45)',
+      fontSize: 10, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{new Date(`${day}T12:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</span>
   );

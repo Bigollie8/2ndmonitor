@@ -86,7 +86,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
           flexShrink: 0,
         }}>
           <div style={{
-            fontSize: 9, color: 'rgba(255,255,255,0.45)',
+            fontSize: 9, color: 'var(--text-muted)',
             textTransform: 'uppercase', letterSpacing: '.06em',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}>now</div>
@@ -96,7 +96,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
             </span>
             {current?.title && !current.away && (
               <span style={{
-                fontSize: 10, color: 'rgba(255,255,255,0.5)', flex: 1,
+                fontSize: 10, color: 'var(--text-muted)', flex: 1,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}>{current.title}</span>
             )}
@@ -105,7 +105,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
         {/* Today's totals */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
           {sorted.length === 0 && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 4 }}>
+            <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>
               Tracking…
             </div>
           )}
@@ -131,7 +131,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
                   <span style={{ color: accent, minWidth: 50, textAlign: 'right' }}>
                     {formatTime(sec)}
                   </span>
-                  <span style={{ color: 'rgba(255,255,255,0.4)', minWidth: 38, textAlign: 'right' }}>
+                  <span style={{ color: 'var(--text-muted)', minWidth: 38, textAlign: 'right' }}>
                     {pct.toFixed(0)}%
                   </span>
                 </div>

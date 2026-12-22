@@ -54,7 +54,7 @@ export function FilterChips({ accent, facets, onRemove, onClear }: {
         onClick={onClear}
         style={{
           padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontFamily: MONO,
-          background: 'transparent', color: 'rgba(255,255,255,0.5)',
+          background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
         }}
       >Clear all</button>

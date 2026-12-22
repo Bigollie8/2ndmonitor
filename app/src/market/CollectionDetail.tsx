@@ -33,7 +33,7 @@ export function CollectionDetail({
 }) {
   if (!collection) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         That collection is no longer published.
       </div>
     );
@@ -87,7 +87,7 @@ export function CollectionDetail({
         // A collection naming only unknown bundles renders empty rather than
         // erroring — the server's list is not validated against this client's
         // index, and a missing member is a curation problem, not a crash.
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
           None of this collection's bundles are in the catalog right now.
         </div>
       )}

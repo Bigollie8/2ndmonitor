@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMarketplaceAuth, register, verifyAccount } from '../state/marketplaceAuth';
 import { cfgUrl } from '../state/marketplaceConfig';
 
@@ -11,10 +11,10 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const fieldInputStyle: React.CSSProperties = {
   width: '100%', fontSize: 11.5, padding: '6px 9px', marginTop: 3,
   background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 6, color: '#fff', outline: 'none', boxSizing: 'border-box',
+  borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 10.5, color: 'rgba(255,255,255,0.45)',
+  fontSize: 10.5, color: 'var(--text-muted)',
 };
 
 function ActionButton({ label, onClick, accent }: { label: string; onClick: () => void; accent?: string }) {
@@ -40,6 +40,7 @@ function ActionButton({ label, onClick, accent }: { label: string; onClick: () =
  *  away. */
 export function AccountSignIn({ accent }: { accent: string }) {
   const { state, signIn, signOut } = useMarketplaceAuth();
+  const fieldId = useId();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   // Until 0.9.0 there was no way to create an account from inside the app at
@@ -137,13 +138,14 @@ export function AccountSignIn({ accent }: { accent: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 460 }}>
-      <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
         {mode === 'register' ? 'Creating an account on' : 'Signing in to'}{' '}
         <span style={{ fontFamily: MONO, color: accent }}>{targetHost}</span>
       </div>
       <div>
-        <label style={fieldLabelStyle}>Email</label>
+        <label htmlFor={`${fieldId}-email`} style={fieldLabelStyle}>Email</label>
         <input
+          id={`${fieldId}-email`}
           type="email" value={email}
           onChange={(e) => setEmail(e.target.value)}
           disabled={busy}
@@ -153,8 +155,9 @@ export function AccountSignIn({ accent }: { accent: string }) {
         />
       </div>
       <div>
-        <label style={fieldLabelStyle}>Password</label>
+        <label htmlFor={`${fieldId}-password`} style={fieldLabelStyle}>Password</label>
         <input
+          id={`${fieldId}-password`}
           type="password" value={password}
           onChange={(e) => setPassword(e.target.value)}
           disabled={busy}
@@ -166,15 +169,16 @@ export function AccountSignIn({ accent }: { accent: string }) {
           style={fieldInputStyle}
         />
         {mode === 'register' && (
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', marginTop: 4 }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
             At least 8 characters.
           </div>
         )}
       </div>
       {mode === 'register' && (
         <div>
-          <label style={fieldLabelStyle}>Invite code</label>
+          <label htmlFor={`${fieldId}-invite`} style={fieldLabelStyle}>Invite code</label>
           <input
+            id={`${fieldId}-invite`}
             value={invite}
             onChange={(e) => setInvite(e.target.value)}
             placeholder="XXXX-XXXX-XXXX"
@@ -185,7 +189,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
           />
           {/* Said plainly, because "leave it blank" only works on a server
               that can send mail — and this one may not be able to. */}
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', marginTop: 4, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
             A code gets you in straight away. Without one, this marketplace has to
             email you a confirmation — which only works if its owner has set up mail.
           </div>
@@ -226,7 +230,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
           }}
           style={{
             background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-            fontSize: 11, color: 'rgba(255,255,255,0.5)', textDecoration: 'underline',
+            fontSize: 11, color: 'var(--text-muted)', textDecoration: 'underline',
           }}
         >
           {mode === 'sign-in' ? 'Create an account' : 'I already have an account'}

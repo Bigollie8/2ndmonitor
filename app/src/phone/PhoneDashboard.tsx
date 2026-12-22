@@ -148,7 +148,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         <button onClick={() => setSheet('profiles')} style={headerBtn} aria-label="Switch profile">
           <span style={{ width: 9, height: 9, borderRadius: 3, background: active?.color ?? accent }} />
           <span style={{ fontSize: 16, fontWeight: 700, color: '#fff' }}>{active?.name ?? 'Profile'}</span>
-          <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>▾</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>▾</span>
         </button>
         <div style={{ flex: 1 }} />
         <button onClick={() => p.setEditMode(!editMode)} style={{
@@ -206,9 +206,9 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
                 <span style={{ width: 28, textAlign: 'center', fontSize: 16, color: accent }}>{e.meta.icon}</span>
                 <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
                   <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: '#fff' }}>{e.meta.label}</span>
-                  <span style={{ display: 'block', fontSize: 12, color: 'rgba(255,255,255,0.5)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.meta.description}</span>
+                  <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.meta.description}</span>
                 </span>
-                <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)' }}>{disabled ? 'Added' : '+'}</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{disabled ? 'Added' : '+'}</span>
               </button>
             );
           })}
@@ -295,7 +295,7 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
         padding: '8px 8px calc(env(safe-area-inset-bottom, 0px) + 12px)', width: '100%', maxWidth: 560, margin: '0 auto',
       }}>
         <div style={{ width: 36, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.2)', margin: '4px auto 8px' }} />
-        {title && <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.5)', padding: '4px 12px 8px', letterSpacing: 0.4 }}>{title}</div>}
+        {title && <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-muted)', padding: '4px 12px 8px', letterSpacing: 0.4 }}>{title}</div>}
         {children}
       </div>
     </div>

@@ -23,12 +23,12 @@ export function NetworkServicesList() {
           }}>
             {([['Sends', s.sends], ['When', s.when], ['To stop', s.stop]] as const).map(([k, text]) => (
               <div key={k} style={{ display: 'contents' }}>
-                <span style={{ color: 'rgba(255,255,255,0.4)' }}>{k}</span><span>{text}</span>
+                <span style={{ color: 'var(--text-muted)' }}>{k}</span><span>{text}</span>
               </div>
             ))}
           </div>
           {s.hosts.length > 0 && (
-            <div style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)', marginTop: 5, overflowWrap: 'anywhere' }}>
+            <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 5, overflowWrap: 'anywhere' }}>
               {s.hosts.join(' · ')}
             </div>
           )}

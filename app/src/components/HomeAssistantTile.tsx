@@ -90,7 +90,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.45)',
+      fontSize: 10, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{configured ? `${entities.length} ${entities.length === 1 ? 'entity' : 'entities'}` : loaded ? 'not connected' : ''}</span>
   );
@@ -178,7 +178,7 @@ function MissingRow({ id }: { id: string }) {
       title="Home Assistant has no entity with this id. It may be mistyped, renamed or removed."
       style={{
         display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px', fontSize: 11.5,
-        border: '1px dashed rgba(255,255,255,0.12)', borderRadius: 5, color: 'rgba(255,255,255,0.5)',
+        border: '1px dashed rgba(255,255,255,0.12)', borderRadius: 5, color: 'var(--text-muted)',
       }}
     >
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{id}</span>

@@ -31,7 +31,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
   const field = {
     padding: '5px 10px', fontSize: 11.5, borderRadius: 6,
     background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.9)',
-    border: '1px solid rgba(255,255,255,0.1)', outline: 'none',
+    border: '1px solid rgba(255,255,255,0.1)',
   } as const;
 
   return (
@@ -54,7 +54,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
         color: accent, textTransform: 'uppercase',
       }}>Marketplace</span>
 
-      <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+      <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
         {totalCount} item{totalCount === 1 ? '' : 's'}
       </span>
 
@@ -77,7 +77,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
             style={{
               position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 13, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         )}
@@ -129,7 +129,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
         aria-label="Close the market"
         style={{
           background: 'transparent', border: 'none', cursor: 'pointer',
-          color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+          color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
         }}
       >×</button>
     </div>

@@ -50,7 +50,7 @@ export function TileEmpty({ icon, line }: { icon: React.ReactNode; line: React.R
   return (
     <div style={{ ...fill, gap: 8 }}>
       <span aria-hidden style={{ fontSize: 18, lineHeight: 1, color: 'rgba(255,255,255,0.25)' }}>{icon}</span>
-      <div style={{ fontSize: 11, lineHeight: 1.5, color: 'rgba(255,255,255,0.45)', maxWidth: 260 }}>{line}</div>
+      <div style={{ fontSize: 11, lineHeight: 1.5, color: 'var(--text-muted)', maxWidth: 260 }}>{line}</div>
     </div>
   );
 }

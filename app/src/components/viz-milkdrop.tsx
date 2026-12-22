@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useKeyboardFocusWithin } from './useKeyboardFocusWithin';
 import { getVizHoldWhenQuiet, type VizProps } from './viz';
 import { SandboxVizSurface } from './viz-sandbox-surface';
 import { MILKDROP_FRAME_CODE } from './milkdrop-code';
@@ -86,6 +87,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
   const [presetLabel, setPresetLabel] = useState('');
   const [toast, setToast] = useState('');
   const [hovered, setHovered] = useState(false);
+  const { focusWithin, focusProps } = useKeyboardFocusWithin();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(() => localStorage.getItem(LS_AUTO) !== 'off');
@@ -423,16 +425,16 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
       {presetLabel && (
         <div style={{
           position: 'absolute', left: 10, bottom: 8, fontSize: 10, zIndex: 2,
-          color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
         }}>{presetLabel}</div>
       )}
 
-      <div style={{
+      <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6, zIndex: 2,
-        opacity: hovered || pickerOpen ? 1 : 0, transition: 'opacity 160ms ease',
-        pointerEvents: hovered || pickerOpen ? 'auto' : 'none',
+        opacity: hovered || focusWithin || pickerOpen ? 1 : 0, transition: 'opacity 160ms ease',
+        pointerEvents: hovered || focusWithin || pickerOpen ? 'auto' : 'none',
       }}>
         {(() => {
           const current = libraryRef.current[indexRef.current];
@@ -442,6 +444,8 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
           return (
             <button
               style={{ ...chip, color: tinted ? accent : 'rgba(255,255,255,0.85)' }}
+              aria-label="Tint with accent colors"
+              aria-pressed={tinted}
               title={tinted
                 ? 'Tinted with your accent colors — click for the canonical Tron palette'
                 : 'Canonical Tron palette — click to tint with your accent colors'}
@@ -453,17 +457,19 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
             >◐</button>
           );
         })()}
-        <button style={chip} title="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
-        <button style={chip} title="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
-        <button style={chip} title="Next preset" onClick={() => advance('next', 1.0)}>›</button>
+        <button style={chip} title="Previous preset" aria-label="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
+        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
+        <button style={chip} title="Next preset" aria-label="Next preset" onClick={() => advance('next', 1.0)}>›</button>
         <button
           style={{ ...chip, color: autoAdvance ? accent : 'rgba(255,255,255,0.85)' }}
+          aria-label="Auto-advance presets"
+          aria-pressed={autoAdvance}
           title={autoAdvance
             ? 'Auto-advance on — follows the music (new song, energy shifts) — click to hold current preset'
             : 'Auto-advance off — click to follow the music (new song, energy shifts)'}
           onClick={toggleAuto}
         >{autoAdvance ? '▶' : '⏸'}</button>
-        <button style={chip} title="Preset picker" onClick={() => setPickerOpen((o) => !o)}>☰</button>
+        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}>☰</button>
       </div>
 
       {toast && (
@@ -512,7 +518,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
       <div key={source}>
         <div style={{
           padding: '8px 12px 4px', fontSize: 10, fontWeight: 600, letterSpacing: '0.06em',
-          textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)',
+          textTransform: 'uppercase', color: 'var(--text-muted)',
         }}>{title}</div>
         {items.map(({ entry, index }) => {
           const failure = failures.get(entry.key);
@@ -524,7 +530,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
               onClick={() => onPick(index)}
               style={{
                 padding: '5px 12px', fontSize: 12, cursor: 'pointer',
-                color: failure ? 'rgba(255,255,255,0.35)' : active ? accent : 'rgba(255,255,255,0.8)',
+                color: failure ? 'var(--text-muted)' : active ? accent : 'rgba(255,255,255,0.8)',
                 background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
@@ -554,7 +560,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
         {renderGroup('bundled', `Bundled · ${bundledCount}`)}
         {renderGroup('user', `Your presets — ${USER_PRESETS_HINT}`)}
         <div style={{
-          padding: '8px 12px', fontSize: 10, color: 'rgba(255,255,255,0.35)',
+          padding: '8px 12px', fontSize: 10, color: 'var(--text-muted)',
           borderTop: '1px solid rgba(255,255,255,0.06)',
         }}>
           Drop Butterchurn .json presets in the folder above. MilkDrop 2 presets only — .milk2 (MilkDrop 3) is not supported.
@@ -563,7 +569,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
           padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8,
         }}>
-          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)', paddingTop: 5 }}>Cloud</div>
+          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', paddingTop: 5 }}>Cloud</div>
           <PresetCloudSync accent={accent} />
         </div>
         <div style={{
@@ -596,7 +602,7 @@ function MilkdropPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         }}>
           MilkDrop
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
           MilkDrop 2 presets · WebGL — renders live outside the gallery
         </div>
       </div>

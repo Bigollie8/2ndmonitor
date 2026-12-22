@@ -175,7 +175,7 @@ function ButtonCell({
       {editing && (
         <span style={{
           position: 'absolute', top: 4, right: 6,
-          fontSize: 10, color: 'rgba(255,255,255,0.5)',
+          fontSize: 10, color: 'var(--text-muted)',
         }}>✏</span>
       )}
       <span style={{ fontSize: 22, lineHeight: 1 }}>{button.icon}</span>
@@ -205,12 +205,13 @@ function PlaceholderCell({
     <button
       onClick={onClick}
       title="Add button"
+      aria-label="Add button"
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: 'rgba(255,255,255,0.02)',
         border: `1px dashed ${accent}33`,
         borderRadius: 8, cursor: 'pointer',
-        color: 'rgba(255,255,255,0.3)',
+        color: 'var(--text-muted)',
       }}
     >
       <span style={{ fontSize: 22 }}>+</span>
@@ -223,6 +224,7 @@ function SizeButton({ onClick, title, children }: { onClick: () => void; title: 
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
       style={{
         padding: '3px 6px', fontSize: 10, fontWeight: 600, borderRadius: 4,
         background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',

@@ -4,6 +4,7 @@ import type { VizMode } from '../types';
 import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
+import { ModalPanel } from './ModalPanel';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -74,7 +75,7 @@ export function VizGallery({
   const focusedStyle = focused ? vizStyles.find((s) => s.id === focused) : null;
 
   return (
-    <div onClick={onClose} style={{
+    <ModalPanel label="Visualizer gallery" onClick={onClose} style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-overlay, rgba(6,7,10,0.92))', backdropFilter: 'blur(20px)',
       overflowY: 'auto',
@@ -97,7 +98,7 @@ export function VizGallery({
             }} />
             <h1 style={{ fontSize: 22, margin: 0, fontWeight: 700, letterSpacing: '-0.02em' }}>Visualizer Gallery</h1>
           </div>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
             {vizStyles.length} styles · live preview · click a card to apply
           </span>
           <div style={{ flex: 1 }} />
@@ -116,7 +117,7 @@ export function VizGallery({
             borderRadius: 6, cursor: 'pointer',
           }}>Get more →</button>
           <button onClick={onClose} style={{
-            padding: '6px 12px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '6px 12px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.1)',
             borderRadius: 6, cursor: 'pointer',
           }}>Esc</button>
@@ -140,9 +141,9 @@ export function VizGallery({
                   textTransform: 'uppercase', color: 'rgba(255,255,255,0.85)',
                   fontFamily: 'var(--font-display, inherit)',
                 }}>{title}</h2>
-                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>{blurb}</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{blurb}</span>
                 <span style={{
-                  fontSize: 10, color: 'rgba(255,255,255,0.3)',
+                  fontSize: 10, color: 'var(--text-muted)',
                   fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 }}>{members.length}</span>
               </div>
@@ -172,7 +173,7 @@ export function VizGallery({
       </div>
 
       {focusedStyle && (
-        <div onClick={() => setFocused(null)} style={{
+        <ModalPanel label={`${focusedStyle.label} preview`} onClick={() => setFocused(null)} style={{
           position: 'fixed', inset: 0, zIndex: 100,
           background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(12px)',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
@@ -180,7 +181,7 @@ export function VizGallery({
         }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, width: '90%', maxWidth: 1600 }}>
             <h2 style={{ fontSize: 28, margin: 0, fontWeight: 700 }}>{focusedStyle.label}</h2>
-            <span style={{ fontSize: 13, color: 'rgba(255,255,255,0.5)' }}>{focusedStyle.desc}</span>
+            <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{focusedStyle.desc}</span>
             <div style={{ flex: 1 }} />
             <button onClick={(e) => { e.stopPropagation(); onPick(focusedStyle.id); onClose(); }} style={{
               padding: '8px 14px', fontSize: 12, color: '#000', fontWeight: 700,
@@ -214,9 +215,9 @@ export function VizGallery({
                 catalogRemoved={catalogRemoved} />
             )}
           </div>
-        </div>
+        </ModalPanel>
       )}
-    </div>
+    </ModalPanel>
   );
 }
 
@@ -307,6 +308,7 @@ function GalleryCard({
         }}>{String(index).padStart(2, '0')}</div>
         <button onClick={(e) => { e.stopPropagation(); onFocus(); }}
           title="Open fullscreen preview"
+          aria-label={`Preview ${style.label} full screen`}
           style={{
             position: 'absolute', top: 12, right: 12,
             width: 26, height: 26, borderRadius: 6,
@@ -348,9 +350,9 @@ function GalleryCard({
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'baseline', gap: 12 }}>
         <div style={{ flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3 }}>{style.label}</div>
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>{style.desc}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{style.desc}</div>
         </div>
-        <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.3)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+        <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '.06em' }}>
           #{style.id}
         </span>
       </div>
@@ -383,10 +385,10 @@ function BundleCard({ style, accent, accent2 }: { style: VizStyleEntry; accent: 
     }}>
       <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.01em' }}>{style.label}</div>
       {style.author && (
-        <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>by {style.author}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>by {style.author}</div>
       )}
       {style.version && (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           v{style.version}
         </div>
       )}

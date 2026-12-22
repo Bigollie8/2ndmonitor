@@ -75,7 +75,7 @@ export interface FlareSeverity {
 
 export function flareSeverity(letter: SolarXrayReading['classLetter']): FlareSeverity {
   switch (letter) {
-    case 'A': return { label: 'quiet',    color: 'rgba(255,255,255,0.5)' };
+    case 'A': return { label: 'quiet',    color: 'var(--text-muted)' };
     case 'B': return { label: 'low',      color: '#22c55e' };
     case 'C': return { label: 'minor',    color: '#facc15' };
     case 'M': return { label: 'moderate', color: '#fb923c' };

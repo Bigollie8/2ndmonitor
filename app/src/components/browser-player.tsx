@@ -165,7 +165,7 @@ function SuppressedNotice() {
     <div style={{
       position: 'absolute', inset: 0,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      color: 'rgba(255,255,255,0.5)', fontSize: 12,
+      color: 'var(--text-muted)', fontSize: 12,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>
       Browser hidden while overlay is open
@@ -189,9 +189,9 @@ function ChromeBar({ onHome, onExit }: {
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
       display: 'flex', alignItems: 'center', gap: 6, padding: '0 10px',
     }}>
-      <button onClick={onHome} style={btn} title="Home">🏠</button>
+      <button onClick={onHome} style={btn} title="Home" aria-label="Home">🏠</button>
       <div style={{ flex: 1 }} />
-      <button onClick={onExit} style={btn} title="Exit to visualizer">✕</button>
+      <button onClick={onExit} style={btn} title="Exit to visualizer" aria-label="Exit to visualizer">✕</button>
     </div>
   );
 }

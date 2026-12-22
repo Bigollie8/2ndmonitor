@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useRef } from 'react';
+import { ModalPanel } from '../components/ModalPanel';
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])';
 
@@ -12,17 +13,17 @@ export const isDialogOpen = (): boolean => openCount > 0;
  *  Escape cancels THIS dialog and nothing underneath it. Focus moves in on
  *  open (to the element marked `data-dialog-initial`, which should be Cancel,
  *  so a stray Enter never grants anything), stays in while it is open, and
- *  goes back where it was on close. */
+ *  goes back where it was on close (ModalPanel does that, and makes the
+ *  dashboard behind inert). */
 export function Dialog({ title, width, busy = false, onCancel, children }: {
-  title: ReactNode;
+  title: string;
   width: number | string;
   /** Work is running that closing would not stop, so Escape does nothing. */
   busy?: boolean;
   onCancel: () => void;
-  children: ReactNode;
+  children: React.ReactNode;
 }) {
-  const titleId = useId();
-  const panelRef = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   const busyRef = useRef(busy);
@@ -30,9 +31,8 @@ export function Dialog({ title, width, busy = false, onCancel, children }: {
 
   useEffect(() => {
     openCount += 1;
-    const before = document.activeElement as HTMLElement | null;
-    const panel = panelRef.current;
-    (panel?.querySelector<HTMLElement>('[data-dialog-initial]') ?? panel)?.focus();
+    const panel = overlayRef.current?.querySelector<HTMLElement>('[data-modal-panel]');
+    panel?.querySelector<HTMLElement>('[data-dialog-initial]')?.focus();
 
     // Window + capture, so it runs even after focus has been lost to the body
     // (a focused button that becomes disabled drops it there) and before the
@@ -60,12 +60,12 @@ export function Dialog({ title, width, busy = false, onCancel, children }: {
     return () => {
       openCount -= 1;
       window.removeEventListener('keydown', onKey, true);
-      if (before?.isConnected) before.focus();
     };
   }, []);
 
   return (
     <div
+      ref={overlayRef}
       // Typing in a dialog must not reach the dashboard's single-key shortcuts.
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
@@ -75,23 +75,19 @@ export function Dialog({ title, width, busy = false, onCancel, children }: {
         background: 'rgba(0,0,0,0.55)',
       }}
     >
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
+      <ModalPanel
+        label={title}
         style={{
           width, maxWidth: '94vw', maxHeight: '84vh', overflowY: 'auto', padding: 18,
-          boxSizing: 'border-box', borderRadius: 12, outline: 'none',
+          boxSizing: 'border-box', borderRadius: 12,
           background: 'rgba(18,20,26,0.98)', border: '1px solid rgba(255,255,255,0.1)',
         }}
       >
-        <div id={titleId} style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
           {title}
         </div>
         {children}
-      </div>
+      </ModalPanel>
     </div>
   );
 }

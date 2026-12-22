@@ -76,7 +76,7 @@ export function PublishLayout({
   const field = {
     padding: '5px 9px', fontSize: 11.5, borderRadius: 6, width: '100%',
     background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.9)',
-    border: '1px solid rgba(255,255,255,0.1)', outline: 'none', fontFamily: 'inherit',
+    border: '1px solid rgba(255,255,255,0.1)', fontFamily: 'inherit',
   } as const;
 
   return (
@@ -100,7 +100,7 @@ export function PublishLayout({
       />
 
       <div style={{
-        fontSize: 10.5, color: 'rgba(255,255,255,0.5)', marginTop: 10, lineHeight: 1.5,
+        fontSize: 10.5, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.5,
       }}>
         This publishes the <strong>arrangement only</strong> — {tileCount} tile
         {tileCount === 1 ? '' : 's'} and your theme. Tile settings are never
@@ -134,12 +134,12 @@ export function PublishLayout({
         <div style={{ marginTop: 12 }}>
           <div style={{
             fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-            color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', marginBottom: 5,
+            color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 5,
           }}>Needs these bundles</div>
           <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
             {deps.join(', ')}
           </div>
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', marginTop: 3 }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 3 }}>
             Anyone installing this layout is asked to install these too, and told what each one can do.
           </div>
         </div>

@@ -38,19 +38,19 @@ export function CreatorsDirectory({ accent, onOpenCreator }: {
         spellCheck={false}
         style={{
           width: '100%', maxWidth: 340, padding: '7px 10px', fontSize: 12,
-          background: 'rgba(255,255,255,0.05)', color: '#fff', outline: 'none',
+          background: 'rgba(255,255,255,0.05)', color: '#fff',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, boxSizing: 'border-box',
         }}
       />
 
       {creators == null ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)', marginTop: 16 }}>Loading…</div>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>Loading…</div>
       ) : failed ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
           Could not reach the marketplace right now.
         </div>
       ) : creators.length === 0 ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
           {query ? `Nobody matches “${query}”.` : 'No creators yet.'}
         </div>
       ) : (
@@ -89,7 +89,7 @@ export function CreatorsDirectory({ accent, onOpenCreator }: {
                   <div style={{ marginTop: 4 }}>
                     <BadgeChips badges={c.badges} size="small" />
                   </div>
-                  <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.35)', marginTop: 4 }}>
+                  <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 4 }}>
                     {c.published} published · {c.followers} follower{c.followers === 1 ? '' : 's'}
                   </div>
                 </div>

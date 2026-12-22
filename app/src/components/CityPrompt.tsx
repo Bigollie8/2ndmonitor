@@ -39,13 +39,13 @@ export function CityPrompt({ accent, streamer, onPick }: {
           value={query} onChange={(e) => setQuery(e.target.value)}
           placeholder="Search a city…" aria-label="Search a city" spellCheck={false}
           style={{
-            width: '100%', maxWidth: 280, padding: '7px 10px', fontSize: 12, color: '#fff', outline: 'none', fontFamily: 'inherit',
+            width: '100%', maxWidth: 280, padding: '7px 10px', fontSize: 12, color: '#fff', fontFamily: 'inherit',
             background: 'var(--control-bg, rgba(0,0,0,0.3))', borderRadius: 'var(--control-radius, 6px)',
             border: '1px solid var(--control-border, rgba(255,255,255,0.12))',
           }}
         />
       )}
-      {note && <div role="status" style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)' }}>{note}</div>}
+      {note && <div role="status" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{note}</div>}
       <div style={{ width: '100%', maxWidth: 280, marginBottom: 'auto' }}>
         {results.map((r) => (
           <button key={`${r.lat},${r.lon}`} onClick={() => onPick({ label: r.label, lat: r.lat, lon: r.lon })} style={{

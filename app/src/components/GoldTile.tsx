@@ -29,11 +29,11 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
   const quote = poll.data?.find((q) => q.symbol === GOLD_SYMBOL) ?? poll.data?.[0];
   const gold = goldPricing(quote);
 
-  const changeColor = gold?.changePct == null ? 'rgba(255,255,255,0.4)'
+  const changeColor = gold?.changePct == null ? 'var(--text-muted)'
     : gold.changePct > 0 ? '#22c55e' : (gold.changePct < 0 ? '#ef4444' : 'rgba(255,255,255,0.7)');
 
   const headRight = (
-    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: MONO }}>
+    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
       Gold futures · USD
     </span>
   );
@@ -59,7 +59,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
                 fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)',
                 letterSpacing: '-0.02em',
               }}>${gold.perOz.toFixed(2)}</span>
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', fontFamily: MONO }}>/ oz t</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>/ oz t</span>
               <span style={{ marginLeft: 'auto', fontSize: 11.5, fontWeight: 600, color: changeColor, fontFamily: MONO }}>
                 {gold.changePct == null ? '' : `${gold.changePct >= 0 ? '+' : ''}${gold.changePct.toFixed(2)}%`}
               </span>
@@ -69,7 +69,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
                 fontSize: 20, fontWeight: 600, color: 'rgba(255,255,255,0.85)', lineHeight: 1,
                 fontFamily: MONO, letterSpacing: '-0.01em',
               }}>${gold.perGram.toFixed(2)}</span>
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', fontFamily: MONO }}>/ gram</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>/ gram</span>
             </div>
           </>
           )}

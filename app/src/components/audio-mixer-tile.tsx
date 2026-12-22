@@ -138,6 +138,8 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
         {status.installed && (
           <button
             onClick={() => onSet(!enabled, bands)}
+            aria-label="System equalizer"
+            aria-pressed={enabled}
             title={enabled ? 'Bypass the EQ (keeps your bands)' : 'Enable the EQ'}
             style={{
               background: enabled ? accent : 'rgba(255,255,255,0.06)',
@@ -242,7 +244,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
           borderRadius: 2, minHeight: value === 0 ? 0 : 2,
         }} />
       </div>
-      <div style={{ fontSize: 8.5, textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
+      <div style={{ fontSize: 8.5, textAlign: 'center', color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
     </div>
   );
 }
@@ -250,7 +252,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
 function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accent: string }) {
   const current = devices.find((d) => d.is_default);
   if (devices.length === 0) {
-    return <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>—</span>;
+    return <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>—</span>;
   }
   return (
     <select
@@ -262,6 +264,7 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
         }
       }}
       title="Default output device"
+      aria-label="Default output device"
       style={{
         background: 'rgba(0,0,0,0.3)',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -271,7 +274,6 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
         borderRadius: 4,
         padding: '2px 6px',
         maxWidth: 180,
-        outline: 'none',
         cursor: 'pointer',
         accentColor: accent,
       }}
@@ -330,7 +332,7 @@ function MasterRow({
       display: 'flex', alignItems: 'center', gap: 10,
       padding: '12px 14px', flexShrink: 0,
     }}>
-      <MuteButton muted={master?.mute ?? false} disabled={!master} accent={accent}
+      <MuteButton name="master volume" muted={master?.mute ?? false} disabled={!master} accent={accent}
                   onToggle={() => master && mixerControls.setMasterMute(!master.mute)} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
@@ -344,6 +346,7 @@ function MasterRow({
           </span>
         </div>
         <Slider
+          label="Master volume"
           trackRef={trackRef}
           value={master?.volume ?? 0}
           disabled={!master}
@@ -370,7 +373,7 @@ function SessionList({
     return (
       <div style={{
         flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: 'rgba(255,255,255,0.4)', fontSize: 11, padding: 16, textAlign: 'center',
+        color: 'var(--text-muted)', fontSize: 11, padding: 16, textAlign: 'center',
       }}>
         No apps playing audio
       </div>
@@ -418,20 +421,21 @@ function SessionRow({
         }}>
           <span title={displayName} style={{
             fontSize: 11.5,
-            color: session.mute ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.9)',
+            color: session.mute ? 'var(--text-muted)' : 'rgba(255,255,255,0.9)',
             fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             paddingRight: 8,
           }}>
             {displayName}
           </span>
           <span style={{
-            fontSize: 10, color: 'rgba(255,255,255,0.5)',
+            fontSize: 10, color: 'var(--text-muted)',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0,
           }}>
             {Math.round((session.mute ? 0 : session.volume) * 100)}%
           </span>
         </div>
         <Slider
+          label={`${displayName} volume`}
           value={session.volume}
           disabled={false}
           dimmed={session.mute}
@@ -442,6 +446,7 @@ function SessionRow({
       </div>
       {exe != null && (
         <SourceButton
+          name={displayName}
           active={isIncluded}
           atCap={atCap}
           accent={accent}
@@ -449,6 +454,7 @@ function SessionRow({
         />
       )}
       <MuteButton
+        name={displayName}
         muted={session.mute}
         disabled={false}
         accent={accent}
@@ -522,8 +528,8 @@ function hashColor(s: string): string {
 }
 
 function SourceButton({
-  active, atCap, accent, onToggle,
-}: { active: boolean; atCap: boolean; accent: string; onToggle: () => void }) {
+  name, active, atCap, accent, onToggle,
+}: { name: string; active: boolean; atCap: boolean; accent: string; onToggle: () => void }) {
   // Membership toggle in the visualizer's include set: from mix this starts
   // the set as [this app]; at the 4-app cap the add is refused, so disable
   // the button and say why rather than offering a silent no-op.
@@ -537,7 +543,8 @@ function SourceButton({
       onClick={onToggle}
       disabled={atCap}
       title={title}
-      aria-label={title}
+      aria-label={`${name} as a visualizer source`}
+      aria-pressed={active}
       style={{
         width: 26, height: 26, padding: 0, flexShrink: 0,
         background: active ? `${accent}22` : 'rgba(255,255,255,0.05)',
@@ -554,14 +561,14 @@ function SourceButton({
 }
 
 function MuteButton({
-  muted, disabled, accent, onToggle,
-}: { muted: boolean; disabled: boolean; accent: string; onToggle: () => void }) {
+  name, muted, disabled, accent, onToggle,
+}: { name: string; muted: boolean; disabled: boolean; accent: string; onToggle: () => void }) {
   return (
     <button
       onClick={onToggle}
       disabled={disabled}
       title={muted ? 'Unmute' : 'Mute'}
-      aria-label={muted ? 'Unmute' : 'Mute'}
+      aria-label={`${muted ? 'Unmute' : 'Mute'} ${name}`}
       style={{
         width: 26, height: 26, padding: 0, flexShrink: 0,
         background: muted ? `${accent}22` : 'rgba(255,255,255,0.05)',

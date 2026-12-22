@@ -51,7 +51,7 @@ export interface AqiCategory {
 
 /** US EPA AQI bands. */
 export function aqiCategory(aqi: number | null): AqiCategory {
-  if (aqi == null) return { label: '—', color: 'rgba(255,255,255,0.4)', hint: '' };
+  if (aqi == null) return { label: '—', color: 'var(--text-muted)', hint: '' };
   if (aqi <= 50)   return { label: 'Good',      color: '#22c55e', hint: '' };
   if (aqi <= 100)  return { label: 'Moderate',  color: '#facc15', hint: 'Sensitive groups: limit prolonged exertion' };
   if (aqi <= 150)  return { label: 'Unhealthy for sensitive groups', color: '#fb923c', hint: 'Sensitive groups: limit outdoor activity' };
@@ -68,7 +68,7 @@ export interface UvCategory {
 
 /** WHO UV index bands. */
 export function uvCategory(uv: number | null): UvCategory {
-  if (uv == null) return { label: '—', color: 'rgba(255,255,255,0.4)', hint: '' };
+  if (uv == null) return { label: '—', color: 'var(--text-muted)', hint: '' };
   if (uv < 3)  return { label: 'Low',       color: '#22c55e', hint: '' };
   if (uv < 6)  return { label: 'Moderate',  color: '#facc15', hint: 'Sunglasses + SPF 30+' };
   if (uv < 8)  return { label: 'High',      color: '#fb923c', hint: 'SPF 30+, hat, midday shade' };

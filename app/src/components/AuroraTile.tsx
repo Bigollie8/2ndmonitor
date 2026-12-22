@@ -32,7 +32,7 @@ const VIS_LABEL: Record<AuroraVisibility, string> = {
 };
 
 const VIS_COLOR: Record<AuroraVisibility, string> = {
-  unlikely: 'rgba(255,255,255,0.45)',
+  unlikely: 'var(--text-muted)',
   horizon: '#22d3ee',
   overhead: '#a78bfa',
 };
@@ -120,7 +120,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
             {forecastBars.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span style={{
-                  fontSize: 9, color: 'rgba(255,255,255,0.4)',
+                  fontSize: 9, color: 'var(--text-muted)',
                   textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
                 }}>Next 24h{peak && ` · peak Kp ${peak.kp.toFixed(1)} at ${hourOf(peak)}`}</span>
                 <div style={{
@@ -142,7 +142,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
                   ))}
                 </div>
                 <div style={{
-                  display: 'flex', gap: 2, fontSize: 8.5, color: 'rgba(255,255,255,0.4)',
+                  display: 'flex', gap: 2, fontSize: 8.5, color: 'var(--text-muted)',
                   fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 }}>
                   {forecastBars.map((entry, i) => (
@@ -173,7 +173,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
             }}>{moon.name}</span>
             <span style={{
               fontSize: 9,
-              color: 'rgba(255,255,255,0.45)',
+              color: 'var(--text-muted)',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             }}>{Math.round(moon.illumination * 100)}% lit</span>
           </div>

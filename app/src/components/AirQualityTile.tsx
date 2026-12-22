@@ -97,7 +97,7 @@ function Pillar({
       justifyContent: 'center', minWidth: 0, gap: 2,
     }}>
       <span style={{
-        fontSize: 9, color: 'rgba(255,255,255,0.45)',
+        fontSize: 9, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         letterSpacing: '0.08em', textTransform: 'uppercase',
       }}>{label}</span>
@@ -115,7 +115,7 @@ function Pillar({
       }}>{category}</span>
       {sub && (
         <span style={{
-          fontSize: 9, color: 'rgba(255,255,255,0.5)',
+          fontSize: 9, color: 'var(--text-muted)',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           marginTop: 2,
         }}>{sub}</span>

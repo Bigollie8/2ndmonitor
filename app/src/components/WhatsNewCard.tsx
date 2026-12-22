@@ -37,7 +37,7 @@ export function WhatsNewCard({ accent, existingUser, onOpen }: {
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <span style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>What's new in {__APP_VERSION__}</span>
         <button onClick={() => setEntry(null)} aria-label="Dismiss" style={{
-          width: 24, height: 24, border: 'none', background: 'transparent', color: 'rgba(255,255,255,0.5)', fontSize: 14, cursor: 'pointer',
+          width: 24, height: 24, border: 'none', background: 'transparent', color: 'var(--text-muted)', fontSize: 14, cursor: 'pointer',
         }}>×</button>
       </div>
       {entry.highlights.map((h) => (

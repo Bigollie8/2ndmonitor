@@ -48,7 +48,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       title="Now & forecast"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           {weather ? <span title={view?.staleText ?? undefined}>{redactLocation(weather.location, streamer)}</span> : ''}
         </span>
       }
@@ -206,7 +206,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
 
 /** Stands in for the conditions block; the clock beside it keeps working. */
 function ForecastPending({ poll }: { poll: { error: string | null; refresh: () => void } }) {
-  if (!poll.error) return <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>;
+  if (!poll.error) return <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading forecast…</span>;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, maxWidth: 170, textAlign: 'right' }}>
       <span style={{ fontSize: 11, lineHeight: 1.4, color: '#fca5a5' }}>Can't reach the weather service.</span>
@@ -270,7 +270,7 @@ function Stat({ icon, label, value }: { icon: string; label: string; value: stri
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: label ? 6 : 4, fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: 'nowrap' }}>
       <span style={{ opacity: 0.7 }}>{icon}</span>
-      {label && <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
+      {label && <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
       <span style={{ color: '#fff' }}>{value}</span>
     </div>
   );
@@ -305,7 +305,7 @@ function ForecastDay({
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}
         </span>
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           {day ? formatTemp(day.low_f, 'f', tempUnit) : ''}
         </span>
       </div>

@@ -1,9 +1,11 @@
 import { useRef, useState, type MutableRefObject } from 'react';
 
 export function Slider({
-  value, disabled, dimmed, accent, accent2, onCommit, trackRef,
+  label, value, disabled, dimmed, accent, accent2, onCommit, trackRef,
   throttleMs = 80,
 }: {
+  /** What the slider controls, for assistive tech, e.g. an app's name. */
+  label: string;
   value: number;            // 0..1 from upstream state
   disabled: boolean;
   dimmed: boolean;          // muted — shown faded but still draggable
@@ -80,9 +82,12 @@ export function Slider({
     <div
       ref={containerRef}
       role="slider"
+      aria-label={label}
       aria-valuemin={0}
-      aria-valuemax={1}
-      aria-valuenow={display}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(pct)}
+      aria-valuetext={`${Math.round(pct)}%${dimmed ? ', muted' : ''}`}
+      aria-disabled={disabled}
       tabIndex={disabled ? -1 : 0}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -94,7 +99,6 @@ export function Slider({
         height: 16,
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.35 : (dimmed ? 0.55 : 1),
-        outline: 'none',
         touchAction: 'none',
       }}
     >

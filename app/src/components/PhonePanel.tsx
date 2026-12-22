@@ -146,7 +146,7 @@ export function PhonePanel({ accent }: { accent: string }) {
             </span>
           </Row>
           {status.networks !== 'tailscale' && (
-            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', lineHeight: 1.5 }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
               Any network this PC joins counts as its home network. If you take it to public Wi-Fi, choose Tailscale.
             </div>
           )}
@@ -182,14 +182,14 @@ export function PhonePanel({ accent }: { accent: string }) {
 
       {status.devices.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)' }}>Paired phones</div>
+          <div style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: 'var(--text-muted)' }}>Paired phones</div>
           {status.devices.map((d) => (
             <div key={d.id} style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: '6px 0' }}>
             <Row>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <span style={{ width: 7, height: 7, borderRadius: 4, flexShrink: 0, background: d.connected ? accent : 'rgba(255,255,255,0.2)' }} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-                <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>{seenLabel(d, now)}</span>
+                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{seenLabel(d, now)}</span>
               </span>
               <Btn onClick={() => void revoke(d)} label="Remove" />
             </Row>
@@ -204,7 +204,7 @@ export function PhonePanel({ accent }: { accent: string }) {
         </div>
       )}
 
-      <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', lineHeight: 1.5 }}>
+      <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.5 }}>
         Each phone has its own profiles and layout, edited on the phone. A paired phone can show tiles and control
         media and volume. Anything more is off until you allow it above. Accounts, saved keys and tokens stay on this PC.
         Traffic between the phone and this PC is encrypted with the key exchanged when you pair.
@@ -241,5 +241,5 @@ function Btn({ label, onClick, accent }: { label: string; onClick: () => void; a
 }
 
 function Note({ text }: { text: string }) {
-  return <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>{text}</div>;
+  return <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{text}</div>;
 }

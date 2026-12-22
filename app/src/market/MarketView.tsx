@@ -39,6 +39,7 @@ import { isPublishedLayout, type PublishedLayout } from '../state/layoutPublish'
 import { resolveLayout, type LayoutResolution } from '../state/layoutInstall';
 import { fetchFeedIds } from '../state/social';
 import { feedShelf } from '../state/socialFeed';
+import { ModalPanel } from '../components/ModalPanel';
 
 const isEditableTarget = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -554,7 +555,7 @@ export function MarketView({
       </div>
       {noMatches ? (
         <div style={{ padding: '28px 18px', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
             No matches for "{browse.query.trim()}"{hasFacets ? ' in the current filters' : ''}.
           </div>
           {hasFacets && (
@@ -586,7 +587,7 @@ export function MarketView({
       {data.status === 'loading' ? (
         <MarketSkeleton cardMin={layout.cardMin} />
       ) : shelves.length === 0 ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '28px 0' }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '28px 0' }}>
           {data.status === 'offline'
             ? 'The marketplace could not be reached. Everything you have installed still works. '
             : 'Nothing to show yet — the marketplace has no approved bundles this app can see. '}
@@ -647,7 +648,7 @@ export function MarketView({
       onReviewError={flash}
     />
   ) : (
-    <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+    <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
       That item is no longer in the catalog.
     </div>
   );
@@ -692,7 +693,7 @@ export function MarketView({
           : <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>{gridBody}</div>;
 
   return (
-    <div style={{
+    <ModalPanel label="Marketplace" style={{
       position: 'fixed', inset: 0, zIndex: 60,
       display: 'flex', flexDirection: 'column',
       background: 'rgba(9,10,13,0.97)',
@@ -863,6 +864,6 @@ export function MarketView({
           onConfirm={() => void runInstall(confirming.item, confirming.bundle)}
         />
       )}
-    </div>
+    </ModalPanel>
   );
 }

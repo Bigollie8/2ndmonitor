@@ -156,7 +156,7 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
               <span>last strike {formatStrikeAge(now - latest.timeMs)}</span>
             </>
           ) : (
-            <span style={{ color: 'rgba(255,255,255,0.4)' }}>no recent strikes within {redactLocation(`${RADIUS_KM} km`, redacted)}</span>
+            <span style={{ color: 'var(--text-muted)' }}>no recent strikes within {redactLocation(`${RADIUS_KM} km`, redacted)}</span>
           )}
         </div>
       </div>

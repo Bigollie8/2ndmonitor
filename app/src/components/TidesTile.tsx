@@ -140,7 +140,7 @@ function TidesTileImpl({ density, accent, editing, location, config, setConfig, 
                     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                   }}>{formatTideHeight(e.v, parsed.unit)}</span>
                   <span style={{
-                    color: 'rgba(255,255,255,0.4)', minWidth: 50, textAlign: 'right',
+                    color: 'var(--text-muted)', minWidth: 50, textAlign: 'right',
                     fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                   }}>{formatRelative(dtMin)}</span>
                 </div>
@@ -224,7 +224,7 @@ function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCanc
               }}
             >
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
-              <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
                 {Math.round(s.distance_km)} km
               </span>
             </button>
@@ -268,7 +268,7 @@ const inputStyle: React.CSSProperties = {
   fontSize: 11, padding: '6px 10px', borderRadius: 4,
   background: 'rgba(255,255,255,0.04)', color: '#fff',
   border: '1px solid rgba(255,255,255,0.1)',
-  fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+  fontFamily: '"JetBrains Mono", ui-monospace, monospace',
 };
 
 function formatTime(ts: number, hour12: boolean): string {

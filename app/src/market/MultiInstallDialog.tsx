@@ -6,7 +6,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const Head = ({ children }: { children: React.ReactNode }) => (
   <div style={{
     fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-    color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', margin: '14px 0 6px',
+    color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 6px',
   }}>{children}</div>
 );
 
@@ -52,7 +52,7 @@ export function MultiInstallDialog({ plan, accent, busy, progress, onCancel, onC
             {plan.grants.map((g) => (
               <li key={g.permission} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.75)' }}>
                 · {g.description}
-                <span style={{ color: 'rgba(255,255,255,0.4)', fontFamily: MONO, fontSize: 10 }}>
+                <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 10 }}>
                   {' '}— for {g.wantedBy.join(', ')}
                 </span>
               </li>
@@ -65,7 +65,7 @@ export function MultiInstallDialog({ plan, accent, busy, progress, onCancel, onC
       {plan.alreadyInstalled.length > 0 && (
         <>
           <Head>Already installed, skipped</Head>
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
             {plan.alreadyInstalled.map((i) => i.name).join(', ')}
           </div>
         </>
@@ -76,7 +76,7 @@ export function MultiInstallDialog({ plan, accent, busy, progress, onCancel, onC
           <Head>Cannot be installed</Head>
           <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 4 }}>
             {plan.blocked.map((b) => (
-              <li key={b.item.key} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+              <li key={b.item.key} style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                 · {b.item.name} — {b.reason}
               </li>
             ))}
@@ -86,7 +86,7 @@ export function MultiInstallDialog({ plan, accent, busy, progress, onCancel, onC
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 18 }}>
         {busy && progress && (
-          <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
+          <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {progress}
           </span>
         )}

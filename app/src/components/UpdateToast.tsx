@@ -90,7 +90,7 @@ export function UpdateToast({ accent }: { accent: string }) {
       <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
         {phase === 'ready' ? 'Update downloaded' : 'Update available'}
       </div>
-      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
+      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
         {phase === 'downloading' ? `Downloading v${offered.version}${percent === null ? '…' : ` · ${percent}%`}`
           : phase === 'installing' ? `Installing v${offered.version}…`
             : phase === 'ready' ? `Restart to finish installing v${offered.version}.`

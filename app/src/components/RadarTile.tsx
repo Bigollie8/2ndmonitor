@@ -138,6 +138,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
       }}>{location.label}</span>
       <button
         onClick={() => setPlaying((p) => !p)}
+        aria-label={playing ? 'Pause radar loop' : 'Play radar loop'}
         title={playing ? 'Pause' : `Play the last ${radarCfg.windowMin === 30 ? '30 minutes' : radarCfg.windowMin === 60 ? 'hour' : '2 hours'}`}
         style={{
           padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
@@ -313,7 +314,7 @@ function FooterSeg<T extends string>({ value, options, labels, onChange, accent,
               fontWeight: active ? 600 : 400,
               background: active ? `${accent}22` : 'transparent',
               border: active ? `1px solid ${accent}44` : '1px solid transparent',
-              color: active ? accent : 'rgba(255,255,255,0.5)',
+              color: active ? accent : 'var(--text-muted)',
               cursor: 'pointer',
             }}
           >{labels[o]}</button>

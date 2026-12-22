@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { useKeyboardFocusWithin } from './useKeyboardFocusWithin';
 import type { VizProps } from './viz';
 import { SandboxVizSurface, type ScriptError } from './viz-sandbox-surface';
 import { newVizManifest, NEW_VIZ_CODE } from '../sandbox/template';
@@ -51,6 +52,7 @@ function ScriptedSurface(props: VizProps) {
   const [activeId, setActiveId] = useState<string | null>(() => localStorage.getItem(LS_ACTIVE));
   const [scriptError, setScriptError] = useState<ScriptError>(null);
   const [hovered, setHovered] = useState(false);
+  const { focusWithin, focusProps } = useKeyboardFocusWithin();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [loadNonce, setLoadNonce] = useState(0);
@@ -141,22 +143,22 @@ function ScriptedSurface(props: VizProps) {
       {active && (
         <div style={{
           position: 'absolute', left: 10, bottom: 8, fontSize: 10,
-          color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '55%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
         }}>{active.name} · v{active.version || '?'}</div>
       )}
 
-      <div style={{
+      <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6,
-        opacity: hovered || pickerOpen || editorOpen ? 1 : 0, transition: 'opacity 160ms ease',
-        pointerEvents: hovered || pickerOpen || editorOpen ? 'auto' : 'none',
+        opacity: hovered || focusWithin || pickerOpen || editorOpen ? 1 : 0, transition: 'opacity 160ms ease',
+        pointerEvents: hovered || focusWithin || pickerOpen || editorOpen ? 'auto' : 'none',
       }}>
         <button style={chip} title="Pick visualizer" onClick={() => setPickerOpen((o) => !o)}>
           {active ? `${active.name} ▾` : 'Pick ▾'}
         </button>
-        {active && <button style={chip} title="Edit code" onClick={() => setEditorOpen(true)}>✎</button>}
-        {active && <button style={chip} title="Reload" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}>↻</button>}
+        {active && <button style={chip} title="Edit code" aria-label="Edit code" onClick={() => setEditorOpen(true)}>✎</button>}
+        {active && <button style={chip} title="Reload" aria-label="Reload visualizer" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}>↻</button>}
       </div>
 
       {pickerOpen && (
@@ -179,10 +181,10 @@ function ScriptedSurface(props: VizProps) {
                 }}
                 style={{
                   padding: '6px 12px', fontSize: 12, cursor: f.manifest_error ? 'default' : 'pointer',
-                  color: f.manifest_error ? 'rgba(255,255,255,0.35)' : f.id === activeId ? accent : 'rgba(255,255,255,0.8)',
+                  color: f.manifest_error ? 'var(--text-muted)' : f.id === activeId ? accent : 'rgba(255,255,255,0.8)',
                   background: f.id === activeId ? 'rgba(255,255,255,0.06)' : 'transparent',
                 }}
-              >{f.manifest_error ? '⚠ ' : ''}{f.name} <span style={{ opacity: 0.5 }}>· {f.id}</span></div>
+              >{f.manifest_error ? '⚠ ' : ''}{f.name} <span style={{ opacity: 0.7 }}>· {f.id}</span></div>
             ))}
             <div
               onClick={() => { setPickerOpen(false); void createNew(); }}
@@ -216,7 +218,7 @@ function ScriptedPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {'{ scripted }'}
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
           Your JS visualizers · sandboxed · hot reload
         </div>
       </div>

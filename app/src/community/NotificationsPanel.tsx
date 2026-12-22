@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchNotifications, markRead, type Notification } from '../state/social';
 import { avatarSrc } from '../state/avatarUrl';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -76,7 +77,7 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
         background: 'rgba(0,0,0,0.35)', paddingTop: 46, paddingRight: 14,
       }}
     >
-      <div
+      <ModalPanel label="Notifications"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(380px, 92vw)', maxHeight: '76vh',
@@ -97,7 +98,7 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
               disabled={busy}
               style={{
                 background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.45)',
+                fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)',
               }}
             >mark all read</button>
           )}
@@ -106,16 +107,16 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
             aria-label="Close notifications"
             style={{
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.5)', fontSize: 16, lineHeight: 1, padding: '0 2px',
+              color: 'var(--text-muted)', fontSize: 16, lineHeight: 1, padding: '0 2px',
             }}
           >×</button>
         </div>
 
         <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
           {items == null ? (
-            <div style={{ padding: 14, fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+            <div style={{ padding: 14, fontSize: 11, color: 'var(--text-muted)' }}>Loading…</div>
           ) : items.length === 0 ? (
-            <div style={{ padding: 14, fontSize: 11.5, color: 'rgba(255,255,255,0.45)', lineHeight: 1.5 }}>
+            <div style={{ padding: 14, fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
               Nothing yet. You will hear when somebody follows you, replies to
               you, or comments on your work.
             </div>
@@ -150,11 +151,11 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
                     // The excerpt is plain text, like everything else people
                     // write here.
                     <div style={{
-                      fontSize: 10.5, color: 'rgba(255,255,255,0.5)', marginTop: 2,
+                      fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2,
                       overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     }}>{n.body}</div>
                   )}
-                  <div style={{ fontSize: 9, fontFamily: MONO, color: 'rgba(255,255,255,0.28)', marginTop: 3 }}>
+                  <div style={{ fontSize: 9, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
                     {new Date(n.createdAt * 1000).toLocaleString()}
                   </div>
                 </div>
@@ -168,7 +169,7 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
             ))
           )}
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
 import { AccountSignIn } from './AccountSignIn';
 import { AccountPanel } from './AccountPanel';
 import { BadgeChips } from '../market/BadgeChips';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -182,7 +183,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
         background: 'rgba(0,0,0,0.5)',
       }}
     >
-      <div
+      <ModalPanel label="Your profile"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(560px, 92vw)', maxHeight: '86vh', minHeight: 320,
@@ -204,7 +205,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
             aria-label="Close profile"
             style={{
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         </div>
@@ -258,7 +259,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
                           <BadgeChips badges={account.badges} />
                         </div>
                       )}
-                      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.4)', marginTop: 6 }}>
+                      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 6 }}>
                         {published ?? '–'} published · {installs ?? '–'} installs · {followers ?? '–'} followers
                       </div>
                     </div>
@@ -278,9 +279,9 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
 
               {tab === 'following' && (
                 followingList == null ? (
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading…</div>
                 ) : followingList.length === 0 ? (
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                     You are not following anyone yet. Find creators through any bundle's author link.
                   </div>
                 ) : (
@@ -318,9 +319,9 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
 
               {tab === 'favourites' && (
                 favIds == null ? (
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading…</div>
                 ) : favIds.length === 0 ? (
-                  <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                     Nothing favourited yet — the ★ on any bundle's page adds it here.
                   </div>
                 ) : (
@@ -338,7 +339,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
                             <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
                               {item?.name ?? id}
                             </div>
-                            <div style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.38)' }}>
+                            <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                               {item?.kind ?? 'not in your catalog right now'}
                               {favCounts[id] != null ? ` · ★ ${favCounts[id]}` : ''}
                             </div>
@@ -363,7 +364,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
             </div>
           </>
         )}
-      </div>
+      </ModalPanel>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { rowPlanFor, sectionFacets, type LibrarySection, type RowAction } from '
 import { isPhone } from '../phone/env';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
+import { ModalPanel } from '../components/ModalPanel';
 import { SetupDialog } from './SetupDialog';
 import { permissionDelta, planUpdates, type UpdateEntry } from '../state/permissionDelta';
 import { UpdateConsentDialog } from '../market/ConsentDialog';
@@ -174,7 +175,7 @@ export function LibraryView({
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       background: 'rgba(0,0,0,0.5)',
     }} onClick={onClose}>
-      <div
+      <ModalPanel label="Library"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(760px, 92vw)', maxHeight: '86vh',
@@ -201,7 +202,7 @@ export function LibraryView({
             aria-label="Close the library"
             style={{
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         </div>
@@ -220,7 +221,7 @@ export function LibraryView({
                   border: on ? `1px solid ${accent}44` : '1px solid rgba(255,255,255,0.08)',
                   cursor: 'pointer',
                 }}
-              >{s.label} <span style={{ fontFamily: MONO, fontSize: 9.5, opacity: 0.6 }}>{counts[s.id]}</span></button>
+              >{s.label} <span style={{ fontFamily: MONO, fontSize: 9.5 }}>{counts[s.id]}</span></button>
             );
           })}
         </div>
@@ -277,7 +278,7 @@ export function LibraryView({
               never-seen bundle still cannot be classified, so this section can
               under-report. It never over-reports. */}
           {section === 'needs-setup' && (
-            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.35)', marginBottom: 10 }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 10 }}>
               Only bundles the marketplace index describes can be classified here.
             </div>
           )}
@@ -298,7 +299,7 @@ export function LibraryView({
                   padding: '5px 10px', paddingRight: query ? 24 : 10,
                   fontSize: 11, fontFamily: MONO, borderRadius: 6,
                   background: 'rgba(255,255,255,0.05)', color: '#fff',
-                  border: '1px solid rgba(255,255,255,0.12)', outline: 'none',
+                  border: '1px solid rgba(255,255,255,0.12)',
                 }}
               />
               {query && (
@@ -308,7 +309,7 @@ export function LibraryView({
                   style={{
                     position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
                     background: 'transparent', border: 'none', cursor: 'pointer',
-                    color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1, padding: '0 4px',
+                    color: 'var(--text-muted)', fontSize: 13, lineHeight: 1, padding: '0 4px',
                   }}
                 >×</button>
               )}
@@ -338,13 +339,13 @@ export function LibraryView({
             // every removed item (flagged, not dropped) and always emits the
             // compile-time tables, so `items` is empty only if TILE_META and
             // BUILTIN_VIZ_STYLES were both empty.
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '24px 0' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '24px 0' }}>
               The catalog is empty.
             </div>
           ) : rows.length === 0 ? (
             // Distinguish "this section is empty" from "your filters hid
             // everything" — otherwise a stale search box reads as data loss.
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '24px 0' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '24px 0' }}>
               {query.trim() !== '' || kind !== 'all' ? (
                 <>
                   No matches{query.trim() !== '' ? ` for “${query.trim()}”` : ''}
@@ -381,7 +382,7 @@ export function LibraryView({
             borderTop: '1px solid rgba(255,255,255,0.06)',
           }}>{mutations.notice}</div>
         )}
-      </div>
+      </ModalPanel>
 
       {askingFor && (
         <UpdateConsentDialog

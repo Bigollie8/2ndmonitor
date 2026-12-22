@@ -48,7 +48,7 @@ export interface MediaSourceInfo {
 }
 
 const NONE: MediaSourceInfo = {
-  kind: 'none', label: '—', glyph: '·', color: 'rgba(255,255,255,0.3)',
+  kind: 'none', label: '—', glyph: '·', color: 'var(--text-muted)',
   hasQueueIntegration: false,
 };
 

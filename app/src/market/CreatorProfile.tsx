@@ -100,14 +100,14 @@ export function CreatorProfile({
 
   if (failed) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         Could not load @{handle} right now.
       </div>
     );
   }
   if (!creator) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         Loading @{handle}…
       </div>
     );
@@ -162,12 +162,12 @@ export function CreatorProfile({
                   href={l}
                   target="_blank"
                   rel="noreferrer noopener"
-                  style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}
+                  style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}
                 >{l.replace(/^https:\/\//, '')}</a>
               ))}
             </div>
           )}
-          <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.35)', marginTop: 8 }}>
+          <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
             {creator.bundles.length} published · {creator.totalDownloads} installs
           </div>
           <div style={{ marginTop: 10 }}>
@@ -205,7 +205,7 @@ export function CreatorProfile({
           })}
         </div>
       ) : (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 18 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 18 }}>
           {creator.bundles.length === 0
             ? 'Nothing published yet.'
             : 'Their published work is not in your catalog right now.'}

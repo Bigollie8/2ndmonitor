@@ -45,7 +45,7 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
   }, [bundleId, reloadKey]);
 
   if (reviews == null) {
-    return <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading reviews…</div>;
+    return <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading reviews…</div>;
   }
 
   if (reviews.length === 0) {
@@ -54,7 +54,7 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
     // section that looks broken — and much better than hiding the section,
     // which would make the feature undiscoverable.
     return (
-      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
         No reviews yet — if you use this, yours would be the first.
       </div>
     );
@@ -67,11 +67,11 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
             <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>{r.author}</span>
             {r.stars != null && (
-              <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
+              <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                 {'★'.repeat(r.stars)}{'☆'.repeat(5 - r.stars)}
               </span>
             )}
-            <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+            <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
               {new Date(r.createdAt * 1000).toLocaleDateString()}
             </span>
           </div>

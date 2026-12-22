@@ -99,6 +99,8 @@ export function PerfDebugHUD() {
         <div style={{ flex: 1 }} />
         <button
           onClick={() => setCollapsed((v) => !v)}
+          aria-label="Perf debug details"
+          aria-expanded={!collapsed}
           style={hudBtn}
         >{collapsed ? '▸' : '▾'}</button>
       </div>
@@ -152,7 +154,7 @@ export function PerfDebugHUD() {
 
           <Section title="Per-viz draw rate (last 5s)">
             {snap.drawRatesByName.length === 0 ? (
-              <div style={{ color: 'rgba(255,255,255,0.5)' }}>no draws recorded</div>
+              <div style={{ color: 'var(--text-muted)' }}>no draws recorded</div>
             ) : (
               snap.drawRatesByName.map((d) => (
                 <div key={d.name} style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -174,7 +176,7 @@ export function PerfDebugHUD() {
           >
             {showSpikes && (
               snap.spikes.length === 0 ? (
-                <div style={{ color: 'rgba(255,255,255,0.5)' }}>none — try playing audio + changing perf mode</div>
+                <div style={{ color: 'var(--text-muted)' }}>none — try playing audio + changing perf mode</div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {snap.spikes.slice().reverse().map((s, i) => (
@@ -255,7 +257,7 @@ function SessionLogSection() {
           {summary.memory ? ` · heap ${(summary.memory.max / 1048576).toFixed(0)}MB` : ''}
         </div>
       ) : (
-        <div style={{ color: 'rgba(255,255,255,0.5)' }}>
+        <div style={{ color: 'var(--text-muted)' }}>
           {log ? `sampling every ${(log.intervalMs / 1000).toFixed(0)}s…` : 'not running'}
         </div>
       )}
@@ -298,7 +300,7 @@ function Gauge({ label, value, color }: { label: string; value: string; color: s
       borderRadius: 4,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-start',
     }}>
-      <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.45)', textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</span>
+      <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</span>
       <span style={{ color, fontWeight: 700, fontSize: 12 }}>{value}</span>
     </div>
   );
@@ -309,7 +311,7 @@ function Section({ title, children, right }: { title: string; children: React.Re
     <div style={{ marginTop: 8 }}>
       <div style={{
         display: 'flex', alignItems: 'center',
-        fontSize: 9, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '.08em',
+        fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em',
         borderBottom: '1px solid rgba(255,255,255,0.06)',
         paddingBottom: 2, marginBottom: 4,
       }}>
@@ -355,7 +357,7 @@ function SpikeCard({ spike }: { spike: SpikeRecord }) {
         <span style={{ color: '#fb7185', fontWeight: 700 }}>
           {spike.gpu.toFixed(1)}% (+{spike.delta.toFixed(1)})
         </span>
-        <span style={{ color: 'rgba(255,255,255,0.5)' }}>{spike.wallTime}</span>
+        <span style={{ color: 'var(--text-muted)' }}>{spike.wallTime}</span>
       </div>
       <div style={{ color: 'rgba(255,255,255,0.7)' }}>
         {spike.perfMode}/{spike.vizMode} · {spike.fps}fps
@@ -386,7 +388,7 @@ function SpikeCard({ spike }: { spike: SpikeRecord }) {
         </div>
       )}
       {spike.recentLongTasks.length > 0 && (
-        <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 9 }}>
+        <div style={{ color: 'var(--text-muted)', fontSize: 9 }}>
           longtask attribution: {Array.from(new Set(spike.recentLongTasks.map((t) => t.attributedTo ?? '?'))).join(', ')}
         </div>
       )}

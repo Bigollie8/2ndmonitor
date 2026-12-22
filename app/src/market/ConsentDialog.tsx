@@ -32,7 +32,7 @@ export function ConsentDialog({ title, summary, heading, groups, confirmLabel, a
       )}
       <div style={{
         fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-        color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', margin: '14px 0 7px',
+        color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 7px',
       }}>{heading}</div>
       {groups.map((g) => (
         <div key={g.key} style={{ marginBottom: 10 }}>

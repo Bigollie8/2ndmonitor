@@ -60,7 +60,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.45)',
+        fontSize: 10, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{parsed.symbols.length} {parsed.symbols.length === 1 ? 'ticker' : 'tickers'}</span>
       {editing && (
@@ -125,7 +125,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
                 flex: 1, fontSize: 11, padding: '5px 8px', borderRadius: 4,
                 background: 'rgba(255,255,255,0.04)', color: '#fff',
                 border: '1px solid rgba(255,255,255,0.1)',
-                fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+                fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}
             />
             <button
@@ -134,7 +134,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
               style={{
                 padding: '5px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
                 background: draft.trim() ? accent : 'rgba(255,255,255,0.06)',
-                color: draft.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+                color: draft.trim() ? '#000' : 'var(--text-disabled)',
                 border: 'none', cursor: draft.trim() ? 'pointer' : 'not-allowed',
               }}
             >Add</button>
@@ -160,7 +160,7 @@ function Row({
   const change = (price != null && prev != null && prev !== 0)
     ? ((price - prev) / prev) * 100
     : null;
-  const changeColor = change == null ? 'rgba(255,255,255,0.4)'
+  const changeColor = change == null ? 'var(--text-muted)'
     : change > 0 ? '#22c55e' : (change < 0 ? '#ef4444' : 'rgba(255,255,255,0.7)');
 
   return (
@@ -177,7 +177,7 @@ function Row({
       }}>{symbol}</span>
       <span style={{
         flex: 1,
-        color: hasError ? '#fca5a5' : quote?.stale ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.85)',
+        color: hasError ? '#fca5a5' : quote?.stale ? 'var(--text-muted)' : 'rgba(255,255,255,0.85)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         textAlign: 'right',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
@@ -195,9 +195,10 @@ function Row({
         <button
           onClick={onRemove}
           title={`Remove ${symbol}`}
+          aria-label={`Remove ${symbol}`}
           style={{
             background: 'transparent', border: 'none', cursor: 'pointer',
-            color: 'rgba(255,255,255,0.5)', fontSize: 13, padding: '0 2px', lineHeight: 1,
+            color: 'var(--text-muted)', fontSize: 13, padding: '0 2px', lineHeight: 1,
           }}
         >×</button>
       )}
