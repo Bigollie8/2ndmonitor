@@ -37,6 +37,9 @@ pub fn route(cmd: &str) -> Route {
         "set_close_to_tray" | "set_glass" => Route::Deny("Window settings only apply on the PC"),
         // These open native file dialogs on the PC.
         "tweaks_export" | "tweaks_import" => Route::Deny("Import/export is only available on the PC"),
+        // Everything else on the PC's settings store (backups, recovery): a
+        // phone must not be able to read or roll back the PC's own settings.
+        _ if cmd.starts_with("tweaks_") => Route::Deny("Settings backups are managed on the PC"),
         _ if cmd.starts_with("phone_") => Route::Deny("Phone pairing is managed on the PC"),
         // Plugin commands are answered by the phone shim itself; one reaching
         // the server would act on the PC's window/updater/process.
@@ -83,7 +86,8 @@ mod tests {
     fn pc_only_surfaces_are_denied() {
         for c in [
             "position_tile", "close_tile", "set_glass", "set_close_to_tray",
-            "tweaks_export", "tweaks_import", "phone_revoke", "phone_relay_reply",
+            "tweaks_export", "tweaks_import", "tweaks_backup_create", "tweaks_backups_list",
+            "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "phone_revoke", "phone_relay_reply",
             "plugin:process|restart", "plugin:updater|check", "plugin:window|close",
         ] {
             assert!(matches!(route(c), Route::Deny(_)), "{c} should be denied");

@@ -1,17 +1,18 @@
 //! Durable tweaks store. Frontend `useTweaks` reads/writes a single JSON blob
 //! kept at `<app_data_dir>/tweaks.json`. Writes are atomic: temp file + rename.
 
+use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_dialog::DialogExt;
 
 // useTweaks preserves save order; this also protects the temp file from other callers.
-static SAVE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+pub(crate) static SAVE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-fn tweaks_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn tweaks_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -20,23 +21,88 @@ fn tweaks_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     Ok(dir.join("tweaks.json"))
 }
 
-#[tauri::command]
-pub async fn tweaks_load<R: Runtime>(app: AppHandle<R>) -> Result<Option<Value>, String> {
-    tauri::async_runtime::spawn_blocking(move || tweaks_load_blocking(app))
-        .await
-        .map_err(|e| format!("tweaks_load worker failed: {e}"))?
+/// Why the settings file could not be loaded. The frontend offers different
+/// ways out: a damaged file stays damaged however often it is re-read, while a
+/// file that is merely locked usually opens a moment later.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum LoadError {
+    Corrupt { path: String, reason: String },
+    Io { path: String, reason: String },
 }
 
-fn tweaks_load_blocking<R: Runtime>(app: AppHandle<R>) -> Result<Option<Value>, String> {
-    let path = tweaks_path(&app)?;
-    if !path.exists() {
-        return Ok(None);
+#[tauri::command]
+pub async fn tweaks_load<R: Runtime>(app: AppHandle<R>) -> Result<Option<Value>, LoadError> {
+    let io = |reason: String| LoadError::Io { path: String::new(), reason };
+    tauri::async_runtime::spawn_blocking(move || read_settings(&tweaks_path(&app).map_err(io)?))
+        .await
+        .map_err(|e| io(format!("tweaks_load worker failed: {e}")))?
+}
+
+fn read_settings(path: &Path) -> Result<Option<Value>, LoadError> {
+    let shown = path.display().to_string();
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(LoadError::Io { path: shown, reason: e.to_string() }),
+    };
+    match serde_json::from_slice::<Value>(&bytes) {
+        Ok(value) if value.is_object() => Ok(Some(value)),
+        Ok(_) => Err(LoadError::Corrupt { path: shown, reason: "not a settings object".into() }),
+        Err(e) => Err(LoadError::Corrupt { path: shown, reason: e.to_string() }),
     }
-    let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("parse {}: {e}", path.display()))?;
-    if !value.is_object() { return Err("Saved settings must be a JSON object".into()); }
-    Ok(Some(value))
+}
+
+/// Rename a damaged settings file out of the way so a recovery can write a new
+/// one. Refuses to touch a file that reads fine: the damage may have been
+/// repaired by hand since the app looked.
+#[tauri::command]
+pub async fn tweaks_set_aside_damaged<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = SAVE_LOCK.lock();
+        set_aside_damaged(&tweaks_path(&app)?)
+    })
+    .await
+    .map_err(|e| format!("tweaks_set_aside_damaged worker failed: {e}"))?
+}
+
+fn set_aside_damaged(path: &Path) -> Result<Option<String>, String> {
+    match read_settings(path) {
+        Ok(None) => Ok(None),
+        Ok(Some(_)) => Err("The settings file can be read again. Press Retry to load it.".into()),
+        Err(LoadError::Io { reason, .. }) => Err(format!("The settings file is not accessible: {reason}")),
+        Err(LoadError::Corrupt { .. }) => {
+            let secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let kept = path.with_file_name(format!("tweaks.corrupt-{secs}.json"));
+            fs::rename(path, &kept).map_err(|e| format!("rename to {}: {e}", kept.display()))?;
+            Ok(Some(kept.display().to_string()))
+        }
+    }
+}
+
+/// Show the folder holding tweaks.json (and its backups) in the file manager.
+#[tauri::command]
+pub async fn tweaks_open_folder<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = tweaks_path(&app)?;
+        let dir = path.parent().ok_or("settings folder unavailable")?;
+        #[cfg(windows)]
+        let opener = "explorer";
+        #[cfg(target_os = "macos")]
+        let opener = "open";
+        #[cfg(all(not(windows), not(target_os = "macos")))]
+        let opener = "xdg-open";
+        std::process::Command::new(opener)
+            .arg(dir)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("open {}: {e}", dir.display()))
+    })
+    .await
+    .map_err(|e| format!("tweaks_open_folder worker failed: {e}"))?
 }
 
 #[tauri::command]
@@ -49,6 +115,7 @@ pub async fn tweaks_save<R: Runtime>(app: AppHandle<R>, value: Value) -> Result<
 fn tweaks_save_blocking<R: Runtime>(app: AppHandle<R>, value: Value) -> Result<(), String> {
     let _guard = SAVE_LOCK.lock();
     let path = tweaks_path(&app)?;
+    crate::tweaks_backup::before_save(&path);
     let tmp = path.with_extension("json.tmp");
     let mut f = fs::File::create(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
     f.write_all(serde_json::to_string_pretty(&value).unwrap().as_bytes())
@@ -149,4 +216,45 @@ fn tweaks_import_blocking<R: Runtime>(app: AppHandle<R>) -> Result<Option<String
         return Ok(None);
     }
     Ok(Some(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_tells_missing_damaged_and_unreadable_apart() {
+        let dir = std::env::temp_dir().join(format!("hub-tweaks-load-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tweaks.json");
+        assert_eq!(read_settings(&path), Ok(None));
+        assert_eq!(set_aside_damaged(&path), Ok(None));
+
+        fs::write(&path, "{}").unwrap();
+        assert!(matches!(read_settings(&path), Ok(Some(_))));
+        // A healthy file is never moved.
+        assert!(set_aside_damaged(&path).is_err());
+        assert!(path.exists());
+
+        for damaged in ["", "{\"a\":", "[1]"] {
+            fs::write(&path, damaged).unwrap();
+            assert!(matches!(read_settings(&path), Err(LoadError::Corrupt { .. })), "{damaged}");
+        }
+        let kept = set_aside_damaged(&path).unwrap().unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(kept).unwrap(), "[1]");
+
+        // A directory in its place cannot be read, but is not damage.
+        fs::create_dir(&path).unwrap();
+        assert!(matches!(read_settings(&path), Err(LoadError::Io { .. })));
+        assert!(set_aside_damaged(&path).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn load_errors_reach_the_frontend_as_tagged_objects() {
+        let e = LoadError::Corrupt { path: "p".into(), reason: "r".into() };
+        assert_eq!(serde_json::to_value(e).unwrap(), serde_json::json!({ "kind": "corrupt", "path": "p", "reason": "r" }));
+    }
 }

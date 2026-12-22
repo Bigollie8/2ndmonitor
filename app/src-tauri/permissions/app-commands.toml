@@ -124,6 +124,13 @@ commands.allow = [
   "tweaks_save",
   "tweaks_export",
   "tweaks_import",
+  # Recovery of a damaged settings file, and the rolling backups
+  # (src/state/settingsBackups.ts).
+  "tweaks_set_aside_damaged",
+  "tweaks_open_folder",
+  "tweaks_backup_create",
+  "tweaks_backups_list",
+  "tweaks_backup_read",
 
   # weather / audio engine knobs (src/state/weatherLocation.ts, src/App.tsx,
   # src/state/waveform.ts).

@@ -45,6 +45,7 @@ mod eq;
 mod temps;
 mod tray;
 mod tweaks;
+mod tweaks_backup;
 mod weather;
 mod webtiles;
 mod webview_policy;
@@ -153,6 +154,11 @@ pub fn run() {
             tweaks::tweaks_save,
             tweaks::tweaks_export,
             tweaks::tweaks_import,
+            tweaks::tweaks_set_aside_damaged,
+            tweaks::tweaks_open_folder,
+            tweaks_backup::tweaks_backup_create,
+            tweaks_backup::tweaks_backups_list,
+            tweaks_backup::tweaks_backup_read,
             weather::set_weather_location,
             weather::weather_current,
             audio::set_audio_emit_hz,
