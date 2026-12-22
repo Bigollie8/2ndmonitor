@@ -30,6 +30,8 @@ import { NetworkServicesList } from './NetworkServicesList';
 import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
+import { useCanvas } from '../state/layout';
+import { UI_SCALE_MIN, holdSettingsScale, maxUiScale, unzoomedWindow } from '../state/uiScale';
 import { Icon } from './Icon';
 import type { IconName } from './iconPaths';
 
@@ -204,6 +206,28 @@ export function SettingsWindow({
 }) {
   const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
+  // Re-read when the window changes size; the slider offers what fits.
+  useCanvas();
+  const scaleLimit = Math.floor(maxUiScale(unzoomedWindow()) * 20 + 0.1) / 20;
+  // The panel's size while the scale slider is held. The page behind it is
+  // being zoomed, and the slider must not move away from the pointer.
+  const [heldSize, setHeldSize] = useState<{ w: number; h: number } | null>(null);
+  const holdPanel = (e: React.PointerEvent<HTMLElement>) => {
+    const panel = e.currentTarget.closest<HTMLElement>('[data-modal-panel]');
+    if (panel) setHeldSize({ w: panel.offsetWidth, h: panel.offsetHeight });
+  };
+  useEffect(() => {
+    if (!heldSize) return;
+    const release = () => setHeldSize(null);
+    holdSettingsScale(true);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      holdSettingsScale(false);
+    };
+  }, [heldSize]);
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
   const allPanes: PaneDef[] = [
@@ -376,10 +400,11 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-ui-scale', label: 'Interface scale',
-          hint: 'Resizes the whole interface — turn it down on lower-resolution monitors to fit more, up for readability. Applies instantly.',
+          hint: `Resizes the whole interface: down to fit more, up to read it from further away. This window has room for up to ${Math.round(scaleLimit * 100)}%.`,
           control: (
             <SliderControl
-              value={v.uiScale} min={0.75} max={1.5} step={0.05}
+              value={Math.min(v.uiScale, scaleLimit)} min={UI_SCALE_MIN} max={scaleLimit} step={0.05}
+              onHold={holdPanel}
               format={(x) => `${Math.round(x * 100)}%`}
               accent={accent}
               onChange={(x) => set('uiScale', x)}
@@ -732,11 +757,9 @@ export function SettingsWindow({
         // content pane scrolls internally, short categories leave calm empty
         // space, and the vh units keep it inside small viewports.
         width: 820, maxWidth: '90%', height: '82vh', maxHeight: 720,
-        // Counter-scale (0.9.7): interface scale zooms the whole webview —
-        // including this panel, which hosts the scale slider, so adjusting
-        // it resized the very UI being used ("makes setting scaling hard").
-        // App sets --ui-counter-scale to 1/zoom in the same tick as the
-        // zoom, cancelling it here: the dashboard scales, Settings doesn't.
+        ...(heldSize && { width: heldSize.w, maxWidth: 'none', height: heldSize.h, maxHeight: 'none', flexShrink: 0 }),
+        // Settings follows the interface scale, except while its own slider is
+        // held and below 100%: see settingsCounterScale in state/uiScale.ts.
         transform: 'scale(var(--ui-counter-scale, 1))',
         transformOrigin: 'center',
         display: 'flex', flexDirection: 'column',
@@ -1136,7 +1159,7 @@ export function Segmented<T extends string>({ value, options, onChange, accent, 
   );
 }
 
-function SliderControl({ value, min, max, step, format, accent, onChange }: {
+function SliderControl({ value, min, max, step, format, accent, onChange, onHold }: {
   value: number;
   min: number;
   max: number;
@@ -1144,6 +1167,8 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
   format: (v: number) => string;
   accent: string;
   onChange: (v: number) => void;
+  /** The thumb was grabbed with a pointer. */
+  onHold?: (e: React.PointerEvent<HTMLElement>) => void;
 }) {
   const naming = useRowNaming();
   return (
@@ -1155,6 +1180,7 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
         type="range" min={min} max={max} step={step} value={value}
         {...naming} aria-valuetext={format(value)}
         onChange={(e) => onChange(parseFloat(e.target.value))}
+        onPointerDown={onHold}
         style={{ width: 150, accentColor: accent }}
       />
     </div>

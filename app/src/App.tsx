@@ -122,6 +122,7 @@ import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
 import { ModalPanel } from './components/ModalPanel';
 import { BrandMark, Icon } from './components/Icon';
+import { appliedUiScale, effectiveUiScale, noteUiScale, unzoomedWindow } from './state/uiScale';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -1130,26 +1131,28 @@ export default function App() {
   // zoom itself applies once, when the value settles. Also propagated to
   // the browser-player CHILD webview (0.9.6, "scaling for the media hub
   // doesnt apply") — children never inherit the main webview's zoom.
+  const scaleWindow = useCanvas();
+  const scaleSetRef = useRef(false);
   useEffect(() => {
     const id = window.setTimeout(() => {
       void (async () => {
         try {
-          const factor = Math.max(0.75, Math.min(1.5, t.uiScale || 1));
-          // Counter-scale for chrome that must stay a CONSTANT apparent size
-          // while the dashboard zooms — the Settings panel consumes this so
-          // adjusting the slider doesn't resize the very surface holding it
-          // (0.9.7). Set it in the same tick as the zoom so both land in one
-          // relayout. Also set in browser dev (no tauri) so headless checks
-          // see it.
-          document.documentElement.style.setProperty('--ui-counter-scale', String(1 / factor));
+          const factor = effectiveUiScale(t.uiScale, unzoomedWindow());
+          // The window size is a dependency (the limit depends on it) and our
+          // own zoom changes it, so ignore the rounding that comes back.
+          if (scaleSetRef.current && Math.abs(factor - appliedUiScale()) < 0.01) return;
           const { getCurrentWebview } = await import('@tauri-apps/api/webview');
-          await getCurrentWebview().setZoom(factor);
+          const webview = getCurrentWebview();
+          // Same tick as the zoom, so Settings and the page relayout together.
+          scaleSetRef.current = true;
+          noteUiScale(factor);
+          await webview.setZoom(factor);
           setBrowserPlayerZoom(factor);
         } catch { /* browser dev — no tauri */ }
       })();
     }, 150);
     return () => window.clearTimeout(id);
-  }, [t.uiScale]);
+  }, [t.uiScale, scaleWindow.w, scaleWindow.h]);
 
   // Push the EQ state to Equalizer APO whenever it changes (and once at
   // boot, so a persisted curve survives restarts). Debounced: a slider drag
@@ -2424,6 +2427,7 @@ export default function App() {
         {showOnboarding && (
           <ErrorBoundary surface="Setup" onClose={() => { setTweak('onboardingDone', true); setShowOnboarding(false); }}>
           <Onboarding
+            uiScale={t.onboardingDone ? t.uiScale : null}
             spectrumRef={spectrumRef}
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
             accent={accent}
@@ -2437,6 +2441,7 @@ export default function App() {
               // Location chosen in onboarding (0.9.6): the existing
               // t.weatherLocation effect pushes it to Rust, so every
               // location-aware tile updates from this one write.
+              if (result?.uiScale) setTweak('uiScale', result.uiScale);
               if (result?.weatherLocation) {
                 setTweak('weatherLocation', result.weatherLocation);
               }
