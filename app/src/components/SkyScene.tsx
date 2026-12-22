@@ -68,6 +68,29 @@ function fallOf(mood: SkyMood) {
   return mood === 'rain' || mood === 'storm' ? RAIN : mood === 'snow' ? SNOW : [];
 }
 
+const CLOUD_STEP_MS = 250;
+
+/** Stepped by a timer, not an animation: a running animation makes the
+ *  compositor work on every display frame, and "cloudy" can last for days. */
+function CloudLayer({ background, seconds, moving }: { background: string; seconds: number; moving: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const at = useRef(0); // share of one crossing, kept across a pause or a change of wind
+  useEffect(() => {
+    if (!moving || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const id = window.setInterval(() => {
+      at.current = (at.current + CLOUD_STEP_MS / 1000 / seconds) % 1;
+      if (ref.current) ref.current.style.transform = `translate3d(${-50 * at.current}%, 0, 0)`;
+    }, CLOUD_STEP_MS);
+    return () => window.clearInterval(id);
+  }, [moving, seconds]);
+  return (
+    <div ref={ref} style={{
+      position: 'absolute', top: 0, bottom: 0, left: 0, width: '200%', willChange: 'transform',
+      backgroundImage: background, backgroundSize: '50% 100%', backgroundRepeat: 'repeat-x',
+    }} />
+  );
+}
+
 /** The sky behind the forecast: a gradient for the sun's phase, clouds that
  *  drift with the wind, rain, snow, and a slow far-off glow in a storm. Whole
  *  textures move, never single drops, and only transform and opacity change.
@@ -89,16 +112,9 @@ export const WeatherScene = memo(function WeatherScene({ code, windMph, phase, m
       {phase === 'night' && (mood === 'clear' || mood === 'cloudy') && (
         <div style={{ position: 'absolute', inset: 0, background: STARS }} />
       )}
-      {mood !== 'clear' && CLOUDS.map((background, i) => {
-        const seconds = drift * (i + 1);
-        return (
-          <div key={i} style={{
-            position: 'absolute', top: 0, bottom: 0, left: 0, width: '200%',
-            backgroundImage: background, backgroundSize: '50% 100%', backgroundRepeat: 'repeat-x',
-            animation: `sky-drift ${seconds}s steps(${seconds * 4}) infinite`, animationPlayState: playState,
-          }} />
-        );
-      })}
+      {mood !== 'clear' && CLOUDS.map((background, i) => (
+        <CloudLayer key={i} background={background} seconds={drift * (i + 1)} moving={playState === 'running'} />
+      ))}
       {fallOf(mood).map((layer, i) => (
         <div key={`${mood}${i}`} style={{ position: 'absolute', inset: '-20%', transform: 'rotate(9deg)' }}>
           <div style={{
