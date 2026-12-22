@@ -3,6 +3,8 @@
 //!
 //! - `server.rs` — HTTP (UI assets, /api/info, /api/pair) and the encrypted
 //!   WebSocket bridge.
+//! - `outbox.rs` — what waits to be sent to a phone: a queue for replies, only
+//!   the newest frame for live streams.
 //! - `gate.rs` — which networks may connect, connection limits, idle timeout.
 //! - `route.rs` — where each phone `invoke` goes (relay / native / denied).
 //! - `demand.rs` — per-phone "keep running" flags merged with the desktop's.
@@ -13,6 +15,7 @@ pub mod crypto;
 pub mod demand;
 pub mod devices;
 mod gate;
+mod outbox;
 pub mod route;
 mod server;
 
@@ -23,9 +26,13 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, EventId, Listener};
 use tokio::sync::{mpsc, oneshot, watch};
+
+use outbox::{Frame, Latest};
+pub(crate) use outbox::Out;
 
 pub const DEFAULT_PORT: u16 = 47290;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
@@ -120,16 +127,12 @@ pub(crate) fn hub_id() -> Option<String> {
 
 // ---------------------------------------------------------------- shared state
 
-/// What a connection's writer task sends. Events are dropped when a slow phone
-/// falls behind (a stale spectrum frame is worthless); results never are.
-pub(crate) enum Out {
-    Msg(Value),
-    Close,
-}
-
 pub(crate) struct Conn {
     pub device: String,
     pub tx: mpsc::Sender<Out>,
+    pub latest: Arc<Latest>,
+    /// This page reads audio as binary frames (it said so in `auth`).
+    pub binary_audio: bool,
     pub subs: HashSet<String>,
     /// Set to true to end the session now, whatever the phone does next. Not a
     /// message on `tx`: that queue can be full exactly when this matters.
@@ -239,7 +242,12 @@ fn disconnect(st: &State, which: impl Fn(&Conn) -> bool) {
 
 /// Add an authenticated session. None if phone access was turned off or the
 /// phone was removed while it was still connecting.
-pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watch::Receiver<bool>)> {
+pub(crate) fn register(
+    device: &str,
+    tx: mpsc::Sender<Out>,
+    latest: Arc<Latest>,
+    binary_audio: bool,
+) -> Option<(u64, watch::Receiver<bool>)> {
     let id = next_id();
     let (cancel, cancelled) = watch::channel(false);
     {
@@ -247,7 +255,7 @@ pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watc
         st.server.as_ref()?;
         st.conns.insert(
             id,
-            Conn { device: device.to_string(), tx, subs: HashSet::new(), cancel },
+            Conn { device: device.to_string(), tx, latest, binary_audio, subs: HashSet::new(), cancel },
         );
     }
     CONNECTED.fetch_add(1, Ordering::Relaxed);
@@ -266,14 +274,16 @@ fn is_live(conn_id: u64) -> bool {
 }
 
 pub(crate) fn unregister(conn_id: u64) {
-    let (device, subs) = {
+    let (device, subs, binary_audio) = {
         let mut st = STATE.lock();
         let Some(conn) = st.conns.remove(&conn_id) else { return };
         let still = st.conns.values().any(|c| c.device == conn.device);
-        ((!still).then_some(conn.device), conn.subs)
+        ((!still).then_some(conn.device), conn.subs, conn.binary_audio)
     };
     for ev in subs {
-        release_listener(&ev);
+        if !direct(binary_audio, &ev) {
+            release_listener(&ev);
+        }
     }
     CONNECTED.fetch_sub(1, Ordering::Relaxed);
     if let Some(device) = device {
@@ -284,6 +294,12 @@ pub(crate) fn unregister(conn_id: u64) {
     notify_status();
 }
 
+/// Audio for a page that reads binary frames comes from `push_audio`, so its
+/// JSON events are not listened to at all.
+fn direct(binary_audio: bool, event: &str) -> bool {
+    binary_audio && outbox::audio_kind(event).is_some()
+}
+
 pub(crate) fn subscribe(conn_id: u64, event: &str) {
     if !route::may_listen(event) {
         return;
@@ -291,7 +307,7 @@ pub(crate) fn subscribe(conn_id: u64, event: &str) {
     {
         let mut st = STATE.lock();
         let Some(conn) = st.conns.get_mut(&conn_id) else { return };
-        if !conn.subs.insert(event.to_string()) {
+        if !conn.subs.insert(event.to_string()) || direct(conn.binary_audio, event) {
             return;
         }
     }
@@ -310,7 +326,7 @@ pub(crate) fn unsubscribe(conn_id: u64, event: &str) {
         .lock()
         .conns
         .get_mut(&conn_id)
-        .map(|c| c.subs.remove(event))
+        .map(|c| c.subs.remove(event) && !direct(c.binary_audio, event))
         .unwrap_or(false);
     if removed {
         release_listener(event);
@@ -331,8 +347,34 @@ fn release_listener(event: &str) {
 fn forward_event(event: &str, payload: &str) {
     let payload: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
     let st = STATE.lock();
-    for c in st.conns.values().filter(|c| c.subs.contains(event)) {
-        let _ = c.tx.try_send(Out::Msg(json!({ "t": "event", "event": event, "payload": payload })));
+    for c in st.conns.values().filter(|c| c.subs.contains(event) && !direct(c.binary_audio, event)) {
+        let msg = json!({ "t": "event", "event": event, "payload": payload });
+        if outbox::is_stream(event) {
+            c.latest.put(event, Frame::Json(msg));
+        } else {
+            let _ = c.tx.try_send(Out::Msg(msg));
+        }
+    }
+}
+
+/// Audio straight from the capture loop, for phones that read binary frames.
+/// `body` is only built when such a phone wants this event (see
+/// `outbox::audio_kind` for the layout).
+pub fn push_audio(event: &str, body: impl FnOnce() -> Vec<u8>) {
+    let Some(kind) = outbox::audio_kind(event).filter(|_| any_connected()) else { return };
+    let latest: Vec<Arc<Latest>> = STATE
+        .lock()
+        .conns
+        .values()
+        .filter(|c| c.binary_audio && c.subs.contains(event))
+        .map(|c| c.latest.clone())
+        .collect();
+    if latest.is_empty() {
+        return;
+    }
+    let body: Arc<[u8]> = body().into();
+    for l in latest {
+        l.put(event, Frame::Audio { kind, body: body.clone() });
     }
 }
 

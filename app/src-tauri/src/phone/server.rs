@@ -13,11 +13,13 @@
 //! directions, is a secretbox under the device key (crypto.rs) of a JSON
 //! object carrying a strictly increasing `n`. The phone's first sealed frame
 //! must be `{"t":"auth","challenge":<same>,"n":1}`; the server answers
-//! `ready`. Then:
+//! `ready`. A phone that adds `"bin":1` to `auth` gets audio as binary
+//! messages (outbox.rs), which count in the same `n`. Then:
 //!   phone → `invoke {id, cmd, args}` · `listen {event}` · `unlisten {event}` · `ping`
 //!   PC    → `result {id, ok, value|error}` · `event {event, payload}` · `pong`
 //! A frame that fails to open, or replays/reorders `n`, ends the connection.
 
+use super::outbox::{write_loop, Latest};
 use super::{crypto, devices, gate, Out};
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -197,32 +199,16 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
     }
     let last_in = auth.get("n").and_then(Value::as_u64).unwrap_or(0);
 
-    let (tx, mut rx) = mpsc::channel::<Out>(512);
-    let Some((conn_id, cancelled)) = super::register(&device, tx.clone()) else {
+    let binary_audio = auth.get("bin").and_then(Value::as_u64) == Some(1);
+
+    let (tx, rx) = mpsc::channel::<Out>(512);
+    let latest = Arc::new(Latest::default());
+    let Some((conn_id, cancelled)) = super::register(&device, tx.clone(), latest.clone(), binary_audio) else {
         let _ = sink.send(Message::Close(None)).await;
         return;
     };
 
-    let wkey = key;
-    let mut writer = tokio::spawn(async move {
-        let mut n: u64 = 0;
-        while let Some(out) = rx.recv().await {
-            match out {
-                Out::Close => {
-                    let _ = sink.send(Message::Close(None)).await;
-                    break;
-                }
-                Out::Msg(mut v) => {
-                    n += 1;
-                    v["n"] = Value::from(n);
-                    let frame = crypto::seal(&wkey, v.to_string().as_bytes());
-                    if sink.send(Message::Text(frame.into())).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
+    let mut writer = tokio::spawn(write_loop(sink, rx, latest, key));
 
     let _ = tx
         .send(Out::Msg(json!({

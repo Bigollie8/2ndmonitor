@@ -1,7 +1,8 @@
 // Phone side of the bridge: one encrypted WebSocket to the PC carrying every
 // invoke and event subscription. Protocol: src-tauri/src/phone/server.rs.
 // Pure apart from the injected socket factory, so it is unit-testable.
-import { keyFromB64, open, seal } from './crypto';
+import { decodeAudioFrame } from './audioFrames';
+import { keyFromB64, open, openBytes, seal } from './crypto';
 import type { PhoneLinkState } from './env';
 
 export interface SocketLike {
@@ -164,27 +165,40 @@ export class Bridge {
     this.watchTimer = this.setTimer(() => { if (!this.ready) this.drop(sock); }, CONNECT_MS);
     let greeted = false;
     sock.onmessage = (ev) => {
+      if (this.sock !== sock) return; // given up on; its numbering is not ours
+      if (ev.data instanceof ArrayBuffer) {
+        const raw = openBytes(this.key, new Uint8Array(ev.data));
+        const frame = raw && decodeAudioFrame(raw);
+        if (!frame || !this.inOrder(frame.n)) { sock.close(); return; }
+        this.opts.onEvent?.(frame.event, frame.payload);
+        return;
+      }
       if (typeof ev.data !== 'string') return;
       if (!greeted) {
         greeted = true;
         let hello: { t?: string; challenge?: string };
         try { hello = JSON.parse(ev.data); } catch { sock.close(); return; }
         if (hello.t !== 'hello' || typeof hello.challenge !== 'string') { sock.close(); return; }
-        this.send({ t: 'auth', challenge: hello.challenge });
+        this.send({ t: 'auth', challenge: hello.challenge, bin: 1 });
         return;
       }
       const plain = open(this.key, ev.data);
       if (plain === null) { sock.close(); return; }
       let msg: Record<string, unknown>;
       try { msg = JSON.parse(plain); } catch { sock.close(); return; }
-      const n = typeof msg.n === 'number' ? msg.n : 0;
-      if (n <= this.inSeq) { sock.close(); return; }
-      this.inSeq = n;
-      this.lastSeen = this.now();
+      if (!this.inOrder(typeof msg.n === 'number' ? msg.n : 0)) { sock.close(); return; }
       this.handle(msg);
     };
     sock.onclose = () => this.lost(sock);
     sock.onerror = () => { /* onclose follows */ };
+  }
+
+  /** Every frame from the PC, text or binary, counts up in one sequence. */
+  private inOrder(n: number): boolean {
+    if (n <= this.inSeq) return false;
+    this.inSeq = n;
+    this.lastSeen = this.now();
+    return true;
   }
 
   private lost(sock: SocketLike) {

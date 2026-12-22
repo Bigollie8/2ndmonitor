@@ -49,6 +49,14 @@ class FakePc {
   }
 }
 
+/** A binary message as the PC sends it: sealed, not base64. */
+function binary(plain: Uint8Array): ArrayBuffer {
+  const nonce = nacl.randomBytes(24);
+  const out = new Uint8Array([...nonce, ...nacl.secretbox(plain, nonce, keyBytes)]);
+  return out.buffer;
+}
+const audio = (kind: number, n: number, body: number[]) => new Uint8Array([kind, 0, 0, 0, 0, 0, 0, 0, n, ...body]);
+
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 test('authenticates with the challenge, then invokes and resolves results', async () => {
@@ -105,6 +113,36 @@ test('events are delivered and subscriptions are re-sent after reconnect', async
   assert.ok(next.authed);
   assert.ok(next.received.some((m) => m.t === 'listen' && m.event === 'audio:spectrum'));
   pc = next;
+  b.stop();
+});
+
+test('audio frames arrive as the same events, in the same sequence as the rest', async () => {
+  const pc = new FakePc();
+  const got: [string, unknown][] = [];
+  const b = new Bridge({ url: 'x', key, connect: pc.connect, onEvent: (e, p) => got.push([e, p]), setTimer: () => 0, clearTimer: () => {} });
+  let closed = 0;
+  b.start();
+  await tick(); await tick();
+  pc.sock.close = () => { closed++; };
+  const push = (d: Uint8Array) => pc.sock.onmessage?.({ data: binary(d) });
+  push(audio(1, 2, [255, 0, 51]));
+  push(audio(2, 3, [128, 0, 255]));
+  push(audio(3, 4, [1, 2, 3, 4]));
+  const spectrum = got[0]![1] as { level: number; bands: Float32Array };
+  assert.equal(got[0]![0], 'audio:spectrum');
+  assert.equal(spectrum.level, 1);
+  assert.deepEqual([...spectrum.bands].map((v) => +v.toFixed(3)), [0, 0.2]);
+  assert.deepEqual([...(got[1]![1] as Uint8Array)], [128, 0, 255]);
+  const stereo = got[2]![1] as { left: Uint8Array; right: Uint8Array };
+  assert.deepEqual([[...stereo.left], [...stereo.right]], [[1, 2], [3, 4]]);
+  assert.equal(closed, 0);
+
+  // Replayed, unknown, and a JSON frame passed off as audio.
+  push(audio(2, 4, [9]));
+  push(audio(9, 5, [9]));
+  push(new TextEncoder().encode('{"t":"pong","n":99}'));
+  assert.equal(closed, 3);
+  assert.equal(got.length, 3);
   b.stop();
 });
 

@@ -40,7 +40,13 @@ export function localPluginAnswer(cmd: string, view: { w: number; h: number; dpr
   return { ok: false, error: 'Not available on the phone' };
 }
 
-export function installPhoneShim(connect: (url: string) => SocketLike = (u) => new WebSocket(u) as unknown as SocketLike): void {
+function openSocket(url: string): SocketLike {
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer'; // audio frames
+  return ws as unknown as SocketLike;
+}
+
+export function installPhoneShim(connect: (url: string) => SocketLike = openSocket): void {
   const cfg = phoneConfig();
   if (!cfg || '__TAURI_INTERNALS__' in window) return;
 
