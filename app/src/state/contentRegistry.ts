@@ -31,6 +31,8 @@ export interface InstalledVizFolder {
    *  by `marketplace_install`; "local" for a hand-authored draft (e.g. the
    *  "+ New visualizer" template). See the filter in `mergeVizStyles` below. */
   source: 'marketplace' | 'local';
+  /** What the installed copy may do. Null when its manifest is unreadable. */
+  permissions?: string[] | null;
 }
 
 export interface VizStyleEntry {

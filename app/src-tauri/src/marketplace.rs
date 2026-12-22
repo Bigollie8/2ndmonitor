@@ -1817,12 +1817,17 @@ fn is_safe_id(id: &str) -> bool {
 ///
 /// `origin` ("seed" or "marketplace") comes from the caller, never from the
 /// zip — see `install_bundle_zip`.
+///
+/// `approved` is the permission list in force for this install. It is kept
+/// here, apart from manifest.json, so the manifest can only ever ask: what a
+/// bundle may do at runtime is the overlap of the two lists.
 fn write_installed_marker(
     dir: &std::path::Path,
     id: &str,
     version: &str,
     kind: &str,
     origin: &str,
+    approved: &[String],
 ) -> Result<(), String> {
     let installed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1834,9 +1839,59 @@ fn write_installed_marker(
         "kind": kind,
         "installed_at": installed_at,
         "origin": origin,
+        "approved": approved,
     });
     std::fs::write(dir.join("installed.json"), marker.to_string())
         .map_err(|e| format!("write installed.json: {e}"))
+}
+
+/// The `permissions` a manifest declares. Non-string entries are ignored here;
+/// the frontend's manifest validator rejects them before anything runs.
+pub fn declared_permissions(manifest: &serde_json::Value) -> Vec<String> {
+    manifest
+        .get("permissions")
+        .and_then(|p| p.as_array())
+        .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// The permission list recorded when this folder was installed, or None for a
+/// folder with no record: a hand-authored draft, or an install made before
+/// approvals were recorded. None means "treat the current manifest as
+/// approved", which is the migration for those older installs.
+pub fn approved_permissions(dir: &std::path::Path) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(dir.join("installed.json")).ok()?;
+    let marker = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let list = marker.get("approved")?.as_array()?;
+    Some(list.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+}
+
+/// What the bundle in `dir` may actually do: declared AND approved.
+pub fn permissions_in_force(dir: &std::path::Path, manifest: &serde_json::Value) -> Vec<String> {
+    let declared = declared_permissions(manifest);
+    match approved_permissions(dir) {
+        None => declared,
+        Some(approved) => declared.into_iter().filter(|p| approved.contains(p)).collect(),
+    }
+}
+
+/// Decides the approved list to record for a bundle about to be installed.
+///
+/// `approved` is what the user was shown and agreed to. A manifest that asks
+/// for anything beyond it is refused before a single file is written: the
+/// consent dialog reads the marketplace listing, not the zip, so the two must
+/// agree. `None` is for bundles shipped inside the app, which carry their own
+/// manifest as the approval.
+fn approve_manifest(manifest: &[u8], approved: Option<&[String]>) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(manifest).map_err(|e| format!("manifest.json invalid: {e}"))?;
+    let declared = declared_permissions(&v);
+    if let Some(approved) = approved {
+        if let Some(extra) = declared.iter().find(|p| !approved.contains(p)) {
+            return Err(format!("this bundle asks for a permission you were not shown ({extra}) — refusing to install"));
+        }
+    }
+    Ok(declared)
 }
 
 /// Whether `kind`/`id` is already installed: its install directory exists and
@@ -1927,6 +1982,8 @@ fn entries_of(zip: &[u8]) -> Result<std::collections::HashMap<String, Vec<u8>>, 
 /// traversal primitive.
 ///
 /// `origin` is recorded in installed.json as "seed" or "marketplace".
+///
+/// `approved` — see `approve_manifest`.
 pub fn install_bundle_zip<R: Runtime>(
     app: &AppHandle<R>,
     kind: &str,
@@ -1934,11 +1991,16 @@ pub fn install_bundle_zip<R: Runtime>(
     version: &str,
     zip: &[u8],
     origin: &str,
+    approved: Option<&[String]>,
 ) -> Result<(), String> {
     if !is_safe_id(id) {
         return Err("invalid bundle id".into());
     }
     let entries = entries_of(zip)?;
+    let approved = approve_manifest(
+        entries.get("manifest.json").ok_or("bundle missing manifest.json")?,
+        approved,
+    )?;
 
     match kind {
         "visualizer" => {
@@ -1948,7 +2010,7 @@ pub fn install_bundle_zip<R: Runtime>(
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {id}: {e}"))?;
             std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| format!("write manifest: {e}"))?;
             std::fs::write(dir.join("main.js"), code).map_err(|e| format!("write main.js: {e}"))?;
-            write_installed_marker(&dir, id, version, kind, origin)?;
+            write_installed_marker(&dir, id, version, kind, origin, &approved)?;
         }
         "tile" => {
             let manifest = entries.get("manifest.json").ok_or("bundle missing manifest.json")?;
@@ -1957,7 +2019,7 @@ pub fn install_bundle_zip<R: Runtime>(
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {id}: {e}"))?;
             std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| format!("write manifest: {e}"))?;
             std::fs::write(dir.join("view.json"), view).map_err(|e| format!("write view.json: {e}"))?;
-            write_installed_marker(&dir, id, version, kind, origin)?;
+            write_installed_marker(&dir, id, version, kind, origin, &approved)?;
         }
         "preset" => {
             let manifest = entries.get("manifest.json").ok_or("bundle missing manifest.json")?;
@@ -1966,7 +2028,7 @@ pub fn install_bundle_zip<R: Runtime>(
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {id}: {e}"))?;
             std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| format!("write manifest: {e}"))?;
             std::fs::write(dir.join("preset.json"), preset).map_err(|e| format!("write preset: {e}"))?;
-            write_installed_marker(&dir, id, version, kind, origin)?;
+            write_installed_marker(&dir, id, version, kind, origin, &approved)?;
             // Clean up the pre-0.6 flat-file layout for this id, if present — that
             // path was never exposed in the UI, but a leftover would show up as an
             // anonymous "user preset" in the picker.
@@ -2024,12 +2086,13 @@ pub async fn marketplace_install<R: Runtime>(
     version: String,
     sha256: String,
     kind: String,
+    approved: Vec<String>,
 ) -> Result<(), String> {
     if !is_safe_id(&id) {
         return Err("invalid bundle id".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        marketplace_install_blocking(&app, &url, &id, &version, &sha256, &kind)
+        marketplace_install_blocking(&app, &url, &id, &version, &sha256, &kind, &approved)
     })
     .await
     .map_err(|e| format!("install task failed: {e}"))?
@@ -2042,6 +2105,7 @@ fn marketplace_install_blocking<R: Runtime>(
     version: &str,
     sha256: &str,
     kind: &str,
+    approved: &[String],
 ) -> Result<(), String> {
     let base = url.trim_end_matches('/');
     // Offline reinstall: a network failure (no connection, server down, plane
@@ -2066,7 +2130,7 @@ fn marketplace_install_blocking<R: Runtime>(
         return Err("bundle hash does not match the signed index — refusing to install".into());
     }
 
-    install_bundle_zip(app, kind, id, version, &zip_bytes, "marketplace")
+    install_bundle_zip(app, kind, id, version, &zip_bytes, "marketplace", Some(approved))
 }
 
 #[tauri::command]
@@ -2397,6 +2461,41 @@ mod tests {
         if let Ok(v) = verify_body(&forged, &pubkey) {
             assert_eq!(v, serde_json::json!({ "bundles": [{ "id": "good", "sha256": "aa" }] }));
         }
+    }
+
+    #[test]
+    fn an_install_may_not_ask_for_more_than_was_approved() {
+        let manifest = br#"{"id":"x","permissions":["net:a.com","secret:key"]}"#;
+        let both = ["net:a.com".to_string(), "secret:key".to_string()];
+        assert_eq!(approve_manifest(manifest, Some(&both)).unwrap(), both);
+        // A swapped host is a new permission even though the count matches.
+        let other = ["net:b.com".to_string(), "secret:key".to_string()];
+        assert!(approve_manifest(manifest, Some(&other)).unwrap_err().contains("net:a.com"));
+        assert!(approve_manifest(manifest, Some(&[])).is_err());
+        // Agreeing to more than the manifest uses records only what it uses,
+        // so a later version adding the rest asks again.
+        let narrow = br#"{"id":"x","permissions":["net:a.com"]}"#;
+        assert_eq!(approve_manifest(narrow, Some(&both)).unwrap(), ["net:a.com"]);
+        // Shipped content approves its own manifest.
+        assert_eq!(approve_manifest(manifest, None).unwrap(), both);
+    }
+
+    #[test]
+    fn permissions_in_force_are_the_overlap_of_manifest_and_approval() {
+        let dir = std::env::temp_dir().join(format!(
+            "2ndmonitor-approved-{:?}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({ "permissions": ["net:a.com", "net:b.com"] });
+        // No record (an install from before approvals existed): the manifest stands.
+        std::fs::write(dir.join("installed.json"), r#"{"version":"1.0.0"}"#).unwrap();
+        assert_eq!(approved_permissions(&dir), None);
+        assert_eq!(permissions_in_force(&dir, &manifest), ["net:a.com", "net:b.com"]);
+        // Recorded: a host the user never agreed to is dropped.
+        write_installed_marker(&dir, "x", "1.0.0", "tile", "marketplace", &["net:a.com".to_string()]).unwrap();
+        assert_eq!(permissions_in_force(&dir, &manifest), ["net:a.com"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

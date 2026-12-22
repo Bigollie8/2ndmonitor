@@ -28,12 +28,19 @@ pub struct VizFolder {
     /// through the Scripted style's own picker, the surface built for
     /// authoring them.
     pub source: String,
+    /// What this folder may do: declared in its manifest AND approved at
+    /// install. None when the manifest cannot be read, which the update flow
+    /// treats as "unknown, so ask".
+    pub permissions: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VizSource {
     pub manifest: String,
     pub code: String,
+    /// The permission list approved at install, or None when none was
+    /// recorded. The renderer grants only what is in both this and `manifest`.
+    pub approved: Option<Vec<String>>,
 }
 
 fn visualizers_dir<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
@@ -123,6 +130,7 @@ fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
                 api: None,
                 manifest_error: Some(format!("manifest.json unreadable: {e}")),
                 source,
+                permissions: None,
             }
         }
     };
@@ -137,6 +145,7 @@ fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
                 api: None,
                 manifest_error: Some(format!("manifest.json invalid: {e}")),
                 source,
+                permissions: None,
             }
         }
     };
@@ -159,6 +168,7 @@ fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
         manifest_error,
         id,
         source,
+        permissions: Some(crate::marketplace::permissions_in_force(path, &v)),
     }
 }
 
@@ -206,7 +216,7 @@ fn visualizers_read_blocking<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
         .map_err(|e| format!("read manifest: {e}"))?;
     let code =
         std::fs::read_to_string(dir.join("main.js")).map_err(|e| format!("read main.js: {e}"))?;
-    Ok(VizSource { manifest, code })
+    Ok(VizSource { manifest, code, approved: crate::marketplace::approved_permissions(&dir) })
 }
 
 #[tauri::command]

@@ -90,6 +90,10 @@ export interface CatalogItem {
   updateAvailable: boolean;
 
   permissions: string[];
+  /** What the copy on disk may do today, as opposed to `permissions`, which is
+   *  what the marketplace version asks for. Null or absent when unknown, which
+   *  the update flow treats as "ask". See state/permissionDelta.ts. */
+  installedPermissions?: string[] | null;
   needsSetup: boolean;
   downloads: number | null;
   brokenReason: string | null;
@@ -239,6 +243,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       availableVersion: prev?.availableVersion ?? null,
       updateAvailable: false,
       permissions: prev?.permissions ?? [],
+      installedPermissions: f.permissions ?? null,
       needsSetup: needsSetup.has(key),
       downloads: prev?.downloads ?? null,
       brokenReason: f.manifest_error,
@@ -270,7 +275,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       source: 'bundle',
       installed: true, installedVersion: p.version, availableVersion: prev?.availableVersion ?? null,
       updateAvailable: false,
-      permissions: [], needsSetup: false, downloads: prev?.downloads ?? null, brokenReason: null,
+      permissions: [], installedPermissions: [], needsSetup: false, downloads: prev?.downloads ?? null, brokenReason: null,
       removed: false, hasPreview: false, rating: prev?.rating ?? null,
       summary: prev?.summary ?? null, tags: prev?.tags ?? [], icon: prev?.icon ?? null,
       changelog: prev?.changelog ?? null, minAppVersion: prev?.minAppVersion ?? null,
@@ -322,6 +327,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       availableVersion: b.version,
       updateAvailable: prev?.installedVersion != null && isNewer(b.version, prev.installedVersion),
       permissions: b.permissions,
+      installedPermissions: prev?.installedPermissions ?? null,
       needsSetup: needsSetup.has(key),
       downloads: b.downloads,
       brokenReason: prev?.brokenReason ?? null,

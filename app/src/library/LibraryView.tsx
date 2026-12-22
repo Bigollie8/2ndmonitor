@@ -12,6 +12,8 @@ import { getSecret, bundleSecretKey } from '../state/secrets';
 import { TileCredentialPanel } from '../components/TileCredentialPanel';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
+import { permissionDelta, planUpdates, type UpdateEntry } from '../state/permissionDelta';
+import { UpdateConsentDialog } from '../market/ConsentDialog';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -59,6 +61,8 @@ export function LibraryView({
   });
   const [section, setSection] = useState<LibrarySection>(initialSection ?? 'installed');
   const [updatingAll, setUpdatingAll] = useState(false);
+  /** Updates waiting on the user because they ask for something new. */
+  const [askingFor, setAskingFor] = useState<UpdateEntry[] | null>(null);
   const [setupFor, setSetupFor] = useState<CatalogItem | null>(null);
   const [storedSecretKeys, setStoredSecretKeys] = useState<string[]>([]);
 
@@ -131,7 +135,9 @@ export function LibraryView({
       case 'update': {
         const bundle = data.indexByKey.get(item.key);
         if (!bundle) { mutations.flash('Not available from the marketplace right now.'); return; }
-        void mutations.install(item, bundle);
+        const delta = permissionDelta(item.installedPermissions, bundle.permissions);
+        if (delta.added.length > 0) setAskingFor([{ item, bundle, delta }]);
+        else void mutations.install(item, bundle);
         return;
       }
       case 'remove':
@@ -146,17 +152,22 @@ export function LibraryView({
   // Sequentially, NOT concurrently: the busy lock exists to serialize
   // tombstone writes (each handler computes its next list from state captured
   // at call time), and firing installs in parallel would defeat it.
-  const updateAll = useCallback(async () => {
+  const installEntries = useCallback(async (entries: UpdateEntry[]) => {
     setUpdatingAll(true);
     try {
-      for (const item of filterItems(data.items, sectionFacets('updates'), data.appVersion)) {
-        const bundle = data.indexByKey.get(item.key);
-        if (bundle) await mutations.install(item, bundle);
-      }
+      for (const e of entries) await mutations.install(e.item, e.bundle);
     } finally {
       setUpdatingAll(false);
     }
-  }, [data.items, data.appVersion, data.indexByKey, mutations]);
+  }, [mutations]);
+
+  // Everything that asks for nothing new goes straight in; the rest is put to
+  // the user in one question at the end rather than one per tile.
+  const updateAll = useCallback(async () => {
+    const { quiet, needsOk } = planUpdates(data.items, data.indexByKey, data.appVersion);
+    await installEntries(quiet);
+    if (needsOk.length > 0) setAskingFor(needsOk);
+  }, [data.items, data.appVersion, data.indexByKey, installEntries]);
 
   const setupSecrets = setupFor
     ? setupFor.permissions
@@ -372,6 +383,15 @@ export function LibraryView({
           }}>{mutations.notice}</div>
         )}
       </div>
+
+      {askingFor && (
+        <UpdateConsentDialog
+          entries={askingFor}
+          accent={accent}
+          onCancel={() => setAskingFor(null)}
+          onConfirm={() => { setAskingFor(null); void installEntries(askingFor); }}
+        />
+      )}
 
       {/* The existing credential surface, unchanged. Config is per PLACED
           INSTANCE (see state/catalog.ts) so this catalog-level use passes an

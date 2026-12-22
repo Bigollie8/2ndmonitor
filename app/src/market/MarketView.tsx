@@ -14,7 +14,6 @@ import { sortItems, type SortMode } from '../state/catalogSort';
 import { searchItems } from '../components/catalogSearch';
 import { buildShelves } from '../state/catalogShelves';
 import { buildRail } from '../components/catalogRail';
-import { describePermission } from '../state/permissionBadges';
 import { cfgUrl } from '../state/marketplaceConfig';
 import { MarketHeader } from './MarketHeader';
 import { MarketSidebar, MarketKindStrip } from './MarketSidebar';
@@ -26,12 +25,11 @@ import { CollectionDetail } from './CollectionDetail';
 import { AuthorPage } from './AuthorPage';
 import { CreatorProfile } from './CreatorProfile';
 import { MultiInstallDialog } from './MultiInstallDialog';
+import { ConsentDialog } from './ConsentDialog';
 import { authorIndexOf } from '../state/authorIndex';
 import { planMultiInstall, type InstallPlan } from '../state/installPlan';
 import { fetchFeedIds } from '../state/social';
 import { feedShelf } from '../state/socialFeed';
-
-const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const isEditableTarget = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -246,6 +244,7 @@ export function MarketView({
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('marketplace_install', {
         url: cfgUrl(), id: bundle.id, version: bundle.version, sha256: bundle.sha256, kind: bundle.kind,
+        approved: bundle.permissions,
       });
       // Clear any tombstone from a prior removal — otherwise the next
       // seed_sync skips the thing the user just asked to install.
@@ -294,6 +293,7 @@ export function MarketView({
           await invoke('marketplace_install', {
             url: cfgUrl(), id: bundle.id, version: bundle.version,
             sha256: bundle.sha256, kind: bundle.kind,
+            approved: bundle.permissions,
           });
           setCatalogRemoved(withoutRemoval(catalogRemoved, item.key));
           if (item.kind === 'preset') window.dispatchEvent(new Event('market-presets:changed'));
@@ -627,58 +627,21 @@ export function MarketView({
         />
       )}
 
-      {/* Install confirm — lifted from ContentLibrary with its gating rule
-          unchanged: zero declared permissions installs directly, any
-          permission prompts. */}
+      {/* Zero declared permissions installs directly, any permission prompts. */}
       {confirming && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 70,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'rgba(0,0,0,0.55)',
-        }}>
-          <div style={{
-            width: 380, padding: 18, borderRadius: 12,
-            background: 'rgba(18,20,26,0.98)', border: '1px solid rgba(255,255,255,0.1)',
-          }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
-              Install {confirming.item.name}?
-            </div>
-            {confirming.item.summary && (
-              <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.6)', marginTop: 6 }}>
-                {confirming.item.summary}
-              </div>
-            )}
-            <div style={{
-              fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-              color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', margin: '14px 0 7px',
-            }}>It will be able to</div>
-            <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {confirming.bundle.permissions.map((p) => (
-                <li key={p} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.7)' }}>
-                  · {describePermission(p)}
-                </li>
-              ))}
-            </ul>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 18 }}>
-              <button
-                onClick={() => setConfirming(null)}
-                style={{
-                  padding: '5px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
-                  background: 'transparent', color: 'rgba(255,255,255,0.65)',
-                  border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
-                }}
-              >Cancel</button>
-              <button
-                onClick={() => void runInstall(confirming.item, confirming.bundle)}
-                style={{
-                  padding: '5px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
-                  background: `${accent}22`, color: accent,
-                  border: `1px solid ${accent}44`, cursor: 'pointer',
-                }}
-              >Install</button>
-            </div>
-          </div>
-        </div>
+        <ConsentDialog
+          title={`Install ${confirming.item.name}?`}
+          summary={confirming.item.summary}
+          heading="It will be able to"
+          groups={[{
+            key: confirming.item.key, name: confirming.item.name,
+            permissions: confirming.bundle.permissions,
+          }]}
+          confirmLabel="Install"
+          accent={accent}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => void runInstall(confirming.item, confirming.bundle)}
+        />
       )}
     </div>
   );
