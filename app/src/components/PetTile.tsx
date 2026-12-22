@@ -280,10 +280,10 @@ const PET_CSS = `
   animation: pet-shadow 3.6s ease-in-out infinite;
 }
 .pet-zz {
-  position: absolute; right: -2px; top: -4px; font: 700 11px ${MONO}; opacity: 0.8;
+  position: absolute; right: -2px; top: -4px; font: 700 14px ${MONO}; opacity: 0.8;
   animation: pet-zz 2.4s ease-in-out infinite;
 }
-.pet-zz span { font-size: 8px; margin-left: 1px; }
+.pet-zz span { font-size: 11px; margin-left: 1px; }
 .pet-crumb { position: absolute; left: 50%; bottom: 10px; width: 5px; height: 5px; border-radius: 50%; margin-left: -2px; animation: pet-crumb ${REACT_MS}ms ease-out forwards; }
 .pet-react-bounce { animation: pet-bounce ${REACT_MS}ms cubic-bezier(.3,1.4,.5,1) 1; }
 .pet-react-eat { animation: pet-chomp ${REACT_MS}ms ease-in-out 1; }

@@ -535,7 +535,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
                 background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
-            >{failure ? '⚠ ' : ''}{entry.label}</div>
+            >{failure && <><Icon name="triangle-alert" size={12} />{' '}</>}{entry.label}</div>
           );
         })}
       </div>

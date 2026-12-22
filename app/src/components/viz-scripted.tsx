@@ -185,7 +185,7 @@ function ScriptedSurface(props: VizProps) {
                   color: f.manifest_error ? 'var(--text-muted)' : f.id === activeId ? accent : 'rgba(255,255,255,0.8)',
                   background: f.id === activeId ? 'rgba(255,255,255,0.06)' : 'transparent',
                 }}
-              >{f.manifest_error ? '⚠ ' : ''}{f.name} <span style={{ opacity: 0.7 }}>· {f.id}</span></div>
+              >{f.manifest_error && <><Icon name="triangle-alert" size={12} />{' '}</>}{f.name} <span style={{ opacity: 0.7 }}>· {f.id}</span></div>
             ))}
             <div
               onClick={() => { setPickerOpen(false); void createNew(); }}

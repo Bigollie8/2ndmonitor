@@ -82,7 +82,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
       ctx.fill();
       ctx.restore();
       if (view.zoom >= CALLSIGN_MIN_ZOOM) {
-        ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
+        ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         ctx.fillText((p.callsign || p.icao24).trim().slice(0, 8), pt.x + 7, pt.y + 3);
       }

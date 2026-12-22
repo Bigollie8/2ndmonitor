@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { HFTile } from './tiles';
+import { Icon } from './Icon';
 import {
   type StreamDeckButton,
   type StreamDeckConfig,
@@ -176,7 +177,7 @@ function ButtonCell({
         <span style={{
           position: 'absolute', top: 4, right: 6,
           fontSize: 11, color: 'var(--text-muted)',
-        }}>✏</span>
+        }}><Icon name="pencil" size={12} /></span>
       )}
       <span style={{ fontSize: 22, lineHeight: 1 }}>{button.icon}</span>
       {button.label && (
