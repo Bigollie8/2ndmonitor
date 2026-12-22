@@ -20,13 +20,13 @@ async function saveHubs(list: Hub[]): Promise<void> {
   await SecureStore.setItemAsync(LIST, JSON.stringify(list));
 }
 
-export async function addHub(hub: Hub, key: string): Promise<Hub[]> {
+/** Save a paired PC in place of `replaces` (see `replacedBy`), which are forgotten. */
+export async function addHub(hub: Hub, key: string, replaces: Hub[]): Promise<Hub[]> {
   await SecureStore.setItemAsync(keyName(hub.deviceId), key);
-  // Re-pairing the same PC replaces its old entry (same name and port).
-  const all = await loadHubs();
-  const same = (h: Hub) => h.hubName === hub.hubName && h.port === hub.port && h.deviceId !== hub.deviceId;
-  for (const old of all.filter(same)) await SecureStore.deleteItemAsync(keyName(old.deviceId));
-  const next = [hub, ...all.filter((h) => !same(h) && h.deviceId !== hub.deviceId)];
+  const gone = new Set(replaces.map((h) => h.deviceId));
+  gone.delete(hub.deviceId);
+  for (const id of gone) await SecureStore.deleteItemAsync(keyName(id));
+  const next = [hub, ...(await loadHubs()).filter((h) => !gone.has(h.deviceId) && h.deviceId !== hub.deviceId)];
   await saveHubs(next);
   return next;
 }

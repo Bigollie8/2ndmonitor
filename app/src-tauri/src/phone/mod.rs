@@ -78,11 +78,16 @@ pub struct Config {
     pub port: u16,
     #[serde(default)]
     pub networks: Networks,
+    /// Random, made once. Lets a phone recognise this PC when it pairs again
+    /// without trusting the computer name, which anyone can use. Only ever
+    /// sent inside the sealed pairing reply.
+    #[serde(default)]
+    pub hub_id: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: false, port: DEFAULT_PORT, networks: Networks::All }
+        Self { enabled: false, port: DEFAULT_PORT, networks: Networks::All, hub_id: String::new() }
     }
 }
 
@@ -100,6 +105,17 @@ fn load_config(app: &AppHandle) -> Config {
 
 fn save_config(app: &AppHandle, c: &Config) -> Result<(), String> {
     devices::write_atomic(&config_path(app)?, &serde_json::to_vec_pretty(c).unwrap())
+}
+
+/// This PC's id for pairing, created on first use.
+pub(crate) fn hub_id() -> Option<String> {
+    let mut cfg = load_config(app());
+    if cfg.hub_id.is_empty() {
+        cfg.hub_id = hex::encode(rand::random::<[u8; 16]>());
+        // An id that could not be kept would look like a different PC next time.
+        save_config(app(), &cfg).ok()?;
+    }
+    Some(cfg.hub_id)
 }
 
 // ---------------------------------------------------------------- shared state

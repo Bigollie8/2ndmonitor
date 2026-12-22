@@ -106,6 +106,7 @@ async fn pair(Json(req): Json<PairReq>) -> Response {
                 "deviceId": device.id,
                 "key": crypto::key_to_b64(&key),
                 "hub": super::hub_name(),
+                "hubId": super::hub_id(),
             });
             Json(json!({ "ok": true, "reply": crypto::seal(&pkey, reply.to_string().as_bytes()) }))
                 .into_response()

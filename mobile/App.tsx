@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { injectedConfig, pair, parsePairLink, pickHost, type Hub, type PairPayload } from './src/pairing';
+import { injectedConfig, pair, parsePairLink, pickHost, replacedBy, type Hub, type PairPayload } from './src/pairing';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
 
 const ACCENT = '#f59e0b';
@@ -27,11 +27,21 @@ export default function App() {
 
   useEffect(() => { void loadHubs().then(setHubs); }, []);
 
-  // A pairing link opened from the system camera or a pasted URL.
+  // A pairing link opened from the system camera, or from any web page or
+  // message, so it asks first. Scanning or pasting inside the app does not:
+  // there the person already chose to pair.
   const url = Linking.useURL();
   useEffect(() => {
     const p = url ? parsePairLink(url) : null;
-    if (p) setScreen({ name: 'pair', payload: p });
+    if (!p) return;
+    Alert.alert(
+      `Pair with ${p.n.slice(0, 40)}?`,
+      `At ${p.h.slice(0, 4).join(', ') || 'an unknown address'}. Only continue if you just opened this pairing code on your own PC.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Pair', onPress: () => setScreen({ name: 'pair', payload: p }) },
+      ],
+    );
   }, [url]);
 
   useEffect(() => {
@@ -44,7 +54,17 @@ export default function App() {
   }, [screen.name]);
 
   const onPaired = useCallback(async (hub: Hub, key: string) => {
-    setHubs(await addHub(hub, key));
+    const { same, maybe } = replacedBy(await loadHubs(), hub);
+    const replaceMaybe = maybe.length > 0 && await new Promise<boolean>((resolve) => Alert.alert(
+      `Is this the same ${hub.hubName}?`,
+      `This phone already has a PC called ${hub.hubName}. Replace it if this is the same PC. If you are not sure, keep both.`,
+      [
+        { text: 'Keep both', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: false },
+    ));
+    setHubs(await addHub(hub, key, replaceMaybe ? [...same, ...maybe] : same));
     setScreen({ name: 'hub', hub });
   }, []);
 
