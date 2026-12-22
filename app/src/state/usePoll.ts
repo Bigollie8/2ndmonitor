@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { pollHealth } from './pollHealth';
+import { isRateLimited, pollHealth } from './pollHealth';
 import { startPollLoop } from './pollLoop';
 export { backoffDelay } from './pollLoop';
 
@@ -31,7 +31,7 @@ export function usePoll<T>(
   deps: unknown[] = [],
   healthLabel?: string,
   needsSetup = false,
-): PollState<T> & { refresh: () => void } {
+): PollState<T> & { refresh: () => void; healthId: string } {
   const [state, setState] = useState<PollState<T>>({ data: null, error: null, loading: true, updatedAt: null });
   const healthId = useId();
   const fetcherRef = useRef(fetcher);
@@ -48,12 +48,13 @@ export function usePoll<T>(
     intervalMs,
     onData: data => {
       const updatedAt = Date.now();
-      pollHealth.patch(healthId, { updatedAt, failed: false, pending: false });
+      pollHealth.patch(healthId, { updatedAt, failed: false, rateLimited: false, pending: false });
       setState({ data, error: null, loading: false, updatedAt });
     },
     onError: err => {
-      pollHealth.patch(healthId, { failed: true, pending: false });
-      setState(prev => ({ ...prev, error: err instanceof Error ? err.message : String(err), loading: false }));
+      const message = err instanceof Error ? err.message : String(err);
+      pollHealth.patch(healthId, { failed: true, rateLimited: isRateLimited(message), pending: false });
+      setState(prev => ({ ...prev, error: message, loading: false }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [intervalMs, needsSetup, ...deps]);
@@ -80,5 +81,5 @@ export function usePoll<T>(
   }, [run]);
 
   refreshRef.current = refresh;
-  return { ...state, refresh };
+  return { ...state, refresh, healthId };
 }

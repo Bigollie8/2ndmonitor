@@ -13,9 +13,10 @@ import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts,
 import type { TempUnit } from '../state/units';
 import { Slider } from './Slider';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
 export function HFTile({
-  title, badge, headRight, children, density = 'regular', noHead, style, onClick,
+  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings,
 }: {
   title?: React.ReactNode;
   badge?: React.ReactNode;
@@ -28,10 +29,20 @@ export function HFTile({
   noHead?: boolean;
   style?: React.CSSProperties;
   onClick?: () => void;
+  /** The poll behind this tile; its header then says when the data is old. */
+  source?: TileSource;
+  /** Reopens the tile's setup. Adds a gear to the header, shown on hover. */
+  onSettings?: () => void;
 }) {
   const D = getDensity(density);
+  const [hovered, setHovered] = useState(false);
+  const bodyStyle: React.CSSProperties = { flex: 1, minHeight: 0, position: 'relative' };
   return (
-    <div onClick={onClick} style={{
+    <div
+      onClick={onClick}
+      onMouseEnter={onSettings && (() => setHovered(true))}
+      onMouseLeave={onSettings && (() => setHovered(false))}
+      style={{
       background: 'var(--surface-tile, rgba(22,24,30,0.78))',
       backdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
       WebkitBackdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
@@ -57,10 +68,28 @@ export function HFTile({
         }}>
           <span style={{ flex: 1 }}>{title}</span>
           {badge}
+          {source && <StaleChip source={source} />}
           {headRight}
+          {onSettings && (
+            <button
+              data-no-drag
+              onClick={(e) => { e.stopPropagation(); onSettings(); }}
+              onFocus={() => setHovered(true)}
+              onBlur={() => setHovered(false)}
+              title="Tile setup"
+              aria-label="Tile setup"
+              style={{
+                background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 1,
+                opacity: hovered ? 1 : 0, transition: 'opacity 150ms',
+              }}
+            >⚙</button>
+          )}
         </div>
       )}
-      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>{children}</div>
+      {source
+        ? <StaleBody source={source} style={bodyStyle}>{children}</StaleBody>
+        : <div style={bodyStyle}>{children}</div>}
     </div>
   );
 }
