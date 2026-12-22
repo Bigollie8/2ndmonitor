@@ -6,7 +6,9 @@
  * @font-face per family with a font-weight RANGE lets the browser pick any
  * weight within it from that one file — no per-weight duplicate downloads.
  * Source families: https://fonts.google.com/specimen/Inter and
- * https://fonts.google.com/specimen/JetBrains+Mono. */
+ * https://fonts.google.com/specimen/JetBrains+Mono.
+ * All three families are under the SIL Open Font License; the OFL-*.txt files
+ * here are their licences and have to ship with the fonts. */
 /* latin */
 @font-face {
   font-family: 'Inter';

@@ -23,6 +23,7 @@ import {
 } from '../state/marketplaceConfig';
 import { PresetCloudSync } from './PresetCloudSync';
 import { PhonePanel } from './PhonePanel';
+import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -570,6 +571,11 @@ export function SettingsWindow({
               accent={accent}
             />
           ),
+        },
+        {
+          id: 'system-licences', label: 'Open-source licences', stacked: true,
+          hint: 'The libraries, fonts and MilkDrop presets this app includes, who made them, and their licences',
+          control: <LicenceNotices />,
         },
       ],
     },

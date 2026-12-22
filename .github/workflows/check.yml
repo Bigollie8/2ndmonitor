@@ -59,6 +59,8 @@ jobs:
         run: |
           cargo check --locked --all-targets
           cargo test --locked
+      - name: Third-party licence notices are current
+        run: node scripts/gen-third-party-licenses.mjs --check
 
   server:
     name: Marketplace server
