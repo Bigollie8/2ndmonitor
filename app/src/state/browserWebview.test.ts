@@ -113,9 +113,14 @@ test('coming back from an overlay moves the webview to its tile before showing i
 test('the native view is reported where it really is, not where it was asked to go', async () => {
   let failMove = false;
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
     __TAURI_INTERNALS__: {
+      transformCallback: () => 1,
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
-      invoke: (command: string) => (failMove && command.endsWith('set_webview_position') ? Promise.reject('no') : Promise.resolve()),
+      invoke: (command: string) => {
+        if (command.endsWith('get_all_webviews')) return Promise.resolve([{ label: 'browser-tile', windowLabel: 'main' }]);
+        return failMove && command.endsWith('set_webview_position') ? Promise.reject('no') : Promise.resolve();
+      },
     },
   } });
   Object.assign(globalThis, { requestAnimationFrame: (fn: () => void) => { fn(); return 1; }, cancelAnimationFrame: () => {} });
