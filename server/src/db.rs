@@ -35,7 +35,7 @@ pub fn init(conn: &Connection) {
             kind TEXT NOT NULL,           -- 'preset' | 'visualizer' | 'tile'
             name TEXT NOT NULL,
             author_id INTEGER NOT NULL,
-            status TEXT NOT NULL DEFAULT 'pending',  -- 'pending'|'approved'|'rejected'
+            status TEXT NOT NULL DEFAULT 'pending',  -- 'pending'|'approved'|'rejected'|'removed'
             permissions TEXT NOT NULL DEFAULT '[]',  -- JSON array of "net:.."/"tauri:.."
             manifest TEXT NOT NULL,
             code TEXT,

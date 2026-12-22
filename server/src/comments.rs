@@ -140,17 +140,7 @@ pub async fn post(
     }
 
     let db = state.db.lock();
-    let (handle, suspended): (Option<String>, i64) = db
-        .query_row("SELECT handle, suspended FROM users WHERE id = ?1", [user], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .map_err(|_| (StatusCode::NOT_FOUND, "no such account".to_string()))?;
-    if suspended != 0 {
-        return Err((StatusCode::FORBIDDEN, "your account is suspended".into()));
-    }
-    if handle.is_none() {
-        return Err((StatusCode::FORBIDDEN, "choose a handle before commenting".into()));
-    }
+    crate::auth::require_active_author(&db, user, "commenting")?;
 
     db.execute(
         "INSERT INTO comments (bundle_id, user_id, body, created_at, hidden) VALUES (?1,?2,?3,?4,0)",

@@ -77,6 +77,7 @@ pub async fn post(
     }
 
     let db = state.db.lock();
+    crate::auth::require_active_author(&db, user_id, "reviewing")?;
     // Any approved version counts — a review targets the bundle id, not a
     // release. This also covers "bundle does not exist" for free: an unknown id
     // has zero approved rows, same as a pending-only one.

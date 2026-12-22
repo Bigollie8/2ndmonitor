@@ -106,6 +106,9 @@ pub async fn decide(
         let payload_name = match kind.as_str() {
             "preset" => "preset.json",
             "tile" => "view.json",
+            // Only reached for an id that was taken down before; layouts
+            // otherwise approve themselves (see submit.rs).
+            "layout" => "layout.json",
             _ => "main.js",
         };
         let (zip, sha, size) = zip_bundle(&manifest, payload_name, code.as_deref().unwrap_or("{}"));

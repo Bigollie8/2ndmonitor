@@ -161,17 +161,7 @@ pub async fn submit(
     // every card and inside the signed index, and "oli***" is not attribution
     // — this requirement is what turns display_name from a column nothing
     // ever wrote into a real one.
-    let handle: Option<String> = state
-        .db
-        .lock()
-        .query_row("SELECT handle FROM users WHERE id = ?1", [author_id], |r| r.get(0))
-        .unwrap_or(None);
-    if handle.is_none() {
-        return Err((
-            StatusCode::FORBIDDEN,
-            "choose a handle before publishing".into(),
-        ));
-    }
+    crate::auth::require_active_author(&state.db.lock(), author_id, "publishing")?;
 
     let validated = validate(&body.kind, &body.manifest)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
@@ -236,11 +226,24 @@ pub async fn submit(
         &validated.permissions.iter().map(Perm::as_string).collect::<Vec<_>>(),
     ).unwrap();
 
+    // An id a moderator has pulled does not get to publish itself again: the
+    // next version waits for a person, or 1.0.1 would undo the takedown.
+    let pulled: bool = state
+        .db
+        .lock()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bundles WHERE id = ?1 AND status = 'removed')",
+            [&validated.id],
+            |r| r.get(0),
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+
     // Layouts auto-approve alongside presets: both are pure DATA with no code
     // to review, and structural validation is the entire review. A layout's
     // free text (name, summary) is moderated the same way a review's is —
     // report and hide — rather than by a queue nobody would keep up with.
-    let auto_approve = body.kind == "preset" || body.kind == "layout";
+    let pure_data = body.kind == "preset" || body.kind == "layout";
+    let auto_approve = pure_data && !pulled;
     let (status, zip, sha, size) = if auto_approve {
         let (z, s, n) = zip_bundle(&body.manifest, payload_name, &payload);
         ("approved", Some(z), Some(s), Some(n))
@@ -277,7 +280,9 @@ pub async fn submit(
             rusqlite::params![
                 validated.id, validated.version, body.kind, validated.name, author_id,
                 status, perms_json, body.manifest,
-                if body.kind == "preset" { None::<String> } else { Some(payload.clone()) },
+                // An approved preset lives in its zip alone. A queued one has
+                // no zip yet, so `decide` needs the payload from here.
+                if body.kind == "preset" && auto_approve { None::<String> } else { Some(payload.clone()) },
                 sha, size, zip, now(), preview,
                 validated.meta.summary, validated.meta.description, validated.meta.category,
                 tags_json, validated.meta.icon, validated.meta.changelog,
@@ -290,7 +295,8 @@ pub async fn submit(
     }
 
     // Advisory AI review for queued kinds (never blocks; see ai_review.rs).
-    if !auto_approve {
+    // Pure data has no code to give an opinion on.
+    if !auto_approve && !pure_data {
         crate::ai_review::kick(&state, &validated.id, &validated.version);
     }
 

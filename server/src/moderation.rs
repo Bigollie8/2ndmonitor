@@ -69,6 +69,15 @@ fn inverse(action: &str, args: &Value, prior: &Value) -> Option<(String, Value)>
             "hide-review".into(),
             json!({ "bundleId": args.get("bundleId"), "handle": handle }),
         )),
+        // Exactly the versions this action moved, which only the audit row
+        // knows: undoing a takedown must not also restore a version that was
+        // already down for its own reasons.
+        "hide-bundle" => prior.get("versions").filter(|v| v.is_array()).map(|v| {
+            ("unhide-bundle".into(), json!({ "id": id, "versions": v }))
+        }),
+        "unhide-bundle" => prior.get("versions").filter(|v| v.is_array()).map(|v| {
+            ("hide-bundle".into(), json!({ "id": id, "versions": v }))
+        }),
         "suspend" => Some(("unsuspend".into(), json!({ "handle": handle }))),
         "unsuspend" => Some(("suspend".into(), json!({ "handle": handle }))),
         "grant-badge" => Some((
@@ -103,6 +112,32 @@ fn inverse(action: &str, args: &Value, prior: &Value) -> Option<(String, Value)>
     }
 }
 
+/// The versions a bundle action would move, in either direction.
+///
+/// `version` or `versions` narrows it; neither means every version of the id
+/// that is currently in the state being left. Rejected and pending versions
+/// are never touched — they are not on the shelf to begin with.
+fn bundle_versions(
+    db: &rusqlite::Connection,
+    action: &str,
+    body: &Value,
+) -> rusqlite::Result<Vec<String>> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let from = if action == "hide-bundle" { "approved" } else { "removed" };
+    let mut wanted: Vec<&str> = body.get("version").and_then(Value::as_str).into_iter().collect();
+    if let Some(list) = body.get("versions").and_then(Value::as_array) {
+        wanted.extend(list.iter().filter_map(Value::as_str));
+    }
+    let mut stmt = db.prepare("SELECT version FROM bundles WHERE id = ?1 AND status = ?2")?;
+    let found = stmt
+        .query_map([id, from], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(found
+        .into_iter()
+        .filter(|v| wanted.is_empty() || wanted.contains(&v.as_str()))
+        .collect())
+}
+
 /// Prior state worth keeping, read BEFORE the change. Only the actions whose
 /// inverse cannot be derived from the arguments alone need one.
 fn capture_prior(db: &rusqlite::Connection, action: &str, args: &Value) -> Value {
@@ -119,6 +154,9 @@ fn capture_prior(db: &rusqlite::Connection, action: &str, args: &Value) -> Value
             json!({ "role": role })
         }
         "rename-handle" => json!({ "handle": handle }),
+        "hide-bundle" | "unhide-bundle" => {
+            json!({ "versions": bundle_versions(db, action, args).ok() })
+        }
         _ => Value::Null,
     }
 }
@@ -197,6 +235,31 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             // Shouts age out of the rolling window, so a miss is a real
             // answer rather than a bug: the thing may simply be gone.
             touched(n, "shout in the window")?;
+        }
+        // Takes published work off the shelf: out of the index, no longer
+        // downloadable, and the id loses auto-approval (submit.rs). The row
+        // and its zip stay, so it can be put back and so the evidence does.
+        // Copies people already installed keep working.
+        "hide-bundle" | "unhide-bundle" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+            if id.is_empty() {
+                return Err((StatusCode::BAD_REQUEST, "bundle id required".into()));
+            }
+            let (to, what) = if action == "hide-bundle" {
+                ("removed", "published bundle")
+            } else {
+                ("approved", "removed bundle")
+            };
+            let versions = bundle_versions(db, action, body)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            for v in &versions {
+                db.execute(
+                    "UPDATE bundles SET status = ?1 WHERE id = ?2 AND version = ?3",
+                    rusqlite::params![to, id, v],
+                )
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            }
+            touched(versions.len(), what)?;
         }
         "suspend" | "unsuspend" => {
             let suspended = i64::from(action == "suspend");

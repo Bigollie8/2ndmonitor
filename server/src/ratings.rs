@@ -50,6 +50,7 @@ pub async fn rate(
     let stars = validate_stars(&body.stars).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     let db = state.db.lock();
+    crate::auth::require_not_suspended(&db, user_id)?;
     // Any approved version counts — a rating targets the bundle id, not a
     // specific release (see the `bundle_id` column comment in db.rs), and
     // this single check also covers "bundle does not exist at all" for free:

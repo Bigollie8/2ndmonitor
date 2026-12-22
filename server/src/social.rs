@@ -247,7 +247,8 @@ pub async fn feed(State(state): State<AppState>, headers: HeaderMap) -> Result<J
         .prepare(
             "SELECT DISTINCT b.id FROM bundles b
              JOIN follows f ON f.creator_id = b.author_id
-             WHERE f.follower_id = ?1 AND b.status = 'approved'
+             JOIN users u ON u.id = b.author_id
+             WHERE f.follower_id = ?1 AND b.status = 'approved' AND u.suspended = 0
              ORDER BY b.created_at DESC
              LIMIT 60",
         )

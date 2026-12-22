@@ -31,7 +31,7 @@ pub async fn index_json(State(state): State<AppState>) -> Result<Response, Statu
                           WHERE m.bundle_id = b.id AND m.version = b.version) AS media_count,
                         u.handle
                  FROM bundles b JOIN users u ON u.id = b.author_id
-                 WHERE b.status = 'approved' ORDER BY b.id, b.created_at",
+                 WHERE b.status = 'approved' AND u.suspended = 0 ORDER BY b.id, b.created_at",
             )
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         let rows: Vec<Value> = stmt
@@ -114,7 +114,8 @@ pub async fn preview(
     if let Ok((mime, bytes)) = db.query_row(
         "SELECT m.mime, m.bytes FROM bundle_media m
          JOIN bundles b ON b.id = m.bundle_id AND b.version = m.version
-         WHERE m.bundle_id = ?1 AND m.version = ?2 AND m.idx = 0 AND b.status = 'approved'",
+         JOIN users u ON u.id = b.author_id
+         WHERE m.bundle_id = ?1 AND m.version = ?2 AND m.idx = 0 AND b.status = 'approved' AND u.suspended = 0",
         rusqlite::params![id, version],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
     ) {
@@ -122,7 +123,8 @@ pub async fn preview(
     }
     let bytes: Vec<u8> = db
         .query_row(
-            "SELECT preview FROM bundles WHERE id = ?1 AND version = ?2 AND status = 'approved' AND preview IS NOT NULL",
+            "SELECT b.preview FROM bundles b JOIN users u ON u.id = b.author_id
+             WHERE b.id = ?1 AND b.version = ?2 AND b.status = 'approved' AND u.suspended = 0 AND b.preview IS NOT NULL",
             rusqlite::params![id, version],
             |r| r.get(0),
         )
@@ -138,7 +140,8 @@ pub async fn download(
     let db = state.db.lock();
     let zip: Vec<u8> = db
         .query_row(
-            "SELECT zip FROM bundles WHERE id = ?1 AND version = ?2 AND status = 'approved' AND zip IS NOT NULL",
+            "SELECT b.zip FROM bundles b JOIN users u ON u.id = b.author_id
+             WHERE b.id = ?1 AND b.version = ?2 AND b.status = 'approved' AND u.suspended = 0 AND b.zip IS NOT NULL",
             rusqlite::params![id, version],
             |r| r.get(0),
         )

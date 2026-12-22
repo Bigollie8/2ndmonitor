@@ -66,6 +66,36 @@ pub fn bearer_user(state: &AppState, headers: &HeaderMap) -> Result<i64, StatusC
     .map_err(|_| StatusCode::UNAUTHORIZED)
 }
 
+/// Refuse anyone whose account is suspended. Suspending somebody hides what
+/// they already made; without this it did nothing about what they do next.
+pub fn require_not_suspended(
+    db: &rusqlite::Connection,
+    user_id: i64,
+) -> Result<(), (StatusCode, String)> {
+    let suspended: i64 = db
+        .query_row("SELECT suspended FROM users WHERE id = ?1", [user_id], |r| r.get(0))
+        .map_err(|_| (StatusCode::NOT_FOUND, "no such account".to_string()))?;
+    if suspended != 0 {
+        return Err((StatusCode::FORBIDDEN, "your account is suspended".into()));
+    }
+    Ok(())
+}
+
+/// The rule for putting anything with your name on it in front of other
+/// people: an account in good standing that has claimed a handle. Returns the
+/// handle. `doing` finishes the sentence "choose a handle before ...".
+pub fn require_active_author(
+    db: &rusqlite::Connection,
+    user_id: i64,
+    doing: &str,
+) -> Result<String, (StatusCode, String)> {
+    require_not_suspended(db, user_id)?;
+    let handle: Option<String> = db
+        .query_row("SELECT handle FROM users WHERE id = ?1", [user_id], |r| r.get(0))
+        .map_err(|_| (StatusCode::NOT_FOUND, "no such account".to_string()))?;
+    handle.ok_or_else(|| (StatusCode::FORBIDDEN, format!("choose a handle before {doing}")))
+}
+
 /// Deliver an account email. `Ok(Some(token))` only in explicitly enabled dev
 /// mode, `Ok(None)` when a relay accepted it, and `Err` when nothing can be
 /// delivered — in which case the caller MUST fail the request rather than

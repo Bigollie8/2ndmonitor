@@ -14,8 +14,9 @@ type Tab = 'users' | 'invites' | 'reports' | 'log';
 const GRANTABLE = ['founder', 'moderator', 'creator', 'verified', 'supporter', 'staff'];
 
 /** Report kind -> the moderation action that hides that kind of thing.
- *  Kinds with no entry (bundle, creator) are not hideable this way and get
- *  no button rather than a broken one. */
+ *  Kinds with no entry (creator) are not hideable this way and get no button
+ *  rather than a broken one. A bundle has its own button below: its id is a
+ *  string, and taking it down reaches further than hiding a comment. */
 const HIDE_ACTIONS: Record<string, string | undefined> = {
   comment: 'hide-comment',
   reply: 'hide-reply',
@@ -350,7 +351,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                         }}>{e.action}</span>
                         {target !== '' && (
                           <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.6)' }}>
-                            {typeof target === 'string' ? `@${target}` : `#${target}`}
+                            {typeof target !== 'string' ? `#${target}` : e.args.handle != null ? `@${target}` : target}
                           </span>
                         )}
                         {e.args.badge != null && (
@@ -601,6 +602,13 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                         )}
                         style={smallBtn(false)}
                       >Hide {r.targetKind}</button>
+                    )}
+                    {r.targetKind === 'bundle' && (
+                      <button
+                        disabled={!!busy}
+                        onClick={() => void act(`Took down ${r.targetId}`, 'hide-bundle', { id: r.targetId })}
+                        style={smallBtn(false)}
+                      >Take down {r.targetId}</button>
                     )}
                     {r.targetKind === 'creator' && caps.canManagePeople && (
                       <button
