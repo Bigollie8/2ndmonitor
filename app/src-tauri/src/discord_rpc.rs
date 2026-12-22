@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{channel, Sender},
         Arc,
     },
@@ -48,7 +48,7 @@ use windows::Win32::Storage::FileSystem::{
 #[cfg(windows)]
 use windows::Win32::System::Threading::CreateEventW;
 #[cfg(windows)]
-use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 /// Per-platform Discord IPC transport. Windows: `PipeIo`, a named-pipe wrapper
 /// using overlapped I/O (see the comment above `PipeIo` for why). macOS/Linux:
@@ -148,8 +148,21 @@ fn emit_state<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit("discord_rpc:state", &s);
 }
 
+/// Drop the live session because the user signed out. The caller bumps
+/// `discord::generation()` first; `run_session` checks it under the same
+/// WRITE_PIPE lock before publishing a pipe, so a session that is still
+/// starting up is stopped too.
+pub fn end_session<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(pipe) = WRITE_PIPE.lock().take() {
+        pipe.shutdown();
+    }
+    *STATE.lock() = RpcState::default();
+    emit_state(app);
+}
+
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     thread::spawn(move || loop {
+        let started = discord::generation();
         let Some(client_id) = discord::current_client_id() else {
             // No app configured yet; wait for the user to connect via REST first.
             thread::sleep(Duration::from_secs(RECONNECT_DELAY_SECS));
@@ -160,7 +173,18 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
             continue;
         };
 
-        match run_session(&app, &client_id, &token) {
+        let result = run_session(&app, &client_id, &token, started);
+        // Always clear the static handle when the session ends so commands
+        // can't try to write to a half-dead pipe.
+        *WRITE_PIPE.lock() = None;
+        if discord::generation() != started {
+            // Signed out (or into another account) while this ran. A message
+            // already being handled may have landed after end_session's reset.
+            *STATE.lock() = RpcState::default();
+            emit_state(&app);
+            continue;
+        }
+        match result {
             Ok(()) => {} // session ended cleanly (loop and reconnect)
             Err(e) => {
                 let mut s = STATE.lock();
@@ -175,7 +199,12 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
-fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> Result<(), String> {
+fn run_session<R: Runtime>(
+    app: &AppHandle<R>,
+    client_id: &str,
+    token: &str,
+    started: u64,
+) -> Result<(), String> {
     // Verify scopes against Discord directly. AUTHENTICATE succeeds for the
     // app owner regardless of scopes, but SUBSCRIBE silently no-ops without
     // the right ones — which presents to the user as "RPC connected but no
@@ -199,7 +228,13 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
     eprintln!("discord_rpc: opening pipe…");
     let pipe = open_pipe()?;
     let writer = pipe.clone();
-    *WRITE_PIPE.lock() = Some(pipe.clone());
+    {
+        let mut slot = WRITE_PIPE.lock();
+        if discord::generation() != started {
+            return Ok(());
+        }
+        *slot = Some(pipe.clone());
+    }
     let read_pipe = pipe;
     eprintln!("discord_rpc: pipe open, sending handshake");
 
@@ -296,8 +331,11 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
 
     // ── Read loop ───────────────────────────────────────────────────────────
     let mut current_voice_channel: Option<String> = None;
-    let result: Result<(), String> = (|| loop {
+    loop {
         let (opcode, body) = recv_frame(&read_pipe)?;
+        if discord::generation() != started {
+            return Ok(());
+        }
         if opcode == 2 {
             return Err("Discord closed the IPC connection".into());
         }
@@ -322,11 +360,7 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
             eprintln!("discord_rpc <- cmd={cmd_dbg} evt={evt_dbg} body={preview}");
         }
         handle_message(app, &writer, &msg, &mut current_voice_channel)?;
-    })();
-    // Always clear the static handle when the session ends so commands can't
-    // try to write to a half-dead pipe.
-    *WRITE_PIPE.lock() = None;
-    result
+    }
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -644,7 +678,8 @@ fn parse_notification(d: &Value) -> Option<RpcNotification> {
 /// More reliable than the cached value in `granted_scopes` because it works
 /// even for tokens minted by an older code path that didn't persist scopes.
 fn fetch_granted_scopes(token: &str) -> Result<Vec<String>, String> {
-    let resp: serde_json::Value = ureq::get("https://discord.com/api/oauth2/@me")
+    let resp: serde_json::Value = discord::http()
+        .get("https://discord.com/api/oauth2/@me")
         .set("Authorization", &format!("Bearer {token}"))
         .call()
         .map_err(|e| format!("oauth2/@me: {e}"))?
@@ -741,6 +776,8 @@ pub struct PipeIo {
     handle: Arc<PipeHandle>,
     /// Serializes concurrent WriteFile calls so frames don't interleave.
     write_lock: Arc<Mutex<()>>,
+    /// Set by `shutdown`. See `read_exact` for how it pairs with CancelIoEx.
+    closed: Arc<AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -762,7 +799,16 @@ impl PipeIo {
         Ok(Self {
             handle: Arc::new(PipeHandle(handle)),
             write_lock: Arc::new(Mutex::new(())),
+            closed: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// End the session from another thread: wakes a blocked read and refuses
+    /// later ones. The pipe itself closes when the last clone is dropped,
+    /// which is also what makes Discord clear our activity.
+    fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        unsafe { let _ = CancelIoEx(self.raw(), None); }
     }
 
     fn raw(&self) -> HANDLE {
@@ -793,6 +839,12 @@ impl PipeIo {
             if let Err(e) = result {
                 if e.code() != ERROR_IO_PENDING.to_hresult() {
                     return Err(format!("ReadFile: {e}"));
+                }
+                // CancelIoEx only reaches a read that is already pending, so
+                // the flag is checked after the read is issued: whichever
+                // side is later, one of the two cancels lands.
+                if self.closed.load(Ordering::SeqCst) {
+                    unsafe { let _ = CancelIoEx(self.raw(), Some(&overlapped as *const OVERLAPPED)); }
                 }
                 let mut transferred: u32 = 0;
                 unsafe {
@@ -919,6 +971,11 @@ impl SocketIo {
     fn read_exact(&self, buf: &mut [u8]) -> Result<(), String> {
         use std::io::Read;
         self.read.lock().read_exact(buf).map_err(|e| format!("read: {e}"))
+    }
+
+    /// Shuts the socket itself, so the reader wakes without giving up its lock.
+    fn shutdown(&self) {
+        let _ = self.write.lock().shutdown(std::net::Shutdown::Both);
     }
 
     fn write_all(&self, data: &[u8]) -> Result<(), String> {

@@ -81,7 +81,7 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
         )
       }
       headRight={
-        state.connected && state.user ? (
+        state.connected ? (
           <button
             onClick={() => disconnect()}
             style={{
@@ -101,9 +101,19 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
             guilds={state.guilds}
             accent={accent}
             hasData={state.has_data}
+            error={state.error}
             onReconnect={reauthorize}
             clientId={storedClientId}
           />
+        ) : state.connected ? (
+          // Signed in, but the profile has not arrived: the app was started
+          // offline. The setup form here would read as "you were signed out".
+          <div style={{
+            flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 11.5, lineHeight: 1.5,
+          }}>
+            {state.error ?? 'Loading your Discord profile…'}
+          </div>
         ) : (
           <ConnectView
             connecting={state.connecting}
@@ -119,11 +129,12 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
   );
 }
 
-function ConnectedView({ user, guilds, accent, hasData, onReconnect, clientId }: {
+function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clientId }: {
   user: DiscordUser;
   guilds: DiscordGuild[];
   accent: string;
   hasData: boolean;
+  error: string | null;
   onReconnect: () => Promise<void>;
   clientId: string | null;
 }) {
@@ -154,6 +165,13 @@ function ConnectedView({ user, guilds, accent, hasData, onReconnect, clientId }:
         </div>
         <RpcStatusDot connected={rpc.connected} error={rpc.error} />
       </div>
+
+      {error && (
+        <div style={{
+          padding: '6px 14px', fontSize: 11, color: '#fbbf24', flexShrink: 0,
+          borderBottom: '1px solid rgba(255,255,255,0.05)', background: 'rgba(251,191,36,0.06)',
+        }}>{error}</div>
+      )}
 
       {/* RPC banner — visible when connected via OAuth but RPC isn't live yet */}
       {!rpc.connected && (
