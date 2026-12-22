@@ -27,7 +27,10 @@ function expect(next: ExpectedPlay | null) {
 }
 
 /** Whether to show the player as playing, and the press that toggles it. */
-export function usePlayToggle(playback: Playback | null | undefined): [playing: boolean, toggle: () => void] {
+export function usePlayToggle(
+  playback: Playback | null | undefined,
+  onResult?: (error: string | null) => void,
+): [playing: boolean, toggle: () => void] {
   const pending = useSyncExternalStore(
     (l) => { listeners.add(l); return () => { listeners.delete(l); }; },
     () => expected,
@@ -38,6 +41,10 @@ export function usePlayToggle(playback: Playback | null | undefined): [playing: 
   return [playing, () => {
     // With no player there is nothing to expect: the press may start nothing.
     if (playback) expect({ playing: !playing, until: performance.now() + EXPECT_MS });
-    void mediaControls.togglePlayPause();
+    void mediaControls.togglePlayPause().then((error) => {
+      // A refused press changes nothing, so stop showing that it did.
+      if (error) expect(null);
+      onResult?.(error);
+    });
   }];
 }

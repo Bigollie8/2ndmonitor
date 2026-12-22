@@ -30,7 +30,6 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
-    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Runtime};
@@ -541,9 +540,12 @@ fn rest_schedule(outcome: &PollOutcome) -> (Duration, Duration) {
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     CREDS.lock().client_id = session_store::load_client_id(&app, &session_store::DISCORD);
-    thread::spawn(move || {
-        restore(&app);
-        RESTORED.store(true, Ordering::SeqCst);
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "discord", move || {
+        if !RESTORED.load(Ordering::SeqCst) {
+            restore(&app);
+            RESTORED.store(true, Ordering::SeqCst);
+        }
         loop {
             let (interval, quiet) = rest_schedule(&poll(&app));
             REST_WAKE.wait_out(interval, quiet);

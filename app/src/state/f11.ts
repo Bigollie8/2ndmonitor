@@ -95,7 +95,8 @@ export function frameCompensatedRequest(target: Rect, frame: Frame): Rect {
   };
 }
 
-/** The slice of the Tauri window API the loop needs, in physical pixels.
+/** The slice of the Tauri window API the loop needs, in physical pixels
+ *  (points on macOS, see `measured` in windowPlacement.ts).
  *  App.tsx adapts `getCurrentWindow()`; tests supply a model. */
 export interface WindowDriver {
   setPosition(x: number, y: number): Promise<void>;

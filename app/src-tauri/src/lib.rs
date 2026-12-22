@@ -22,6 +22,8 @@ mod child_process;
 mod claude;
 mod discord;
 mod discord_rpc;
+mod debounce;
+mod displays;
 mod docker_tile;
 mod external_url;
 mod foreground;
@@ -34,6 +36,7 @@ mod mac_gpu;
 /// Now playing via Music and Spotify, for nowplaying.rs.
 #[cfg(any(target_os = "macos", test))]
 mod mac_media;
+mod main_window;
 mod market;
 mod news;
 mod crash_log;
@@ -45,6 +48,7 @@ mod phone;
 mod marketplace;
 mod presets;
 mod presets_cloud;
+mod recovery;
 mod sandbox;
 mod secrets;
 mod seed;
@@ -52,6 +56,7 @@ mod session_store;
 mod tiles;
 mod visualizers;
 mod spotify;
+mod supervise;
 mod sysmon;
 mod eq;
 mod temps;
@@ -83,18 +88,6 @@ pub fn set_window_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible:
     }
 }
 
-/// Bring the main window back from wherever it is: hidden, minimized or behind
-/// other windows. Every way of reopening the app ends here.
-pub fn show_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    use tauri::Manager;
-    if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
-        set_window_visible(app, true);
-    }
-}
-
 /// What a resize or focus event says about the main window. Win32 calls a
 /// minimized window "visible", so both answers are needed. A window that just
 /// took focus is on screen whatever the getters say: macOS focuses a window
@@ -121,7 +114,12 @@ pub fn run() {
         // Single-instance must be the FIRST plugin registered so a second
         // launch is intercepted before any other plugin does work. The
         // callback re-surfaces the existing window instead of opening a new one.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // The sign-in entry running late is not somebody asking for the window.
+            if !args.iter().any(|a| a == main_window::AUTOSTART_ARG) {
+                main_window::surface(app);
+            }
+        }))
         // DECORATIONS excluded from saved state (0.9.6): the plugin restores
         // whatever the last run had, and every pre-0.9.6 install saved
         // decorated=true — which resurrected the native title bar on top of
@@ -130,15 +128,12 @@ pub fn run() {
         // never session state.
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
-                )
+                .with_state_flags(main_window::state_flags())
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![main_window::AUTOSTART_ARG]),
         ))
         .plugin(crash_log::plugin())
         .plugin(tauri_plugin_dialog::init())
@@ -302,6 +297,10 @@ pub fn run() {
             secrets::secret_delete,
             tray::set_close_to_tray,
             glass::set_glass,
+            main_window::app_ready,
+            main_window::prepare_restart,
+            main_window::restore_quietly,
+            displays::displays_list,
             sandbox::sandbox_token,
             phone::phone_status,
             phone::phone_set_enabled,
@@ -328,6 +327,8 @@ pub fn run() {
                     let _ = win.set_decorations(true);
                 }
             }
+            main_window::setup(app.handle());
+            displays::watch(app.handle());
             sysmon::spawn(app.handle().clone());
             nowplaying::spawn(app.handle().clone());
             lyrics::spawn(app.handle().clone());
@@ -354,10 +355,22 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     set_window_visible(window.app_handle(), false);
+                    let _ = tauri::Emitter::emit_to(window.app_handle(), "main", "hub://closed-to-tray", ());
+                    main_window::save_place(window.app_handle());
                 }
+                WindowEvent::Moved(_) => main_window::save_place_soon(window.app_handle()),
+                WindowEvent::ScaleFactorChanged { .. } => displays::changed(window.app_handle()),
                 // Minimize and restore, from the title bar, the taskbar or
                 // Win+D. tao has no minimize event; it reports a resize.
                 WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                    if matches!(event, WindowEvent::Resized(_)) {
+                        main_window::save_place_soon(window.app_handle());
+                    }
+                    // Still hidden because it has not been shown yet: the
+                    // workers should be fetching what it is about to show.
+                    if !main_window::settled() {
+                        return;
+                    }
                     let visible = window_on_screen(
                         window.is_visible().unwrap_or(true),
                         window.is_minimized().unwrap_or(false),
@@ -376,7 +389,7 @@ pub fn run() {
             // hidden. AppKit only asks; nothing is shown unless we do it.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = _event {
-                show_main(_app);
+                main_window::surface(_app);
             }
         });
 }

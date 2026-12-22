@@ -4,11 +4,11 @@
 //! panic into a line in a persistent log the user can find from Settings →
 //! Advanced and paste into a report.
 //!
-//! Scope, honestly: a panic hook LOGS; it does not stop the unwind. Tauri
-//! command threads and our own `thread::spawn` workers die the same way they
-//! did — but now with a timestamp, message and file:line on disk first. The
-//! file is capped so it can never grow without bound. Release uses panic=abort:
-//! after this hook runs the packaged process terminates, rather than unwinding.
+//! Scope, honestly: a panic hook LOGS; it does not stop the unwind. What
+//! happens to the thread afterwards is supervise.rs's business: background
+//! workers start again, and a thread nobody watches is reported as stopped. A
+//! panic on the main thread, or across a COM or window callback, still ends the
+//! process. The file is capped so it can never grow without bound.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -80,6 +80,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
         &format!("[{}] start v{}", now_iso(), env!("CARGO_PKG_VERSION")),
     );
     let default_hook = std::panic::take_hook();
+    let handle = app.clone();
     std::panic::set_hook(Box::new(move |info| {
         let msg = info
             .payload()
@@ -104,6 +105,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
                 std::backtrace::Backtrace::force_capture()
             ),
         );
+        crate::supervise::on_panic(&handle, &thread);
         default_hook(info);
     }));
 }
@@ -225,7 +227,7 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, message: &str) {
 
 /// Covers main, browser-player and web-tile webviews, including ones created
 /// through the JS API. WebView2 child crashes do not invoke Rust's panic hook.
-pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("crash-diagnostics")
         .on_webview_ready(|webview| {
             let app = webview.app_handle().clone();
@@ -251,6 +253,19 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
                                 format!("reason={} exit_code={exit_code} reason_status={reason_status:?} exit_status={exit_status:?}", reason.0)
                             });
                         record(&callback_app, &format!("WebView2 ProcessFailed label={callback_label} kind={} status={status:?} detail={detail:?}", kind.0));
+                        // Zero is also "browser exited", so a kind that was
+                        // never filled in must not be acted on.
+                        use crate::recovery::Failure;
+                        let failure = match kind {
+                            _ if !matches!(status, Some(Ok(()))) => None,
+                            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => Some(Failure::BrowserExited),
+                            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => Some(Failure::PageExited),
+                            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => Some(Failure::PageUnresponsive),
+                            _ => None,
+                        };
+                        if let Some(failure) = failure {
+                            crate::recovery::on_failure(&callback_app, &callback_label, failure);
+                        }
                         Ok(())
                     }));
                     let result = native.controller().CoreWebView2().and_then(|core| {

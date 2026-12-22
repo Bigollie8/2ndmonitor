@@ -200,8 +200,10 @@ pub struct AudioFrame {
     pub level: f32,
 }
 
+/// Not restarted after a panic, unlike the other workers: the two threads share
+/// live capture handles. The panic hook reports either one stopping.
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    thread::spawn(move || {
+    let _ = thread::Builder::new().name("audio".into()).spawn(move || {
         if let Err(e) = run(app) {
             eprintln!("audio capture disabled: {e}");
         }
@@ -223,7 +225,7 @@ fn run<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     *CMD_TX.lock() = Some(tx);
     let sup_app = app.clone();
     let sup_buffer = buffer.clone();
-    thread::spawn(move || supervisor(sup_app, sup_buffer, rx));
+    let _ = thread::Builder::new().name("audio-capture".into()).spawn(move || supervisor(sup_app, sup_buffer, rx));
 
     process_loop(app, buffer)
 }

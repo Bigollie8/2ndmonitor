@@ -580,7 +580,8 @@ static ART: once_cell::sync::Lazy<Mutex<ArtStore>> = once_cell::sync::Lazy::new(
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     // Named so a future minidump attributes this thread (the 0.9.18 dumps
     // showed it as one of many anonymous threads).
-    let _ = std::thread::Builder::new().name("nowplaying-poll".into()).spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "nowplaying-poll", move || {
         let mut last_track_key: Option<String> = None;
         let mut played = crate::lyrics::PlayedGate::default();
         let mut poller = backend::Poller::new();

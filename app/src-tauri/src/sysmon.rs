@@ -79,7 +79,8 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     // Device/driver discovery and process enumeration must also happen on the
     // sampler thread. Moving only the priming sleep still blocked first paint
     // in System::new_with_specifics, network discovery and Nvml::init.
-    thread::spawn(move || run(app));
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "sysmon", move || run(app.clone()));
 }
 
 fn run<R: Runtime>(app: AppHandle<R>) {

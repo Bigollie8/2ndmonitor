@@ -65,6 +65,24 @@ html[data-glass='1'] body {
   background: transparent;
 }
 
+/* The window appearing at launch (state/windowBoot.ts). */
+@keyframes hub-enter { from { opacity: 0 } to { opacity: 1 } }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-entering] #root { animation: hub-enter 220ms ease-out; }
+}
+
+/* What index.html shows until the app has drawn itself. */
+.boot-mark {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
 #root {
   width: 100vw;
   height: 100vh;

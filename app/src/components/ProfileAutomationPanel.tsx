@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Profile } from '../types';
-import type { ProfileAutomation } from '../state/profileAutomation';
+import type { AutomationFallback, ProfileAutomation } from '../state/profileAutomation';
 import { currentDisplay } from '../state/useProfileAutomation';
 import { isTauri } from '../state/tauri';
 import { IS_MAC } from '../state/platform';
@@ -28,9 +28,17 @@ export function ProfileAutomationPanel({ value, set, profiles, activeProfileId, 
         setMessage(`Remembered this profile and ${Math.round(uiScale * 100)}% scale for ${display}.`);
       }).catch(() => setMessage('Display detection failed.')); }}>Remember this display</button>
     </div>
+    <label style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, margin: '12px 0' }}>
+      When the app is no longer in front
+      <select value={value.fallback ?? 'stay'} onChange={e => set({ ...value, fallback: e.target.value as AutomationFallback })}>
+        <option value="previous">go back to the previous profile</option>
+        <option value="stay">stay on its profile</option>
+        {profiles.map(p => <option key={p.id} value={`profile:${p.id}`}>switch to {p.name}</option>)}
+      </select>
+    </label>
     {value.rules.map((r, i) => <div key={i}>{r.app} → {profiles.find(p => p.id === r.profileId)?.name ?? 'Deleted profile (inactive)'} <button aria-label={`Remove rule for ${r.app}`} onClick={() => set({ ...value, rules: value.rules.filter((_, n) => n !== i) })}>Remove</button></div>)}
     {value.displays.map((d, i) => <div key={d.display}>{d.display} → {profiles.find(p => p.id === d.profileId)?.name ?? 'Deleted profile (inactive)'} · {Math.round(d.uiScale * 100)}% <button onClick={() => set({ ...value, displays: value.displays.filter((_, n) => n !== i) })}>Forget</button></div>)}
-    <p>Display recall runs when the window enters a remembered display. App rules take over after a stable match. Unrecognized or disconnected displays keep the current profile. If you rearrange displays in the OS, remember them again.</p>
+    <p>Display recall runs when the window enters a remembered display. App rules take over after a stable match, and end ten seconds after you move to another app; clicking the hub does not count. Unrecognized or disconnected displays keep the current profile. If you rearrange displays in the OS, remember them again.</p>
     {message && <p role="status">{message}</p>}
   </details>;
 }

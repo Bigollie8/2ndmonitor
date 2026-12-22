@@ -33,3 +33,33 @@ test('automation honors manual pause and modal blocking, recalls scale, and stop
   await act(async () => tree.unmount()); const before = calls;
   await tick(); assert.equal(calls, before);
 });
+
+test('a profile switched for an app is switched back ten seconds after leaving it', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: 1000 });
+  let active = 'work'; let app = 'game.exe';
+  const selected: string[] = [];
+  const settings: ProfileAutomation = { enabled: true, rules: [{ app: 'game', profileId: 'gaming' }], displays: [], fallback: 'previous' };
+  const sources = { foreground: async () => ({ process_name: app, window_title: '', pid: 1 }), display: async () => 'A' };
+  let controller!: ReturnType<typeof useProfileAutomation>;
+  function Probe() { controller = useProfileAutomation({ settings, profileIds: ['work', 'gaming'], activeProfileId: active, blocked: false, sources, select: id => { active = id; selected.push(id); }, setScale: () => {} }); return null; }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Probe)); await settle(); });
+  const seconds = async (n: number) => {
+    for (let i = 0; i < n; i += 2) await act(async () => { t.mock.timers.tick(2000); await settle(); tree.update(createElement(Probe)); });
+  };
+  await seconds(6); assert.deepEqual(selected, ['gaming']);
+  app = 'second-monitor-hub.exe'; await seconds(30);
+  assert.deepEqual(selected, ['gaming'], 'using the hub is not leaving the game');
+  app = 'chrome.exe'; await seconds(6);
+  app = 'game.exe'; await seconds(2);
+  app = 'chrome.exe'; await seconds(8);
+  assert.deepEqual(selected, ['gaming'], 'a quick look elsewhere starts the wait again');
+  await seconds(6); assert.deepEqual(selected, ['gaming', 'work']);
+  await seconds(30); assert.equal(selected.length, 2);
+  // A manual choice is final: nothing is undone once automation resumes.
+  app = 'game.exe'; await seconds(6); assert.equal(active, 'gaming');
+  await act(async () => { controller.pause(); controller.resume(); });
+  app = 'chrome.exe'; await seconds(30);
+  assert.equal(active, 'gaming');
+  await act(async () => tree.unmount());
+});

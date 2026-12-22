@@ -107,9 +107,10 @@ fn urlencode(s: &str) -> String {
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     CREDS.lock().client_id = session_store::load_client_id(&app, &session_store::SPOTIFY);
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "spotify", move || {
         restore(&app);
-        poll_worker(app);
+        poll_worker(app.clone());
     });
 }
 
@@ -640,7 +641,7 @@ pub async fn spotify_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
     emit_state(&app);
 
     std::thread::spawn(move || {
-        let result = sign_in(&app, &client_id);
+        let result = crate::supervise::caught(|| sign_in(&app, &client_id));
         let mut s = STATE.lock();
         s.connecting = false;
         match result {

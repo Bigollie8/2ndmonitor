@@ -16,11 +16,12 @@
         "title": "Second-Monitor Hub",
         "width": 1920,
         "height": 1080,
-        "minWidth": 960,
-        "minHeight": 540,
+        "minWidth": 860,
+        "minHeight": 480,
         "decorations": false,
         "resizable": true,
         "fullscreen": false,
+        "visible": false,
         "transparent": true
       }
     ],

@@ -166,7 +166,8 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     });
     app.manage(state.clone());
 
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "weather", move || {
         let mut failures: u32 = 0;
         loop {
             let loc = wait_for_location(&state);

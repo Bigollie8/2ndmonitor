@@ -301,6 +301,14 @@ commands.allow = [
   # liquid glass — runtime acrylic behind the transparent window (src/App.tsx).
   "set_glass",
 
+  # main window: first showing, saving its place before an update, coming back
+  # when its monitor does, and the monitors it can live on
+  # (src/state/windowBoot.ts, windowPlacement.ts).
+  "app_ready",
+  "prepare_restart",
+  "restore_quietly",
+  "displays_list",
+
   # sandbox proof token (src/components/viz-sandbox-surface.tsx). Keeps its own
   # `webview.label() != "main"` guard in sandbox.rs as well — the ACL is now the
   # outer gate, that check is the inner one.

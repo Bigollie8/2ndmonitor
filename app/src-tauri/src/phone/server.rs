@@ -203,6 +203,8 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
         return;
     };
 
+    let registered = super::Registered(conn_id);
+
     let wkey = key;
     let mut writer = tokio::spawn(async move {
         let mut n: u64 = 0;
@@ -278,7 +280,7 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
     })
     .await;
 
-    super::unregister(conn_id);
+    drop(registered);
     let _ = tx.try_send(Out::Close);
     drop(tx);
     if tokio::time::timeout(Duration::from_secs(1), &mut writer).await.is_err() {

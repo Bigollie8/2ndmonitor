@@ -33,6 +33,7 @@ import { NetworkServicesList } from './NetworkServicesList';
 import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
+import { DisplayPicker } from './DisplayPicker';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -84,6 +85,7 @@ export interface SettingsValues {
   videoEnabled: boolean;
   videoBookmarks: Bookmark[];
   closeToTray: boolean;
+  startInTray: boolean;
   /** Discord Rich Presence toggle (0.9.13). */
   discordRichPresence: boolean;
   discordPresenceAsked: boolean;
@@ -435,9 +437,14 @@ export function SettingsWindow({
         {
           id: 'appearance-fullscreen', label: 'Fullscreen',
           hint: IS_MAC
-            ? 'Fill this display. ⌃⌘F or the green button does the same'
-            : 'Fill this monitor, taskbar included — F11 does the same from anywhere',
+            ? 'Fill this display, now and after a restart. ⌃⌘F or the green button does the same'
+            : 'Fill this monitor, taskbar included, now and after a restart. F11 does the same from anywhere',
           control: <Toggle checked={fullscreen} onChange={onToggleFullscreen} accent={accent} />,
+        },
+        {
+          id: 'appearance-display', label: 'Monitor',
+          hint: 'Click the monitor the hub should live on. In fullscreen it goes back there whenever that monitor is plugged in',
+          control: <DisplayPicker accent={accent} fallback={<span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Only one monitor connected</span>} />,
         },
         {
           id: 'appearance-streamer', label: 'Streamer mode',
@@ -623,6 +630,11 @@ export function SettingsWindow({
             ? 'Start the hub automatically when you sign in'
             : 'Start the hub automatically when you sign in to Windows',
           control: <AutostartSwitch accent={accent} />,
+        },
+        {
+          id: 'system-start-in-tray', label: 'Start hidden at sign-in',
+          hint: 'When launched at startup, wait in the system tray instead of opening the window',
+          control: <Toggle checked={v.startInTray} onChange={(c) => set('startInTray', c)} accent={accent} />,
         },
         {
           id: 'system-tray', label: 'Close to tray',
@@ -886,7 +898,7 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
  *  audio/weather state) — on the phone they would either do nothing or change
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
 const PC_ONLY_ROWS = new Set([
-  'appearance-fullscreen', 'account-spotify', 'account-discord', 'account-homeassistant',
+  'appearance-fullscreen', 'appearance-display', 'system-start-in-tray', 'account-spotify', 'account-discord', 'account-homeassistant',
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',

@@ -7,6 +7,8 @@ import type { Profile, WeatherLocation } from '../types';
 import { IS_MAC, shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
 import { FLASH_WARNING } from './FlashNotice';
+import { DisplayPicker } from './DisplayPicker';
+import { canPlace, usePlacement, windowPlacement } from '../state/windowPlacement';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -85,7 +87,8 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
       </div>
       <div key={step} style={{
-        flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40,
+        flex: 1, minHeight: 0, overflowY: 'auto', position: 'relative', zIndex: 2,
+        display: 'flex', alignItems: 'safe center', justifyContent: 'center', padding: 40,
         // Slides in the way you are going. Not on the first step: the whole page is arriving then.
         animation: step === 0 && !back ? undefined : `${back ? 'step-back' : 'step-next'} var(--dur-base) var(--ease-out)`,
       }}>
@@ -244,6 +247,25 @@ function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: stri
           Reduce flashing
         </label>
       </div>
+      {canPlace && <OnbDisplay accent={accent} />}
+    </div>
+  );
+}
+
+/** Which monitor, and whether to fill it. Takes effect at once, so the rest of
+ *  the setup already happens where the hub is going to live. */
+function OnbDisplay({ accent }: { accent: string }) {
+  const { filling } = usePlacement();
+  return (
+    <div style={{ marginTop: 40, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, fontSize: 13, color: 'rgba(255,255,255,0.75)' }}>
+      <DisplayPicker accent={accent} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+        <input
+          type="checkbox" checked={filling} style={{ accentColor: accent }}
+          onChange={() => { windowPlacement.toggle().catch((err) => console.warn('fullscreen failed:', err)); }}
+        />
+        {IS_MAC ? 'Fill this display (⌃⌘F later)' : 'Fill this monitor, taskbar included (F11 later)'}
+      </label>
     </div>
   );
 }
