@@ -69,8 +69,9 @@ static SESSION: parking_lot::Mutex<Option<(PathBuf, Session)>> = parking_lot::Mu
 fn decide(prev: Option<&Session>, safe_arg: bool) -> (Boot, u32) {
     let early_crashes = match prev {
         // Leaving safe mode keeps one strike, so whatever crashed the app
-        // before does not get two more tries.
-        Some(p) if p.clean && p.safe_mode => p.early_crashes.min(CRASH_LIMIT - 1),
+        // before does not get two more tries. A safe run that was killed after
+        // it settled counts as left.
+        Some(p) if p.safe_mode && (p.clean || p.settled) => p.early_crashes.min(CRASH_LIMIT - 1),
         Some(p) if !p.clean && !p.settled => p.early_crashes + 1,
         _ => 0,
     };
@@ -227,7 +228,12 @@ mod tests {
         assert!(!boot.safe_mode);
         assert!(decide(Some(&retry), false).0.automatic);
         // Quitting safe mode from the tray also tries a normal start.
-        assert!(!decide(Some(&Session { next: None, ..safe }), false).0.safe_mode);
+        assert!(!decide(Some(&Session { next: None, ..safe.clone() }), false).0.safe_mode);
+        // So does losing power after a while in safe mode, with the strike kept.
+        let killed = Session { clean: false, settled: true, next: None, ..safe };
+        let (boot, retry) = run(Some(&killed), false, false);
+        assert!(!boot.safe_mode);
+        assert!(decide(Some(&retry), false).0.automatic);
     }
 
     #[test]
