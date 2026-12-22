@@ -11,6 +11,12 @@ import { isTauri } from './tauri';
 // state/secrets.ts, key "ha_token"; legacy localStorage key "2mh.ha.token"
 // is migrated on first read). Base URL + entity list are not secrets and
 // stay in plain localStorage.
+//
+// On a phone both the address and the token stay on the PC, which makes the
+// requests (phone/pcApi.ts); the phone only keeps its own entity list.
+import { isPhone } from '../phone/env';
+import { fetchHaEntitiesViaPc, listHaEntitiesViaPc, pressHaEntityViaPc } from '../phone/pcApi';
+
 const URL_KEY = '2mh.ha.url';
 const ENTITIES_KEY = '2mh.ha.entities';
 
@@ -22,6 +28,7 @@ export interface HaState {
 }
 
 export function getStoredUrl(): string {
+  if (isPhone) return 'pc';
   return localStorage.getItem(URL_KEY) ?? '';
 }
 export function setStoredUrl(u: string): void {
@@ -98,6 +105,7 @@ export interface HaEntity {
 
 /** Throws HaError when nothing could be read. */
 export function fetchEntities(baseUrl: string, token: string, entityIds: string[]): Promise<HaEntity[]> {
+  if (isPhone) return fetchHaEntitiesViaPc(entityIds);
   return haInvoke('ha_states', { baseUrl, token, entityIds });
 }
 
@@ -115,6 +123,7 @@ export interface HaEntitySummary {
 
 /** Everything Home Assistant has, for the entity picker. */
 export function listEntities(baseUrl: string, token: string): Promise<HaEntitySummary[]> {
+  if (isPhone) return listHaEntitiesViaPc();
   return haInvoke('ha_entities', { baseUrl, token });
 }
 
@@ -151,4 +160,14 @@ export function pressAction(entity: HaState): { service: string; optimistic: str
 /** Throws HaError when Home Assistant didn't take it. */
 export function callService(baseUrl: string, token: string, entityId: string, service: string): Promise<void> {
   return haInvoke('ha_call_service', { baseUrl, token, entityId, service });
+}
+
+/** Does what pressing the row does. False when the entity can't be pressed;
+ *  throws HaError when Home Assistant didn't take it. */
+export async function pressEntity(baseUrl: string, token: string, entity: HaState): Promise<boolean> {
+  if (isPhone) return pressHaEntityViaPc(entity.entity_id, entity.state);
+  const action = pressAction(entity);
+  if (!action) return false;
+  await callService(baseUrl, token, entity.entity_id, action.service);
+  return true;
 }

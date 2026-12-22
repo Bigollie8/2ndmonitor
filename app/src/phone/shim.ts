@@ -5,7 +5,7 @@
 // MUST be the first import in main.tsx: several modules capture
 // `isTauri = '__TAURI_INTERNALS__' in window` at import time.
 import { Bridge, type SocketLike } from './bridge';
-import { phoneConfig, setPhoneLinkState } from './env';
+import { isPermissionRefusal, phoneConfig, setPhoneLinkState, showPhoneNotice } from './env';
 
 type Handler = (ev: { event: string; id: number; payload: unknown }) => void;
 
@@ -71,7 +71,11 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
     onState: setPhoneLinkState,
     onEvent: dispatch,
     isUnpaired: async () => {
-      const r = await fetch(`/api/device?device=${encodeURIComponent(cfg.deviceId)}`, { cache: 'no-store' });
+      // Bounded: reconnecting waits for this answer.
+      const ctl = new AbortController();
+      const limit = setTimeout(() => ctl.abort(), 5000);
+      const r = await fetch(`/api/device?device=${encodeURIComponent(cfg.deviceId)}`, { cache: 'no-store', signal: ctl.signal })
+        .finally(() => clearTimeout(limit));
       if (!r.ok) return false;
       const j = (await r.json()) as { paired?: boolean };
       return j.paired === false;
@@ -138,7 +142,12 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
         if (a.ok) return a.value;
         throw a.error;
       }
-      return bridge.invoke(cmd, args);
+      try {
+        return await bridge.invoke(cmd, args);
+      } catch (e) {
+        if (isPermissionRefusal(e)) showPhoneNotice(e);
+        throw e;
+      }
     },
   };
 
@@ -149,6 +158,7 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
   });
   (window as unknown as { isTauri: boolean }).isTauri = true;
   bridge.start();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) bridge.wake(); });
 }
 
 installPhoneShim();

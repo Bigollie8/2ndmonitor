@@ -6,6 +6,7 @@ import { type EnergyConfig, isPowerSensor, parseEnergyConfig, parseWatts } from 
 import { usePoll } from '../state/usePoll';
 import { HaConnectPanel, HaEntityPicker, haSmallBtnStyle } from './HaSetup';
 import { TileBody, TileNeedsSetup } from './tileStates';
+import { isPhone } from '../phone/env';
 import type { Density } from '../types';
 
 const POLL_MS = 15 * 1000;
@@ -80,7 +81,10 @@ function EnergyTileImpl({ density, accent, accent2, editing, config, setConfig }
         display: 'flex', flexDirection: 'column', gap: 6,
         overflow: 'hidden',
       }}>
-        {loaded && !haReady && (editing || setupOpen
+        {loaded && !haReady && isPhone && (
+          <TileNeedsSetup line="Connect Home Assistant on the PC first, in its Smart home tile." />
+        )}
+        {loaded && !haReady && !isPhone && (editing || setupOpen
           ? <HaConnectPanel accent={accent} initialUrl={haUrl} />
           : (
             <TileNeedsSetup
@@ -223,7 +227,7 @@ function SensorPanel({ url, token, accent, value, onChange, onDone }: {
       />
       <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
         <button onClick={onDone} style={{ ...haSmallBtnStyle, color: accent }}>done</button>
-        <button onClick={() => { onDone(); void disconnectHa(); }} style={haSmallBtnStyle}>disconnect</button>
+        {!isPhone && <button onClick={() => { onDone(); void disconnectHa(); }} style={haSmallBtnStyle}>disconnect</button>}
       </div>
     </>
   );

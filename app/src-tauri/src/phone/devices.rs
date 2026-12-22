@@ -17,6 +17,17 @@ use tauri::{AppHandle, Manager, Runtime};
 
 static LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
+/// What the owner allows a phone beyond viewing tiles and media control. Off
+/// until turned on for that phone in Settings → Phone (see route.rs).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Grants {
+    /// Send keyboard shortcuts, open links and copy text on the PC.
+    pub shortcuts: bool,
+    /// Install, edit and remove add-ons, and post to the marketplace.
+    pub content: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
@@ -25,6 +36,8 @@ pub struct Device {
     pub created_at: u64,
     #[serde(default)]
     pub last_seen_at: u64,
+    #[serde(default)]
+    pub grants: Grants,
 }
 
 pub fn phone_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -97,6 +110,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<(Device, Key
         name: clean_name(name),
         created_at: now_ms(),
         last_seen_at: 0,
+        grants: Grants::default(),
     };
     let mut all = list(app);
     all.push(device.clone());
@@ -115,8 +129,12 @@ pub fn clean_name(name: &str) -> String {
     if n.is_empty() { "Phone".into() } else { n }
 }
 
+pub fn is_paired<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
+    valid_id(id) && list(app).iter().any(|d| d.id == id)
+}
+
 pub fn key<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<Key> {
-    if !valid_id(id) || !list(app).iter().any(|d| d.id == id) {
+    if !is_paired(app, id) {
         return None;
     }
     crate::secrets::secret_get_inner(app, &secret_key(id)).and_then(|s| crypto::key_from_b64(&s))
@@ -129,6 +147,19 @@ pub fn touch<R: Runtime>(app: &AppHandle<R>, id: &str) {
         d.last_seen_at = now_ms();
         let _ = save_list(app, &all);
     }
+}
+
+/// What this phone may do; nothing extra for a phone that is not paired.
+pub fn grants<R: Runtime>(app: &AppHandle<R>, id: &str) -> Grants {
+    list(app).into_iter().find(|d| d.id == id).map(|d| d.grants).unwrap_or_default()
+}
+
+pub fn set_grants<R: Runtime>(app: &AppHandle<R>, id: &str, grants: Grants) -> Result<(), String> {
+    let _g = LOCK.lock();
+    let mut all = list(app);
+    let device = all.iter_mut().find(|d| d.id == id).ok_or("This phone is no longer paired")?;
+    device.grants = grants;
+    save_list(app, &all)
 }
 
 /// Forget a phone: its key, its entry, and its settings.
@@ -173,6 +204,10 @@ pub fn save_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str, value: &Value) -> R
     }
     let _g = LOCK.lock();
     let path = tweaks_path(app, id)?;
+    // A removed phone must not bring its settings folder back.
+    if !is_paired(app, id) {
+        return Err("This phone is no longer paired".into());
+    }
     write_atomic(&path, serde_json::to_string_pretty(value).unwrap().as_bytes())
 }
 
@@ -186,6 +221,13 @@ mod tests {
         assert!(!valid_id("../../etc"));
         assert!(!valid_id("abc"));
         assert!(!valid_id("zzzzzzzzzzzz"));
+    }
+
+    #[test]
+    fn a_phone_paired_before_permissions_existed_starts_with_none() {
+        let d: Device = serde_json::from_str(r#"{"id":"0123456789abcdef","name":"iPhone","createdAt":1}"#).unwrap();
+        assert_eq!(d.grants, Grants::default());
+        assert!(!d.grants.shortcuts && !d.grants.content);
     }
 
     #[test]

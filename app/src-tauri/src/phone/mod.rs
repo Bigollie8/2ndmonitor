@@ -3,6 +3,7 @@
 //!
 //! - `server.rs` — HTTP (UI assets, /api/info, /api/pair) and the encrypted
 //!   WebSocket bridge.
+//! - `gate.rs` — which networks may connect, connection limits, idle timeout.
 //! - `route.rs` — where each phone `invoke` goes (relay / native / denied).
 //! - `demand.rs` — per-phone "keep running" flags merged with the desktop's.
 //! - `devices.rs` — paired phones, their keys and their own settings.
@@ -11,6 +12,7 @@
 pub mod crypto;
 pub mod demand;
 pub mod devices;
+mod gate;
 pub mod route;
 mod server;
 
@@ -20,10 +22,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, EventId, Listener};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub const DEFAULT_PORT: u16 = 47290;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
@@ -35,16 +37,57 @@ pub const STATUS_EVENT: &str = "phone:status-changed";
 
 // ---------------------------------------------------------------- config
 
+/// Networks phones may connect over. A shared or public Wi-Fi looks the same
+/// as home Wi-Fi from here, so `Tailscale` is the choice for a PC that travels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum Networks {
+    #[default]
+    All,
+    Lan,
+    Tailscale,
+}
+
+impl Networks {
+    /// `kind` as returned by `classify`.
+    pub fn include(self, kind: &str) -> bool {
+        match self {
+            Networks::All => true,
+            Networks::Lan => kind == "lan",
+            Networks::Tailscale => kind == "tailscale",
+        }
+    }
+}
+
+/// The current choice, read for every connection (gate.rs).
+static NETWORKS: AtomicU8 = AtomicU8::new(Networks::All as u8);
+
+fn networks() -> Networks {
+    match NETWORKS.load(Ordering::Relaxed) {
+        n if n == Networks::Lan as u8 => Networks::Lan,
+        n if n == Networks::Tailscale as u8 => Networks::Tailscale,
+        _ => Networks::All,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
     pub enabled: bool,
     pub port: u16,
+    #[serde(default)]
+    pub networks: Networks,
+    /// Random, made once. Lets a phone recognise this PC when it pairs again
+    /// without trusting the computer name, which anyone can use. Only ever
+    /// sent inside the sealed pairing reply.
+    #[serde(default)]
+    pub hub_id: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: false, port: DEFAULT_PORT }
+        Self { enabled: false, port: DEFAULT_PORT, networks: Networks::All, hub_id: String::new() }
     }
 }
 
@@ -64,6 +107,17 @@ fn save_config(app: &AppHandle, c: &Config) -> Result<(), String> {
     devices::write_atomic(&config_path(app)?, &serde_json::to_vec_pretty(c).unwrap())
 }
 
+/// This PC's id for pairing, created on first use.
+pub(crate) fn hub_id() -> Option<String> {
+    let mut cfg = load_config(app());
+    if cfg.hub_id.is_empty() {
+        cfg.hub_id = hex::encode(rand::random::<[u8; 16]>());
+        // An id that could not be kept would look like a different PC next time.
+        save_config(app(), &cfg).ok()?;
+    }
+    Some(cfg.hub_id)
+}
+
 // ---------------------------------------------------------------- shared state
 
 /// What a connection's writer task sends. Events are dropped when a slow phone
@@ -77,6 +131,9 @@ pub(crate) struct Conn {
     pub device: String,
     pub tx: mpsc::Sender<Out>,
     pub subs: HashSet<String>,
+    /// Set to true to end the session now, whatever the phone does next. Not a
+    /// message on `tx`: that queue can be full exactly when this matters.
+    cancel: watch::Sender<bool>,
 }
 
 struct Pairing {
@@ -136,6 +193,7 @@ fn notify_status() {
 pub fn init(app: AppHandle) {
     let _ = APP.set(app.clone());
     let cfg = load_config(&app);
+    NETWORKS.store(cfg.networks as u8, Ordering::Relaxed);
     if cfg.enabled {
         start(cfg.port);
     }
@@ -158,15 +216,12 @@ fn start(port: u16) {
 }
 
 fn stop() {
-    let (server, conns) = {
+    let server = {
         let mut st = STATE.lock();
         st.pairing = None;
-        let conns: Vec<_> = st.conns.values().map(|c| c.tx.clone()).collect();
-        (st.server.take(), conns)
+        disconnect(&st, |_| true);
+        st.server.take()
     };
-    for tx in conns {
-        let _ = tx.try_send(Out::Close);
-    }
     if let Some(s) = server {
         let _ = s.shutdown.send(());
     }
@@ -174,15 +229,40 @@ fn stop() {
 
 // ---------------------------------------------------------------- connections
 
-pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> u64 {
+/// End every matching session. The connection task sees this at once and stops
+/// reading; it does not wait for the phone to answer the WebSocket close.
+fn disconnect(st: &State, which: impl Fn(&Conn) -> bool) {
+    for c in st.conns.values().filter(|c| which(c)) {
+        c.cancel.send_replace(true);
+    }
+}
+
+/// Add an authenticated session. None if phone access was turned off or the
+/// phone was removed while it was still connecting.
+pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watch::Receiver<bool>)> {
     let id = next_id();
-    STATE.lock().conns.insert(
-        id,
-        Conn { device: device.to_string(), tx, subs: HashSet::new() },
-    );
+    let (cancel, cancelled) = watch::channel(false);
+    {
+        let mut st = STATE.lock();
+        st.server.as_ref()?;
+        st.conns.insert(
+            id,
+            Conn { device: device.to_string(), tx, subs: HashSet::new(), cancel },
+        );
+    }
     CONNECTED.fetch_add(1, Ordering::Relaxed);
+    // Checked after the insert: phone_revoke updates the list first and then
+    // looks for sessions, so one of the two always sees the other.
+    if !devices::is_paired(app(), device) {
+        unregister(id);
+        return None;
+    }
     notify_status();
-    id
+    Some((id, cancelled))
+}
+
+fn is_live(conn_id: u64) -> bool {
+    STATE.lock().conns.get(&conn_id).is_some_and(|c| !*c.cancel.borrow())
 }
 
 pub(crate) fn unregister(conn_id: u64) {
@@ -258,9 +338,23 @@ fn forward_event(event: &str, payload: &str) {
 
 // ---------------------------------------------------------------- invoke
 
-pub(crate) async fn handle_invoke(device: &str, cmd: &str, args: Value) -> Result<Value, Value> {
+pub(crate) async fn handle_invoke(
+    conn_id: u64,
+    device: &str,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, Value> {
     use route::Route;
-    match route::route(cmd) {
+    if !is_live(conn_id) {
+        return Err(Value::from("This phone was disconnected"));
+    }
+    // Read fresh, so turning a permission off applies to the next command.
+    let grants = if route::needs_grants(cmd) {
+        devices::grants(app(), device)
+    } else {
+        devices::Grants::default()
+    };
+    match route::route(cmd, grants) {
         Route::Relay => relay(cmd, args).await,
         Route::TweaksLoad => devices::load_tweaks(app(), device).map_err(Value::from),
         Route::TweaksSave => {
@@ -364,7 +458,14 @@ pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
         .ok_or("Turn on phone access first")?;
     let id = crypto::random_b64(9).replace(['+', '/', '='], "");
     let key = crypto::random_key();
-    let hosts: Vec<String> = local_hosts().into_iter().map(|h| h.addr).collect();
+    let hosts: Vec<String> = local_hosts()
+        .into_iter()
+        .filter(|h| networks().include(h.kind))
+        .map(|h| h.addr)
+        .collect();
+    if hosts.is_empty() {
+        return Err("This PC is not connected to a network that phones may use".into());
+    }
     let payload = json!({
         "v": 1,
         "n": hub_name(),
@@ -462,6 +563,7 @@ pub struct DeviceStatus {
 pub struct Status {
     enabled: bool,
     port: u16,
+    networks: Networks,
     running: bool,
     error: Option<String>,
     hub_name: String,
@@ -482,6 +584,7 @@ pub fn phone_status(app: AppHandle) -> Status {
     Status {
         enabled: cfg.enabled,
         port: cfg.port,
+        networks: cfg.networks,
         running,
         error,
         hub_name: hub_name(),
@@ -515,18 +618,33 @@ pub fn phone_set_enabled(app: AppHandle, enabled: bool, port: Option<u16>) -> Re
 }
 
 #[tauri::command]
+pub fn phone_set_networks(app: AppHandle, networks: Networks) -> Result<Status, String> {
+    let mut cfg = load_config(&app);
+    cfg.networks = networks;
+    save_config(&app, &cfg)?;
+    NETWORKS.store(networks as u8, Ordering::Relaxed);
+    {
+        // A phone on a network that is still allowed reconnects by itself. An
+        // unscanned QR may name addresses that no longer work.
+        let mut st = STATE.lock();
+        st.pairing = None;
+        disconnect(&st, |_| true);
+    }
+    notify_status();
+    Ok(phone_status(app))
+}
+
+#[tauri::command]
+pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> Result<(), String> {
+    devices::set_grants(&app, &id, grants)?;
+    notify_status();
+    Ok(())
+}
+
+#[tauri::command]
 pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
     devices::revoke(&app, &id)?;
-    let txs: Vec<_> = STATE
-        .lock()
-        .conns
-        .values()
-        .filter(|c| c.device == id)
-        .map(|c| c.tx.clone())
-        .collect();
-    for tx in txs {
-        let _ = tx.try_send(Out::Close);
-    }
+    disconnect(&STATE.lock(), |c| c.device == id);
     demand::DEMANDS.lock().remove_device(&id);
     demand::apply();
     notify_status();
@@ -536,6 +654,13 @@ pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_saved_before_the_network_choice_allows_both() {
+        let c: Config = serde_json::from_str(r#"{"enabled":true,"port":47290}"#).unwrap();
+        assert_eq!(c.networks, Networks::All);
+        assert_eq!(serde_json::to_value(Networks::Tailscale).unwrap(), "tailscale");
+    }
 
     #[test]
     fn host_ranking() {

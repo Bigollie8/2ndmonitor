@@ -2,14 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { HFTile } from './tiles';
 import {
   type HaState,
-  callService,
   fetchEntities,
   getStoredEntities,
   isActionable,
   pressAction,
+  pressEntity,
   setStoredEntities,
 } from '../state/homeAssistant';
 import { disconnectHa, useHaConnection } from '../state/haConnection';
+import { isPhone } from '../phone/env';
 import { usePoll } from '../state/usePoll';
 import { HaConnectPanel, HaEntityPicker, haSmallBtnStyle } from './HaSetup';
 import { TileBody, TileEmpty, TileNeedsSetup } from './tileStates';
@@ -71,7 +72,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
     setPressError(null);
     if (action.optimistic) setOptimistic((prev) => ({ ...prev, [id]: action.optimistic! }));
     try {
-      await callService(url, token, id, action.service);
+      await pressEntity(url, token, state);
       inFlightRef.current.delete(id);
       refresh();
     } catch (err) {
@@ -105,14 +106,17 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
         display: 'flex', flexDirection: 'column', gap: 6,
         overflow: 'hidden',
       }}>
-        {loaded && !configured && !(editing || setupOpen) && (
+        {loaded && !configured && isPhone && (
+          <TileNeedsSetup line="Connect Home Assistant on the PC, then reopen this page. The access token stays there." />
+        )}
+        {loaded && !configured && !isPhone && !(editing || setupOpen) && (
           <TileNeedsSetup
             accent={accent}
             line="See and switch your Home Assistant devices from here."
             onSetup={() => setSetupOpen(true)}
           />
         )}
-        {loaded && !configured && (editing || setupOpen) && (
+        {loaded && !configured && !isPhone && (editing || setupOpen) && (
           <HaConnectPanel accent={accent} initialUrl={url} />
         )}
         {configured && setupOpen && (
@@ -120,7 +124,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
             <HaEntityPicker url={url} token={token} accent={accent} selected={entities} onPick={toggleEntity} />
             <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
               <button onClick={() => setSetupOpen(false)} style={{ ...haSmallBtnStyle, color: accent }}>done</button>
-              <button onClick={() => { setSetupOpen(false); void disconnectHa(); }} style={haSmallBtnStyle}>disconnect</button>
+              {!isPhone && <button onClick={() => { setSetupOpen(false); void disconnectHa(); }} style={haSmallBtnStyle}>disconnect</button>}
             </div>
           </>
         )}

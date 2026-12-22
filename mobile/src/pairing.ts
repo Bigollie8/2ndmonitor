@@ -20,6 +20,8 @@ export interface PairPayload {
 /** A paired PC as stored on the phone (the key is stored separately). */
 export interface Hub {
   deviceId: string;
+  /** The PC's own random id. Missing when it was paired with an older Hub. */
+  hubId?: string;
   hubName: string;
   port: number;
   hosts: string[];
@@ -145,13 +147,25 @@ export async function pair(fetchImpl: Fetch, p: PairPayload, deviceName: string)
   }));
   const j = (await r.json()) as { ok?: boolean; reply?: string; error?: string };
   if (!r.ok || !j.ok || !j.reply) throw new PairError(j.error ?? `Pairing failed (${r.status})`);
-  const reply = open<{ deviceId: string; key: string; hub: string }>(pkey, j.reply);
+  const reply = open<{ deviceId: string; key: string; hub: string; hubId?: unknown }>(pkey, j.reply);
   if (!reply || !/^[0-9a-f]{8,64}$/.test(reply.deviceId) || b64decode(reply.key).length !== 32) {
     throw new PairError('The PC sent an invalid reply');
   }
+  const hubId = typeof reply.hubId === 'string' && /^[0-9a-f]{32}$/.test(reply.hubId) ? reply.hubId : undefined;
   return {
-    hub: { deviceId: reply.deviceId, hubName: reply.hub || p.n, port: p.p, hosts: p.h, lastHost: host, pairedAt: Date.now() },
+    hub: { deviceId: reply.deviceId, ...(hubId ? { hubId } : {}), hubName: reply.hub || p.n, port: p.p, hosts: p.h, lastHost: host, pairedAt: Date.now() },
     key: reply.key,
+  };
+}
+
+/** Which saved PCs a newly paired one takes the place of. `same` is certain:
+ *  the PC proved it by its id. `maybe` only shares a name and port, which
+ *  anyone can copy, and one side has no id to compare: ask the person. */
+export function replacedBy(saved: Hub[], hub: Hub): { same: Hub[]; maybe: Hub[] } {
+  const others = saved.filter((h) => h.deviceId !== hub.deviceId);
+  return {
+    same: others.filter((h) => !!h.hubId && h.hubId === hub.hubId),
+    maybe: others.filter((h) => (!h.hubId || !hub.hubId) && h.hubName === hub.hubName && h.port === hub.port),
   };
 }
 

@@ -68,7 +68,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { isPhone } from './phone/env';
 import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { PhoneDashboard } from './phone/PhoneDashboard';
-import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
+import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, setTileConfig as setPhoneTileConfig, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
 import { WhatsNewCard } from './components/WhatsNewCard';
 import { CloseChoiceDialog } from './components/CloseChoiceDialog';
@@ -1234,6 +1234,9 @@ export default function App() {
   // sandboxed catalog-card preview, via `SandboxVizSurface`) reads through
   // `framePace.ts`'s `isWindowHidden()`.
   useEffect(() => {
+    // The event describes the PC's window. The phone goes by its own page
+    // visibility, so closing the PC to the tray must not pause its tiles.
+    if (isPhone) return;
     // `cancelled` is load-bearing, not boilerplate: `listen()` is async, and
     // under StrictMode the first effect's promise resolves AFTER its cleanup
     // has already run — so without this the first listener is never released
@@ -1760,6 +1763,11 @@ export default function App() {
   activeOrientationRef.current = activeOrientation;
   const updateActiveOrientationRef = useRef(updateActiveOrientation);
   updateActiveOrientationRef.current = updateActiveOrientation;
+  // The phone shows its own tile list, so that is where its settings go.
+  const phoneTilesRef = useRef(phoneTiles);
+  phoneTilesRef.current = phoneTiles;
+  const setPhoneTilesRef = useRef(setPhoneTiles);
+  setPhoneTilesRef.current = setPhoneTiles;
 
   /** One stable setter per instance id — the closure captures only the id, and
    *  reads the live tile list through a ref at call time. */
@@ -1769,6 +1777,10 @@ export default function App() {
     let fn = map.get(instanceId);
     if (!fn) {
       fn = (next: Record<string, unknown>) => {
+        if (isPhone) {
+          setPhoneTilesRef.current(setPhoneTileConfig(phoneTilesRef.current, instanceId, next));
+          return;
+        }
         updateActiveOrientationRef.current({
           tiles: updateInstance(activeOrientationRef.current.tiles, instanceId, { config: next }),
         });
@@ -1789,7 +1801,11 @@ export default function App() {
   const needsCity = isPlaceholderLocation(t.weatherLocation);
   const pickCity = useCallback((loc: WeatherLocation) => setTweak('weatherLocation', loc), [setTweak]);
 
-  const renderTile = (instance: TileInstance) => {
+  // `tileEditing` is the phone's: it edits one tile at a time (PhoneDashboard),
+  // not every tile while the page is in edit mode.
+  const pageEditMode = editMode;
+  const renderTile = (instance: TileInstance, tileEditing?: boolean) => {
+    const editMode = tileEditing ?? pageEditMode;
     // Hydration first: the saved city must not flash as missing at launch.
     if (needsCity && tweaksHydrated && NEEDS_CITY.has(instance.type) && !isBundleTile(instance.type)) {
       return (
@@ -1879,9 +1895,7 @@ export default function App() {
         return (
           <StreamDeckTile
             config={parseStreamDeckConfig(instance.config)}
-            setConfig={(next) => updateActiveOrientation({
-              tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { config: next as unknown as Record<string, unknown> }),
-            })}
+            setConfig={(next) => configSetterFor(instance.instanceId)(next as unknown as Record<string, unknown>)}
             editing={editMode}
             density={t.density}
             accent={accent}
@@ -2144,10 +2158,10 @@ export default function App() {
             onManageProfiles={() => setShowSwitcher(true)}
             tiles={phoneTiles}
             setTiles={setPhoneTiles}
-            renderTile={(pt) => (
+            renderTile={(pt, tileEditing) => (
               <ErrorBoundary inline surface={pt.name ?? pt.type}>
                 <Suspense fallback={<TileSkeleton rows={3} />}>
-                  {renderTile({ instanceId: pt.instanceId, type: pt.type, config: pt.config, name: pt.name, rect: { x: 0, y: 0, w: 1, h: 1 } })}
+                  {renderTile({ instanceId: pt.instanceId, type: pt.type, config: pt.config, name: pt.name, rect: { x: 0, y: 0, w: 1, h: 1 } }, tileEditing)}
                 </Suspense>
               </ErrorBoundary>
             )}

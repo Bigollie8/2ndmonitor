@@ -7,6 +7,7 @@ import { useCatalogData } from '../state/useCatalogData';
 import { filterItems } from '../state/catalogFilter';
 import { searchItems } from '../components/catalogSearch';
 import { rowPlanFor, sectionFacets, type LibrarySection, type RowAction } from '../state/libraryRows';
+import { isPhone } from '../phone/env';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
 import { SetupDialog } from './SetupDialog';
@@ -123,6 +124,7 @@ export function LibraryView({
         return;
       }
       case 'setup':
+        if (isPhone) { mutations.flash('Connect accounts for this tile on the PC.'); return; }
         setSetupFor(item);
         return;
       case 'use':

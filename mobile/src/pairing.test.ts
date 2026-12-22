@@ -1,6 +1,6 @@
 import nacl from 'tweetnacl';
 import {
-  b64decode, b64encode, injectedConfig, open, pair, parsePairLink, pickHost, rankHosts, seal, type PairPayload,
+  b64decode, b64encode, injectedConfig, open, pair, parsePairLink, pickHost, rankHosts, replacedBy, seal, type Hub, type PairPayload,
 } from './pairing';
 
 const link = (p: object) =>
@@ -35,7 +35,7 @@ type Init = { method?: string; body?: string; signal?: AbortSignal };
 const res = (status: number, body: unknown) => Promise.resolve({ ok: status < 400, status, json: async () => body });
 
 /** A fake PC reachable only on `reachable`, speaking /api/info and /api/pair. */
-function fakePc(reachable: string[]) {
+function fakePc(reachable: string[], hubId?: unknown) {
   const deviceKey = nacl.randomBytes(32);
   let used = false;
   const fetchImpl = (url: string, init?: Init) => {
@@ -47,7 +47,7 @@ function fakePc(reachable: string[]) {
       const proof = open<{ name: string }>(pkey, req.proof);
       if (!proof || req.pairing !== 'abc' || used) return res(403, { ok: false, error: 'This QR code was already used' });
       used = true;
-      return res(200, { ok: true, reply: seal(pkey, { deviceId: '0123456789abcdef', key: b64encode(deviceKey), hub: 'OLIVERPC' }) });
+      return res(200, { ok: true, reply: seal(pkey, { deviceId: '0123456789abcdef', key: b64encode(deviceKey), hub: 'OLIVERPC', hubId }) });
     }
     return res(404, {});
   };
@@ -68,6 +68,28 @@ test('pairs, then refuses the same QR twice', async () => {
   expect(hub).toMatchObject({ deviceId: '0123456789abcdef', hubName: 'OLIVERPC', port: 47290, lastHost: '192.168.1.200' });
   expect(Array.from(b64decode(key))).toEqual(Array.from(pc.deviceKey));
   await expect(pair(pc.fetchImpl, payload, 'Again')).rejects.toThrow(/already used/);
+});
+
+test('keeps the PC id from the sealed reply, and works without one', async () => {
+  const id = 'ab'.repeat(16);
+  expect((await pair(fakePc(['192.168.1.200'], id).fetchImpl, payload, 'x')).hub.hubId).toBe(id);
+  expect((await pair(fakePc(['192.168.1.200']).fetchImpl, payload, 'x')).hub.hubId).toBeUndefined();
+  expect((await pair(fakePc(['192.168.1.200'], { a: 1 }).fetchImpl, payload, 'x')).hub.hubId).toBeUndefined();
+});
+
+test('a PC that only shares the name never silently replaces the saved one', () => {
+  const pc = (deviceId: string, hubId?: string, over: Partial<Hub> = {}): Hub =>
+    ({ deviceId, hubName: 'OLIVERPC', port: 47290, hosts: [], pairedAt: 0, ...(hubId ? { hubId } : {}), ...over });
+  const mine = pc('d1', 'mine');
+  // The same PC paired again, even after a rename.
+  expect(replacedBy([mine], pc('d2', 'mine', { hubName: 'NEWNAME' }))).toEqual({ same: [mine], maybe: [] });
+  // Same name, different PC: both stay.
+  expect(replacedBy([mine], pc('d2', 'other'))).toEqual({ same: [], maybe: [] });
+  // One side has no id: ask.
+  expect(replacedBy([mine], pc('d2'))).toEqual({ same: [], maybe: [mine] });
+  const old = pc('d0');
+  expect(replacedBy([old], pc('d2', 'mine'))).toEqual({ same: [], maybe: [old] });
+  expect(replacedBy([old], pc('d2', 'mine', { port: 1 }))).toEqual({ same: [], maybe: [] });
 });
 
 test('unreachable PC gives an actionable error', async () => {

@@ -13,7 +13,8 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { injectedConfig, pair, parsePairLink, pickHost, type Hub, type PairPayload } from './src/pairing';
+import { injectedConfig, pair, parsePairLink, pickHost, replacedBy, type Hub, type PairPayload } from './src/pairing';
+import { isExternalLink, isHubUrl, onOpenedLink } from './src/links';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
 
 const ACCENT = '#f59e0b';
@@ -27,12 +28,21 @@ export default function App() {
 
   useEffect(() => { void loadHubs().then(setHubs); }, []);
 
-  // A pairing link opened from the system camera or a pasted URL.
-  const url = Linking.useURL();
-  useEffect(() => {
-    const p = url ? parsePairLink(url) : null;
-    if (p) setScreen({ name: 'pair', payload: p });
-  }, [url]);
+  // A pairing link opened from the system camera, or from any web page or
+  // message, so it asks first. Scanning or pasting inside the app does not:
+  // there the person already chose to pair.
+  useEffect(() => onOpenedLink(Linking, (url) => {
+    const p = parsePairLink(url);
+    if (!p) return;
+    Alert.alert(
+      `Pair with ${p.n.slice(0, 40)}?`,
+      `At ${p.h.slice(0, 4).join(', ') || 'an unknown address'}. Only continue if you just opened this pairing code on your own PC.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Pair', onPress: () => setScreen({ name: 'pair', payload: p }) },
+      ],
+    );
+  }), []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -44,7 +54,17 @@ export default function App() {
   }, [screen.name]);
 
   const onPaired = useCallback(async (hub: Hub, key: string) => {
-    setHubs(await addHub(hub, key));
+    const { same, maybe } = replacedBy(await loadHubs(), hub);
+    const replaceMaybe = maybe.length > 0 && await new Promise<boolean>((resolve) => Alert.alert(
+      `Is this the same ${hub.hubName}?`,
+      `This phone already has a PC called ${hub.hubName}. Replace it if this is the same PC. If you are not sure, keep both.`,
+      [
+        { text: 'Keep both', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: false },
+    ));
+    setHubs(await addHub(hub, key, replaceMaybe ? [...same, ...maybe] : same));
     setScreen({ name: 'hub', hub });
   }, []);
 
@@ -256,7 +276,9 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
         onMessage={onMessage}
         style={{ flex: 1, backgroundColor: BG }}
         containerStyle={{ backgroundColor: BG }}
-        originWhitelist={[`http://${state.host}:${hub.port}`]}
+        // Everything reaches the check below. A narrower list would make the
+        // library open the rest itself, whatever the scheme.
+        originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
         allowsInlineMediaPlayback
@@ -268,9 +290,9 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
         onError={() => setState({ s: 'offline' })}
         // Links out of the hub (news, marketplace pages) open in the system browser.
         onShouldStartLoadWithRequest={(req) => {
-          if (req.url.startsWith(`http://${state.host}:${hub.port}`) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
-          if (req.isTopFrame === false) return true;
-          void Linking.openURL(req.url);
+          if (isHubUrl(req.url, state.host, hub.port) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
+          // A frame inside the hub never opens the browser (iOS; Android reports every load as top level).
+          if (req.isTopFrame !== false && isExternalLink(req.url)) void Linking.openURL(req.url).catch(() => {});
           return false;
         }}
       />

@@ -19,6 +19,9 @@
 // "2mh.googlePollen.token" is migrated on first read). Callers pass it to
 // `fetchPollenSample` explicitly.
 
+import { isPhone } from '../phone/env';
+import { fetchPollenViaPc } from '../phone/pcApi';
+
 export interface PollenSample {
   /** Source identifier, surfaced in the UI so the user knows where the
    *  numbers came from. */
@@ -194,6 +197,9 @@ async function fetchGooglePollen(token: string, lat: number, lon: number): Promi
 }
 
 export async function fetchPollenSample(lat: number, lon: number, token: string | null): Promise<PollenSample | null> {
+  // The key stays on the PC, so a phone has the PC make the keyed request.
+  if (isPhone && token) return fetchPollenViaPc(lat, lon);
+
   // Always run Open-Meteo for PM2.5 + AQI (and the EU pollen fallback).
   const meteoPromise = fetchOpenMeteo(lat, lon);
 

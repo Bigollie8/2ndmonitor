@@ -55,6 +55,9 @@
 # be added below, or it will be rejected everywhere with
 # "Command <name> not allowed by ACL". `lib.rs` has a test that pins the two
 # lists together so this cannot be forgotten silently.
+#
+# Then decide what a paired phone may do with it: add it to `RELAYED` or
+# `PC_ONLY` in `src/phone/route.rs`. A test there fails until you do.
 
 [[permission]]
 identifier = "allow-app-commands"
@@ -304,5 +307,7 @@ commands.allow = [
   "phone_begin_pairing",
   "phone_cancel_pairing",
   "phone_revoke",
+  "phone_set_grants",
+  "phone_set_networks",
   "phone_relay_reply",
 ]

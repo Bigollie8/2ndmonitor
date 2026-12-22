@@ -23,6 +23,7 @@ export interface BridgeOptions {
   isUnpaired?: () => Promise<boolean>;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
+  now?: () => number;
 }
 
 interface Pending {
@@ -32,6 +33,16 @@ interface Pending {
 }
 
 const INVOKE_TIMEOUT_MS = 70_000;
+/** Wi-Fi can drop without the socket noticing, so the link is checked by ping.
+ *  The PC gives up on a phone after 35 s of silence (server.rs, SILENCE). */
+const PING_EVERY_MS = 10_000;
+const SILENT_MS = 25_000;
+/** From opening a socket to the PC's `ready`. */
+const CONNECT_MS = 15_000;
+/** How long the PC gets to answer when the phone is picked up again. */
+const WAKE_MS = 3_000;
+/** The PC ends the connection on a larger frame (server.rs, MAX_FRAME). */
+const MAX_FRAME = 4 * 1024 * 1024;
 
 export class Bridge {
   private readonly key: Uint8Array;
@@ -47,12 +58,17 @@ export class Bridge {
   private retries = 0;
   private stopped = false;
   private reconnectTimer: unknown = null;
+  /** Pings while ready, or the connect limit while connecting. */
+  private watchTimer: unknown = null;
+  private lastSeen = 0;
+  private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
 
   constructor(private readonly opts: BridgeOptions) {
     this.key = keyFromB64(opts.key);
     this.setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.now = opts.now ?? Date.now;
     this.clearTimer = opts.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>));
   }
 
@@ -64,8 +80,27 @@ export class Bridge {
   stop(): void {
     this.stopped = true;
     if (this.reconnectTimer) this.clearTimer(this.reconnectTimer);
+    this.stopWatch();
     this.sock?.close();
     this.sock = null;
+  }
+
+  /** The page became visible again. Phones often resume with a dead socket, so
+   *  ask now and give the PC a few seconds instead of waiting for the next ping. */
+  wake(): void {
+    if (this.stopped) return;
+    const sock = this.sock;
+    if (sock && this.ready) {
+      const seen = this.inSeq;
+      this.send({ t: 'ping' });
+      this.setTimer(() => {
+        if (this.sock === sock && this.inSeq === seen) this.drop(sock);
+      }, WAKE_MS);
+    } else if (!sock && this.reconnectTimer) {
+      this.clearTimer(this.reconnectTimer);
+      this.reconnectTimer = null;
+      this.open();
+    }
   }
 
   invoke(cmd: string, args: unknown): Promise<unknown> {
@@ -100,8 +135,16 @@ export class Bridge {
   }
 
   private send(msg: Record<string, unknown>) {
+    const frame = seal(this.key, JSON.stringify({ ...msg, n: this.outSeq + 1 }));
+    if (frame.length > MAX_FRAME) {
+      const id = msg.id as number;
+      const p = this.pending.get(id);
+      this.pending.delete(id);
+      p?.reject('That is too large to send to the PC');
+      return;
+    }
     this.outSeq += 1;
-    this.sock?.send(seal(this.key, JSON.stringify({ ...msg, n: this.outSeq })));
+    this.sock?.send(frame);
   }
 
   private open() {
@@ -117,6 +160,8 @@ export class Bridge {
       return;
     }
     this.sock = sock;
+    this.stopWatch();
+    this.watchTimer = this.setTimer(() => { if (!this.ready) this.drop(sock); }, CONNECT_MS);
     let greeted = false;
     sock.onmessage = (ev) => {
       if (typeof ev.data !== 'string') return;
@@ -135,24 +180,50 @@ export class Bridge {
       const n = typeof msg.n === 'number' ? msg.n : 0;
       if (n <= this.inSeq) { sock.close(); return; }
       this.inSeq = n;
+      this.lastSeen = this.now();
       this.handle(msg);
     };
-    sock.onclose = () => {
-      if (this.sock !== sock) return;
-      this.sock = null;
-      const wasReady = this.ready;
-      this.ready = false;
-      // Requests already on the wire are lost with the socket; queued ones wait.
-      for (const [id, p] of this.pending) {
-        if (!this.queue.includes(id)) {
-          this.pending.delete(id);
-          p.reject('Lost connection to the PC');
-        }
-      }
-      if (wasReady) this.retries = 0;
-      this.scheduleReconnect();
-    };
+    sock.onclose = () => this.lost(sock);
     sock.onerror = () => { /* onclose follows */ };
+  }
+
+  private lost(sock: SocketLike) {
+    if (this.sock !== sock) return;
+    this.sock = null;
+    this.stopWatch();
+    const wasReady = this.ready;
+    this.ready = false;
+    // Requests already on the wire are lost with the socket; queued ones wait.
+    for (const [id, p] of this.pending) {
+      if (!this.queue.includes(id)) {
+        this.pending.delete(id);
+        p.reject('Lost connection to the PC');
+      }
+    }
+    if (wasReady) this.retries = 0;
+    this.scheduleReconnect();
+  }
+
+  /** Give up on a silent socket. On a dead link `close()` can take a long time
+   *  to report back, so the reconnect does not wait for it. */
+  private drop(sock: SocketLike) {
+    this.lost(sock);
+    sock.close();
+  }
+
+  private stopWatch() {
+    if (this.watchTimer !== null) this.clearTimer(this.watchTimer);
+    this.watchTimer = null;
+  }
+
+  private beat(sock: SocketLike) {
+    this.watchTimer = this.setTimer(() => {
+      this.watchTimer = null;
+      if (this.sock !== sock || !this.ready) return;
+      if (this.now() - this.lastSeen > SILENT_MS) { this.drop(sock); return; }
+      this.send({ t: 'ping' });
+      this.beat(sock);
+    }, PING_EVERY_MS);
   }
 
   private handle(msg: Record<string, unknown>) {
@@ -161,6 +232,8 @@ export class Bridge {
         this.ready = true;
         this.retries = 0;
         this.setState('ready');
+        this.stopWatch();
+        this.beat(this.sock!);
         for (const ev of this.events) this.send({ t: 'listen', event: ev });
         for (const id of this.queue.splice(0)) {
           const p = this.pending.get(id);

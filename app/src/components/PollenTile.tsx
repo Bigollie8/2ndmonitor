@@ -7,6 +7,7 @@ import {
   smokeLevel,
 } from '../state/pollen';
 import { useSecret } from '../state/secrets';
+import { isPhone } from '../phone/env';
 import { usePoll } from '../state/usePoll';
 import { TileBody, TileNeedsSetup } from './tileStates';
 import type { Density, WeatherLocation } from '../types';
@@ -189,7 +190,12 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
 
         {/* No pollen data: the user is in a region Open-Meteo doesn't cover
          *  AND hasn't set up a Google Pollen key yet. */}
-        {loaded && sample && !hasPollenData && !token && !(editing || setupOpen) && (
+        {loaded && sample && !hasPollenData && !token && isPhone && (
+          <div style={{ flex: 1, minHeight: 90, position: 'relative' }}>
+            <TileNeedsSetup line="Pollen counts for your area need a free Google key. Add it in this tile on the PC." />
+          </div>
+        )}
+        {loaded && sample && !hasPollenData && !token && !isPhone && !(editing || setupOpen) && (
           <div style={{ flex: 1, minHeight: 90, position: 'relative' }}>
             <TileNeedsSetup
               accent={accent}
@@ -199,7 +205,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
             />
           </div>
         )}
-        {loaded && ((sample && !hasPollenData && !token && (editing || setupOpen)) || (token && setupOpen)) && (
+        {loaded && !isPhone && ((sample && !hasPollenData && !token && (editing || setupOpen)) || (token && setupOpen)) && (
           <ConnectPanel
             accent={accent}
             onSave={(t) => { void saveToken(t); setSetupOpen(false); }}
@@ -222,7 +228,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
 
         </TileBody>
 
-        {token && editing && (
+        {token && editing && !isPhone && (
           <button
             onClick={() => { void clearToken(); }}
             style={{

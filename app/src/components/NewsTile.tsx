@@ -7,7 +7,7 @@ import {
 import { usePoll } from '../state/usePoll';
 import { useNow } from '../state/clock';
 import { TileBody, TileEmpty } from './tileStates';
-import { appActions } from '../state/tauri';
+import { openLink } from '../phone/openLink';
 import type { Density } from '../types';
 
 /** RSS is cached hard by both publishers; 10 minutes is polite and plenty. */
@@ -116,7 +116,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
             return (
               <button
                 key={`${h.link}-${i}`}
-                onClick={() => { if (!editing) void appActions.openUrl(h.link); }}
+                onClick={() => { if (!editing) openLink(h.link); }}
                 data-no-drag
                 title={h.title}
                 style={{

@@ -18,19 +18,30 @@
 //!   PC    → `result {id, ok, value|error}` · `event {event, payload}` · `pong`
 //! A frame that fails to open, or replays/reorders `n`, ends the connection.
 
-use super::{crypto, devices, Out};
+use super::{crypto, devices, gate, Out};
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::Query;
+use axum::extract::{DefaultBodyLimit, Query};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch, Semaphore};
+
+/// Largest frame a phone may send, sealed and base64. Layouts and tile
+/// settings are far smaller; bridge.ts refuses to send more (MAX_FRAME).
+const MAX_FRAME: usize = 4 << 20;
+/// Requests one phone may have running, and running or waiting, at once.
+const MAX_RUNNING: usize = 32;
+const MAX_WAITING: usize = 256;
+/// The phone pings every 10 seconds (bridge.ts). Nothing for this long means
+/// the link is gone, even if the OS has not noticed yet.
+const SILENCE: Duration = Duration::from_secs(35);
 
 /// The page the phone loads. Same policy shape as the desktop's
 /// tauri.conf.json CSP, minus Tauri's IPC origins, with the sandbox frame now
@@ -59,7 +70,9 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
         .route("/api/device", get(device_status))
         .route("/bridge", get(bridge))
         .route("/__vizsandbox/{*rest}", get(sandbox))
-        .fallback(get(asset));
+        .fallback(get(asset))
+        .layer(DefaultBodyLimit::max(4096)); // only /api/pair takes a body
+    let listener = gate::PhoneListener::new(listener, super::networks);
     let _ = axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = shutdown.await;
@@ -67,20 +80,16 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
         .await;
 }
 
+/// Anyone on the network can ask, so it says what this is and nothing about
+/// the PC: a paired phone already has the name, and `ready` carries the version.
 async fn info() -> Json<Value> {
-    Json(json!({
-        "app": "second-monitor-hub",
-        "protocol": 1,
-        "name": super::hub_name(),
-        "version": env!("CARGO_PKG_VERSION"),
-    }))
+    Json(json!({ "app": "second-monitor-hub", "protocol": 1 }))
 }
 
 /// Lets a phone whose bridge keeps failing tell "PC unreachable" apart from
 /// "this PC forgot me" (revoked), so the shell can offer to pair again.
 async fn device_status(Query(q): Query<BridgeQ>) -> Json<Value> {
-    let paired = devices::valid_id(&q.device)
-        && devices::list(super::app()).iter().any(|d| d.id == q.device);
+    let paired = devices::is_paired(super::app(), &q.device);
     Json(json!({ "paired": paired }))
 }
 
@@ -97,6 +106,7 @@ async fn pair(Json(req): Json<PairReq>) -> Response {
                 "deviceId": device.id,
                 "key": crypto::key_to_b64(&key),
                 "hub": super::hub_name(),
+                "hubId": super::hub_id(),
             });
             Json(json!({ "ok": true, "reply": crypto::seal(&pkey, reply.to_string().as_bytes()) }))
                 .into_response()
@@ -114,12 +124,56 @@ async fn bridge(ws: WebSocketUpgrade, Query(q): Query<BridgeQ>) -> Response {
     let Some(key) = devices::key(super::app(), &q.device) else {
         return (StatusCode::UNAUTHORIZED, "This phone is not paired with this PC").into_response();
     };
-    ws.max_message_size(32 << 20)
+    ws.max_message_size(MAX_FRAME)
+        .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| connection(socket, q.device, key))
 }
 
 fn open_json(key: &crypto::Key, frame: &str) -> Option<Value> {
     serde_json::from_slice(&crypto::open(key, frame)?).ok()
+}
+
+/// Reads the phone's frames until the link ends, a frame fails to open or
+/// arrives out of order, or the session is ended from this side. The last one
+/// wins over frames already waiting: a phone that ignores the close, or a
+/// writer stuck on a dead link, gets nothing more executed.
+///
+/// `silence` applies from the phone's first ping: a page that was loaded
+/// before pings existed can stay open across a PC update.
+async fn read_loop<S, E>(
+    mut stream: S,
+    key: &crypto::Key,
+    mut last_in: u64,
+    mut cancelled: watch::Receiver<bool>,
+    silence: Duration,
+    tx: &mpsc::Sender<Out>,
+    mut on_msg: impl FnMut(Value),
+) where
+    S: Stream<Item = Result<Message, E>> + Unpin,
+{
+    let mut pings = false;
+    loop {
+        let frame = tokio::select! {
+            biased;
+            _ = cancelled.wait_for(|c| *c) => return,
+            _ = tx.closed() => return, // the writer gave up
+            frame = stream.next() => frame,
+            _ = tokio::time::sleep(silence), if pings => return,
+        };
+        let text = match frame {
+            Some(Ok(Message::Text(t))) => t,
+            Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+            Some(Ok(_)) => continue,
+        };
+        let Some(msg) = open_json(key, text.as_str()) else { return };
+        let n = msg.get("n").and_then(Value::as_u64).unwrap_or(0);
+        if n <= last_in {
+            return;
+        }
+        last_in = n;
+        pings |= msg.get("t").and_then(Value::as_str) == Some("ping");
+        on_msg(msg);
+    }
 }
 
 async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
@@ -141,13 +195,16 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
     {
         return;
     }
-    let mut last_in = auth.get("n").and_then(Value::as_u64).unwrap_or(0);
+    let last_in = auth.get("n").and_then(Value::as_u64).unwrap_or(0);
 
     let (tx, mut rx) = mpsc::channel::<Out>(512);
-    let conn_id = super::register(&device, tx.clone());
+    let Some((conn_id, cancelled)) = super::register(&device, tx.clone()) else {
+        let _ = sink.send(Message::Close(None)).await;
+        return;
+    };
 
     let wkey = key;
-    let writer = tokio::spawn(async move {
+    let mut writer = tokio::spawn(async move {
         let mut n: u64 = 0;
         while let Some(out) = rx.recv().await {
             match out {
@@ -176,27 +233,27 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
         })))
         .await;
 
-    while let Some(Ok(frame)) = stream.next().await {
-        let text = match frame {
-            Message::Text(t) => t,
-            Message::Close(_) => break,
-            _ => continue,
-        };
-        let Some(msg) = open_json(&key, text.as_str()) else { break };
-        let n = msg.get("n").and_then(Value::as_u64).unwrap_or(0);
-        if n <= last_in {
-            break;
-        }
-        last_in = n;
+    let running = Arc::new(Semaphore::new(MAX_RUNNING));
+    let waiting = Arc::new(Semaphore::new(MAX_WAITING));
+    read_loop(&mut stream, &key, last_in, cancelled, SILENCE, &tx, |msg| {
         match msg.get("t").and_then(Value::as_str) {
             Some("invoke") => {
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
                 let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
                 let args = msg.get("args").cloned().unwrap_or_else(|| json!({}));
+                let Ok(place) = waiting.clone().try_acquire_owned() else {
+                    let _ = tx.try_send(Out::Msg(json!({
+                        "t": "result", "id": id, "ok": false, "error": "Too many requests at once",
+                    })));
+                    return;
+                };
+                let running = running.clone();
                 let tx = tx.clone();
                 let device = device.clone();
                 tokio::spawn(async move {
-                    let out = match super::handle_invoke(&device, &cmd, args).await {
+                    let _place = place;
+                    let _turn = running.acquire().await;
+                    let out = match super::handle_invoke(conn_id, &device, &cmd, args).await {
                         Ok(value) => json!({ "t": "result", "id": id, "ok": true, "value": value }),
                         Err(error) => json!({ "t": "result", "id": id, "ok": false, "error": error }),
                     };
@@ -218,12 +275,15 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
             }
             _ => {}
         }
-    }
+    })
+    .await;
 
     super::unregister(conn_id);
     let _ = tx.try_send(Out::Close);
     drop(tx);
-    let _ = tokio::time::timeout(Duration::from_secs(1), writer).await;
+    if tokio::time::timeout(Duration::from_secs(1), &mut writer).await.is_err() {
+        writer.abort();
+    }
 }
 
 /// `Host` is echoed into a CSP header, so only hostname/IP/port characters pass.
@@ -327,5 +387,99 @@ mod tests {
         assert!(!PAGE_CSP.contains("ipc"));
         assert!(PAGE_CSP.contains("frame-src 'self'"));
         assert!(PAGE_CSP.contains("script-src 'self';"));
+    }
+
+    // A phone's side of the wire: sealed frames with increasing `n`, fed by hand.
+    fn frame(key: &crypto::Key, n: u64) -> Result<Message, ()> {
+        typed(key, "invoke", n)
+    }
+
+    fn typed(key: &crypto::Key, t: &str, n: u64) -> Result<Message, ()> {
+        let body = json!({ "t": t, "cmd": "media_toggle", "n": n }).to_string();
+        Ok(Message::Text(crypto::seal(key, body.as_bytes()).into()))
+    }
+
+    struct Session {
+        phone: mpsc::UnboundedSender<Result<Message, ()>>,
+        cancel: watch::Sender<bool>,
+        handled: mpsc::UnboundedReceiver<u64>,
+        writer: mpsc::Receiver<Out>,
+        ended: tokio::task::JoinHandle<()>,
+    }
+
+    fn session(key: crypto::Key) -> Session {
+        session_with(key, SILENCE)
+    }
+
+    fn session_with(key: crypto::Key, silence: Duration) -> Session {
+        let (phone, mut frames) = mpsc::unbounded_channel();
+        let (cancel, cancelled) = watch::channel(false);
+        let (tx, writer) = mpsc::channel(1);
+        let (done, handled) = mpsc::unbounded_channel();
+        let ended = tokio::spawn(async move {
+            let stream = futures_util::stream::poll_fn(move |cx| frames.poll_recv(cx));
+            read_loop(stream, &key, 0, cancelled, silence, &tx, |m| {
+                let _ = done.send(m["n"].as_u64().unwrap());
+            })
+            .await;
+        });
+        Session { phone, cancel, handled, writer, ended }
+    }
+
+    async fn ends(s: tokio::task::JoinHandle<()>) {
+        tokio::time::timeout(Duration::from_secs(5), s).await.expect("session ended").unwrap();
+    }
+
+    /// Remove must work on a phone that never answers the close and keeps
+    /// sending: its stream stays open here, as it does with such a client.
+    #[tokio::test]
+    async fn a_removed_phone_that_ignores_the_close_runs_nothing_more() {
+        let key = crypto::random_key();
+        let mut s = session(key);
+        s.phone.send(frame(&key, 1)).unwrap();
+        assert_eq!(s.handled.recv().await, Some(1));
+
+        s.cancel.send_replace(true);
+        let _ = s.phone.send(frame(&key, 2));
+        ends(s.ended).await;
+        assert_eq!(s.handled.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_stops_pinging_is_dropped() {
+        let key = crypto::random_key();
+        let s = session_with(key, Duration::from_millis(50));
+        s.phone.send(typed(&key, "ping", 1)).unwrap();
+        ends(s.ended).await;
+    }
+
+    #[tokio::test]
+    async fn a_page_from_before_pings_is_not_dropped_for_silence() {
+        let key = crypto::random_key();
+        let mut s = session_with(key, Duration::from_millis(20));
+        s.phone.send(frame(&key, 1)).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        s.phone.send(frame(&key, 2)).unwrap();
+        assert_eq!(s.handled.recv().await, Some(1));
+        assert_eq!(s.handled.recv().await, Some(2));
+    }
+
+    #[tokio::test]
+    async fn a_dead_writer_ends_the_session() {
+        let key = crypto::random_key();
+        let s = session(key);
+        drop(s.writer);
+        ends(s.ended).await;
+    }
+
+    #[tokio::test]
+    async fn a_replayed_frame_ends_the_session() {
+        let key = crypto::random_key();
+        let mut s = session(key);
+        s.phone.send(frame(&key, 5)).unwrap();
+        s.phone.send(frame(&key, 5)).unwrap();
+        ends(s.ended).await;
+        assert_eq!(s.handled.recv().await, Some(5));
+        assert_eq!(s.handled.recv().await, None);
     }
 }
