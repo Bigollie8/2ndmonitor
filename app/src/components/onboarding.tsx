@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ProfilePreview } from './profile';
+import { LayoutPreview } from './profile';
+import { STARTER_INFO, starterKindOf } from '../state/starterProfiles';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
-import type { WeatherLocation } from '../types';
+import type { Profile, WeatherLocation } from '../types';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -20,7 +21,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
   spectrumRef: React.MutableRefObject<SpectrumState>;
   audioSourceLabel: string;
   accent: string;
-  profiles: { id: string; name: string }[];
+  profiles: Profile[];
   onFinish: (result?: OnboardingResult) => void;
 }) {
   const [integrations, setIntegrations] = useState<('discord' | 'claude')[]>([]);
@@ -227,24 +228,23 @@ function OnbWelcome({ accent }: { accent: string }) {
 
 function OnbProfile({ accent, profiles, value, setValue }: {
   accent: string;
-  profiles: { id: string; name: string }[];
+  profiles: Profile[];
   value: string | null;
   setValue: (s: string) => void;
 }) {
-  // Render up to 3 cards mapped to the user's first 3 real profiles. Each
-  // displayed card uses a hardcoded preview layout for visual variety, but its
-  // underlying id is the real profile id so the App can apply the choice.
-  const PREVIEWS: { layout: 'work' | 'gaming' | 'chill'; subtitle: string }[] = [
-    { layout: 'work',   subtitle: 'Music, mixer, notes and system stats' },
-    { layout: 'gaming', subtitle: 'Big viz hero with sysmon strip' },
-    { layout: 'chill',  subtitle: 'Fullscreen ambient with glass overlays' },
-  ];
-  const cards = profiles.slice(0, 3).map((p, i) => ({
-    id: p.id,
-    name: p.name,
-    subtitle: PREVIEWS[i]?.subtitle ?? '',
-    layout: PREVIEWS[i]?.layout ?? 'work',
-  }));
+  // The user's first 3 real profiles, drawn from their real tiles. On a replay
+  // these may be customised, so the starter blurb shows only while it is true.
+  const cards = profiles.slice(0, 3).map((p) => {
+    const kind = starterKindOf(p.landscape.tiles, 'landscape');
+    const count = p.landscape.tiles.length;
+    return {
+      id: p.id,
+      name: p.name,
+      subtitle: kind ? STARTER_INFO[kind].subtitle : `Your layout, ${count} tile${count === 1 ? '' : 's'}`,
+      tiles: p.landscape.tiles,
+      color: p.color,
+    };
+  });
   return (
     <div style={{ maxWidth: 1200, width: '100%' }}>
       <h1 style={{ fontSize: 40, fontWeight: 700, margin: '0 0 8px 0', letterSpacing: '-0.02em', textAlign: 'center' }}>Pick a starter layout</h1>
@@ -259,7 +259,7 @@ function OnbProfile({ accent, profiles, value, setValue }: {
             transform: value === p.id ? 'translateY(-2px)' : 'none',
             boxShadow: value === p.id ? `0 12px 40px -8px ${accent}88` : 'none',
           }}>
-            <ProfilePreview layout={p.layout} accent={accent} />
+            <LayoutPreview tiles={p.tiles} color={p.color} />
             <div style={{ padding: 18 }}>
               <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>{p.name}</div>
               <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)' }}>{p.subtitle}</div>

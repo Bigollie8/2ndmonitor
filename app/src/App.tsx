@@ -28,7 +28,7 @@ import {
   clampRectFrac,
   renderRectFrac,
 } from './state/layout';
-import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
+import { seedStarterProfiles, withStarterExtras, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
@@ -2093,6 +2093,10 @@ export default function App() {
                 setProfiles(t.profiles.map(profile => {
                   if (profile.id !== targetId) return profile;
                   const add = (orient: Orientation) => {
+                    // An untouched starter re-flows to give them a slot; a
+                    // layout the user arranged only gets free space filled.
+                    const reflowed = withStarterExtras(profile[orient].tiles, orient, result.integrations ?? []);
+                    if (reflowed) return { tiles: reflowed };
                     let tiles = profile[orient].tiles;
                     const size = orient === 'portrait' ? { w: 1440, h: 2560 } : { w: 2560, h: 1440 };
                     const defaults = orient === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
