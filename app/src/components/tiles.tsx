@@ -17,6 +17,7 @@ import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts,
 import type { TempUnit } from '../state/units';
 import { prefersReducedMotion } from '../state/motion';
 import { Slider } from './Slider';
+import { PlayButton } from './PlayButton';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
@@ -356,12 +357,10 @@ function MediaTransportRow({ playback, compact, bare }: {
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
       <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
-      <button
-        title={playback?.playing ? 'Pause' : 'Play'}
-        aria-label={playback?.playing ? 'Pause' : 'Play'}
-        onClick={() => mediaControls.togglePlayPause()}
-        style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
-      >{playback?.playing ? '⏸' : '⏵'}</button>
+      <PlayButton
+        playback={playback} size={compact ? 13 : 16}
+        style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)' }}
+      />
       <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
     </div>
   );

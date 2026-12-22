@@ -86,6 +86,7 @@ export function CardCarousel({ title, count, accent, children }: {
           style={{
             display: 'flex', gap: 12, overflowX: 'auto', overflowY: 'hidden',
             scrollbarWidth: 'none', paddingBottom: 4,
+            paddingTop: 3, marginTop: -3, // room for a card's hover lift
             // Each card lands flush at the left edge after an arrow press.
             scrollSnapType: 'x proximity',
           }}

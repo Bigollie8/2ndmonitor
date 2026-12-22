@@ -247,7 +247,7 @@ function GalleryCard({
   const isBundle = style.source === 'bundle';
 
   return (
-    <div style={{
+    <div className="ui-card" style={{
       position: 'relative',
       borderRadius: 12, overflow: 'hidden',
       background: '#06070a',
@@ -260,18 +260,15 @@ function GalleryCard({
       // only changes colour; the accent ring is the overlay at the end of
       // this card, drawn INSIDE the clip on the same arc as the content.
       border: `1px solid ${active ? accent : 'rgba(255,255,255,0.06)'}`,
-      transition: 'border-color var(--dur-fast), transform var(--dur-fast) var(--ease-out)',
       cursor: 'pointer',
     }}
     onMouseEnter={(e) => {
       setHovered(true);
       if (!active) e.currentTarget.style.borderColor = `${accent}66`;
-      e.currentTarget.style.transform = 'translateY(-2px)';
     }}
     onMouseLeave={(e) => {
       setHovered(false);
       if (!active) e.currentTarget.style.borderColor = 'rgba(255,255,255,0.06)';
-      e.currentTarget.style.transform = 'none';
     }}
     onClick={onPick}
     title={active ? undefined : `Apply ${style.label}`}>

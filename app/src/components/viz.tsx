@@ -11,6 +11,7 @@ import { wakeFrameLoops } from '../state/frameLoop';
 import { countVizFrame } from '../state/vizFrames';
 import { ArtBackdrop } from './art-backdrop';
 import { PlaybackProgress } from './playback-progress';
+import { PlayButton } from './PlayButton';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
@@ -397,7 +398,6 @@ export function VizOverlay({
   // squeezing title and transport side by side. Null on the desktop.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
-  const playIcon = playback?.playing ? '⏸' : '⏵';
   // The merged catalog (not just BUILTIN_VIZ_STYLES) so an installed
   // `bundle:` style's label still shows in the "● Label" badge.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -479,12 +479,10 @@ export function VizOverlay({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
             <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
-            <button
-              title={playback?.playing ? 'Pause' : 'Play'}
-              aria-label={playback?.playing ? 'Pause' : 'Play'}
-              onClick={() => mediaControls.togglePlayPause()}
-              style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999, fontSize: 16 }}
-            >{playIcon}</button>
+            <PlayButton
+              playback={playback} size={16}
+              style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999 }}
+            />
             <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
