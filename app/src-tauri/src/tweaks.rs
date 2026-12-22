@@ -39,6 +39,15 @@ pub async fn tweaks_load<R: Runtime>(app: AppHandle<R>) -> Result<Option<Value>,
         .map_err(|e| io(format!("tweaks_load worker failed: {e}")))?
 }
 
+/// One on/off setting, for decisions made before the frontend is running.
+/// False when it is missing or the file cannot be read.
+pub(crate) fn saved_flag<R: Runtime>(app: &AppHandle<R>, key: &str) -> bool {
+    tweaks_path(app)
+        .ok()
+        .and_then(|path| read_settings(&path).ok().flatten())
+        .is_some_and(|v| v.get(key) == Some(&Value::Bool(true)))
+}
+
 fn read_settings(path: &Path) -> Result<Option<Value>, LoadError> {
     let shown = path.display().to_string();
     let bytes = match fs::read(path) {

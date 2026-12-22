@@ -225,7 +225,7 @@ pub fn record<R: Runtime>(app: &AppHandle<R>, message: &str) {
 
 /// Covers main, browser-player and web-tile webviews, including ones created
 /// through the JS API. WebView2 child crashes do not invoke Rust's panic hook.
-pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("crash-diagnostics")
         .on_webview_ready(|webview| {
             let app = webview.app_handle().clone();
@@ -251,6 +251,19 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
                                 format!("reason={} exit_code={exit_code} reason_status={reason_status:?} exit_status={exit_status:?}", reason.0)
                             });
                         record(&callback_app, &format!("WebView2 ProcessFailed label={callback_label} kind={} status={status:?} detail={detail:?}", kind.0));
+                        // Zero is also "browser exited", so a kind that was
+                        // never filled in must not be acted on.
+                        use crate::recovery::Failure;
+                        let failure = match kind {
+                            _ if !matches!(status, Some(Ok(()))) => None,
+                            COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => Some(Failure::BrowserExited),
+                            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED => Some(Failure::PageExited),
+                            COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_UNRESPONSIVE => Some(Failure::PageUnresponsive),
+                            _ => None,
+                        };
+                        if let Some(failure) = failure {
+                            crate::recovery::on_failure(&callback_app, &callback_label, failure);
+                        }
                         Ok(())
                     }));
                     let result = native.controller().CoreWebView2().and_then(|core| {
