@@ -34,7 +34,7 @@ import {
   sortCounts,
   startSessionLog,
 } from './perfLog';
-import { addDrawn, createVizCost, recentCost, takeCost, type RecentVizCost, type VizCost } from './vizCost';
+import { addDrawn, createVizCost, recentCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
 
 let resources: { cpu: number | null; ramMb: number | null; at: number } = { cpu: null, ramMb: null, at: -Infinity };
 export function recordAppResources(cpu: number, ramMb: number): void {
@@ -539,7 +539,7 @@ export interface PerfSnapshot {
   surfaces: string[];
   drawRatesByName: { name: string; perSec: number }[];
   /** Per mounted visualizer, over the last 5 s. */
-  vizCosts: RecentVizCost[];
+  vizCosts: VizCostSample[];
   longTaskCountLast5s: number;
   longTaskMaxLast5s: number;
   resizesLast5s: number;

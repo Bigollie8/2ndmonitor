@@ -276,11 +276,12 @@ export function encodeDrawers(list: readonly DrawCount[]): string {
 }
 
 /** `name fps=30 ms=1.2 max=3.4 gpu=4.5 level=1 scale=0.85 px=1920x1080`, one per
- *  visualizer, joined with `;`. A figure the bundle did not give is left out. */
+ *  visualizer, joined with `;`. A figure the bundle did not give is left out.
+ *  `partial` stands where `fps=` would: it was not drawing the whole time. */
 export function encodeVizCosts(list: readonly VizCostSample[] | undefined): string {
   const part = (key: string, v: number | null, digits: number) => (v == null ? '' : ` ${key}=${round(v, digits)}`);
   return (list ?? []).map((c) => c.name.replace(/[;=]/g, '_')
-    + part('fps', c.fps, 1) + part('ms', c.ms, 2) + part('max', c.maxMs, 2) + part('gpu', c.gpuMs, 2)
+    + (c.partial ? ' partial' : part('fps', c.fps, 1)) + part('ms', c.ms, 2) + part('max', c.maxMs, 2) + part('gpu', c.gpuMs, 2)
     + part('level', c.level, 2) + part('scale', c.scale, 2)
     + (c.width ? ` px=${c.width}x${c.height}` : '')).join(';');
 }

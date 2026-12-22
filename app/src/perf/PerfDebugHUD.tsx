@@ -175,7 +175,7 @@ export function PerfDebugHUD() {
                 <div key={i} style={{ marginBottom: 4 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'rgba(255,255,255,0.7)' }}>{c.name}</span>
-                    <span style={{ color: '#4ade80' }}>{c.fps.toFixed(1)}/s</span>
+                    <span style={{ color: '#4ade80' }}>{c.fps == null ? 'partial' : `${c.fps.toFixed(1)}/s`}</span>
                   </div>
                   <div style={{ color: 'rgba(255,255,255,0.55)' }}>
                     {[

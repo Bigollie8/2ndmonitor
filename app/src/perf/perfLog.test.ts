@@ -241,7 +241,7 @@ test('toCSV emits a header row plus one flattened row per sample', () => {
     memory: 123456,
     cpu: 7.123,
     ramMb: 256.789,
-    viz: [{ name: 'a', fps: 29.96, ms: 1.234, maxMs: 4, gpuMs: null, level: 1, scale: 0.85, width: 1920, height: 1080 }],
+    viz: [{ name: 'a', fps: 29.96, partial: false, ms: 1.234, maxMs: 4, gpuMs: null, level: 1, scale: 0.85, width: 1920, height: 1080 }],
   });
   const csv = toCSV([s]);
   const lines = csv.split('\n');
@@ -271,9 +271,10 @@ test('toCSV leaves null gpu/memory cells empty and escapes commas in mode names'
 });
 
 test('encodeVizCosts separates surfaces and keeps its separators out of names', () => {
-  const c = { name: 'x;y=z', fps: 0, ms: null, maxMs: null, gpuMs: null, level: null, scale: null, width: 0, height: 0 };
+  const c = { name: 'x;y=z', fps: 0, partial: false, ms: null, maxMs: null, gpuMs: null, level: null, scale: null, width: 0, height: 0 };
   assert.equal(encodeVizCosts([c, { ...c, name: 'b' }]), 'x_y_z fps=0;b fps=0');
   assert.equal(encodeVizCosts(undefined), '');
+  assert.equal(encodeVizCosts([{ ...c, name: 'p', fps: null, partial: true, ms: 1.5 }]), 'p partial ms=1.5', 'no rate to misread');
 });
 
 test('toCSV of no samples is just the header', () => {
