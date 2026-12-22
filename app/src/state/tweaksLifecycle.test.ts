@@ -192,3 +192,39 @@ test('an import keeps what the file omits; restore replaces everything', async t
   assert.deepEqual(state[0], mine);
   await act(async () => tree.unmount());
 });
+
+test('a change counts as unsaved until that change is stored', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const log: boolean[] = [];
+  let fail = false;
+  const finish: (() => void)[] = [];
+  const store = { load: async () => ({ name: 'saved' }), save: async () => {
+    if (fail) throw new Error('link lost');
+    await new Promise<void>(r => { finish.push(r); });
+  } };
+  let state!: ReturnType<typeof useTweaks<{ name: string }>>;
+  function Probe() { state = useTweaks({ name: 'default' }, { store, onUnsaved: on => { log.push(on); } }); return null; }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Probe)); await settle(); });
+  const pass = () => act(async () => { t.mock.timers.tick(300); await settle(); });
+  const done = () => act(async () => { finish.shift()!(); await settle(); });
+  await pass(); await done();
+  assert.equal(log.at(-1), false);
+  await act(async () => state[1]('name', 'one'));
+  assert.equal(log.at(-1), true);
+  await pass();
+  await act(async () => state[1]('name', 'two'));
+  await done(); // 'one' is stored, 'two' is not
+  assert.equal(log.at(-1), true);
+  await pass(); await done();
+  assert.equal(log.at(-1), false);
+  fail = true;
+  await act(async () => state[1]('name', 'three'));
+  await pass();
+  assert.equal(log.at(-1), true);
+  fail = false;
+  await act(async () => state[4].retry());
+  await pass(); await done();
+  assert.equal(log.at(-1), false);
+  await act(async () => tree.unmount());
+});

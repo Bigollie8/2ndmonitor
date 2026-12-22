@@ -17,6 +17,7 @@ class FakePc {
   inSeq = 0;
   received: Record<string, unknown>[] = [];
   authed = false;
+  layout = 0;
 
   connect = (_url: string): SocketLike => {
     const pc = this;
@@ -33,7 +34,7 @@ class FakePc {
         if (msg.t === 'auth') {
           assert.equal(msg.challenge, pc.challenge);
           pc.authed = true;
-          queueMicrotask(() => pc.push({ t: 'ready', hub: 'PC' }));
+          queueMicrotask(() => pc.push({ t: 'ready', hub: 'PC', layout: pc.layout }));
         } else pc.received.push(msg);
       },
       close() { queueMicrotask(() => this.onclose?.({})); },
@@ -168,6 +169,65 @@ test('moving to another address reconnects there with what was waiting', async (
   assert.equal(await save, 1);
   b.moveTo('away');
   assert.equal(urls.length, 2);
+  b.stop();
+});
+
+test('a save on the wire when the link drops is sent again', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  let use = pc.connect;
+  const b = new Bridge({ url: 'home', key, connect: (u) => use(u), setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  const save = b.invoke('tweaks_save', { value: { a: 1 } });
+  const later = b.invoke('tweaks_save', { value: { a: 2 } });
+  const other = assert.rejects(b.invoke('media_toggle', {}), /Lost connection/); // repeating this would undo it
+  assert.equal(pc.received.length, 3);
+  use = next.connect;
+  b.moveTo('away');
+  await other;
+  await tick(); await tick();
+  assert.deepEqual(next.received.map((m) => (m.args as { value: unknown }).value), [{ a: 1 }, { a: 2 }]);
+  for (const m of next.received) next.push({ t: 'result', id: m.id, ok: true, value: null });
+  await Promise.all([save, later]);
+  b.stop();
+});
+
+test('a layout replaced while the phone was away reloads the page and is never overwritten', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  let use = pc.connect;
+  let reloads = 0;
+  const b = new Bridge({ url: 'home', key, connect: (u) => use(u), onReload: () => { reloads++; }, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  const save = assert.rejects(b.invoke('tweaks_save', { value: {} }), (e) => /replaced/.test(String(e)));
+  next.layout = 1;
+  use = next.connect;
+  b.moveTo('away');
+  await tick(); await tick();
+  await save;
+  assert.equal(reloads, 1);
+  await assert.rejects(b.invoke('tweaks_save', { value: {} }), (e) => /replaced/.test(String(e)));
+  assert.equal(next.received.length, 0);
+  b.stop();
+});
+
+test('reconnecting with the same layout does not reload; the PC can ask for it', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  pc.layout = next.layout = 3;
+  let use = pc.connect;
+  let reloads = 0;
+  const b = new Bridge({ url: 'home', key, connect: (u) => use(u), onReload: () => { reloads++; }, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  use = next.connect;
+  b.moveTo('away');
+  await tick(); await tick();
+  assert.equal(reloads, 0);
+  next.push({ t: 'reload' });
+  assert.equal(reloads, 1);
   b.stop();
 });
 

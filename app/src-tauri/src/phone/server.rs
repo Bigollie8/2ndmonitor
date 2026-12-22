@@ -245,6 +245,8 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
         return;
     };
 
+    // Read once registered: a copy after this finds the session and tells it.
+    let layout_rev = devices::layout_rev(super::app(), &device);
     let mut writer = tokio::spawn(write_loop(sink, rx, latest, key));
 
     let _ = tx
@@ -254,6 +256,7 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
             "version": env!("CARGO_PKG_VERSION"),
             "deviceId": device,
             "hosts": super::phone_hosts(),
+            "layout": layout_rev,
         })))
         .await;
 
@@ -277,7 +280,7 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
                 tokio::spawn(async move {
                     let _place = place;
                     let _turn = running.acquire().await;
-                    let out = match super::handle_invoke(conn_id, &device, &cmd, args).await {
+                    let out = match super::handle_invoke(conn_id, &device, layout_rev, &cmd, args).await {
                         Ok(value) => json!({ "t": "result", "id": id, "ok": true, "value": value }),
                         Err(error) => json!({ "t": "result", "id": id, "ok": false, "error": error }),
                     };

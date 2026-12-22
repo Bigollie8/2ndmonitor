@@ -71,14 +71,18 @@ export function installPhoneShim(connect: (url: string) => SocketLike = openSock
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   const bridgeUrl = (host: string) => `${proto}//${host}/bridge?device=${encodeURIComponent(cfg.deviceId)}`;
+  let linkHost = location.host;
   const bridge = new Bridge({
-    url: bridgeUrl(location.host),
+    url: bridgeUrl(linkHost),
     key: cfg.key,
     connect,
     onState: setPhoneLinkState,
     onEvent: dispatch,
     onHosts: (hosts) => { if (Array.isArray(hosts)) postToShell({ type: 'hosts', hosts }); },
-    onReload: () => location.reload(),
+    onReload: () => {
+      // Once the link moved, this page's own address may be dead: the shell loads the other one.
+      if (linkHost === location.host) location.reload(); else postToShell({ type: 'replaced' });
+    },
     isUnpaired: async () => {
       // Bounded: reconnecting waits for this answer.
       const ctl = new AbortController();
@@ -168,7 +172,9 @@ export function installPhoneShim(connect: (url: string) => SocketLike = openSock
   (window as unknown as { isTauri: boolean }).isTauri = true;
   bridge.start();
   window.__HUB_MOVE__ = (host) => {
-    if (/^[0-9.]+$/.test(host)) bridge.moveTo(bridgeUrl(`${host}:${location.port}`));
+    if (!/^[0-9.]+$/.test(host)) return;
+    linkHost = `${host}:${location.port}`;
+    bridge.moveTo(bridgeUrl(linkHost));
   };
   document.addEventListener('visibilitychange', () => { if (!document.hidden) bridge.wake(); });
 }

@@ -409,6 +409,7 @@ pub fn push_audio(event: &str, body: impl FnOnce() -> Vec<u8>) {
 pub(crate) async fn handle_invoke(
     conn_id: u64,
     device: &str,
+    layout_rev: u64,
     cmd: &str,
     args: Value,
 ) -> Result<Value, Value> {
@@ -427,7 +428,7 @@ pub(crate) async fn handle_invoke(
         Route::TweaksLoad => devices::load_tweaks(app(), device).map_err(Value::from),
         Route::TweaksSave => {
             let value = args.get("value").cloned().unwrap_or(Value::Null);
-            devices::save_tweaks(app(), device, &value)
+            devices::save_tweaks(app(), device, &value, layout_rev)
                 .map(|_| Value::Null)
                 .map_err(Value::from)
         }
@@ -776,9 +777,12 @@ pub async fn phone_open_firewall_settings() -> Result<(), String> {
 #[tauri::command]
 pub async fn phone_copy_layout(app: AppHandle, from: String, to: String) -> Result<(), String> {
     devices::copy_tweaks(&app, &from, &to)?;
-    // An open page still has the old layout and would save it over this one.
+    // An open page still has the old layout. One that misses this message finds
+    // out from `ready` when it connects again; until then its saves are refused.
     for c in STATE.lock().conns.values().filter(|c| c.device == to) {
-        let _ = c.tx.try_send(Out::Msg(json!({ "t": "reload" })));
+        if c.tx.try_send(Out::Msg(json!({ "t": "reload" }))).is_err() {
+            c.cancel.send_replace(true);
+        }
     }
     notify_status();
     Ok(())

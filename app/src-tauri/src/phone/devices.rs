@@ -39,6 +39,10 @@ pub struct Device {
     pub last_seen_at: u64,
     #[serde(default)]
     pub grants: Grants,
+    /// Goes up when another phone's layout is copied over this one's, so a page
+    /// that still has the old layout can tell and cannot save it back.
+    #[serde(default)]
+    pub layout_rev: u64,
 }
 
 pub fn phone_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -116,6 +120,7 @@ pub fn create<R: Runtime>(app: &AppHandle<R>, name: &str) -> Result<(Device, Key
         created_at: now_ms(),
         last_seen_at: 0,
         grants: Grants::default(),
+        layout_rev: 0,
     };
     let mut all = list(app);
     all.push(device.clone());
@@ -160,10 +165,22 @@ pub fn copy_tweaks<R: Runtime>(app: &AppHandle<R>, from: &str, to: &str) -> Resu
     if from == to || !is_paired(app, from) {
         return Err("Choose another paired phone".into());
     }
-    match load_tweaks(app, from)? {
-        Value::Null => Err("That phone has no saved layout yet".into()),
-        v => save_tweaks(app, to, &v),
+    let v = load_tweaks(app, from)?;
+    if v.is_null() {
+        return Err("That phone has no saved layout yet".into());
     }
+    let _g = LOCK.lock();
+    let mut all = list(app);
+    let device = all.iter_mut().find(|d| d.id == to).ok_or("This phone is no longer paired")?;
+    device.layout_rev += 1;
+    // The layout first: a page that connects in between then sees the old
+    // revision with the new layout, which only costs it a reload.
+    write_tweaks(app, to, &v)?;
+    save_list(app, &all)
+}
+
+pub fn layout_rev<R: Runtime>(app: &AppHandle<R>, id: &str) -> u64 {
+    list(app).iter().find(|d| d.id == id).map_or(0, |d| d.layout_rev)
 }
 
 pub fn has_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
@@ -259,17 +276,28 @@ pub fn load_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<Value, St
     Ok(v)
 }
 
-pub fn save_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str, value: &Value) -> Result<(), String> {
+/// Save what a page that connected at `rev` (see `layout_rev`) sent.
+pub fn save_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str, value: &Value, rev: u64) -> Result<(), String> {
     if !value.is_object() {
         return Err("Settings must be a JSON object".into());
     }
     let _g = LOCK.lock();
-    let path = tweaks_path(app, id)?;
-    // A removed phone must not bring its settings folder back.
-    if !is_paired(app, id) {
-        return Err("This phone is no longer paired".into());
+    may_save(&list(app), id, rev)?;
+    write_tweaks(app, id, value)
+}
+
+fn may_save(paired: &[Device], id: &str, rev: u64) -> Result<(), String> {
+    match paired.iter().find(|d| d.id == id) {
+        // A removed phone must not bring its settings folder back.
+        None => Err("This phone is no longer paired".into()),
+        Some(d) if d.layout_rev != rev => Err("The layout of this phone was replaced on the PC".into()),
+        Some(_) => Ok(()),
     }
-    write_atomic(&path, serde_json::to_string_pretty(value).unwrap().as_bytes())
+}
+
+/// Call with LOCK held.
+fn write_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str, value: &Value) -> Result<(), String> {
+    write_atomic(&tweaks_path(app, id)?, serde_json::to_string_pretty(value).unwrap().as_bytes())
 }
 
 #[cfg(test)]
@@ -289,6 +317,18 @@ mod tests {
         let d: Device = serde_json::from_str(r#"{"id":"0123456789abcdef","name":"iPhone","createdAt":1}"#).unwrap();
         assert_eq!(d.grants, Grants::default());
         assert!(!d.grants.shortcuts && !d.grants.content);
+        assert_eq!(d.layout_rev, 0);
+    }
+
+    #[test]
+    fn a_page_from_before_a_copy_cannot_save_its_old_layout() {
+        let mut d: Device = serde_json::from_str(r#"{"id":"0123456789abcdef","name":"iPhone","createdAt":1}"#).unwrap();
+        let id = d.id.clone();
+        assert!(may_save(&[d.clone()], &id, 0).is_ok());
+        d.layout_rev = 1;
+        assert!(may_save(&[d.clone()], &id, 0).unwrap_err().contains("replaced"));
+        assert!(may_save(&[d], &id, 1).is_ok());
+        assert!(may_save(&[], &id, 0).unwrap_err().contains("no longer paired"));
     }
 
     #[test]

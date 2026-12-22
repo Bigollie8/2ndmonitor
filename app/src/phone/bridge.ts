@@ -22,7 +22,7 @@ export interface BridgeOptions {
   onEvent?: (event: string, payload: unknown) => void;
   /** Every address the PC has now, for the shell to try when this one stops working. */
   onHosts?: (hosts: unknown) => void;
-  /** The PC replaced this phone's saved layout. */
+  /** The PC replaced this phone's saved layout; the one on this page is out of date. */
   onReload?: () => void;
   /** Asked after repeated failures; resolves true if the PC no longer knows this phone. */
   isUnpaired?: () => Promise<boolean>;
@@ -48,6 +48,9 @@ const CONNECT_MS = 15_000;
 const WAKE_MS = 3_000;
 /** The PC ends the connection on a larger frame (server.rs, MAX_FRAME). */
 const MAX_FRAME = 4 * 1024 * 1024;
+/** Writes the whole settings file, so sending it twice is safe. */
+const SAVE = 'tweaks_save';
+const REPLACED = 'The layout of this phone was replaced on the PC';
 
 export class Bridge {
   private readonly key: Uint8Array;
@@ -69,6 +72,11 @@ export class Bridge {
   private readonly now: () => number;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (t: unknown) => void;
+
+  /** Which saved layout this page started from (devices.rs, `layout_rev`). */
+  private layout: number | null = null;
+  /** The PC has a newer layout: saving this page's would overwrite it. */
+  private replaced = false;
 
   private url: string;
 
@@ -123,6 +131,7 @@ export class Bridge {
   }
 
   invoke(cmd: string, args: unknown): Promise<unknown> {
+    if (cmd === SAVE && this.replaced) return Promise.reject(REPLACED);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const frame = { t: 'invoke', id, cmd, args: args ?? {} };
@@ -226,12 +235,18 @@ export class Bridge {
     const wasReady = this.ready;
     this.ready = false;
     // Requests already on the wire are lost with the socket; queued ones wait.
+    // A save goes back in the queue: the change may exist nowhere else.
+    const again: number[] = [];
     for (const [id, p] of this.pending) {
-      if (!this.queue.includes(id)) {
+      if (this.queue.includes(id)) continue;
+      if (p.frame.cmd === SAVE && !this.replaced) {
+        again.push(id);
+      } else {
         this.pending.delete(id);
         p.reject('Lost connection to the PC');
       }
     }
+    this.queue.unshift(...again); // oldest first, as they were made
     if (wasReady) this.retries = 0;
     this.scheduleReconnect();
   }
@@ -267,6 +282,10 @@ export class Bridge {
         this.opts.onHosts?.(msg.hosts);
         this.stopWatch();
         this.beat(this.sock!);
+        if (typeof msg.layout === 'number') {
+          this.layout ??= msg.layout;
+          if (msg.layout !== this.layout) this.layoutReplaced();
+        }
         for (const ev of this.events) this.send({ t: 'listen', event: ev });
         for (const id of this.queue.splice(0)) {
           const p = this.pending.get(id);
@@ -286,7 +305,7 @@ export class Bridge {
         this.opts.onHosts?.(msg.hosts);
         break;
       case 'reload':
-        this.opts.onReload?.();
+        this.layoutReplaced();
         break;
       case 'event':
         this.opts.onEvent?.(String(msg.event), msg.payload);
@@ -294,6 +313,18 @@ export class Bridge {
       default:
         break;
     }
+  }
+
+  private layoutReplaced() {
+    this.replaced = true;
+    for (const id of [...this.queue]) {
+      const p = this.pending.get(id);
+      if (p?.frame.cmd !== SAVE) continue;
+      this.queue.splice(this.queue.indexOf(id), 1);
+      this.pending.delete(id);
+      p.reject(REPLACED);
+    }
+    this.opts.onReload?.();
   }
 
   private scheduleReconnect() {
