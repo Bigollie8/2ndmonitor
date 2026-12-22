@@ -34,7 +34,7 @@ import {
   sortCounts,
   startSessionLog,
 } from './perfLog';
-import { addDrawn, createVizCost, recentCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
+import { addDrawn, createVizCost, recentCost, takeCost, type RecentVizCost, type VizCost } from './vizCost';
 
 let resources: { cpu: number | null; ramMb: number | null; at: number } = { cpu: null, ramMb: null, at: -Infinity };
 export function recordAppResources(cpu: number, ramMb: number): void {
@@ -338,8 +338,8 @@ export function collectSessionSample(): PerfSample {
     if (d > 0) drawDelta.set(name, d);
   }
 
-  const viz = Array.from(state.vizCosts.values(), (c) => takeCost(c, now - lastTickTs))
-    .sort((a, b) => b.fps - a.fps)
+  const viz = Array.from(state.vizCosts.values(), (c) => takeCost(c, now - lastTickTs, now))
+    .sort((a, b) => (b.fps ?? 0) - (a.fps ?? 0))
     .slice(0, MAX_VIZ_COSTS);
 
   const freshResources = now - resources.at < 15000;
@@ -539,7 +539,7 @@ export interface PerfSnapshot {
   surfaces: string[];
   drawRatesByName: { name: string; perSec: number }[];
   /** Per mounted visualizer, over the last 5 s. */
-  vizCosts: VizCostSample[];
+  vizCosts: RecentVizCost[];
   longTaskCountLast5s: number;
   longTaskMaxLast5s: number;
   resizesLast5s: number;

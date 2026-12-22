@@ -7,7 +7,7 @@ import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
 import { useLyricTiming } from '../state/lyricsTiming';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
-import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
+import { animateFrame, createAnimatePace, lowerFpsCap, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
 import { DUR, useReducedMotion } from '../state/motion';
 import { stageFaded, stageFor, stagePainted, steadyStage } from '../state/vizStage';
@@ -263,7 +263,8 @@ export interface VizProps {
 /** Combined visibility + frame-rate gate. Each viz calls `shouldDraw()` once
  *  per rAF; returns true only when (a) not paused, (b) document not hidden,
  *  and (c) enough time has elapsed since the last successful draw to honour
- *  the global FPS cap. `parked()` then tells the caller whether the last refusal
+ *  the global FPS cap and the surface's own. A true answer has been counted as a
+ *  draw, so the caller must draw. `parked()` then tells the caller whether the last refusal
  *  can only be lifted from outside, so its loop may stop until it is woken (see
  *  state/frameLoop.ts).
  *
@@ -278,6 +279,8 @@ export function useAnimateGate(
   liveRef?: { current: { live: boolean } },
   /** See VizProps.followSound. */
   followSound?: boolean,
+  /** See VizProps.maxFps. The lower of this and the global cap applies. */
+  maxFps?: number,
 ): {
   shouldDraw(): boolean;
   parked(): boolean;
@@ -287,14 +290,15 @@ export function useAnimateGate(
   intro(): void;
 } {
   // Frame pumps retain their original closure; read changing inputs via refs.
-  const inputs = useRef({ paused, liveRef, followSound });
-  inputs.current = { paused, liveRef, followSound };
+  const inputs = useRef({ paused, liveRef, followSound, maxFps });
+  inputs.current = { paused, liveRef, followSound, maxFps };
   const pace = useRef(createAnimatePace(performance.now()));
   return {
     shouldDraw(): boolean {
       const current = inputs.current;
       if (!animateFrame(performance.now(), pace.current,
-        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live, vizMaxFps,
+        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live,
+        lowerFpsCap(vizMaxFps, current.maxFps),
         !!current.followSound && vizHoldWhenQuiet, isAppHidden())) return false;
       if (name) recordDraw(name);
       if (current.followSound) countVizFrame(pace);

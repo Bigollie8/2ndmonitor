@@ -30,6 +30,12 @@ export function startIntro(state: PaceStateOf): void {
   state.introMs = INTRO_MS;
 }
 
+/** The lower of two frame-rate caps, where 0 (or none given) is no cap. */
+export function lowerFpsCap(a: number, b = 0): number {
+  if (!(a > 0)) return b > 0 ? b : 0;
+  return b > 0 ? Math.min(a, b) : a;
+}
+
 /** One deadline for all caps. Observe transitions even on rejected frames. */
 export function animateFrame(now: number, state: PaceStateOf,
   blocked: boolean, live: boolean | undefined, maxFps: number,

@@ -7,11 +7,13 @@
  *
  *  Pure, like perfLog.ts. debug.ts feeds it, only while perfDebug is on. */
 
-/** One surface over one stretch of time. Null means the bundle did not say. */
+/** One surface over one stretch of time. Null means the bundle did not say, or
+ *  drew nothing in that stretch. */
 export interface VizCostSample {
   name: string;
-  /** Pictures drawn per second. Frames merged into one picture count once. */
-  fps: number;
+  /** Pictures drawn per second. Frames merged into one picture count once.
+   *  Null when the surface is too new to tell (see takeCost). */
+  fps: number | null;
   /** Mean and longest run of the bundle's frame handler. Script time: a WebGL
    *  bundle's drawing happens later, on the graphics card, and is in `gpuMs`. */
   ms: number | null;
@@ -25,8 +27,13 @@ export interface VizCostSample {
   height: number;
 }
 
+/** What the HUD shows: its rate is always known. */
+export type RecentVizCost = VizCostSample & { fps: number };
+
 /** Whole seconds the HUD's figures cover. */
 const WINDOW_S = 5;
+/** Least time to divide by in the session log: one draw is not 200 fps. */
+const MIN_RATE_MS = 500;
 
 interface Tally { draws: number; ms: number; maxMs: number }
 
@@ -78,19 +85,26 @@ export function addDrawn(c: VizCost, msg: unknown, width: number, height: number
   c.height = height;
 }
 
-function sampleOf(c: VizCost, t: Tally, seconds: number): VizCostSample {
+function sampleOf<F extends number | null>(c: VizCost, t: Tally, fps: F): VizCostSample & { fps: F } {
+  // A held picture keeps its last answer. Repeating it would count idle time as
+  // active cost.
+  const drew = t.draws > 0;
   return {
     name: c.name,
-    fps: seconds > 0 ? t.draws / seconds : 0,
-    ms: t.draws ? t.ms / t.draws : null,
-    maxMs: t.draws ? t.maxMs : null,
-    gpuMs: c.gpuMs, level: c.level, scale: c.scale, width: c.width, height: c.height,
+    fps,
+    ms: drew ? t.ms / t.draws : null,
+    maxMs: drew ? t.maxMs : null,
+    gpuMs: drew ? c.gpuMs : null,
+    level: drew ? c.level : null,
+    scale: drew ? c.scale : null,
+    width: c.width,
+    height: c.height,
   };
 }
 
 /** The last whole seconds, for the HUD. The running second is left out: half of
  *  it would read as half the frame rate. */
-export function recentCost(c: VizCost, now: number): VizCostSample {
+export function recentCost(c: VizCost, now: number): RecentVizCost {
   const second = Math.floor(now / 1000);
   const total: Tally = { draws: 0, ms: 0, maxMs: 0 };
   for (const s of c.seconds) {
@@ -101,12 +115,14 @@ export function recentCost(c: VizCost, now: number): VizCostSample {
   }
   const from = Math.max(c.firstAt / 1000, second - WINDOW_S);
   // Under a second of history is too little to divide by.
-  return sampleOf(c, total, Math.max(1, second - from));
+  return sampleOf(c, total, total.draws / Math.max(1, second - from));
 }
 
-/** Everything since the previous call, for the session log. */
-export function takeCost(c: VizCost, elapsedMs: number): VizCostSample {
-  const sample = sampleOf(c, c.since, elapsedMs / 1000);
+/** Everything since the previous call, `elapsedMs` ago, for the session log. A
+ *  surface that appeared since then is rated over its own time only. */
+export function takeCost(c: VizCost, elapsedMs: number, now: number): VizCostSample {
+  const span = Math.min(elapsedMs, now - c.firstAt);
+  const sample = sampleOf(c, c.since, span < MIN_RATE_MS ? null : c.since.draws / (span / 1000));
   c.since.draws = 0;
   c.since.ms = 0;
   c.since.maxMs = 0;
