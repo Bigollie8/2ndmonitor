@@ -2291,6 +2291,8 @@ export default function App() {
               suppressBackdropBlur={overViz}
               editing={editMode}
               snap={t.editSnap}
+              neighbours={() => activeOrientation.tiles.filter((o) => o.instanceId !== instance.instanceId)
+                .map((o) => ({ rect: renderRectFrac(o.rect, canvas, topInsetPx), backdrop: o.type === 'viz' }))}
               topInsetPx={topInsetPx}
               selected={selectedInstanceId === instance.instanceId}
               highlight={spotlightId === instance.instanceId}

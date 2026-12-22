@@ -340,9 +340,13 @@ export function resizeRectFrac(
   dx: number,
   dy: number,
   canvasPx: { w: number; h: number },
-  { snap, topInsetPx = CHROME_TOP_PX }: { snap: boolean; topInsetPx?: number },
+  { snap, topInsetPx = CHROME_TOP_PX }: {
+    /** true = the grid; a function places the edge itself (state/snapping.ts). */
+    snap: boolean | ((v: number, axis: 'x' | 'y') => number);
+    topInsetPx?: number;
+  },
 ): Rect {
-  const at = snap ? snapFrac : (v: number) => v;
+  const at = typeof snap === 'function' ? snap : snap ? snapFrac : (v: number) => v;
   // A tile already under the minimum (see renderRectFrac) keeps its size as its
   // own floor instead of jumping up to the minimum on the first pointer move.
   const minW = Math.min(orig.w, MIN_SIZE_PX.w / canvasPx.w);
@@ -351,15 +355,15 @@ export function resizeRectFrac(
   const bottom = orig.y + orig.h;
   const next = { ...orig };
   if (edge.includes('e')) {
-    next.w = Math.max(minW, Math.min(1, at(right + dx)) - orig.x);
+    next.w = Math.max(minW, Math.min(1, at(right + dx, 'x')) - orig.x);
   } else if (edge.includes('w')) {
-    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx)));
+    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx, 'x')));
     next.w = right - next.x;
   }
   if (edge.includes('s')) {
-    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy)) - orig.y);
+    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy, 'y')) - orig.y);
   } else if (edge.includes('n')) {
-    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy)));
+    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy, 'y')));
     next.h = bottom - next.y;
   }
   return next;

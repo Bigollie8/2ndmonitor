@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Rect, ResizeEdge } from '../state/layout';
-import { CHROME_TOP_PX, moveRectFrac, resizeRectFrac, snapFrac } from '../state/layout';
+import { CHROME_TOP_PX, moveRectFrac, resizeRectFrac } from '../state/layout';
+import { snapMove, snapResize, type Guide, type Neighbour, type SnapHold } from '../state/snapping';
+import { setTileGesture } from '../state/tileGesture';
 
 type Mode =
   | { kind: 'idle' }
@@ -26,7 +28,7 @@ function getCanvasPx(): { w: number; h: number } {
 
 export function TileFrame({
   id, rect, editing, selected, onSelect, onChange, accent, children, snap: snapEnabled = true,
-  topInsetPx = CHROME_TOP_PX, suppressBackdropBlur = false, highlight = false,
+  neighbours, topInsetPx = CHROME_TOP_PX, suppressBackdropBlur = false, highlight = false,
 }: {
   id: string;
   rect: Rect;
@@ -43,6 +45,8 @@ export function TileFrame({
   accent: string;
   children: React.ReactNode;
   snap?: boolean;
+  /** The other tiles as shown, for alignment. Read once per gesture. */
+  neighbours?: () => Neighbour[];
   topInsetPx?: number;
 }) {
   const modeRef = useRef<Mode>({ kind: 'idle' });
@@ -52,6 +56,8 @@ export function TileFrame({
   // per `editing` change, so closure-captured props would go stale on toggle.
   const snapRef = useRef(snapEnabled);
   snapRef.current = snapEnabled;
+  const neighboursRef = useRef(neighbours);
+  neighboursRef.current = neighbours;
   const topInsetRef = useRef(topInsetPx);
   topInsetRef.current = topInsetPx;
   const rectRef = useRef(rect);
@@ -65,6 +71,8 @@ export function TileFrame({
    *  pointermove re-rendered every tile in the profile and repainted every map
    *  canvas, ~4 repaints per mouse move (0.7.3 P1). */
   const liveRectRef = useRef<Rect | null>(null);
+  /** What this gesture can line up with, and what it is lined up with now. */
+  const snapStateRef = useRef<{ others: Neighbour[]; hold: SnapHold }>({ others: [], hold: { x: null, y: null } });
 
   const applyRectToDom = (r: Rect) => {
     const el = elRef.current;
@@ -85,26 +93,35 @@ export function TileFrame({
         // because the press itself can commit a number still being typed for
         // this tile. Capturing here too leaves a plain click on its own target.
         m.orig = rectRef.current;
+        snapStateRef.current = { others: neighboursRef.current?.() ?? [], hold: { x: null, y: null } };
         try { elRef.current?.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
       }
       const orig = m.orig;
       const p = pointerToFraction(e);
       const canvasPx = getCanvasPx();
       const free = !snapRef.current || e.altKey;
+      const topInset = topInsetRef.current;
+      const dx = p.x - m.startX;
+      const dy = p.y - m.startY;
+      const moved = { ...orig, x: orig.x + dx, y: orig.y + dy };
       let next: Rect;
-      if (m.kind === 'move') {
-        const dx = p.x - m.startX;
-        const dy = p.y - m.startY;
-        next = { ...orig, x: orig.x + dx, y: orig.y + dy };
-        if (!free) { next.x = snapFrac(next.x); next.y = snapFrac(next.y); }
-        // Clamped after snapping, so a tile can still sit flush with an edge.
-        next = moveRectFrac(next, canvasPx, topInsetRef.current);
+      let guides: Guide[] = [];
+      if (free) {
+        next = m.kind === 'move'
+          ? moveRectFrac(moved, canvasPx, topInset)
+          : resizeRectFrac(orig, m.edge, dx, dy, canvasPx, { snap: false, topInsetPx: topInset });
+        snapStateRef.current.hold = { x: null, y: null };
       } else {
-        next = resizeRectFrac(orig, m.edge, p.x - m.startX, p.y - m.startY, canvasPx,
-          { snap: !free, topInsetPx: topInsetRef.current });
+        const { others, hold } = snapStateRef.current;
+        const ctx = { others, canvas: canvasPx, topInsetPx: topInset };
+        const snapped = m.kind === 'move' ? snapMove(moved, ctx, hold) : snapResize(orig, m.edge, dx, dy, ctx, hold);
+        snapStateRef.current.hold = snapped.hold;
+        next = snapped.rect;
+        guides = snapped.guides;
       }
       liveRectRef.current = next;
       applyRectToDom(next);
+      setTileGesture({ kind: m.kind, rect: next, guides, pointer: { x: p.x * canvasPx.w, y: p.y * canvasPx.h } });
     };
     const onUp = (e: PointerEvent) => {
       const m = modeRef.current;
@@ -112,6 +129,7 @@ export function TileFrame({
       const live = liveRectRef.current;
       modeRef.current = { kind: 'idle' };
       liveRectRef.current = null;
+      setTileGesture(null);
       // One commit for the whole gesture. React re-renders with the same
       // geometry already written to the DOM, so there is no visual snap.
       if (live) onChangeRef.current(live);
@@ -124,6 +142,7 @@ export function TileFrame({
       modeRef.current = { kind: 'idle' };
       if (!liveRectRef.current) return;
       liveRectRef.current = null;
+      setTileGesture(null);
       applyRectToDom(rectRef.current);
       force((n) => n + 1);
     };

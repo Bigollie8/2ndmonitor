@@ -1252,9 +1252,9 @@ export function NotesTile({
                   }}>{fmtDue(todo.dueAt, now)}</span>
                 );
               })()}
-              {/* the written-at fineprint — deliberately tiny and faint */}
+              {/* the written-at fineprint — deliberately faint */}
               <span style={{
-                fontSize: 11, color: 'rgba(255,255,255,0.22)', flexShrink: 0, lineHeight: 1,
+                fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, lineHeight: 1,
               }}>{fmtWhen(todo.createdAt, now)}</span>
               {hoveredId === todo.id && (
                 <>
@@ -1383,7 +1383,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
   // under the usage figure — the tester feedback was that the bottom chip
   // strip was easy to miss entirely. Absent reading → no line, never "0°".
   const Cell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '0 14px', borderRight: '1px solid rgba(255,255,255,0.05)' }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '0 10px', borderRight: '1px solid rgba(255,255,255,0.05)' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
         <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{k}</span>
         <span style={{ fontSize: 18, fontWeight: 700, color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>{v}</span>
@@ -1452,7 +1452,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
           <Cell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
           <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
           <Cell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          <div style={{ flex: 0.9, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
+          <div style={{ flex: 0.9, minWidth: 104, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 8px', justifyContent: 'center' }}>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Top processes</div>
             {top.length === 0 && (
               <div style={{ fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'var(--text-muted)' }}>—</div>
