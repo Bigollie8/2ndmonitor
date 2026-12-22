@@ -12,6 +12,7 @@ import {
   buildInfoEmbed,
   truncateDescription,
   CHANGELOG_URL,
+  downloadUrl,
 } from './changelog.mjs';
 
 const SAMPLE = `# Changelog
@@ -154,6 +155,20 @@ test('parseChangelog exposes the Fixed section alongside Added', () => {
   ].join('\n'));
   assert.equal(entry.added, '- a new thing');
   assert.equal(entry.fixed, '- a broken thing');
+});
+
+test('an announced release links its public download, even when truncated', () => {
+  const url = 'https://github.com/Bigollie8/2ndmonitor-releases/releases/tag/v0.4.0';
+  assert.equal(downloadUrl('0.4.0'), url);
+  const long = 'x'.repeat(5000);
+  for (const e of [
+    buildReleaseEmbed(ENTRY, url), buildSpotlightEmbed(ENTRY, url),
+    buildReleaseEmbed({ ...ENTRY, body: long }, url), buildSpotlightEmbed({ ...ENTRY, added: long }, url),
+  ]) {
+    assert.equal(e.url, url);
+    assert.ok(e.description.endsWith(`(${url})`));
+    assert.ok(e.description.length <= 4096);
+  }
 });
 
 test('dev embed frames in-development work', () => {

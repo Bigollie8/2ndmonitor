@@ -27,6 +27,7 @@ import {
 import { PresetCloudSync } from './PresetCloudSync';
 import { PhonePanel } from './PhonePanel';
 import { NetworkServicesList } from './NetworkServicesList';
+import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
 
@@ -623,6 +624,11 @@ export function SettingsWindow({
               accent={accent}
             />
           ),
+        },
+        {
+          id: 'system-licences', label: 'Open-source licences', stacked: true,
+          hint: 'The libraries, fonts and MilkDrop presets this app includes, who made them, and their licences',
+          control: <LicenceNotices />,
         },
       ],
     },

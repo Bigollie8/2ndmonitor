@@ -94,7 +94,7 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
                 onClick={() => void doReport(r)}
                 style={{
                   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                  fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)',
+                  fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)',
                 }}
               >report</button>
             )}

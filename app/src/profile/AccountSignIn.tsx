@@ -277,7 +277,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
             onClick={() => void handleSendLink('reset')}
             style={{
               background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-              fontSize: 11, color: 'rgba(255,255,255,0.5)', textDecoration: 'underline',
+              fontSize: 11, color: 'var(--text-muted)', textDecoration: 'underline',
             }}
           >
             Forgot password?

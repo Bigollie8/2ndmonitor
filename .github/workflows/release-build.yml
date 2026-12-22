@@ -52,12 +52,10 @@
 #     hard error; zero matches on a failed leg => warn and omit; empty map =>
 #     hard error.
 #
-# Coexists with announce-release.yml on the same tag: this one publishes the
-# artifacts, that one posts to Discord. First live run: the v0.5.1 tag —
-# this workflow cannot be end-to-end tested without pushing a tag. macOS
-# correctness (both the build itself and the merged manifest's asset
-# filenames/URLs) can only be proven by an actual tagged release building on
-# macos-latest; see the Task 10 report for what remains unverified.
+# Order: preflight (version, changelog, credentials) -> checks (every test) ->
+# build -> publish-manifest (merged manifest, public mirror, live feed check) ->
+# announce (Discord). First live run: the v0.5.1 tag — this workflow cannot be
+# end-to-end tested without pushing a tag.
 name: Release build
 
 on:
@@ -69,7 +67,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Everything that can be known to be wrong before spending half an hour on
+  # two builds.
+  preflight:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Tag matches the app version
+        run: node scripts/check-version.mjs "$GITHUB_REF_NAME"
+      - name: Changelog has a section for this version
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > /dev/null
+      # GITHUB_TOKEN is scoped to THIS repo only, so publishing to the releases
+      # repo needs its own credential. The API call catches an expired one.
+      - name: Public releases repo credential works
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          RELEASES_REPO: Bigollie8/2ndmonitor-releases
+        run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::RELEASES_TOKEN is not set, so this release could not reach users. Create a fine-grained token with Contents: read and write on ${RELEASES_REPO} only, add it as the RELEASES_TOKEN Actions secret, then re-run this workflow."
+            exit 1
+          fi
+          if ! gh api "repos/${RELEASES_REPO}" --silent; then
+            echo "::error::RELEASES_TOKEN was rejected for ${RELEASES_REPO}. It has probably expired; replace the secret, then re-run this workflow."
+            exit 1
+          fi
+
+  # The full test suite, on the tagged commit. Nothing is built, let alone
+  # published, until it passes.
+  checks:
+    needs: preflight
+    uses: ./.github/workflows/check.yml
+
   build:
+    needs: checks
     strategy:
       fail-fast: false
       matrix:
@@ -136,7 +172,7 @@ jobs:
       # Carry-forward from Task 3: __SANDBOX_ORIGIN__ (vite.config.ts `define`)
       # must resolve to 'vizsandbox://localhost' on macOS / WKWebView, vs.
       # 'http://vizsandbox.localhost' on Windows / WebView2 — see
-      # src/sandbox/sandbox-html.ts. macos-check.yml only runs `tsc` + `npm
+      # src/sandbox/sandbox-html.ts. check.yml only runs `tsc` + `npm
       # test`, both of which take the tsx fallback branch and never exercise
       # Vite's `define` at all, so this substitution has never actually been
       # built and checked. If it silently failed, the sandbox iframe's src
@@ -183,14 +219,17 @@ jobs:
           name: leg-${{ matrix.platform }}
           path: leg/ok
           retention-days: 1
+          overwrite: true
 
   publish-manifest:
     needs: build
     # Runs even when a leg failed (fail-fast is off, so the other leg still
     # published its bundle + .sig). `!cancelled()` rather than `always()`: a
     # manually cancelled release should not still publish a manifest, but a
-    # macOS-only failure must not take the Windows manifest down with it.
-    if: ${{ !cancelled() }}
+    # macOS-only failure must not take the Windows manifest down with it. A
+    # SKIPPED build means the checks failed and nothing was ever published, so
+    # there is nothing to describe.
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -215,14 +254,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          # The SOURCE repo is private, which makes its release assets private
-          # too — and the Tauri updater sends no credentials, so it gets a 404.
-          # Artifacts are therefore mirrored to a public repo that holds
-          # nothing else, and latest.json's URLs point THERE. Changing only the
-          # endpoint would not be enough: the assets it names have to be
-          # publicly readable as well.
+          # Installed apps have the releases repo compiled in as their update
+          # endpoint, so artifacts are mirrored there and latest.json's URLs
+          # point THERE, not at this repo.
           RELEASES_REPO: Bigollie8/2ndmonitor-releases
-          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -281,6 +316,12 @@ jobs:
           if [ "${#win_matches[@]}" -eq 1 ]; then
             win_asset=$(basename "${win_matches[0]}" .sig)
             win_sig=$(cat "${win_matches[0]}")
+            # The installer's name carries the version compiled into the app.
+            # (The macOS updater archive's name carries none.)
+            if [[ "$win_asset" != *"_${version}_"* ]]; then
+              echo "::error::$win_asset was not built as version ${version}. Publishing it under $TAG would offer every user the same update again after each install."
+              exit 1
+            fi
             platforms=$(jq -n --argjson p "$platforms" \
               --arg sig "$win_sig" --arg url "${base_url}/${win_asset}" \
               '$p + { "windows-x86_64": { signature: $sig, url: $url } }')
@@ -335,55 +376,32 @@ jobs:
 
           gh release upload "$TAG" latest.json --clobber
 
-      # Mirror every artifact to the public releases repo. Without this the
-      # updater resolves latest.json (public) to asset URLs that 404, which is
-      # a worse failure than no manifest at all: the client believes an update
-      # exists and then cannot fetch it.
-      - name: Mirror artifacts to the public releases repo
+      # Mirror every artifact to the public releases repo, as a draft until all
+      # of it is verified, then check the live feed the way a client reads it.
+      - name: Publish to the public releases repo
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-          RELEASES_REPO: Bigollie8/2ndmonitor-releases
+          SOURCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
           set -euo pipefail
-
-          # Fail loudly rather than shipping a release nobody can update to.
-          # GITHUB_TOKEN is scoped to THIS repo only, so cross-repo publishing
-          # needs a PAT with contents:write on the releases repo.
-          if [ -z "${RELEASES_TOKEN:-}" ]; then
-            echo "::error::RELEASES_TOKEN is not set. The source repo is private, so its release assets are unreachable to the updater; artifacts must be mirrored to ${RELEASES_REPO}. Create a fine-grained PAT with Contents: read+write on that repo and add it as the RELEASES_TOKEN secret."
-            exit 1
-          fi
-
-          # Pull everything this tag produced, from the private release.
           mkdir -p mirror
-          gh release download "$TAG" --dir mirror --clobber
+          GH_TOKEN="$SOURCE_TOKEN" gh release download "$TAG" --dir mirror --clobber
           cp latest.json mirror/latest.json
-          echo "mirroring $(ls -1 mirror | wc -l) assets to ${RELEASES_REPO}"
-          ls -1 mirror
+          GH_TOKEN="$RELEASES_TOKEN" node scripts/mirror-release.mjs "$TAG" mirror release-notes.md
 
-          # The releases repo carries no source, so the tag is cut from its
-          # default branch; it exists purely to hang assets off.
-          GH_TOKEN="$RELEASES_TOKEN" GH_REPO="$RELEASES_REPO" \
-            gh release view "$TAG" >/dev/null 2>&1 || \
-          GH_TOKEN="$RELEASES_TOKEN" GH_REPO="$RELEASES_REPO" \
-            gh release create "$TAG" \
-              --title "2ndMonitor ${TAG}" \
-              --notes-file release-notes.md \
-              --target main
-
-          GH_TOKEN="$RELEASES_TOKEN" GH_REPO="$RELEASES_REPO" \
-            gh release upload "$TAG" mirror/* --clobber
-
-          # Prove the updater's own URL resolves anonymously, which is the
-          # thing that actually broke. curl without credentials, exactly as a
-          # client would.
-          url="https://github.com/${RELEASES_REPO}/releases/latest/download/latest.json"
-          code=$(curl -sL -o /dev/null -w '%{http_code}' "$url")
-          if [ "$code" != "200" ]; then
-            echo "::error::${url} returned ${code} to an anonymous request. Every client's update check will fail. Is ${RELEASES_REPO} public?"
-            exit 1
-          fi
-          echo "anonymous updater endpoint OK: $url"
+  # Last, and only when both platforms built and the public feed was seen
+  # serving this version: Discord posts cannot be edited afterwards. If a leg
+  # failed, re-run the failed jobs and this follows once they pass.
+  announce:
+    needs: [build, publish-manifest]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/announce-release.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets:
+      DISCORD_RELEASES_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASES_WEBHOOK_URL }}
+      DISCORD_FEATURES_WEBHOOK_URL: ${{ secrets.DISCORD_FEATURES_WEBHOOK_URL }}

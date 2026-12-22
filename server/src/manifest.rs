@@ -69,7 +69,7 @@ impl Perm {
 /// part of the store where the author cannot diagnose it.
 const TILE_CATEGORIES: &[&str] =
     &["media", "system", "weather", "productivity", "ambient", "integrations"];
-const VIZ_CATEGORIES: &[&str] = &["spectrum", "wave", "scene", "engine"];
+const VIZ_CATEGORIES: &[&str] = &["spectrum", "wave", "ambient", "scene", "engine", "meter"];
 const PRESET_CATEGORIES: &[&str] = &["milkdrop"];
 /// A published dashboard arrangement. Categories describe what the layout is
 /// FOR, since every layout is otherwise the same kind of thing.
@@ -787,6 +787,9 @@ mod tests {
         assert!(err.contains("category"), "unexpected error: {err}");
         assert!(category_ok("tile", "weather"));
         assert!(!category_ok("tile", "scene"));
+        // Both are app visualizer categories that bundles/metadata.json uses.
+        assert!(category_ok("visualizer", "meter"));
+        assert!(category_ok("visualizer", "ambient"));
         assert!(category_ok("preset", "milkdrop"));
     }
 

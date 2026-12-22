@@ -1,0 +1,102 @@
+# Every automated test in the repo. Runs on pull requests and on main, and
+# release-build.yml calls it so that a tag cannot publish an untested build.
+#
+# The app job runs on both shipping platforms because each has code the other
+# never compiles: cfg(windows) covers audio loopback, media sessions, glass and
+# the WebView2 policy, while on macOS `cargo test` LINKS, which is what proves
+# the hand-declared `extern "C"` Core Audio symbols in audio_tap.rs resolve
+# against the real framework.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The literal prefix matters: when called from release-build.yml,
+  # github.workflow is the CALLER's name, so using it here would collide with
+  # the release's own concurrency group.
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # Bash everywhere: PowerShell, the Windows default, carries on after a
+    # failing command in the middle of a multi-line step.
+    shell: bash
+
+jobs:
+  app:
+    name: App (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: app/src-tauri }
+      - name: Install frontend deps
+        working-directory: app
+        run: npm ci
+      - name: Frontend typecheck + tests
+        working-directory: app
+        run: |
+          npx tsc -b
+          npm test
+      - name: Rust check + tests
+        working-directory: app/src-tauri
+        run: |
+          cargo check --locked --all-targets
+          cargo test --locked
+      - name: Third-party licence notices are current
+        run: node scripts/gen-third-party-licenses.mjs --check
+
+  server:
+    name: Marketplace server
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: server }
+      - name: Rust tests
+        working-directory: server
+        run: cargo test --locked
+
+  scripts:
+    name: Release and bundle scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Script tests
+        run: node --test "scripts/**/*.test.mjs"
+
+  mobile:
+    name: Phone app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install deps
+        working-directory: mobile
+        run: npm ci
+      - name: Typecheck + tests
+        working-directory: mobile
+        run: |
+          npm run typecheck
+          npm test
+          npm run test:scripts

@@ -49,6 +49,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'system-bookmarks': ['youtube', 'netflix', 'video', 'browser', 'links', 'websites'],
   'advanced-perfdebug': ['fps', 'diagnostics', 'developer', 'log'],
   'advanced-audiodebug': ['sound', 'diagnostics', 'developer'],
+  'system-licences': ['license', 'credits', 'attribution', 'legal', 'third party'],
   'privacy-lyrics': ['words', 'karaoke', 'lrclib', 'song'],
   'privacy-lyrics-all': ['video', 'chrome', 'youtube', 'titles'],
   'privacy-services': ['network', 'data', 'tracking', 'telemetry', 'servers', 'internet', 'policy'],
