@@ -1,3 +1,5 @@
+> **Colourless covers.** `--theme silver` is exactly what the app sends when an album cover has almost no colour: bright and nearly grey. The app never sends dark accents like the `dark` theme's (it keeps accent lightness between 0.75 and 0.85), so `silver` is the low-colour case that actually happens. Look at every bundle with it.
+
 > **Hold switch.** If `shoot.mjs` answers "ON HOLD", the owner is using the PC and every capture and timing run is paused. Do not retry, wait or work around it; do the checks that need no drawing and report the rest as not done. Only the lead lifts the hold, and only when the owner says so.
 
 > **Two more checks (added 22 December).** `--fallback` hides WebGL from the bundle so every capture mode shows its Canvas 2D fallback (`realWebGL2` is then false). `--reset-at <second>` with a single still (`--size … --at … --out …`) loses and restores the bundle's graphics contexts at that second, as a driver reset does; the still taken afterwards must be a healthy picture with `glErrors` 0 and no console errors.

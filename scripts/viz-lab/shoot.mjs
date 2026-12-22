@@ -101,6 +101,9 @@ const THEMES = {
   default: { accent: '#7cf5d4', accent2: '#a5b4fc', palette: ['#7cf5d4', '#a5b4fc', '#6f7fc4', '#dff5ee', '#0a1613'] },
   dark: { accent: '#5d6b7a', accent2: '#75605a', palette: ['#5d6b7a', '#75605a', '#6b5a55', '#dde4ea', '#0c1116'] },
   vivid: { accent: '#ff2e88', accent2: '#19e3ff', palette: ['#ff2e88', '#19e3ff', '#0f93ab', '#ffe3ee', '#1d0a12'] },
+  // Exactly what the app sends when the album cover has almost no colour (artPalette.ts SILVER):
+  // bright and nearly grey. Glow and fog tinted with it read as haze, so every bundle must be looked at with it.
+  silver: { accent: '#c5cbd6', accent2: '#a3afc4', palette: ['#c5cbd6', '#a3afc4', '#788191', '#e2e8f3', '#0c0f17'] },
 };
 
 class LabError extends Error { constructor(message, code) { super(message); this.code = code; } }
@@ -129,7 +132,7 @@ const USAGE = `usage:
   shoot.mjs <id> --label <before|after|wip> [--register <agent id>] [--from <folder>]
   shoot.mjs <id> --size 1920x1080 --at 9.5 --out <file.png>
   shoot.mjs <id> --publish [--out <folder> for a dry run]
-options: --theme default|dark|vivid  --settings '{"key":1}'  --reduced-motion  --dpr 2
+options: --theme default|dark|vivid|silver  --settings '{"key":1}'  --reduced-motion  --dpr 2
   --fallback   no WebGL: shows the bundle's Canvas 2D fallback
   --reset-at 6   (single still only) lose and restore the graphics context at that second, as a driver reset does
   --perf   timing run only, alone on the graphics card (never alongside a capture)`;
