@@ -98,10 +98,27 @@ These are proposals until the first baseline exists; the budgets in
 | Game ease lowers budgets | unit tests | scenario 3 | none needed |
 | Gallery previews at 30 fps; pause under an enlarged tile | unit tests | scenarios 5 and 6 | none needed |
 | Draw-order and wasted-work fixes (per bundle) | bundle tests, `node --check` | lab `--perf` before and after, three repeats, at `--dpr 1` and `--dpr 2` | `diff-stills` at the moments each bundle's note lists; must match |
-| Simulation step clamps (per bundle) | stepping tables at 60 and 30 fps in each bundle's note | lab timing at 60 fps (must not change) and at 30 fps (needs a lab option that does not exist yet) | stills at 60 fps must match; 30 fps judged by eye |
+| Simulation step changes (inkdrop, smoke, particles, murmuration) | stepping tables at 60 and 30 fps in each bundle's note | lab timing at 60 fps (must not change) and at 30 fps (needs a lab option that does not exist yet) | stills at 60 fps must match. At 30 fps a still is not enough: record the same passage as a **motion sequence** from the baseline and from the branch and compare them side by side. **Any visibly different result is held back**, not accepted |
+| Governor: follows the host's hint, and no longer returns to a level that just failed | `scripts/viz-perf/` tests: identical to the original until it has something to remember; settles in the cases where the original oscillates | session log: the level stops changing on a card near its budget; level changes per ten minutes, before and after | forced levels 2, 3, 2 on valves, ferrofluid, radial and cassette |
 | Per-bundle cost in the HUD | unit tests | it is the instrument, not a saving | none |
 
 Per-bundle notes with the exact stills to take are in `docs/performance/2026-12-companion/bundles/`.
+
+## Held, withdrawn and open after review
+
+Every edit on the branch was reviewed by a second agent that had not written it. None has been drawn on a graphics card.
+
+- **Koi pond: withdrawn.** Its step change could make the wave simulation grow without limit when frame times alternate. The original is restored; see its note.
+- **Murmuration: reduced** to a one-line threshold change, so no pass is longer than the original's longest.
+- **Smoke: open.** The review doubts the curl strength under loud treble at 30 fps (the port used strength 7.8; the bundle reaches 11). Decided by the 30 fps motion comparison, with treble-heavy music.
+- **Ink drop, Particles: open only as far as the 30 fps motion comparison.**
+- **Cassette: one tight margin.** Its meter glass is now drawn before the plates. On tiles of about 2.85:1 and wider, at full yaw, capture the outer edges of both meters.
+- **Ferrofluid: open below full quality.** The lower-density mesh used from level 2 may blunt or shimmer spike tips during a snare.
+- **Fountain: shader edits uncompiled.** Capture it first.
+- **Governor oscillation: fixed in a model, not measured.** `scripts/viz-perf/governor-flap.test.mjs` reproduces the original changing level for as long as it runs when a step saves more than half the cost, and shows the patched block settling. The cost model is not a graphics card: whether any real scene has such a step is unknown. Without a GPU timer the patched governor will not retry a raise that failed until the tile, the context or the host budget changes, so quality can stay one step lower for a session; that trade is deliberate and needs a look on real hardware.
+- **Whether the GPU timer exists inside the WebView2 sandbox: unknown.** It decides which governor path runs and whether a host budget has any effect.
+- **Balanced's pixel limit also reduces 2560x1600 (about 10%) and 3440x1440 (about 26%) monitors at 100% scaling.** Only 1080p and 1440p are promised unchanged. Confirm this is wanted.
+- **Uncapped mode has no frame-rate ceiling** (the unshipped September work added 120). Left as it is: it changes what the mode means.
 
 ## Pending for a safe idle window
 
@@ -110,7 +127,7 @@ None of this was done during preparation, because the PC was in use and short of
 1. A clean full run after every edit is in and the branch is reconciled with the rebuild's final branch: `npx tsc -b`, `npm test`, `node --test scripts/viz-perf/ scripts/perf-baseline/diff-stills.test.mjs`, `npm run build`, `bundles.mjs build` and `bundles:seed`.
 2. `npm run test:sandbox` (it launches Edge): the sandbox runtime changed, though no capability was added.
 3. Rust: nothing native was compiled. `cargo test --offline` from `app/src-tauri` with `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_INCREMENTAL=0`, first for this branch, then for `perf/companion-audio` (see `native-audio-port.md` there). Expect several GB of build output.
-4. Lab captures and timings, one at a time, only after the rebuild's coordinator hands off.
+4. Lab captures and timings, one at a time, only after the rebuild's coordinator hands off. For the simulation changes this includes motion sequences at 30 fps against the baseline.
 5. A native run of scenarios 1 to 7.
 
 ## What this plan cannot measure yet
