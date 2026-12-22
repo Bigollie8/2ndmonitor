@@ -18,6 +18,7 @@ mod audio_source;
 /// WASAPI process loopback.
 #[cfg(target_os = "macos")]
 mod audio_tap;
+mod child_process;
 mod claude;
 mod discord;
 mod discord_rpc;

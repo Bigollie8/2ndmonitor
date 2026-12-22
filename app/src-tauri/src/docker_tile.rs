@@ -7,7 +7,12 @@
 //! and fall back to a couple of known install paths before reporting "not
 //! installed" to the frontend.
 
-use std::process::Command;
+use crate::child_process::{hidden_command, output_within};
+use std::io::ErrorKind;
+use std::time::Duration;
+
+/// A healthy `docker ps` answers well inside this; a hung engine never does.
+const DOCKER_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(serde::Serialize, Debug, Default)]
 pub struct DockerContainer {
@@ -41,13 +46,13 @@ fn list_containers_blocking() -> DockerResult {
         // Docker Desktop default install on Windows.
         r"C:\Program Files\Docker\Docker\resources\bin\docker.exe",
     ];
-    let mut last_err: Option<String> = None;
-    for cmd in &candidates {
-        match Command::new(cmd)
-            .args(["ps", "-a", "--format", "{{json .}}"])
-            .output()
-        {
-            Ok(out) if out.status.success() => {
+    for cmd in candidates {
+        let result = output_within(
+            hidden_command(cmd).args(["ps", "-a", "--format", "{{json .}}"]),
+            DOCKER_TIMEOUT,
+        );
+        match result {
+            Ok(Some(out)) if out.status.success() => {
                 let text = String::from_utf8_lossy(&out.stdout);
                 let mut containers: Vec<DockerContainer> = Vec::new();
                 for line in text.lines() {
@@ -72,21 +77,65 @@ fn list_containers_blocking() -> DockerResult {
                 }
                 return DockerResult { containers, error: None };
             }
-            Ok(out) => {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                last_err = Some(if stderr.contains("Cannot connect to the Docker daemon") {
-                    "Docker daemon not running".to_string()
-                } else {
-                    stderr.lines().next().unwrap_or("docker ps failed").to_string()
-                });
-            }
-            Err(e) => {
-                last_err = Some(format!("docker not found: {e}"));
-            }
+            // The CLI ran, so the other path would only repeat its answer.
+            Ok(Some(out)) => return failed(describe_failure(&String::from_utf8_lossy(&out.stderr))),
+            Ok(None) => return failed("Docker is not responding".to_string()),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return failed(format!("could not run docker: {e}")),
         }
     }
-    DockerResult {
-        containers: Vec::new(),
-        error: Some(last_err.unwrap_or_else(|| "docker unavailable".to_string())),
+    failed("docker not found".to_string())
+}
+
+fn failed(error: String) -> DockerResult {
+    DockerResult { containers: Vec::new(), error: Some(error) }
+}
+
+/// Turn the CLI's stderr into one line for the tile. Docker words "the engine
+/// is not running" differently per platform and version; on Windows it is a
+/// complaint about a named pipe.
+fn describe_failure(stderr: &str) -> String {
+    let lower = stderr.to_lowercase();
+    let denied = lower.contains("permission denied") || lower.contains("access is denied");
+    let unreachable = lower.contains("cannot connect to the docker daemon")
+        || lower.contains("failed to connect to the docker api")
+        || lower.contains("error during connect")
+        || (lower.contains("//./pipe/docker") && lower.contains("cannot find the file"));
+    if unreachable && !denied {
+        return "Docker daemon not running".to_string();
+    }
+    stderr
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("docker ps failed")
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::describe_failure;
+
+    #[test]
+    fn every_wording_of_a_stopped_engine_is_recognised() {
+        for stderr in [
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+            "error during connect: Get \"http://%2F%2F.%2Fpipe%2Fdocker_engine/v1.24/containers/json\": open //./pipe/docker_engine: The system cannot find the file specified.",
+            "failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.",
+        ] {
+            assert_eq!(describe_failure(stderr), "Docker daemon not running");
+        }
+    }
+
+    #[test]
+    fn a_permission_problem_is_not_reported_as_a_stopped_engine() {
+        let stderr = "error during connect: open //./pipe/docker_engine: Access is denied.";
+        assert_eq!(describe_failure(stderr), stderr);
+    }
+
+    #[test]
+    fn other_failures_show_their_first_real_line() {
+        assert_eq!(describe_failure("\n  unknown flag: --format\nSee help"), "unknown flag: --format");
+        assert_eq!(describe_failure(""), "docker ps failed");
     }
 }
