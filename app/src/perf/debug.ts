@@ -12,8 +12,9 @@
  *   - App.tsx pipes sysmon GPU samples in                  → `recordGpuSample()`
  *   - App.tsx pipes rAF-measured fps in                    → `recordFps()`
  *   - Window resize listener increments                    → `recordResize()`
- *   - SandboxVizSurface pipes each `drawn` answer in       → `recordVizCost()`
- *     and tells of each frame it sends                     → `recordVizSent()`
+ *   - SandboxVizSurface tells of each tick of its loop     → `recordVizTick()`
+ *     each frame it sends                                  → `recordVizSent()`
+ *     and each `drawn` answer                              → `recordVizCost()`
  *   - PerformanceObserver('longtask') is set up on enable
  *   - ResizeObserver constructor is wrapped on enable so we count callback fires
  *   - A session log (perfLog.ts) samples all of the above every 2 s into a
@@ -30,12 +31,12 @@ import {
   type PerfSample,
   type SessionLog,
   MAX_TOP_DRAWERS,
-  busiestVizCosts,
+  keepVizRows,
   readUsedJSHeap,
   sortCounts,
   startSessionLog,
 } from './perfLog';
-import { addDrawn, addSent, createVizCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
+import { addDrawn, addSent, addTick, createVizCost, restartRow, takeRow, type VizCost, type VizCostSample } from './vizCost';
 
 let resources: { cpu: number | null; ramMb: number | null; at: number } = { cpu: null, ramMb: null, at: -Infinity };
 export function recordAppResources(cpu: number, ramMb: number): void {
@@ -104,6 +105,8 @@ interface State {
   totals: Totals;
   /** Keyed by an object the surface owns. */
   vizCosts: Map<object, VizCost>;
+  /** Last rows of surfaces that went away since the last sample. */
+  vizGone: VizCostSample[];
 }
 
 interface Totals {
@@ -136,6 +139,7 @@ const state: State = {
   lastSpikeAt: 0,
   totals: freshTotals(),
   vizCosts: new Map(),
+  vizGone: [],
 };
 
 // ─── Subscribers (HUD live updates) ───────────────────────────────────────────
@@ -291,6 +295,7 @@ export function disable(): void {
   state.baseline = 0;
   state.totals = freshTotals();
   state.vizCosts.clear();
+  state.vizGone = [];
   notify();
 }
 
@@ -339,8 +344,9 @@ export function collectSessionSample(): PerfSample {
     if (d > 0) drawDelta.set(name, d);
   }
 
-  const viz = Array.from(state.vizCosts.values(), (c) => takeCost(c, now - lastTickTs, now));
-  const kept = busiestVizCosts(viz);
+  const vizRows = state.vizGone;
+  state.vizGone = [];
+  for (const c of state.vizCosts.values()) vizRows.push(takeRow(c, now));
 
   const freshResources = now - resources.at < 15000;
   const sample: PerfSample = {
@@ -359,8 +365,7 @@ export function collectSessionSample(): PerfSample {
     roFires: t.roFires - lastTotals.roFires,
     topDrawers: sortCounts(drawDelta, MAX_TOP_DRAWERS),
     memory: readUsedJSHeap(),
-    viz: kept,
-    vizCut: viz.length - kept.length,
+    ...keepVizRows(vizRows),
   };
 
   lastTotals = {
@@ -379,8 +384,17 @@ export function getSessionLog(): SessionLog | null {
   return session?.log ?? null;
 }
 
+/** Start over: no count from before is in the first sample after (a gap or wait
+ *  still under way is measured in full when it ends). That sample comes a
+ *  whole interval later. */
 export function clearSessionLog(): void {
-  session?.log.clear();
+  if (!session) return;
+  stopSessionSampler();
+  state.totals = freshTotals();
+  state.vizGone = [];
+  const now = performance.now();
+  for (const c of state.vizCosts.values()) restartRow(c, now);
+  startSessionSampler();
   notify();
 }
 
@@ -402,29 +416,47 @@ export function recordDraw(name: string): void {
   }
 }
 
-function vizCostOf(key: object, name: string): VizCost {
+function vizCostOf(key: object, name: string, now: number): VizCost {
   let cost = state.vizCosts.get(key);
-  if (!cost || cost.name !== name) state.vizCosts.set(key, cost = createVizCost(name, performance.now()));
+  if (cost && cost.name !== name) {
+    dropVizCost(key);
+    cost = undefined;
+  }
+  if (!cost) state.vizCosts.set(key, cost = createVizCost(name, now));
   return cost;
 }
 
-/** Called for every frame sent to a sandboxed visualizer, with its number and
- *  the same `key` and `name` as its answers. */
-export function recordVizSent(key: object, name: string, seq: number): void {
+/** Called for every animation callback of a sandboxed visualizer's frame loop.
+ *  `key` is an object of the surface's own; `name` is what the log calls it. */
+export function recordVizTick(key: object, name: string): void {
   if (!state.enabled) return;
-  addSent(vizCostOf(key, name), seq, performance.now());
+  const now = performance.now();
+  addTick(vizCostOf(key, name, now), now);
+}
+
+/** Called for every frame sent to a sandboxed visualizer, with its number and
+ *  the canvas pixels asked for (0 without a canvas). */
+export function recordVizSent(key: object, name: string, seq: number, width: number, height: number): void {
+  if (!state.enabled) return;
+  const now = performance.now();
+  addSent(vizCostOf(key, name, now), seq, now, width, height);
 }
 
 /** Called for every `drawn` answer of a sandboxed visualizer. `msg` is not
- *  trusted; `width` and `height` are the canvas size the host asked for. */
-export function recordVizCost(key: object, name: string, msg: unknown, width: number, height: number): void {
+ *  trusted. */
+export function recordVizCost(key: object, name: string, msg: unknown): void {
   if (!state.enabled) return;
-  addDrawn(vizCostOf(key, name), msg, width, height, performance.now());
+  const now = performance.now();
+  addDrawn(vizCostOf(key, name, now), msg, now);
 }
 
-/** The surface is gone, or shows something else now. */
+/** The surface is gone, or shows something else now. Its last row goes into the
+ *  next sample. */
 export function dropVizCost(key: object): void {
+  const cost = state.vizCosts.get(key);
+  if (!cost) return;
   state.vizCosts.delete(key);
+  state.vizGone.push(takeRow(cost, performance.now(), true));
 }
 
 /** Called by useRegisterSurface when a surface mounts. Returns an unregister fn. */
@@ -549,9 +581,9 @@ export interface PerfSnapshot {
   enabled: boolean;
   surfaces: string[];
   drawRatesByName: { name: string; perSec: number }[];
-  /** Per mounted visualizer, the row the session log took last, so the HUD and
-   *  the log cannot disagree. Without figures until the first one. */
-  vizCosts: VizCostSample[];
+  /** The session log's newest sample, so the HUD and the log cannot disagree.
+   *  Null before the first one and after Clear. */
+  newest: PerfSample | null;
   longTaskCountLast5s: number;
   longTaskMaxLast5s: number;
   resizesLast5s: number;
@@ -608,7 +640,7 @@ export function getSnapshot(): PerfSnapshot {
     enabled: state.enabled,
     surfaces: Array.from(state.surfaces.keys()),
     drawRatesByName,
-    vizCosts: Array.from(state.vizCosts.values(), (c) => c.row),
+    newest: session?.log.last() ?? null,
     longTaskCountLast5s: longLast5.length,
     longTaskMaxLast5s: longTaskMax,
     resizesLast5s,

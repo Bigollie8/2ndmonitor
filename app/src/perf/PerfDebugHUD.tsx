@@ -16,7 +16,6 @@ import {
   clearSessionLog,
 } from './debug';
 import { formatSpan, type SessionSummary } from './perfLog';
-import { rateLabel } from './vizCost';
 import { getVizMaxFps } from '../components/viz';
 
 export function PerfDebugHUD() {
@@ -166,31 +165,40 @@ export function PerfDebugHUD() {
             )}
           </Section>
 
-          {/* The visualizer's own report, see vizCost.ts. ms is script time per
-              frame; gpu, level and scale come from the viz kit's governor.
-              These are the session log's own rows, unlike the sections above. */}
-          <Section title="Viz cost (newest log row, 2s)">
-            {snap.vizCosts.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)' }}>no visualizer was asked to draw</div>
-            ) : (
-              snap.vizCosts.map((c, i) => (
-                <div key={i} style={{ marginBottom: 4 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'rgba(255,255,255,0.7)' }}>{c.name}</span>
-                    <span style={{ color: c.stalled ? '#fb7185' : c.fps ? '#4ade80' : '#94a3b8' }}>{rateLabel(c)}</span>
-                  </div>
-                  <div style={{ color: 'rgba(255,255,255,0.55)' }}>
-                    {[
-                      c.width ? `${c.width}×${c.height} (${(c.width * c.height / 1e6).toFixed(1)}MP)` : c.answered > 0 && 'no canvas',
-                      c.stalled && `answered ${c.answered} of ${c.sent}`,
-                      c.ms != null && `js ${c.ms.toFixed(1)}ms, max ${c.maxMs?.toFixed(1)}`,
-                      c.gpuMs != null && `gpu ${c.gpuMs.toFixed(1)}ms`,
-                      c.level != null && `level ${c.level}`,
-                      c.scale != null && `scale ${c.scale.toFixed(2)}`,
-                    ].filter(Boolean).join(' · ')}
-                  </div>
+          {/* The session log's own rows, unlike the sections above: what it did
+              not keep is not here either. VIZ_NOTES in perfLog.ts explains them. */}
+          <Section title="Viz (newest log sample)">
+            {!snap.newest?.viz?.length && (
+              <div style={{ color: 'var(--text-muted)' }}>{snap.newest ? 'no visualizer' : 'no sample yet'}</div>
+            )}
+            {snap.newest?.viz?.map((c, i) => (
+              <div key={i} style={{ marginBottom: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'rgba(255,255,255,0.7)' }}>{c.name}</span>
+                  <span>{c.answeredPerSec?.toFixed(1) ?? '—'}/s of {c.sentPerSec?.toFixed(1) ?? '—'} sent</span>
                 </div>
-              ))
+                <div style={{ color: 'rgba(255,255,255,0.55)' }}>
+                  {[
+                    c.width > 0 && `${c.width}×${c.height} (${(c.width * c.height / 1e6).toFixed(1)}MP)`,
+                    c.tickGap ? `tick ${c.tickGap.p50.toFixed(1)}ms` : `${c.ticks} ticks`,
+                    c.longestWaitMs != null && `wait max ${c.longestWaitMs.toFixed(0)}ms`,
+                    c.oldestWaitingMs != null && `${c.waitingAtEnd} waiting, ${c.oldestWaitingMs.toFixed(0)}ms`,
+                    c.slices.minAnswered != null && `${c.slices.minAnswered}–${c.slices.maxAnswered} per ${c.slices.ms}ms`,
+                    c.handled < c.answered && `handled ${c.handled} of ${c.answered}, ${c.errors} threw, ${c.noHandler} no handler`,
+                    c.handled === c.answered && c.errors > 0 && `${c.errors} threw`,
+                    c.contextLost > 0 && `${c.contextLost} without WebGL context`,
+                    c.ms != null && `js ${c.ms.toFixed(1)}ms`,
+                    c.gpuMs != null && `gpu ${c.gpuMs.toFixed(1)}ms`,
+                    c.removed && 'removed',
+                  ].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+            ))}
+            {!!snap.newest?.vizCut && (
+              <div style={{ color: 'var(--text-muted)' }}>
+                {snap.newest.vizCut} more left out: sent {snap.newest.vizCutSent ?? 0}, answered {snap.newest.vizCutAnswered ?? 0}
+                {snap.newest.vizCutLongestWaitMs != null && `, wait max ${snap.newest.vizCutLongestWaitMs.toFixed(0)}ms`}
+              </div>
             )}
           </Section>
 

@@ -262,7 +262,7 @@ export function validateManifest(
 //   { type: 'error', message, line }
 //   { type: 'settings:set', key, value }
 //   { type: 'context-lost' }
-//   { type: 'drawn', seq, ms, gpuMs?, level?, scale? }
+//   { type: 'drawn', seq, ms, ran, threw, lost?, gpuMs?, level?, scale? }
 //                              (the newest frame drawn; older ones were merged into it)
 //   { type: 'data', payload }   (both directions; first-party surfaces only —
 //                                delivered to viz.on('data') / posted by viz.post)
@@ -379,6 +379,11 @@ export interface DrawnMessage {
   seq: number;
   /** Milliseconds the bundle's frame handler ran. Not graphics card time. */
   ms: number;
+  /** How many frame handlers the bundle had to run, and how many of them threw. */
+  ran: number;
+  threw: number;
+  /** 1 while the canvas has no WebGL context. Otherwise absent. */
+  lost?: 1;
   /** The bundle's own figures, from `viz.stats`. */
   gpuMs?: number;
   level?: number;

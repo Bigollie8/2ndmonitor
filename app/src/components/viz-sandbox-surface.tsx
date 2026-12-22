@@ -7,7 +7,7 @@ import { useVizSync } from '../state/vizSync';
 import { startFrameLoop } from '../state/frameLoop';
 import { prefersReducedMotion } from '../state/motion';
 import { getVizMaxPixels, getVizPerfHint, onVizBudgetChange } from '../state/vizBudget';
-import { dropVizCost, isEnabled as perfDebugOn, recordVizCost, recordVizSent } from '../perf/debug';
+import { dropVizCost, isEnabled as perfDebugOn, recordVizCost, recordVizSent, recordVizTick } from '../perf/debug';
 import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
@@ -283,15 +283,8 @@ export function SandboxVizSurface({
   const costName = `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`;
   const costNameRef = useRef(costName);
   costNameRef.current = costName;
-  /** Perf debug only. The size is what we asked for, not what the frame says. */
-  const recordCost = (msg: unknown) => {
-    const dom = surfaceRef.current === 'dom';
-    const { size, dpr } = resolutionRef.current();
-    recordVizCost(costKey, costName, msg,
-      dom ? 0 : Math.round(size.width * dpr), dom ? 0 : Math.round(size.height * dpr));
-  };
-  const recordCostRef = useRef(recordCost);
-  recordCostRef.current = recordCost;
+  /** Canvas pixels asked for, for the perf log. A DOM surface has no canvas. */
+  const canvasPx = (side: number, dpr = 1) => (surfaceRef.current === 'dom' ? 0 : Math.round(side * dpr));
 
   // Replacing the iframe (its key carries the epoch) is how a lost WebGL
   // context is recovered: the new frame pings `ready` and is inited as usual.
@@ -583,7 +576,7 @@ export function SandboxVizSurface({
       } else if (msg?.type === 'drawn') {
         ledger.drawn(msg.seq);
         onDrawnRef.current?.();
-        if (perfDebugOn()) recordCostRef.current(msg);
+        if (perfDebugOn()) recordVizCost(costKey, costNameRef.current, msg);
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
       } else if (msg?.type === 'context-lost') {
@@ -617,6 +610,7 @@ export function SandboxVizSurface({
     // Returns false to park the loop. Woken by sendInit, a pause change, a
     // resize, returning audio, a cap change or the window coming back.
     const tick = (): boolean => {
+      if (perfDebugOn()) recordVizTick(costKey, costNameRef.current);
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
       const now = performance.now();
@@ -651,7 +645,7 @@ export function SandboxVizSurface({
       });
       msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');
-      if (perfDebugOn()) recordVizSent(costKey, costNameRef.current, msg.seq);
+      if (perfDebugOn()) recordVizSent(costKey, costNameRef.current, msg.seq, canvasPx(msg.size.width, msg.dpr), canvasPx(msg.size.height, msg.dpr));
       return true;
     };
     const loop = startFrameLoop(tick);
