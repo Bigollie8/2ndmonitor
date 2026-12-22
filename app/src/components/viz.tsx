@@ -759,7 +759,7 @@ export function LyricsOverlay({
   /** The currently-playing track — the lyrics must belong to IT (0.9.7). */
   track?: Track | null;
 }) {
-  const lyrics = useLyrics();
+  const lyrics = useLyrics(enabled);
   const idx = useCurrentLyricIndex(lyrics.syncedLines, playback);
   const line = idx >= 0 ? lyrics.syncedLines[idx]?.text ?? '' : '';
 

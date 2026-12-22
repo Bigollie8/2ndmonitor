@@ -254,6 +254,9 @@ commands.allow = [
   "mixer_refresh",
   "set_mixer_active",
   "set_claude_active",
+  # lyrics — demand flag and the two Settings → Privacy switches (src/state/lyrics.ts).
+  "set_lyrics_active",
+  "set_lyrics_policy",
   "set_content_editing",
 
   # secrets — DPAPI-backed credential store, read by the Settings credential UI

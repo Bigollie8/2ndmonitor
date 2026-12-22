@@ -9,9 +9,12 @@ export interface LyricsState {
   syncedLines: LrcLine[];
   plainLines: string[];
   instrumental: boolean;
+  /** Why this track was not looked up: lookups are off, or its app is one we
+   *  only name with permission (Settings → Privacy). Null otherwise. */
+  skipped: 'off' | 'source' | null;
 }
 
-const EMPTY: LyricsState = { trackKey: null, syncedLines: [], plainLines: [], instrumental: false };
+const EMPTY: LyricsState = { trackKey: null, syncedLines: [], plainLines: [], instrumental: false, skipped: null };
 
 interface LyricsPayload {
   track_key: string;
@@ -107,10 +110,11 @@ function attachListenersOnce(): Promise<void> {
         syncedLines: parseLrc(p.synced_lrc ?? ''),
         plainLines: (p.plain_lyrics ?? '').split(/\r?\n/).filter((l) => l.length > 0),
         instrumental: p.instrumental,
+        skipped: null,
       });
     });
-    await listen<unknown>('lyrics:clear', () => {
-      setStoreState(EMPTY);
+    await listen<LyricsState['skipped']>('lyrics:clear', (e) => {
+      setStoreState({ ...EMPTY, skipped: e.payload ?? null });
     });
     listenersAttached = true;
   })().catch((err) => {
@@ -120,8 +124,45 @@ function attachListenersOnce(): Promise<void> {
   return attachInFlight;
 }
 
-export function useLyrics(): LyricsState {
+// Titles only go to the lyrics service while something on screen wants them, so
+// every mounted lyrics view holds one demand and Rust hears about the first and
+// the last. Calls are chained: the listener must be attached before Rust answers
+// with a cached result, and a quick unmount/remount must not arrive reversed.
+let demand = 0;
+let sentDemand: boolean | null = null;
+let demandChain: Promise<void> = Promise.resolve();
+
+function syncDemand(): void {
+  if (!isTauri) return;
+  demandChain = demandChain.then(async () => {
+    await attachListenersOnce();
+    const want = demand > 0;
+    if (want === sentDemand) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('set_lyrics_active', { active: want });
+    sentDemand = want;
+  }).catch((err) => console.warn('lyrics demand failed:', err));
+}
+
+/** Push the Settings → Privacy switches to the PC side, which looks nothing up
+ *  until it has them. Also restates the demand: a reloaded page starts from
+ *  none, whatever the previous one had asked for. */
+export async function setLyricsPolicy(online: boolean, allSources: boolean): Promise<void> {
+  if (!isTauri) return;
+  syncDemand();
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('set_lyrics_policy', { online, allSources });
+}
+
+/** `wanted` false keeps the hook mounted without asking for lookups. */
+export function useLyrics(wanted = true): LyricsState {
   const [state, setState] = useState<LyricsState>(storeState);
+  useEffect(() => {
+    if (!wanted) return;
+    demand += 1;
+    syncDemand();
+    return () => { demand -= 1; syncDemand(); };
+  }, [wanted]);
   useEffect(() => {
     void attachListenersOnce();
     const update = () => setState(storeState);

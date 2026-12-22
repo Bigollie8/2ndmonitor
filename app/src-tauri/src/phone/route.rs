@@ -27,6 +27,7 @@ pub fn route(cmd: &str) -> Route {
         "tweaks_save" => Route::TweaksSave,
         "set_mixer_active" => Route::Demand(Flag::Mixer),
         "set_claude_active" => Route::Demand(Flag::Claude),
+        "set_lyrics_active" => Route::Demand(Flag::Lyrics),
         "set_content_editing" => Route::Demand(Flag::ContentEditing),
         "set_waveform_enabled" => Route::Demand(Flag::Waveform),
         "set_stereo_waveform_enabled" => Route::Demand(Flag::StereoWaveform),
@@ -34,6 +35,7 @@ pub fn route(cmd: &str) -> Route {
         "sandbox_token" => Route::SandboxToken,
         // Native child webviews and window chrome belong to the PC's window.
         "position_tile" | "close_tile" => Route::Deny("Browser tiles only run on the PC"),
+        "set_lyrics_policy" => Route::Deny("Lyrics lookup is switched on or off on the PC"),
         "set_close_to_tray" | "set_glass" => Route::Deny("Window settings only apply on the PC"),
         // These open native file dialogs on the PC.
         "tweaks_export" | "tweaks_import" => Route::Deny("Import/export is only available on the PC"),
@@ -76,13 +78,14 @@ mod tests {
     #[test]
     fn demand_flags_are_merged_not_relayed() {
         assert_eq!(route("set_mixer_active"), Route::Demand(Flag::Mixer));
+        assert_eq!(route("set_lyrics_active"), Route::Demand(Flag::Lyrics));
         assert_eq!(route("set_audio_emit_hz"), Route::Demand(Flag::EmitHz));
     }
 
     #[test]
     fn pc_only_surfaces_are_denied() {
         for c in [
-            "position_tile", "close_tile", "set_glass", "set_close_to_tray",
+            "position_tile", "close_tile", "set_glass", "set_close_to_tray", "set_lyrics_policy",
             "tweaks_export", "tweaks_import", "phone_revoke", "phone_relay_reply",
             "plugin:process|restart", "plugin:updater|check", "plugin:window|close",
         ] {

@@ -65,6 +65,7 @@ import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTil
 import { UpdateToast } from './components/UpdateToast';
 import { useSysmon, useNowPlaying, useSpectrumRef, useDiscordRpcConnected, isTauri } from './state/tauri';
 import { presenceActivity, migratePresence } from './state/richPresence';
+import { setLyricsPolicy } from './state/lyrics';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
@@ -216,6 +217,10 @@ interface TweakState extends Record<string, unknown> {
   discordPresenceAsked: boolean;
   /** Also name what browsers and video players are playing. */
   discordPresenceAllSources: boolean;
+  /** Send track titles to LRCLIB for lyrics, and whether to do that for
+   *  browsers and other apps too. See src-tauri/src/lyrics.rs. */
+  lyricsOnline: boolean;
+  lyricsAllSources: boolean;
   /** Liquid glass: translucent surfaces + Windows acrylic behind the
    *  transparent window. Off by default — glass off must render
    *  pixel-identical to pre-0.6.6 (see state/theme.ts). */
@@ -317,6 +322,8 @@ const TWEAK_DEFAULTS: TweakState = {
   discordRichPresence: false,
   discordPresenceAsked: false,
   discordPresenceAllSources: false,
+  lyricsOnline: true,
+  lyricsAllSources: false,
   glassEnabled: false,
   glassStrength: DEFAULT_GLASS_STRENGTH,
   surfaceTheme: 'default',
@@ -734,6 +741,11 @@ export default function App() {
     return () => { cancelled = true; clearTimeout(id); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [discordRpcConnected, t.discordRichPresence, t.discordPresenceAllSources, track.title, track.artist, livePlayback?.playing, liveSourceAppId]);
+  // Lyrics lookups are the PC's to switch; a phone only adds demand.
+  useEffect(() => {
+    if (isPhone || !tweaksHydrated) return;
+    setLyricsPolicy(t.lyricsOnline, t.lyricsAllSources).catch((err) => console.warn('lyrics policy failed', err));
+  }, [tweaksHydrated, t.lyricsOnline, t.lyricsAllSources]);
   const vizAccent  = t.vizColorOverride.enabled ? t.vizColorOverride.accent  : accent;
   const vizAccent2 = t.vizColorOverride.enabled ? t.vizColorOverride.accent2 : accent2;
 

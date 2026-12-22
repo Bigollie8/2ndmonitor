@@ -274,6 +274,9 @@ pub(crate) async fn handle_invoke(device: &str, cmd: &str, args: Value) -> Resul
                 .ok_or_else(|| Value::from(format!("bad arguments for {cmd}")))?;
             demand::DEMANDS.lock().set(device, flag, v);
             demand::apply();
+            if flag == demand::Flag::Lyrics && v > 0 {
+                crate::lyrics::resend();
+            }
             Ok(Value::Null)
         }
         Route::SandboxToken => Ok(Value::from(crate::sandbox::phone_token())),

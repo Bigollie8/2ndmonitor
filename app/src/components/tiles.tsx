@@ -755,7 +755,9 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
   if (lyrics.syncedLines.length === 0 && lyrics.plainLines.length === 0) {
     return (
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.45)', fontSize: 11, lineHeight: 1.55 }}>
-        No lyrics found for this track.
+        {lyrics.skipped === 'off' ? 'Looking up lyrics is turned off. You can turn it on in Settings → Privacy.'
+          : lyrics.skipped === 'source' ? 'Lyrics are only looked up for music apps, so titles from browsers and other apps stay on this PC. You can change that in Settings → Privacy.'
+          : 'No lyrics found for this track.'}
       </div>
     );
   }

@@ -239,6 +239,8 @@ pub fn run() {
             mixer::mixer_refresh,
             mixer::set_mixer_active,
             claude::set_claude_active,
+            lyrics::set_lyrics_active,
+            lyrics::set_lyrics_policy,
             background::set_content_editing,
             secrets::secret_get,
             secrets::secret_set,

@@ -10,6 +10,7 @@ fn window_thread_commands_are_limited_to_reviewed_short_operations() {
         // Atomic flags, cached state, or messages to existing workers.
         "set_audio_emit_hz", "set_waveform_enabled", "set_stereo_waveform_enabled",
         "set_content_editing", "set_claude_active", "set_close_to_tray",
+        "set_lyrics_active", "set_lyrics_policy",
         "mixer_set_master_volume", "mixer_set_master_mute", "mixer_set_session_volume",
         "mixer_set_session_mute", "mixer_set_default_output", "mixer_refresh",
         "set_mixer_active", "set_weather_location", "weather_current", "sandbox_token",
