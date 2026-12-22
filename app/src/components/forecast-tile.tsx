@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { HFTile } from './tiles';
+import { HFTile, useElementSize } from './tiles';
 import { OPEN_METEO_CREDIT } from '../state/dataSources';
 import type { Density } from '../types';
 import { RetryButton } from './tileStates';
@@ -41,6 +41,13 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   // the hourly strip scroll, instead of two big blocks colliding side by side.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
+  // The starter layouts give this tile about 230 px of body. Under this much,
+  // the parts tighten up so the hourly strip between them is not cut off.
+  const [bodyRef, body] = useElementSize();
+  const short = !narrow && body.h > 0 && body.h < 290;
+  const oneLine = short && body.w >= 640;
+  // No room for a second line of readings either.
+  const fewer = short && !oneLine && body.h < 235;
   const [time, setTime] = useState(() => new Date());
   useEffect(() => {
     const id = setInterval(() => setTime(new Date()), 1000);
@@ -78,7 +85,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       {weather
         ? <WeatherScene code={weather.current_code} windMph={weather.wind_mph} phase={phase} moving={sceneMoving} />
         : <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${accent}18, ${accent2}10), #0a0c11` }} />}
-      <div style={{
+      <div ref={bodyRef} style={{
         position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
         overflow: 'hidden',
       }}>
@@ -115,7 +122,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             )}
           </div>
         ) : (
-        <div style={{ flex: '0 0 auto', display: 'flex', padding: '14px var(--tile-pad) 6px', gap: 14, minHeight: 0 }}>
+        <div style={{ flex: '0 0 auto', display: 'flex', padding: short ? '8px var(--tile-pad) 4px' : '14px var(--tile-pad) 6px', gap: 14, minHeight: 0 }}>
           {/* Left: time + date */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minWidth: 0 }}>
             <div>
@@ -137,19 +144,19 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                   }}>{clock.dayPeriod}</span>
                 )}
               </div>
-              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginTop: 6 }}>
+              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginTop: fewer ? 1 : 6 }}>
                 {dateLabel} · Week {weekNumber(time)}
               </div>
             </div>
             {weather && (
               <div style={{
-                display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: '4px 14px',
+                display: 'grid', gridTemplateColumns: oneLine ? 'repeat(4, max-content)' : 'repeat(2, auto)', gap: '4px 14px',
                 fontSize: 11, color: 'rgba(255,255,255,0.65)',
               }}>
                 <Stat icon="sunrise" label="rise" value={weather.sunrise} />
                 <Stat icon="sunset" label="set"  value={weather.sunset} />
-                <Stat icon="droplets" label="hum"  value={`${weather.humidity}%`} />
-                <Stat icon="wind" label="wind" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
+                {!fewer && <Stat icon="droplets" label="hum"  value={`${weather.humidity}%`} />}
+                {!fewer && <Stat icon="wind" label="wind" value={formatWind(weather.wind_mph, 'mph', windUnit)} />}
               </div>
             )}
           </div>
@@ -162,9 +169,9 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             {weather ? (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <WeatherIcon code={weather.current_code} night={phase === 'night'} size={60} />
+                  <WeatherIcon code={weather.current_code} night={phase === 'night'} size={fewer ? 46 : 60} />
                   <span style={{
-                    fontSize: 64, fontWeight: 700, color: '#fff',
+                    fontSize: fewer ? 50 : 64, fontWeight: 700, color: '#fff',
                     fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)',
                     lineHeight: 0.9, letterSpacing: '-0.04em',
                   }}>
@@ -196,7 +203,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
         {/* MIDDLE — hourly strip (next 12 hours) fills what used to be dead space */}
         {!asking && <><div style={{
           flex: 1, minHeight: 0, display: 'flex',
-          padding: '4px 12px',
+          padding: short ? '0 12px' : '4px 12px',
           gap: 0,
           alignItems: 'stretch',
           borderTop: '1px solid rgba(255,255,255,0.05)',
@@ -206,7 +213,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           overflowX: narrow ? 'auto' : 'hidden', overflowY: 'hidden',
         }}>
           {(view?.hourly.length ? view.hourly : Array.from({ length: 12 }, () => null)).slice(0, 12).map((h, i) => (
-            <HourlyCell key={i} hour={h} night={nightHours.has(h?.iso)} accent={accent2} isNow={i === 0 && view?.firstHourIsNow !== false} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} />
+            <HourlyCell key={i} hour={h} night={nightHours.has(h?.iso)} accent={accent2} isNow={i === 0 && view?.firstHourIsNow !== false} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} short={short} />
           ))}
         </div>
 
@@ -218,7 +225,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           flexShrink: 0,
         }}>
           {(view?.forecast.length ? view.forecast : Array.from({ length: 7 }, () => null)).map((d, i) => (
-            <ForecastDay key={i} day={d} accent={accent} isFirst={i === 0} isToday={i === 0 && view?.firstDayIsToday !== false} tempUnit={tempUnit} stacked={narrow} />
+            <ForecastDay key={i} day={d} accent={accent} isFirst={i === 0} isToday={i === 0 && view?.firstDayIsToday !== false} tempUnit={tempUnit} stacked={narrow} short={short} />
           ))}
         </div></>}
       </div>
@@ -238,8 +245,10 @@ function ForecastPending({ poll }: { poll: { error: string | null; refresh: () =
 }
 
 function HourlyCell({
-  hour, night, accent, isNow, hour12, tempUnit, fixedWidth,
+  hour, night, accent, isNow, hour12, tempUnit, fixedWidth, short,
 }: {
+  /** Little height: tighter, and without the chance of rain. */
+  short: boolean;
   night: boolean;
   /** Phone: cells keep this width and the strip scrolls. */
   fixedWidth?: number;
@@ -249,12 +258,12 @@ function HourlyCell({
   hour12: boolean;
   tempUnit: TempUnit;
 }) {
-  const showRain = (hour?.precip_pct ?? 0) >= 20;
+  const showRain = !short && (hour?.precip_pct ?? 0) >= 20;
   return (
     <div style={{
       flex: fixedWidth ? `0 0 ${fixedWidth}px` : 1,
       display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'space-between',
-      padding: '6px 4px', gap: 2, minWidth: 0,
+      padding: short ? '4px' : '6px 4px', gap: short ? 0 : 2, lineHeight: short ? 1.15 : undefined, minWidth: 0,
       borderLeft: 'none',
       background: isNow ? `${accent}10` : 'transparent',
       position: 'relative',
@@ -300,8 +309,9 @@ function Stat({ icon, label, value }: { icon: IconName; label: string; value: st
 }
 
 function ForecastDay({
-  day, accent, isFirst, isToday, tempUnit, stacked,
+  day, accent, isFirst, isToday, tempUnit, stacked, short,
 }: {
+  short: boolean;
   /** Phone: high over low, so seven days fit a narrow card. */
   stacked?: boolean;
   day: import('../state/tauri').DayForecast | null;
@@ -313,7 +323,7 @@ function ForecastDay({
   return (
     <div style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center',
-      padding: stacked ? '8px 2px' : '10px 6px', gap: 4, minWidth: 0,
+      padding: stacked ? '8px 2px' : short ? '5px 6px' : '10px 6px', gap: short ? 2 : 4, lineHeight: short ? 1.2 : undefined, minWidth: 0,
       borderLeft: isFirst ? 'none' : '1px solid rgba(255,255,255,0.04)',
       background: isToday ? `${accent}12` : 'transparent',
     }}>
