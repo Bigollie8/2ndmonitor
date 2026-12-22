@@ -89,6 +89,7 @@ import {
   SysMonTile,
 } from './components/tiles';
 import { EditModeOverlay } from './components/edit';
+import { EmptyCanvas } from './components/EmptyCanvas';
 import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
@@ -1989,6 +1990,25 @@ export default function App() {
             </TileFrame>
           );
         })}
+        {/* Gated on hydration so it can't flash before the saved layout loads. */}
+        {!isPhone && tweaksHydrated && t.profiles.length > 0 && activeOrientation.tiles.length === 0 && (
+          <EmptyCanvas
+            accent={accent}
+            color={activeProfile.color}
+            orientation={orientation}
+            otherHasTiles={activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.length > 0}
+            canUndo={historyAvailable.undo}
+            onAddTile={() => setShowContentLibrary(true)}
+            onUseTiles={(tiles) => updateActiveOrientation({ tiles })}
+            onCopyOther={() => updateActiveOrientation({
+              tiles: arrangeTiles(
+                activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => ({ ...structuredClone(tile), instanceId: newId() })),
+                canvas, orientation,
+              ),
+            })}
+            onUndo={() => layoutActionsRef.current('undo')}
+          />
+        )}
         {!isPhone && <BottomStatus
           accent={accent}
           onSwitcher={() => setShowSwitcher(true)}
