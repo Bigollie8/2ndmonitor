@@ -313,6 +313,8 @@ commands.allow = [
   "phone_cancel_pairing",
   "phone_revoke",
   "phone_copy_layout",
+  "phone_rename",
+  "phone_open_firewall_settings",
   "phone_set_grants",
   "phone_set_networks",
   "phone_relay_reply",

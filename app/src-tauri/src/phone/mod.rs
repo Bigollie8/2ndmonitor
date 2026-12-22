@@ -44,6 +44,9 @@ pub const RELAY_EVENT: &str = "phone://invoke";
 /// Tells the desktop Settings → Phone panel to refresh.
 pub const STATUS_EVENT: &str = "phone:status-changed";
 
+/// A phone finished pairing: `{id, again}`, `again` when it was paired before.
+const PAIRED_EVENT: &str = "phone:paired";
+
 // ---------------------------------------------------------------- config
 
 /// Networks phones may connect over. A shared or public Wi-Fi looks the same
@@ -504,6 +507,7 @@ pub(crate) fn complete_pairing(
         }
         st.pairing = None;
     }
+    let again = known.is_some();
     let (device, key) = match known {
         Some((id, proven)) => {
             let paired = devices::rotate_key(app(), &id, &proven);
@@ -514,6 +518,7 @@ pub(crate) fn complete_pairing(
     }
     .map_err(|_| "Could not save the phone")?;
     notify_status();
+    let _ = app().emit_to("main", PAIRED_EVENT, json!({ "id": device.id, "again": again }));
     Ok((pkey, device, key))
 }
 
@@ -669,6 +674,7 @@ pub struct Status {
     hosts: Vec<Host>,
     devices: Vec<DeviceStatus>,
     pairing: bool,
+    last_request_at: u64,
 }
 
 #[tauri::command]
@@ -697,6 +703,7 @@ pub fn phone_status(app: AppHandle) -> Status {
             })
             .collect(),
         pairing,
+        last_request_at: gate::last_request_at(),
     }
 }
 
@@ -742,6 +749,27 @@ pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> 
     devices::set_grants(&app, &id, grants)?;
     notify_status();
     Ok(())
+}
+
+#[tauri::command]
+pub async fn phone_rename(app: AppHandle, id: String, name: String) -> Result<(), String> {
+    devices::rename(&app, &id, &name)?;
+    notify_status();
+    Ok(())
+}
+
+/// Where the owner lets this app through the system firewall.
+#[tauri::command]
+pub async fn phone_open_firewall_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    let (program, args) = ("control.exe", ["/name", "Microsoft.WindowsFirewall", "/page", "pageConfigureApps"]);
+    #[cfg(not(windows))]
+    let (program, args) = ("open", ["x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall"]);
+    std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the firewall settings: {e}"))
 }
 
 /// Start `to` off with the layout of `from`, replacing its own.

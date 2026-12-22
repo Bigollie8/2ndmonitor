@@ -214,6 +214,14 @@ pub fn set_grants<R: Runtime>(app: &AppHandle<R>, id: &str, grants: Grants) -> R
     save_list(app, &all)
 }
 
+pub fn rename<R: Runtime>(app: &AppHandle<R>, id: &str, name: &str) -> Result<(), String> {
+    let _g = LOCK.lock();
+    let mut all = list(app);
+    let device = all.iter_mut().find(|d| d.id == id).ok_or("This phone is no longer paired")?;
+    device.name = clean_name(name);
+    save_list(app, &all)
+}
+
 /// Forget a phone: its key, its entry, and its settings.
 pub fn revoke<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<(), String> {
     if !valid_id(id) {
