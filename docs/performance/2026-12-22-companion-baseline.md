@@ -121,47 +121,92 @@ Every edit on the branch was reviewed by a second agent that had not written it.
 - **Held with it: a GPU-time budget from the host.** Every mode sends 0. Battery and easing still send a best-allowed level of 2 and the pixel limit, neither of which can move by itself.
 - **The best-allowed level reaches no bundle yet.** Bundles read the hint only once the governor block that understands it is installed in them, and the tool that does that has not been applied. On this branch Battery and easing therefore act through the pixel limit, the pixel ratio and the frame cap alone, and the log's `gpuMs`, `level` and `scale` stay empty for every bundle. Sending no budget also does not hold a bundle's governor still: each still moves on its own 5 to 9 ms budget, as it always has, so the oscillation above is neither caused nor prevented by anything on this branch.
 - **Frame pacing: a candidate, on branch `perf/companion-pacing` only.** `perf/companion`, the branch meant for integration, carries the shipped pacing. In a simulation the shipped pacing refuses frames when the cap equals the display rate and tick times wobble (a 60 cap on a 59.94 Hz display lost a mean of 97 frames in 1,200). A first fix (1 ms of slack, `6cb02f0`) cured that and made displays slightly above the cap worse, which a review reproduced. The candidate (`508babc`) keeps the deadline at most one interval behind and never restarts the cadence: 0.4 to 3 frames lost per 1,200 across 59.94 to 60.1 Hz, against 3 to 97. A second review accepted that and reproduced what it costs: with frequent hitches frames are spaced less evenly (at 144 Hz with a 60 cap, 24 to 26 gaps under half an interval in 20 s against 4 to 6), a frame is made up soon after a stall, and a slow bundle runs faster (an 18 ms bundle at 55.6 fps instead of 51 to 52) with 5 to 7 ms more delay, which is more work beside a game. Every difference from the shipped rule is pinned by a test and listed in `docs/performance/2026-12-companion/pacing-candidate.md`. **All of it is simulated ticks, not a display**, and one design question is open there. It is not to be integrated before it has been watched on real monitors.
-- **Reading the cost log.** `fps` is frames the bundle acknowledged per second (merged frames count once) over a row in which it drew steadily and throughout; `ms` is time in the bundle's script and not GPU time; `gpuMs`, `level` and `scale` are empty until bundles report them. A row has a rate only if the interval was at least half a second, at least three pictures were answered, no more than 10% of it was silent, and its pieces (at least half a second each) do not differ by more than 15%; so a row in which the rate changed, as when easing arrives, is `partial` and not an average of two rates. A row is `stalled` when frames were sent and not answered; a surface that was sent nothing reads `idle`. The HUD shows the newest log row, so the two agree. **Count partial and stalled rows in every comparison**: one 300 ms hitch removes that row's rate, so discarding them hides exactly the bad moments. Known limits: a regular stutter is a true lower rate and is not flagged (every third picture skipped at 60 reads 40); irregular stutter is flagged only sometimes; a change lasting about 100 ms goes unflagged; a rate of 1 fps or slower is always partial; `stalled` also covers loading; if the app itself sends nothing for over a second, that is not counted as a visualizer stall (see `longTasks`); with more than eight active surfaces rows are cut and `vizCut` says how many. The rules were tested on made-up event streams, not on a running app.
+- **Reading the cost log (schema 2: facts, no labels).** After four review rounds each found new ways for the row labels to mislead, the labels were removed. A row now states what happened for one surface in one interval: its real length, display ticks and their gaps (the monitor's actual refresh rate as the surface saw it), frames sent and their gaps (the pacing actually applied), frames answered and their gaps, how many answers had a handler run, throw or be missing, the longest wait for an answer in full even across rows, what was still unanswered at the tick, answers per fixed 250 ms slice (minimum and maximum), script time, and whatever the bundle reported about itself. `answeredPerSec` and `sentPerSec` are plain quotients, not judgements. Nothing in a row says partial, stalled or steady: that is for whoever compares two runs. `ms` is still time in the bundle's script, not GPU time, and `gpuMs`, `level` and `scale` stay empty until bundles report them. Percentiles come from 45 fixed buckets and are good to about a quarter. Tested on made-up event streams only, never on a running app; the HUD has never been rendered.
 - **Whether the GPU timer exists inside the WebView2 sandbox: unknown.** It decides which governor path runs and whether a host budget has any effect.
 - **Balanced's pixel limit also reduces 2560x1600 (about 10%) and 3440x1440 (about 26%) monitors at 100% scaling.** Only 1080p and 1440p are promised unchanged. Confirm this is wanted.
 - **Uncapped mode has no frame-rate ceiling** (the unshipped September work added 120). Left as it is: it changes what the mode means.
 
-## The cost log is not yet fit for before/after comparison
+## The cost log: why it records facts
 
-A fourth independent review (22 December, made-up event streams, its own probes) found that
-the per-row labels can still mislead. None of this is fixed. Until it is, use the log to look
-at a run, not to compare two runs, and read `sent` and `answered` rather than the labels.
+The log first labelled rows (a rate only when drawing was judged steady, `partial`, `stalled`).
+Four independent reviews each found rows those labels got wrong: a broken bundle logging a
+perfect rate, the same stutter labelled differently at 30 and at 60, a freeze across a row
+boundary vanishing, a hidden surface reading stalled, an average of two rates reading clean.
+The labels were guesses from timing, so each fix moved the mistake somewhere else. Schema 2
+drops them. Every one of those cases is now a regression test that checks the facts in the
+row let a reader see what really happened.
 
-1. **A broken bundle logs a perfect rate.** A bundle whose code fails to load, or throws every
-   frame, still answers each frame, so its row reads about 60 a second with `ms=0`. "Answered"
-   does not mean "drawn". (Reasoned from the sandbox runtime, not run.)
-2. **The same stutter is labelled differently at different caps.** A skipped picture at 30 fps
-   or below makes the row `partial`; at 60 it reads as a lower rate. A 60-against-30 comparison
-   therefore shows more bad rows at 30 for the same fault. The sentence above that a regular
-   stutter "is a true lower rate and is not flagged" is only true at 60 and above.
-3. **With nine or more active surfaces, stalled rows are cut before steady ones**, and
-   `vizCut` does not say which kind was lost.
-4. **A hitch across a row boundary can vanish.** A 380 ms freeze straddling the tick gave two
-   clean rows; 600 and 900 ms freezes centred on it read `partial`, never `stalled`. So "one
-   300 ms hitch removes that row's rate" is false for some offsets.
-5. **Hiding or restoring a surface can add a `stalled` row**, and so can the app's own thread
-   blocking for 1.5 s with an answer queued, which contradicts the sentence above.
-6. **Averages of two rates still read clean** when the rate alternates every 100 to 300 ms
-   (60 and 30 read 44.5 to 46.5), for small changes (60 to 54 is never flagged) and at the
-   end of a short row.
-7. **The row's length is not recorded**, so `sent` and `answered` cannot be turned into rates
-   for a first row or a throttled one.
-8. **A held picture that is redrawn now and then reads `partial`**, so counting partial rows
-   counts resizes and theme changes as bad moments.
-9. Smaller: a 1 fps bundle reads `stalled`, not partial; the HUD lists rows the log cut; a
-   removed surface's last interval is never logged; a bundle name starting with `-`, `+` or
-   `@` could be read as a formula by a spreadsheet; two sentences in the export's notes are
-   untrue.
+What the facts still cannot say, and what to keep in mind when comparing two runs:
 
-Each review round has found new cases, because the labels are guesses from timing. The better
-fix is probably to log plain facts per row (its length, frames sent and answered, the longest
-wait without clipping, the fastest and slowest stretch, and whether the bundle reported an
-error) and leave the judging to whoever compares two runs, rather than to add more rules.
+- "Answered" means the bundle's runtime replied; `handled`, `errors` and `noHandler` say
+  whether its code ran. None of them says a picture reached the screen.
+- An alternation faster than a 250 ms slice can average out inside the slices; the answer gaps
+  show it.
+- With more than sixteen surfaces rows are cut; the cut totals are in the sample.
+- A two-hour log with sixteen surfaces up throughout is about 50 MB in memory.
+- After a freeze of more than about half a minute `oldestWaitingMs` can read short for a
+  moment; `longestWaitMs` stays exact.
+- Whether real ticks, hiding and restoring, and a real lost graphics context look in the app
+  the way the tests assume is unknown until it has been run.
+
+## After the visualizer handoff: order of work and its limits
+
+Nothing below starts before the rebuild's coordinator has written its handoff
+(`2ndmonitor-vizswarm/data/handoff/_final-handoff.md`) **and** the owner has relayed it.
+
+**Limits that hold throughout.** The owner's Minecraft, Discord, Zoom and other apps stay
+running and are not touched. Nothing takes the foreground or the call's audio. Nothing is
+installed and no permanent system setting is changed. Nothing is published or deployed.
+
+**This machine, read on 22 December** (read-only queries):
+
+| Monitor | Mode | Use for |
+|---|---|---|
+| DISPLAY1 (primary) | 2560x1440 at 500 Hz | the foreground game; a cap far below the display |
+| DISPLAY2 | 2560x1440 at 165 Hz | the hub in Balanced: a 60 cap well below the display |
+| DISPLAY3 | 1920x1080 at 60 Hz | the hub with a 60 cap **at** the display rate, the case the pacing candidate is about |
+
+Tools already present: `typeperf` and the GPU performance counters (used by
+`scripts/perf-baseline/sample-hub.ps1`), `nvidia-smi`. **Missing: a frame-capture tool
+(PresentMon is not installed), so the game's own frame rate and frame pacing cannot be recorded
+from outside.** Without it, the foreground cost is measured as the game's share of GPU time and
+the hub's, and the game's frame rate only as the owner reads it from the game's own display.
+There is no integrated-graphics Windows machine.
+
+**Order.**
+1. Reconcile `perf/companion` onto the final `viz/next-level` commit named in the handoff.
+   Re-run `scripts/viz-perf/govern-host-hint.mjs --check`: it recognises the kit's governor
+   block by its exact text, so a changed kit needs a look before anything is applied.
+2. Type check, full test suite, sandbox escape test, production build, bundle build and seed
+   check on the combined tree. One at a time.
+3. Apply the host-hint governor block (not the held memory candidate) as its own commit, bump
+   the versions of the bundles it touches and rebuild their bundled copies; rerun step 2's
+   bundle checks.
+4. Lab captures through `shoot.mjs`, one at a time: for each bundle edited on this branch,
+   stills from the base commit and from the branch at the moments its note lists, compared
+   with `scripts/perf-baseline/diff-stills.mjs`. Fountain first. Then `--perf` before and after,
+   three repeats each, at `--dpr 1` and `--dpr 2`.
+5. Native run. Once the handoff is relayed no further approval is needed for the hub's window
+   to take the foreground briefly, **provided it does not disturb the call, its audio or the
+   other running apps**; if it would, stop and say so. Use a test build with its own
+   identifier (a `--config` override), so it has its own settings folder and does not collide
+   with the installed app's single-instance lock or touch its data: the existing installation
+   and its settings are left exactly as they are. The hub only listens to audio; it does not
+   take over a device. First a package and start-up smoke test where the tools already here
+   support it (the build completes, the window appears, a visualizer draws, it exits cleanly),
+   then scenarios 1 to 7 above with the sampler and the cost log's facts (tick gaps give each
+   monitor's real refresh rate). Heavy steps run one at a time.
+6. Pacing on real monitors: the shipped rule (`perf/companion`) against the candidate
+   (`perf/companion-pacing`) on DISPLAY3 and DISPLAY2, Balanced and game ease, comparing the
+   log's sent gaps and by eye. Simulated ticks are not a substitute for this.
+7. Rust, with the toolchain already installed and nothing downloaded (`cargo --offline`):
+   compile and test `perf/companion`, then `perf/companion-audio`.
+8. Disposition, stated in the final report with branch and commit for each: `perf/companion`
+   (what was integrated), `perf/companion-audio` (compiled or not, tested or not, measured or
+   not), `perf/companion-pacing`, and `perf/companion-held` (governor memory and anti-aliasing
+   by level). A candidate that was not validated is reported as held, never as shipped.
+
+Whatever step 4, 5 or 6 does not confirm stays off the integrated branch.
 
 ## Pending for a safe idle window
 
