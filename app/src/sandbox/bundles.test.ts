@@ -133,8 +133,8 @@ function frame(opts: {
  *  `dom`-surface bundles.
  *
  *  A `dom`-surface bundle may reach for the real `document` global too (see
- *  neonbars's main.js, which calls `document.createElement` to build its
- *  bars) — sandbox-html.ts runs bundle code inside the sandbox iframe's own
+ *  freqgrid's main.js, which calls `document.createElement` to build its
+ *  cells) — sandbox-html.ts runs bundle code inside the sandbox iframe's own
  *  document, so `document` is genuinely reachable there, not something this
  *  harness needs to fake away. This plain Node process has no such global,
  *  so one is installed on `globalThis` for the duration of this call only
@@ -142,8 +142,7 @@ function frame(opts: {
  *  this same process to trip over.
  *
  *  `createElementNS` is included alongside `createElement` for the same
- *  reason: circular/tunnel/ribbon (Task 3) build inline SVG the way their
- *  source components (viz-extra.tsx) do, and a real SVG element requires the
+ *  reason: a bundle may build inline SVG, and a real SVG element requires the
  *  namespaced constructor — `document.createElement('svg')` produces an
  *  HTMLUnknownElement that never renders as SVG in an actual browser, so
  *  faking that call away instead of supporting it would validate a shape of
@@ -294,7 +293,7 @@ for (const id of ids) {
     assert.equal(cbs.length >= 1, true, 'bundle registered no frame callback');
     if (surface === 'dom') {
       // dom bundles build their elements once (at init, before the first
-      // frame) rather than per frame — see neonbars's main.js — so the
+      // frame) rather than per frame — see freqgrid's main.js — so the
       // build already happened inside loadBundle(); this only proves it
       // actually populated the root it was given.
       assert.ok(root.children.length > 0, 'dom bundle built no elements under viz.root');
@@ -398,6 +397,7 @@ const SAME_SPEED: Record<string, [share: number, only?: string]> = {
   bars: [1], aurora: [1], scope: [1], waveform: [1], radial: [1], cassette: [1], city: [1],
   hud: [1], orbital: [1], strings: [0.95], liquid: [0.9],
   constellation: [0.95, 'arc'], starfield: [0.6, 'fillRect'], perlin: [0.85, 'arc'],
+  polyhedra: [0.9], ridgeline: [0.9],
 };
 for (const [id, [share, only]] of Object.entries(SAME_SPEED)) {
   test(`bundle ${id}: moves at the same speed at 30 and 120 fps`, () => {
@@ -414,6 +414,26 @@ for (const [id, [share, only]] of Object.entries(SAME_SPEED)) {
     assert.ok(agree / Math.max(slow.length, fast.length) >= share, `only ${Math.round((agree / n) * 100)}% of the picture agrees`);
   });
 }
+
+// Each ridge hides the ones behind it with a fill of the paper colour. A stroke's
+// fading globalAlpha once leaked into the next fill and the lines showed through.
+test('bundle ridgeline: every ridge hides the ones behind it completely', () => {
+  const { cbs } = loadBundle('ridgeline');
+  const alphas: number[] = [];
+  const target: Record<string, unknown> = { globalAlpha: 0.2 };
+  const ctx = new Proxy(target, {
+    get(t, prop: string) {
+      if (prop === 'fill') return () => { alphas.push(t.globalAlpha as number); };
+      if (prop === 'measureText') return () => ({ width: 10 });
+      if (prop.startsWith('create')) return () => ({ addColorStop() {} });
+      return prop in t ? t[prop] : () => {};
+    },
+    set(t, prop: string, value) { t[prop] = value; return true; },
+  });
+  for (let i = 0; i < 90; i++) for (const cb of cbs) cb({ ...frame(), ctx });
+  assert.ok(alphas.length > 90, 'no ridges were filled');
+  assert.deepEqual(alphas.filter((a) => a !== 1), []);
+});
 
 test('bundle spectrogram: scrolls the same distance at 30, 60 and 144 fps', () => {
   for (const fps of [30, 60, 144]) {

@@ -1,84 +1,97 @@
 {
   "ambient": {
-    "summary": "Four soft colour blobs that drift and inflate with the low end",
-    "description": "Four large, softly-blurred colour blobs drift across the frame. Bass slowly inflates them and mid energy nudges their saturation, so the motion reads as breathing rather than beating. Migrated from the built-in ambient style; declares no permissions and does no networking.",
+    "summary": "Four glowing drops of molten glass drifting over still water",
+    "description": "Four drops of molten glass float over dark, misty water, slowly merging and pulling apart. Bass makes them swell, mids enrich their colour, each drop glows for its own part of the spectrum, a kick sends a soft wave of light out from the core and a snare leaves a ring on the water. Calm by design: no flashes, no fast motion. No permissions, no networking.",
     "category": "scene",
     "tags": [
       "ambient",
       "slow",
       "calm",
-      "blobs"
+      "3d",
+      "glass"
     ],
     "icon": "◍"
   },
   "aurora": {
-    "summary": "Aurora veils over a starfield and mountain silhouette",
-    "description": "Soft aurora curtains flow above a starfield sky and a mountain silhouette. Each curtain is tied to its own frequency band, so its shape bends with the music rather than only its brightness. Migrated from the built-in aurora style; no permissions, no network.",
+    "summary": "Northern lights over a snowy valley and a mirror lake",
+    "description": "A 3D night landscape: mountains, spruces, a cabin and a lake under three curling curtains of aurora. Bass drives the near curtain, mids the middle one and treble the far one; loud notes bulge at their own place in the sky, kicks lift the curtains, and their light falls on the snow and water. No permissions, no network.",
     "category": "scene",
     "tags": [
       "ambient",
       "aurora",
       "night",
+      "3d",
+      "landscape",
       "colourful"
     ],
     "icon": "◈",
     "featured": true
   },
   "bars": {
-    "summary": "64-band bar chart with decaying peak-hold markers",
-    "description": "A classic 64-band vertical bar chart, each bar carrying a peak-hold marker that falls away slowly after a transient. The most legible way to actually read a spectrum. Migrated from the built-in bars style; no permissions, no network.",
+    "summary": "64 metal pistons whose shadows write the spectrum a second time",
+    "description": "A 64-band spectrum built as a machine: metal bars with a line of light down each face rise from a stone slab, and a lamp behind them throws their shadows toward you. Floating shims hold each peak, kicks run light along the row, bass swings the shadows. Still the most readable spectrum in the app, with a frequency scale and level lines.",
     "category": "spectrum",
     "tags": [
+      "3d",
       "bars",
       "classic",
       "readable",
+      "shadows",
       "flashing"
     ],
     "icon": "▤"
   },
   "cassette": {
-    "summary": "Tape deck with bass-driven reels and L/R VU meters",
-    "description": "An animated cassette deck: reels spun by bass energy, a label carrying a frequency-bar VU strip, and left/right VU meters. Falls back to SIDE A and NOW PLAYING when no track or playback state is reported. Migrated from the built-in cassette style.",
+    "summary": "A 3D cassette transport with winding tape and illuminated needle meters",
+    "description": "A smoked-plastic cassette in a brushed-metal deck, with detailed reels, tape that winds with playback progress, a paper label carrying the title and cover, and a luminous spectrum strip. Bass drives the transport; mid and treble energy move the L/R needles. Album colours light the hardware, and the layout adapts to wide, landscape and portrait tiles.",
     "category": "scene",
     "tags": [
       "retro",
       "tape",
+      "3d",
       "vu",
       "nowplaying"
     ],
     "icon": "▦"
   },
   "circular": {
-    "summary": "96 radial spokes around a bass-reactive glowing disc",
-    "description": "Ninety-six spokes radiate from a central disc that glows and swells with bass. Read from a 96-bin spectrum, so every spoke maps to its own band. Migrated from the built-in circular style; no permissions, no network.",
+    "summary": "A loudspeaker with 96 ribs of light and beads that leap with the bass",
+    "description": "A sculpted loudspeaker turns the spectrum into 96 luminous channels. Bass pumps the cone and throws metallic beads into the air; snares send rings across its textured surface, and a waveform traces the rim. Theme-derived lighting, bloom and an adaptive camera keep it vivid in wide strips and full-screen views, with a calm idle state and reduced-motion mode.",
     "category": "spectrum",
     "tags": [
       "radial",
       "circular",
-      "glow"
+      "3d",
+      "particles",
+      "glow",
+      "flashing"
     ],
     "icon": "◉"
   },
   "city": {
-    "summary": "Neon skyline whose windows light on their own frequency bin",
-    "description": "A night-time skyline silhouette under a moon that pulses with bass. Each foreground building window lights when its assigned frequency bin does, so the city reads as an equaliser you can look at. Migrated from the built-in city style.",
+    "summary": "A living 3D harbour with music-lit towers and shimmering reflections",
+    "description": "A moonlit harbour built from layered 3D towers, stepped crowns, neon signs and a passing ferry. Each building listens to one of 24 frequency bins, lighting its windows floor by floor. Bass swells the moon and water, kicks climb the skyline, and the city reflects across the harbour. Includes a calm sleeping city, album-colour themes and reduced-motion support.",
     "category": "scene",
     "tags": [
-      "neon",
+      "3d",
       "city",
       "night",
-      "skyline"
+      "skyline",
+      "water",
+      "neon"
     ],
     "icon": "▥"
   },
   "constellation": {
-    "summary": "Drifting particles that link to neighbours and scatter on kicks",
-    "description": "Seventy particles drift around wandering home positions, drawing lines to nearby neighbours as they pass. A kick shockwaves them outward before the springs pull them back. Migrated from the built-in constellation style.",
+    "summary": "A 3D web of stars that knits together with the music and scatters on kicks",
+    "description": "Float inside a slowly turning cloud of stars joined by threads of light. Kicks blow a glowing bubble through the web, snares pluck the threads, louder mids knit more of them together, and each bright star follows its own part of the spectrum. Colours come from the album cover.",
     "category": "scene",
     "tags": [
       "particles",
       "network",
-      "stars"
+      "stars",
+      "3d",
+      "space"
     ],
     "icon": "◇"
   },
@@ -94,89 +107,99 @@
     "icon": "▩"
   },
   "hud": {
-    "summary": "Fictional aircraft HUD driven by frequency bands and onsets",
-    "description": "Altitude and speed tapes, a compass ribbon, a pitch ladder and a bottom spectrum strip, all driven by frequency bands and onset detection. Entirely fictional instrumentation - it is a visualiser, not an instrument. Migrated from the built-in hud style.",
+    "summary": "A glowing cockpit display over a sea of clouds, flown by the music",
+    "description": "Bass climbs, treble sets the airspeed, mids pitch the nose and every kick locks the target box onto a 3D lead aircraft with burning engines. Scrolling altitude and speed tapes, a compass, a pitch ladder and a live 32-band spectrum float on glass above volumetric clouds. Entirely fictional instrumentation: it is a visualizer, not an instrument.",
     "category": "scene",
     "tags": [
       "hud",
       "aviation",
-      "instruments"
+      "instruments",
+      "3d",
+      "clouds"
     ],
     "icon": "◎"
   },
   "kaleidoscope": {
-    "summary": "Twelve rotating spectrum-scaled diamonds in screen blend",
-    "description": "Twelve diamonds rotate and scale from a twelve-bin spectrum read, blended with screen so overlaps brighten rather than occlude. Migrated from the built-in kaleidoscope style; no permissions, no network.",
+    "summary": "Cut-glass gems tumbling in a mirrored tube, twelve-fold",
+    "description": "Real 3D glass stones tumble at the end of a mirrored tube and repeat into a jewelled twelve-fold pattern that fills the tile. Each of twelve notes swells and lights its own stones, a kick jolts the tube and sends light out through the rings, a snare scatters the beads and hats make the facets glint. Colours follow the album cover; no permissions, no network.",
     "category": "scene",
     "tags": [
       "kaleidoscope",
       "symmetry",
-      "blend"
+      "glass",
+      "3d"
     ],
     "icon": "◆"
   },
   "liquid": {
-    "summary": "Lava-lamp metaballs that swell and merge with bass",
-    "description": "Fluid metaball blobs swell, drift and merge under bass energy, with mid-driven highlight ripples running across their surfaces. Migrated from the built-in liquid style; no permissions, no network.",
+    "summary": "A 3D lava lamp whose glowing wax fuses on the bass",
+    "description": "Seven blobs of molten wax rise from a glowing pool, stretch, fuse and pinch apart in tinted liquid. Bass swells and merges them, kicks send heat climbing through the lamp, snares make them wobble, and treble brings bubbles and sparkle. Colours follow the album cover.",
     "category": "scene",
     "tags": [
       "liquid",
       "lava",
+      "3d",
       "organic",
       "slow"
     ],
     "icon": "●"
   },
   "minimal": {
-    "summary": "Three dots pulsing to bass, mid and treble",
-    "description": "Three dots, one each for bass, mid and treble, sized by their band's energy. The quietest thing in the catalog and the one that survives being looked at all day. Migrated from the built-in minimal style.",
+    "summary": "Three orbs over still water: metal for bass, glass for mids, pearl for treble",
+    "description": "Three orbs float over still black water: liquid metal for bass, a glass lantern for mids, a lit pearl for treble. Each swells with its part of the music, and every kick, snare and hat drops a single ring into the water beneath it. The quietest thing in the catalog and the one that survives being looked at all day.",
     "category": "spectrum",
     "tags": [
       "minimal",
       "calm",
       "dots",
-      "flashing"
+      "3d",
+      "water"
     ],
     "icon": "◌"
   },
   "neonbars": {
-    "summary": "56 glowing mirrored bars with heavy bloom",
-    "description": "Fifty-six mirrored bars scaled from a fifty-six-bin spectrum, drawn with enough glow to read as neon tubing rather than a chart. Migrated from the built-in neonbars style; no permissions, no network.",
+    "summary": "56 glass neon tubes with glowing gas and polished-floor reflections",
+    "description": "A physical neon spectrum: fifty-six glass tubes fill with album-colored light above engraved metal rails. Held peak rings, a softly lit wall and fading floor reflections give the music depth. Bass enriches the room glow, kicks surge the electrodes, and silent passages settle to a gentle pilot light. WebGL2 with a Canvas 2D fallback; no permissions or network.",
     "category": "spectrum",
     "tags": [
       "neon",
       "bars",
       "glow",
+      "3d",
       "mirrored",
       "flashing"
     ],
     "icon": "▮"
   },
   "orbital": {
-    "summary": "Stacked rotating rings and comets around a pulsing sun",
-    "description": "Concentric rings rotate at different rates around a central sun that pulses with bass, each ring marked with frequency ticks and trailed by its own comet. Migrated from the built-in orbital style.",
+    "summary": "A living sun inside four machined spectrum rings and trailing comets",
+    "description": "A dimensional solar orrery with tilted metal rings, engraved scales, 128 audio-reactive fins and four luminous comet trails. Bass swells the textured sun, kicks send light through the dust, mids precess the rings and treble stretches the tails. Album-derived colours, a calm idle state and a gentler reduced-motion mode keep it suited to long sessions.",
     "category": "scene",
     "tags": [
       "orbit",
       "rings",
-      "space"
+      "space",
+      "3d",
+      "spectrum"
     ],
     "icon": "○"
   },
   "particles": {
-    "summary": "140 spring-and-drag particles that scatter on bass spikes",
-    "description": "A hundred and forty particles held by springs to wandering home positions, scattered outward by bass spikes and dragged back between beats. Migrated from the built-in particles style; no permissions, no network.",
+    "summary": "90,000 points of light hold a 3D sculpture that the bass blows apart",
+    "description": "A lotus, a knot, a chain, silk, a braid and a ringed world, each made of tens of thousands of points and shot with a shallow-focus lens. Bass hits scatter the points into glowing discs and streaks, springs pull them back, snares ripple the surface and hats make it sparkle.",
     "category": "scene",
     "tags": [
+      "3d",
       "particles",
-      "physics",
-      "scatter"
+      "sculpture",
+      "depth-of-field",
+      "bass"
     ],
     "icon": "⁘"
   },
   "perlin": {
-    "summary": "Glowing particles steered by a noise flow field",
-    "description": "A pseudo-Perlin noise field steers a swarm of glowing particles, with bass driving both drift speed and particle size. Migrated from the built-in perlin style; no permissions, no network.",
+    "summary": "Luminous silk currents curl and gather around the beat",
+    "description": "Thousands of fine glowing tracers weave through a true Perlin curl field. Bass accelerates the current, kicks form whirlpools, snares comb the strands, and treble lights the heads. Album-coloured trails gain depth from relief shading and soft bloom, with a calm moving idle state and a Canvas fallback.",
     "category": "scene",
     "tags": [
       "flow",
@@ -187,10 +210,11 @@
     "icon": "≈"
   },
   "pixelled": {
-    "summary": "Retro 32x20 LED grid with an accent-to-red heat map",
-    "description": "A thirty-two by twenty LED matrix coloured per cell with a heat map running from accent through accent2 to red, driven by a thirty-two-bin spectrum. Migrated from the built-in pixelled style.",
+    "summary": "A glassy LED matrix on a polished desk, with falling peaks and a scrolling song title",
+    "description": "A real-looking LED panel: every light is a glass dome in its own well, colouring its neighbours, the case and the desk that mirrors it. Columns follow the spectrum from accent through accent2 to a hot warning colour, peak pixels hang and fall, snares send scan lines to the edges, and a new song's title scrolls across the grid.",
     "category": "spectrum",
     "tags": [
+      "3d",
       "retro",
       "led",
       "matrix",
@@ -200,43 +224,47 @@
     "icon": "▨"
   },
   "radial": {
-    "summary": "Slowly rotating ring of 96 mirrored spectrum spokes",
-    "description": "Ninety-six spokes mirrored around a slowly rotating circle, each scaled by its own spectrum bin. Migrated from the built-in radial style; no permissions, no network.",
+    "summary": "A luminous 3D crown of 96 mirrored spectrum blades",
+    "description": "Frosted glass blades rise around a breathing light, casting turning shadows across an engraved dial with a soft corona and atmospheric light shafts.",
     "category": "spectrum",
     "tags": [
       "radial",
       "rotation",
-      "mirrored"
+      "mirrored",
+      "3d",
+      "glow"
     ],
     "icon": "◐"
   },
   "ribbon": {
-    "summary": "A single filled symmetric ribbon from a 48-bin spectrum",
-    "description": "One continuous symmetric ribbon, filled rather than stroked, shaped by a forty-eight-bin spectrum read. Migrated from the built-in ribbon style; no permissions, no network.",
+    "summary": "A folded paper lantern of a ribbon, shaped by the spectrum",
+    "description": "One long origami ribbon lit from inside, its height set by a forty-eight-bin spectrum. Bass squeezes the pleats like an accordion, kicks send a wave of lamplight from the middle to both ends, and the live waveform glows through the paper.",
     "category": "wave",
     "tags": [
       "ribbon",
-      "smooth",
+      "3d",
+      "origami",
       "symmetric",
       "flashing"
     ],
     "icon": "◡"
   },
   "scope": {
-    "summary": "CRT-phosphor oscilloscope trace over a faint grid",
-    "description": "A phosphor-green oscilloscope trace rides a slow-moving carrier wave over a faint grid, its amplitude driven by the spectrum. Migrated from the built-in scope style; no permissions, no network.",
+    "summary": "Live waveform and spectral carrier glowing through curved phosphor glass",
+    "description": "A dual-trace oscilloscope with a triggered live waveform above the original drifting spectral carrier. Timed phosphor afterglow, luminous etched markings, soft halation and a dark glass bezel follow the music and album colours. A calm idle state and Canvas fallback keep the instrument alive without audio or WebGL2.",
     "category": "wave",
     "tags": [
       "oscilloscope",
+      "waveform",
       "crt",
-      "retro",
-      "trace"
+      "phosphor",
+      "dual-trace"
     ],
     "icon": "∿"
   },
   "spectrogram": {
-    "summary": "Scrolling waterfall heatmap of the spectrum over time",
-    "description": "Every frame's sixty-four-bin spectrum becomes a new colour column, scrolled in from the right - a waterfall of what the music has been doing, not just what it is doing. Migrated from the built-in spectrogram style.",
+    "summary": "An illuminated frequency history with live spectrum and beat lanes",
+    "description": "Watch the last several seconds of music unfold as a smooth, glowing spectrogram. Accurate frequency and time rulers frame sixty-four logarithmic bands, with a live spectrum, falling peak trace and separate kick, snare and hi-hat histories. Album colours form a readable intensity scale, even with dark or grey artwork.",
     "category": "spectrum",
     "tags": [
       "waterfall",
@@ -248,23 +276,25 @@
     "featured": true
   },
   "splitmirror": {
-    "summary": "80 gradient bars mirrored around a glowing centre line",
-    "description": "Eighty gradient bars mirrored above and below a glowing centre line, each scaled from an eighty-bin spectrum read. Migrated from the built-in splitmirror style; no permissions, no network.",
+    "summary": "An infinity mirror of glass blades where every beat recedes into the distance",
+    "description": "Eighty glass blades grow up and down from a glowing seam. Behind them the same blades repeat between frames of light, each copy a moment further back in the music, so kicks, fills and melodies visibly travel away down the corridor. Colours follow the album cover.",
     "category": "spectrum",
     "tags": [
       "mirrored",
       "bars",
-      "gradient"
+      "3d",
+      "infinity-mirror"
     ],
     "icon": "◫"
   },
   "starfield": {
-    "summary": "Bass-warped 3D starfield with a kick-pulse depth flash",
-    "description": "Stars stream toward the viewer at a speed warped by bass, with a depth flash on every kick. Migrated from the built-in starfield style; no permissions, no network.",
+    "summary": "A flight through thousands of stars and glowing gas, with bass as the throttle",
+    "description": "Fly through deep space past thirty thousand stars and drifting clouds of gas toward a bright star ahead. Bass is the throttle, stretching stars into streaks; each kick sends a shell of light racing out through the gas; snares make the brightest stars flare. No permissions, no network.",
     "category": "scene",
     "tags": [
       "stars",
       "space",
+      "nebula",
       "depth",
       "fast"
     ],
@@ -281,28 +311,29 @@
       "onset",
       "flashing"
     ],
-    "icon": "≣",
-    "featured": true
+    "icon": "≣"
   },
   "tunnel": {
-    "summary": "Six blurred waveform layers riding band energy",
-    "description": "Six layered waveform paths, each with its own blur, riding bass, mid and treble energy over a sixty-four-bin spectrum to read as depth. Migrated from the built-in tunnel style.",
+    "summary": "Fly down a tunnel whose walls are cut from the waveform",
+    "description": "A 3D flight down an endless tunnel of metal blades, each cut to the shape of the sound a moment ago and lit by six neon hoops that carry the live waveform: bass nearest, treble farthest. Every kick lights a blade that then rushes past you, so you see the rhythm coming.",
     "category": "wave",
     "tags": [
       "tunnel",
-      "layers",
-      "depth",
-      "blur"
+      "3d",
+      "waveform",
+      "webgl",
+      "flashing"
     ],
     "icon": "◎"
   },
   "vinyl": {
-    "summary": "Spinning record with album art and a parking tonearm",
-    "description": "A turntable with the album art as its label, a kick-reactive glow ring, and a multi-piece SVG tonearm that swings in on play and parks when playback stops. Migrated from the built-in vinyl style.",
+    "summary": "A 3D turntable that etches the music into the record as light",
+    "description": "A hi-fi turntable in a dim listening room. The album cover is the label and the sleeve beside the deck, the tonearm follows the song and parks when you pause, and the sound is cut into the spinning record as a glowing groove. Bass and kicks light the deck from under the platter; the spectrum rises between the wall slats.",
     "category": "scene",
     "tags": [
       "vinyl",
       "turntable",
+      "3d",
       "nowplaying",
       "retro"
     ],
@@ -310,13 +341,15 @@
     "featured": true
   },
   "waveform": {
-    "summary": "Gradient ribbon line biased toward the energetic low end",
-    "description": "A gradient ribbon line weighted toward the low and mid end of the spectrum and blended with overall loudness, so quiet passages thin out rather than flatline. Migrated from the built-in waveform style.",
+    "summary": "A luminous waveform inside a glass discharge lamp",
+    "description": "A low/mid-weighted plasma waveform suspended inside a real 3D glass tube, framed by machined electrodes and ceramic insulators. Bass thickens the filament, percussion sparks the electrodes, and fine branching strands react to the mids. Theme-coloured light washes the wall and reflects softly below. Includes a calm idle state, reduced motion and a Canvas fallback.",
     "category": "wave",
     "tags": [
       "waveform",
-      "gradient",
-      "classic"
+      "3d",
+      "plasma",
+      "glass",
+      "reactive"
     ],
     "icon": "∼"
   },
@@ -434,14 +467,15 @@
     "icon": "◲"
   },
   "shaderlab": {
-    "summary": "Shadertoy-compatible GLSL shaders with a 512x2 audio texture",
-    "description": "A fragment-shader host speaking the standard Shadertoy contract: mainImage(), the standard uniforms, and iChannel0 as the classic 512x2 audio texture (FFT row, waveform row). Eight original audio-reactive shaders ship built in - click the surface to switch (left third goes back), and the choice persists. Shadertoy's site default licence is CC BY-NC-SA, so everything bundled here is original; the host exists so future visuals can be a text file instead of an engine. No permissions, no network.",
+    "summary": "Twelve ray-traced and painted shader scenes in one, click to switch",
+    "description": "Fly a tunnel of blocks that slide with the spectrum, drift through a gyroid cave, skim a sea of storm-lit cloud, or watch a glass knot bend the lights behind it. Twelve original audio-reactive scenes in your album's colours: click for the next, click the left third to go back, and your choice is remembered. Underneath is a host for the standard Shadertoy contract (mainImage, the standard uniforms, and iChannel0 as the 512x2 audio texture), so a new visual can be a text file. Everything bundled is original work. No permissions, no network.",
     "category": "engine",
     "tags": [
       "glsl",
       "shadertoy",
       "webgl",
       "shaders",
+      "3d",
       "engine",
       "flashing"
     ],
@@ -462,33 +496,35 @@
     "icon": "▦"
   },
   "beatlab": {
-    "summary": "Onset strength, threshold and detected BPM as a lab strip",
-    "description": "The onset detector's own working view: onset strength scrolling against its threshold line with beat markers, a brightness trace, and the detected BPM in large type. As much a diagnostic as a visual - the number is measured, not guessed.",
+    "summary": "A clockwork tempo lab: watch it hear the beat, then keep time with it",
+    "description": "The raw onset curve scrolls behind instrument glass, dropping a pin on every beat it hears. A 3D pendulum clock swings at the measured tempo, its wheels stepping once per beat behind the chart, and the BPM glows in three glass number tubes. Kick, snare and hat lanes and a live spectrum strip share the same timeline. The tempo is measured from the sound, not looked up.",
     "category": "meter",
     "tags": [
       "beats",
       "bpm",
       "meter",
-      "diagnostic",
-      "flashing"
+      "3d",
+      "clockwork"
     ],
     "icon": "𝄞"
   },
   "chroma": {
-    "summary": "The 12 pitch classes as a radial meter, naming the strongest",
-    "description": "A radial meter over the 12 pitch classes with the strongest named in the center - watch it agree with the song's key. The chroma fold sums every octave of the spectrum into its pitch class, so chords light multiple segments.",
+    "summary": "A glass pitch-class dial with twenty seconds of harmonic memory",
+    "description": "Twelve beveled glass sectors show the original chroma fold, naming the strongest pitch class in a live waveform hub. Peak arcs and a flowing twenty-second history reveal changes in the music. Album colours light the glass, while percussion picks out fine bezel details. This spectrum fold is approximate, not key detection.",
     "category": "meter",
     "tags": [
       "pitch",
-      "key",
       "chroma",
-      "music-theory"
+      "history",
+      "glass",
+      "music-theory",
+      "flashing"
     ],
     "icon": "♪"
   },
   "console": {
-    "summary": "L/R meters, level history, and honest dB numbers",
-    "description": "A mixing-console corner: L/R meters with peak-hold, a rolling 5-second level history, and live numbers - peak, RMS, crest factor, correlation - in real dB. Declares stereo; a mono source honestly reads correlation 1.00.",
+    "summary": "A mastering-desk meter bridge with real dB scales and exact numbers",
+    "description": "Glowing L/R RMS and peak columns with peak-hold and clip lamps, five seconds of level history on the same decibel scale, a correlation needle that remembers where it has been, and live peak, RMS, crest and correlation numbers, set in machined metal and dark glass. Labelled RMS, not LUFS; a mono source honestly reads correlation 1.00.",
     "category": "meter",
     "tags": [
       "meters",
@@ -499,60 +535,63 @@
     "icon": "▥"
   },
   "equalizer": {
-    "summary": "Classic 20-band segmented LED spectrum analyzer",
-    "description": "The classic hi-fi front panel: 20 frequency bands, 24 segmented LEDs each, green through amber to red at the top, with falling peak-hold dots. Migrated from the built-in style; no permissions, no network.",
+    "summary": "A studio equalizer desk whose faders ride the music",
+    "description": "A brushed metal equalizer desk in 3D. Twenty ladders of domed LEDs climb with the music, and beside each one a motorised fader is thrown up by every peak, hangs, then glides home. Knobs ride the bass and treble. Colours follow the album cover. A display only: it does not change your sound.",
     "category": "spectrum",
     "tags": [
       "leds",
-      "retro",
       "hi-fi",
-      "bars"
+      "bars",
+      "3d"
     ],
     "icon": "▮"
   },
   "moire": {
-    "summary": "Two ring systems drift with the bass and interfere",
-    "description": "Two concentric ring systems drift apart on bass energy and interfere, producing live moire patterns that shimmer with the music. Calm source, calm rings; a drop tears them apart.",
+    "summary": "Two sheets of ruled glass whose overlap folds like lit silk",
+    "description": "Hundreds of fine rings on two sliding sheets. Where they overlap, large glowing bands appear that nobody drew. Bass pulls the sheets apart, kicks and snares roll waves through the bands, treble gives them petals and hats strike glints. Calm and slow in silence.",
     "category": "scene",
     "tags": [
       "rings",
       "interference",
-      "minimal",
-      "hypnotic"
+      "hypnotic",
+      "optical"
     ],
     "icon": "◎"
   },
   "notebars": {
-    "summary": "Three octaves of piano keys lit by the chroma fold",
-    "description": "The spectrum folded onto three octaves of piano keys - black keys dimmed, the loudest pitch classes lighting their keys. Melodies walk visibly along the keyboard.",
+    "summary": "A sculpted piano keyboard beneath luminous chroma columns",
+    "description": "Three octaves of bevelled ivory and ebony keys respond beneath glowing note columns, with engraved scales, reflected light and subtle percussion sparks. Preserves the original chroma-fold approximation, white C markers and octave envelope.",
     "category": "meter",
     "tags": [
       "piano",
       "pitch",
       "chroma",
-      "music-theory"
+      "music-theory",
+      "3d",
+      "flashing"
     ],
     "icon": "𝄚"
   },
   "ridgeline": {
-    "summary": "Unknown Pleasures as a live scrolling spectrum",
-    "description": "Each tick pushes a new mirrored spectrum line onto a stack of receding ridgelines - the Unknown Pleasures album cover as a live display. History reads top to bottom.",
+    "summary": "The last few seconds of the spectrum, engraved line by line",
+    "description": "A living plate: the top line is the music right now, and twelve times a second a copy of it is printed and slides down the page. Peaks hide the lines behind them and are shaded with fine pen strokes, kicks and snares leave coloured lines that make the rhythm visible, and the strongest notes are labelled like a figure in a paper.",
     "category": "spectrum",
     "tags": [
       "ridgeline",
       "history",
-      "monochrome",
-      "iconic"
+      "engraving",
+      "webgl"
     ],
     "icon": "≋"
   },
   "silk": {
-    "summary": "One continuous ribbon tracing a bass-driven epicycloid",
-    "description": "A single continuous ribbon traces an epicycloid whose radii breathe with the bass, thickening on energy and fading into its own trail. Slow music draws lace; loud music scribbles.",
+    "summary": "A ribbon of woven satin folds and flows with the music",
+    "description": "One continuous 3D silk ribbon traces a bass-driven epicycloid, turning between album-coloured faces beneath travelling satin highlights. Kicks swell the cloth, snares ripple its edges, and fine woven threads catch the treble. Quiet music draws delicate lace; louder music opens a longer tangle of folds.",
     "category": "scene",
     "tags": [
       "ribbon",
-      "curve",
+      "3d",
+      "silk",
       "elegant",
       "trails"
     ],
@@ -583,244 +622,349 @@
     "icon": "✕"
   },
   "fireplace": {
-    "summary": "Layered flames on glowing logs, embers rising on the beat",
-    "description": "Seven flame tongues each ride their own spectrum slice over glowing logs; bass feeds the height, kicks throw spark bursts, and embers cool from white heat to the accent color as they rise. Warm fire palette by design - the accents tint only the embers.",
+    "summary": "A stone hearth whose fire burns, sparks and lights the room with the music",
+    "description": "Logs burn on an iron grate in a rough-stone fireplace, and the fire is the only real light in the room. Seven flame columns ride seven slices of the spectrum, bass feeds the height, kicks throw sparks up the chimney, and snares crack the logs. Silence leaves a low fire over glowing coals. The flames stay naturally warm; the album's colours show in their tips, the cooling sparks and the pottery on the mantel.",
     "category": "scene",
     "tags": [
       "fire",
       "cozy",
       "warm",
+      "3d",
       "particles"
     ],
     "icon": "~"
   },
   "rainstorm": {
-    "summary": "Rain rides the level; hard kicks strike lightning",
-    "description": "Rain streak density follows the overall level with treble drizzle on top, drops ripple where they land, and a hard kick strikes a fresh lightning bolt with a decaying thunder flash.",
+    "summary": "A storm over a flooded plain; hard kicks bring the lightning down",
+    "description": "Stand low on a flooded plain under rolling 3D storm clouds. Level sets how hard it rains, mids set the wind, bass glows deep in the cloud, a snare sends a gust across, and a hard kick strikes a forked bolt that lights the clouds from inside and flashes in the water.",
     "category": "scene",
     "tags": [
       "rain",
       "storm",
       "lightning",
-      "weather"
+      "weather",
+      "3d",
+      "flashing"
     ],
     "icon": "/"
   },
   "jellyfish": {
-    "summary": "A bell that pulses on the kick, tentacles tracing the waveform",
-    "description": "The bell contracts on kicks and drifts on its own thrust; nine tentacles trail the actual waveform, and plankton motes brighten with the treble. The calm pick for slow sets.",
+    "summary": "A glowing 3D jellyfish whose tentacles carry the waveform",
+    "description": "A translucent jellyfish swims through deep water under shafts of light. Its bell squeezes on the kick, nine tentacles carry the actual waveform, its canals show the spectrum, and plankton sparkles with the hats. Mids set how fast it pulses. The calm pick for slow sets.",
     "category": "scene",
     "tags": [
       "ocean",
       "calm",
       "organic",
-      "waveform"
+      "waveform",
+      "3d"
     ],
     "icon": "ϟ"
   },
   "lasers": {
-    "summary": "Two concert laser fans sweeping with the mids",
-    "description": "Beam fans from the bottom corners sweep with mid energy, beam brightness rides the spectrum, and kicks slam the rig through a fast crossing pass with haze puddles where beams land.",
+    "summary": "A hazy concert hall lit by two banks of sweeping lasers",
+    "description": "Two banks of six laser beams sweep through drifting smoke and land as moving dots on the walls of a 3D concert hall. Each beam follows its own slice of the spectrum, kicks throw the fans across each other, hats fire scanners from the truss, snares open a sheet of light over the crowd, and hands go up when it gets loud.",
     "category": "scene",
     "tags": [
       "concert",
       "beams",
       "stage",
-      "night"
+      "night",
+      "3d",
+      "flashing"
     ],
     "icon": "✦"
   },
   "inkdrop": {
-    "summary": "Onsets drop ink that marbles through a swirling bath",
-    "description": "Kicks drop accent ink and snares drop the second color; blooms diffuse, slow, and marble in a gently swirling medium with the longest trails in the pack. Quiet passages leave faint wisps.",
+    "summary": "Beats drop ink that folds into marbled ribbons",
+    "description": "A tray of dark water simulated as a real fluid. Kicks drop rings of accent ink, snares splash the second colour, hats flick tiny droplets, and the bass rolls the bath until it all folds into glossy marbled ribbons. In silence the last ink keeps turning slowly.",
     "category": "scene",
     "tags": [
       "ink",
       "fluid",
-      "slow",
-      "marble"
+      "marble",
+      "simulation",
+      "slow"
     ],
     "icon": "◉"
   },
   "galaxy": {
-    "summary": "A differential-rotation spiral galaxy lit band by band",
-    "description": "480 stars in three arms with real differential rotation - inner stars orbit faster. Radius maps to frequency, mids twist the arms tighter, the warm core flares on kicks, and treble sparkles the outer dust.",
+    "summary": "A 3D spiral galaxy of 64,000 stars that turns with the music",
+    "description": "A whole spiral galaxy with a golden core, glowing gas and dark dust lanes. Each ring of the disc listens to its own notes, kicks roll a wave of light out through the arms, snares light one arm at a time, and treble sparkles the rim.",
     "category": "scene",
     "tags": [
       "space",
       "spiral",
       "stars",
-      "rotation"
+      "3d"
     ],
     "icon": "✧"
   },
   "koipond": {
-    "summary": "Koi trace noise paths; kicks ring ripples where they turn",
-    "description": "Five koi follow smooth noise paths, speeding up with the music; kicks make one flick and ring a ripple, lily pads hold the corners, and treble glints the surface. The calmest scene here.",
+    "summary": "Modelled koi under real rippling water; kicks ring the surface",
+    "description": "A garden pond at dusk, seen from above. Seven 3D koi glide over a bed of stones in moving light, beneath water that really ripples and bends the view. A kick makes one flick its tail and ring the surface, a snare brings one up to kiss it, hats fall as raindrops, and bass rolls a slow swell under the lily pads. Colours follow the album cover. The calmest scene here.",
     "category": "scene",
     "tags": [
       "koi",
       "pond",
+      "water",
       "calm",
-      "zen"
+      "zen",
+      "3d"
     ],
     "icon": "≈"
   },
   "circuit": {
-    "summary": "Signal pulses travel a fixed PCB on the beat",
-    "description": "A stable printed-circuit net whose pads glow with their frequency band; kicks inject hot pulses and hats inject fast ones, and the electricity walks the doglegged traces edge to edge. The board never moves - only the signals do.",
+    "summary": "A real circuit board in macro, with the music running through the copper",
+    "description": "A close-up of a populated circuit board. Kicks send light down the main traces to the processor, snares discharge the capacitors, hats spark along the fine traces, and 16 columns of LEDs show the spectrum along the near edge. The board takes its colour from the album cover and never moves; only the electricity does.",
     "category": "scene",
     "tags": [
       "pcb",
       "tech",
+      "3d",
       "pulses",
-      "traces"
+      "spectrum"
     ],
     "icon": "⌁"
   },
   "smoke": {
-    "summary": "Incense columns curling with the mids",
-    "description": "Three incense columns rise and curl; mids bend the plumes, bass thickens them, kicks puff a dense accent knot into each. Slow fade keeps the air hazy.",
+    "summary": "Three incense sticks whose smoke folds and curls with the music",
+    "description": "Incense burns in brass bowls on a black lacquer table, lit from behind like smoke photography. The smoke is really simulated: bass feeds a heavy plume on the left, mids lean all three, treble curls the thin thread on the right, and every kick flares the embers and sends a glowing knot upward. Snares are gusts, hats are sparks, and silence leaves three calm threads.",
     "category": "scene",
     "tags": [
       "incense",
       "smoke",
       "ambient",
-      "soft"
+      "3d",
+      "fluid"
     ],
     "icon": "∿"
   },
   "polyhedra": {
-    "summary": "A wireframe icosahedron with band-lit edges",
-    "description": "An icosahedron tumbles in 3D with depth-shaded edges, one spectrum bin per edge; bass inflates the solid, kicks jolt the spin axis, and treble frosts the vertices.",
+    "summary": "A glass crystal whose spikes are the spectrum, in a ring of faceted solids",
+    "description": "A dark-glass icosahedron in real 3D: each of its twenty faces rises into a spike for its own slice of the spectrum, bass makes it breathe, and every kick punches it outward and sends a shockwave through a slow ring of hundreds of small regular solids. Lit facets, glowing edges and bloom, in the album's colours.",
     "category": "scene",
     "tags": [
       "3d",
-      "wireframe",
       "geometry",
-      "minimal"
+      "crystal",
+      "webgl"
     ],
     "icon": "◇"
   },
   "fountain": {
-    "summary": "One water jet per band - the spectrum as spray height",
-    "description": "Twelve jets along a basin, each launched by its band's energy, so the spectrum literally reads as spray height; droplets arc under gravity and splash into the water line.",
+    "summary": "Twelve illuminated jets turn the spectrum into falling water",
+    "description": "A night-time show fountain with twelve frequency-driven jets, ballistic spray that remembers each note, glowing metal nozzles, mist, splash crowns, and a rippling reflection. Bass moves the pool, mids feed the streams, treble makes the droplets glitter, and kicks send a low crown across the water.",
     "category": "spectrum",
     "tags": [
       "water",
       "jets",
+      "3d",
       "physics",
-      "bars"
+      "reflections"
     ],
     "icon": "⌆"
   },
   "meteors": {
-    "summary": "Treble rains meteors; kicks drop slow bolides",
-    "description": "A meteor shower over a still starfield: treble sets the rate, snares send fast bright crossers, and a hard kick drops a slow fat bolide that ends in a terminal flare ring.",
+    "summary": "A meteor shower over a mountain lake at night",
+    "description": "A 3D valley under the Milky Way, mirrored in a still lake. Treble sets how many meteors fall, snares send fast white crossers, and kicks drop fireballs in the album's colour that light the snow and ripple the water.",
     "category": "scene",
     "tags": [
       "meteors",
       "night",
-      "streaks",
-      "sky"
+      "mountains",
+      "lake",
+      "stars"
     ],
     "icon": "☄"
   },
   "sonar": {
-    "summary": "A PPI sweep that paints contacts where the energy is",
-    "description": "The sweep arm turns at a constant rate like a real sonar - what changes is what it finds: bearing maps to frequency and range to loudness, contacts decay like phosphor, and the bearing readout is honest to the arm.",
+    "summary": "A glass sonar table whose sweep finds the music",
+    "description": "A glass plotting table over a dark, contoured seabed, with a small submarine at the centre. The arm turns at a constant rate; what changes is what it finds. Bearing is frequency, range is loudness, and each contact stands up as a column of light that fades like phosphor. Kicks send a ping across the seabed.",
     "category": "meter",
     "tags": [
       "sonar",
       "sweep",
       "instrument",
-      "submarine"
+      "submarine",
+      "3d"
     ],
     "icon": "◠"
   },
   "stainedglass": {
-    "summary": "A fixed voronoi window lit pane by pane",
-    "description": "A leaded voronoi window whose panes glow with their frequency band; kicks send a light-through-the-window bloom drifting across the whole field. The window never changes - only the light does.",
+    "summary": "Leaded glass casts the music into a stone chamber",
+    "description": "A fixed stained-glass triptych glows pane by pane with eight frequency bands. Kicks send a soft light front through rippled glass, coloured dust shafts and projected floor pools, inside a detailed stone chamber. Portrait tiles become a single lancet; silence holds a calm jewel glow.",
     "category": "scene",
     "tags": [
       "glass",
       "voronoi",
       "panes",
-      "cathedral"
+      "cathedral",
+      "3d",
+      "light"
     ],
     "icon": "▣"
   },
   "pulse": {
-    "summary": "An ECG monitor: kicks write the QRS, snares the T-wave",
-    "description": "Constant paper speed like a real monitor, with the actual waveform carried in the baseline at low gain; kicks write the QRS spike, snares the T-wave, and the sweep bar erases ahead of the pen.",
+    "summary": "Three luminous audio leads sweep across a precision music monitor",
+    "description": "Kicks write a timed heartbeat, snares add its recovery wave, and two quieter traces reveal bass pressure and loudness. A measured kick-rate display, exact level readout and compact spectrum sit behind subtly textured glass, with album-derived colours and restrained bloom. The sweep keeps constant speed at every frame rate and remains calm in silence.",
     "category": "wave",
     "tags": [
       "ecg",
-      "medical",
       "sweep",
-      "monitor"
+      "monitor",
+      "audio-reactive",
+      "webgl"
     ],
     "icon": "∿"
   },
   "braids": {
-    "summary": "Five waveform strands weaving over and under",
-    "description": "Five strands read the same waveform at different phases and braid around a shared axis with true over/under crossings; energy tightens the braid and thickens the strands.",
+    "summary": "Five silk cords plaited in 3D, with light running through the weave",
+    "description": "Five spun cords weave over and under in real space. Mids tighten the plait, bass swells it, the waveform bends it, and every kick sends a knot of light down the glowing thread in each cord.",
     "category": "wave",
     "tags": [
       "weave",
       "strands",
+      "3d",
       "flow",
-      "elegant",
-      "flashing"
+      "elegant"
     ],
     "icon": "≀"
   },
   "ascii": {
-    "summary": "The spectrum as a terminal character raster",
-    "description": "A terminal renders the spectrum in density characters ( .:-=+*#%@ ) with white peak caps, a blinking cursor, and a status line carrying honest level numbers; kicks invert the bottom row like a TTY bell.",
+    "summary": "A luminous character spectrum behind curved phosphor glass",
+    "description": "A glowing terminal types the spectrum in density characters with white peak holds, short phosphor trails, a waveform trace and live audio readouts. Kicks ring the terminal bell, snares nudge a raster row and hats spark above the treble peaks. Curved glass, restrained bloom and album-derived colours bring the text to life, with a calm idle screen and reduced-motion support.",
     "category": "spectrum",
     "tags": [
       "terminal",
       "retro",
       "text",
-      "hacker"
+      "phosphor"
     ],
     "icon": "▚"
   },
   "hexgrid": {
-    "summary": "A honeycomb lit from the core outward by frequency",
-    "description": "Hexagon rings map to frequency - bass at the core, treble at the rim - so drops bloom from the center; kicks send a travelling ring wave across the comb.",
+    "summary": "A deep glass honeycomb filled with music-driven light",
+    "description": "Look into luminous hexagonal chambers whose liquid rises with the spectrum, bass at the centre and treble at the rim. Kick waves race across the comb while polished glass edges, rippling light and a gently tilting camera reveal its depth.",
     "category": "spectrum",
     "tags": [
       "hex",
       "honeycomb",
       "rings",
-      "geometry"
+      "geometry",
+      "3d",
+      "flashing"
     ],
     "icon": "⬡"
   },
   "dna": {
-    "summary": "A rotating double helix with band-lit base pairs",
-    "description": "Two depth-shaded backbones twist across the screen with one frequency bin per rung; bass stretches the pitch and a hard kick briefly unwinds the helix.",
+    "summary": "A glass DNA strand whose base pairs light up with the music and unzip on the drop",
+    "description": "A detailed molecular model turns in dim fluid. Each of its 26 base pairs is one frequency bin that glows from within, bass stretches the twist, every kick sends light down both backbones, and a hard kick unzips the strand before it closes again. Coloured by the album cover.",
     "category": "scene",
     "tags": [
       "helix",
       "biology",
       "3d",
-      "rungs"
+      "glass",
+      "depth"
     ],
     "icon": "§"
   },
   "bounce": {
-    "summary": "One physics ball per band; energy sets the bounce",
-    "description": "Sixteen balls, one per band: floor contact plus band energy launches a ballistic arc, so the low end thuds tall slow arcs while the hats jitter the small fast balls. Squash on landing, honest shadows.",
+    "summary": "Lacquered balls play a row of tuned metal bars, one per band",
+    "description": "A marimba that plays itself, in 3D. Each band throws its own ball: bass in tall slow arcs, hats in quick chatter. Balls leap through hoops of light, and every landing rings its bar and scatters sparks.",
     "category": "spectrum",
     "tags": [
+      "3d",
       "physics",
       "balls",
       "playful",
       "bars"
     ],
     "icon": "●"
+  },
+  "colonnade": {
+    "summary": "Walk through a vaulted hall where the columns carry the music",
+    "description": "An endless hall of fluted stone columns, ribbed vaults and suspended lanterns in real 3D. Spectrum light climbs each column, mids brighten window shafts, and kicks send light sweeping along the polished reflecting floor. Album colours fill the architecture; silence becomes a slow moonlit walk.",
+    "category": "scene",
+    "tags": [
+      "3d",
+      "architecture",
+      "flythrough",
+      "light",
+      "depth",
+      "night"
+    ],
+    "icon": "∩"
+  },
+  "ferrofluid": {
+    "summary": "Black magnetic liquid rises into a glossy crown of spectrum-driven spikes",
+    "description": "A pool of ferrofluid in a machined dish, rendered in real 3D. The spectrum pulls a hexagonal crown from its mirror surface, with bass at the centre and treble at the rim. Kicks launch ring waves, snares twist the lattice, and theme-coloured studio lights reflect across the liquid. Silence returns it to a slow, rippling mirror.",
+    "category": "spectrum",
+    "tags": [
+      "3d",
+      "fluid",
+      "magnetic",
+      "glossy",
+      "dark"
+    ],
+    "icon": "✺"
+  },
+  "murmuration": {
+    "summary": "Thousands of starlings at dusk, flocking to the music",
+    "description": "A murmuration of up to 32,000 birds over a marsh, simulated on the graphics card. Bass pulls the flock into dark knots, kicks tear a hole that ripples closed, snares fold the whole shape over, and the spectrum quietly shapes its silhouette against a dusk sky in the album's colours. When the music is quiet the birds settle in the reeds.",
+    "category": "scene",
+    "tags": [
+      "3d",
+      "birds",
+      "flock",
+      "dusk",
+      "calm",
+      "nature"
+    ],
+    "icon": "∵",
+    "featured": true
+  },
+  "musicbox": {
+    "summary": "A brass music box whose pins and comb play the live spectrum",
+    "description": "A 3D music-box movement seen up close. Each of 64 steel teeth plays its own slice of the spectrum: a jump raises a pin on the turning drum, plucks the tooth, and rides down the brass as a record of the last five seconds. Bass swings the long teeth, kicks raise dust, and the governor spins with the loudness.",
+    "category": "spectrum",
+    "tags": [
+      "3d",
+      "mechanical",
+      "brass",
+      "macro",
+      "model",
+      "history"
+    ],
+    "icon": "♫"
+  },
+  "pinscreen": {
+    "summary": "The album cover as a wall of thousands of steel pins the music presses into",
+    "description": "Thousands of sliding 3D pins capped in the album cover's colours. The cover stands out as a relief that deepens with the level, kicks send lit rings across the wall, and the spectrum rolls away on both sides as a landscape. A new cover crosses the wall as a wave of sinking and rising pins.",
+    "category": "scene",
+    "tags": [
+      "3d",
+      "album-art",
+      "nowplaying",
+      "pins",
+      "tactile",
+      "relief"
+    ],
+    "icon": "⠿"
+  },
+  "valves": {
+    "summary": "A glass valve amplifier that runs hot with the music",
+    "description": "Eight detailed glass valves glow band by band on a polished amplifier chassis. Bass lights the power valves, snares warm the preamps, kicks move the needles, and live waveform motion quivers through the heater filaments. Theme-coloured light reflects across the deck as the instrument warms from standby.",
+    "category": "scene",
+    "tags": [
+      "3d",
+      "hi-fi",
+      "tubes",
+      "model",
+      "glow",
+      "retro"
+    ],
+    "icon": "⊚"
   }
 }
