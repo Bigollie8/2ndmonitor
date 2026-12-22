@@ -65,7 +65,9 @@ fi
 
 if [[ -x "$BIN" ]]; then
   echo "==> Backing up before the update"
-  zsh "$SERVER/deploy/mac/backup.sh"
+  # The local copy is what an update needs. A sleeping backup machine must not
+  # stop it, least of all half way through a restore.
+  BACKUP_LOCAL_ONLY=1 zsh "$SERVER/deploy/mac/backup.sh"
   cp -f "$BIN" "$BIN.previous"
 fi
 

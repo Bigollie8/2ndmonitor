@@ -16,7 +16,9 @@ DEST="${BACKUP_DIR:-$HOME/server/backups/marketplace}"
 find "$DEST" -name 'marketplace-*.db' -mtime +"${BACKUP_KEEP_DAYS:-30}" -delete
 
 # Backups on the machine they came from do not survive losing it.
-if [[ -n "${BACKUP_RSYNC_TO:-}" ]]; then
+if [[ -n "${BACKUP_LOCAL_ONLY:-}" ]]; then # set by install.sh
+  echo "$(date) local copy only; the nightly run copies it to the other machine"
+elif [[ -n "${BACKUP_RSYNC_TO:-}" ]]; then
   rsync -a "$DEST/" "$BACKUP_RSYNC_TO/"
   echo "$(date) copied to $BACKUP_RSYNC_TO"
 else
