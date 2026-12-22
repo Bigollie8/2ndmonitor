@@ -91,6 +91,7 @@ const RELAYED: &[(&str, Class)] = &[
     ("weather_current", Class::View),
     ("weather_refetch", Class::View),
     ("foreground_get", Class::View),
+    ("platform_capabilities", Class::View),
     ("docker_list_containers", Class::View),
     ("broker_fetch", Class::View),
     // spotify

@@ -87,6 +87,7 @@ import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
 import { IS_MAC, shortcutLabel } from './state/platform';
+import { useCapabilities, whyMissing } from './state/capabilities';
 import { SHORTCUTS, matchesShortcut } from './state/shortcuts';
 import { setBrowserPlayerZoom } from './state/browserWebview';
 import { F11DiagnosticCard } from './components/F11DiagnosticCard';
@@ -887,8 +888,13 @@ export default function App() {
   // hydration flips glassEnabled — acceptable, it matches today's boot frame).
   // Live glass settings, readable from callbacks (the F11 handler) without
   // making them depend on the tweak values.
-  const glassRef = useRef({ enabled: t.glassEnabled, strength: t.glassStrength });
-  glassRef.current = { enabled: t.glassEnabled, strength: t.glassStrength };
+  // Off wherever the window cannot be made transparent, even if a saved or
+  // imported setting has it on: the see-through surfaces would sit on the web
+  // view's blank backing instead of the desktop.
+  const caps = useCapabilities();
+  const glassOn = t.glassEnabled && caps !== null && !caps.glass;
+  const glassRef = useRef({ enabled: glassOn, strength: t.glassStrength });
+  glassRef.current = { enabled: glassOn, strength: t.glassStrength };
 
   /** Push the current glass state to the OS. Shared by the settings effect
    *  below and the F11 handler, which must re-apply because Windows drops the
@@ -909,13 +915,13 @@ export default function App() {
     // then the theme — which fills the surface vars only when glass isn't
     // holding them, and always contributes --hairline/--font-display. One
     // effect for both, so the two writers can never interleave stale.
-    const glassSurfaces = computeSurfaces(t.glassEnabled, t.glassStrength);
+    const glassSurfaces = computeSurfaces(glassOn, t.glassStrength);
     applySurfaces(glassSurfaces);
     applySurfaceTheme(resolveSurfaceTheme(t.surfaceTheme), glassSurfaces !== null);
     if (!tweaksHydrated) return;
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
-  }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+  }, [tweaksHydrated, glassOn, t.glassStrength, t.surfaceTheme, applyGlassNow]);
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -2276,7 +2282,7 @@ export default function App() {
           // TileFrame). Tiles overlapping a viz rect drop their glass blur;
           // everything else keeps the exact look. Glass mode is exempt on
           // purpose: translucency is its whole point and the user opted in.
-          const overViz = !t.glassEnabled
+          const overViz = !glassOn
             && instance.type !== 'viz'
             && activeOrientation.tiles.some((v) => v.type === 'viz' && rectsOverlap(v.rect, instance.rect));
           return (
@@ -3328,9 +3334,10 @@ function BottomStatus({
           background: `${accent}15`, border: `1px solid ${accent}44`,
         }}>streamer</span>
       )}
+  const noAppGpu = whyMissing(useCapabilities(), 'appGpu');
       <span title="App CPU usage">CPU {cpuText}</span>
       <span title="App resident memory">RAM {ramText}</span>
-      <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
+      {!noAppGpu && <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>}
       <span title="Visualizer frame rate" style={{ color: fpsColor }}>{fpsText}</span>
       <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />

@@ -21,6 +21,7 @@ import { useSecret } from '../state/secrets';
 import { getStoredUrl } from '../state/homeAssistant';
 import { searchSettings } from '../state/settingsSearch';
 import { IS_MAC, shortcutLabel } from '../state/platform';
+import { useCapabilities, whyMissing } from '../state/capabilities';
 import {
   LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
 } from '../state/marketplaceConfig';
@@ -204,6 +205,7 @@ export function SettingsWindow({
   const [query, setQuery] = useState('');
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
+  const caps = useCapabilities();
   const allPanes: PaneDef[] = [
     { id: 'data-status', icon: '◉', title: 'Data status', rows: [
       { id: 'data-health', label: 'Live data status', hint: 'Connection errors, last successful checks, stale data and retry controls', stacked: true, control: <DataHealthPanel /> },
@@ -384,7 +386,7 @@ export function SettingsWindow({
             />
           ),
         },
-        {
+        ...(whyMissing(caps, 'glass') ? [] : [{
           id: 'appearance-glass', label: 'Liquid glass',
           hint: 'See the desktop through the app (Windows acrylic). Adds GPU cost on top of the visualizer and can stutter while dragging the window.',
           control: <Toggle checked={v.glassEnabled} onChange={(c) => set('glassEnabled', c)} accent={accent} />,
@@ -400,7 +402,7 @@ export function SettingsWindow({
               onChange={(x) => set('glassStrength', x)}
             />
           ),
-        },
+        }]),
         {
           id: 'appearance-autohide-topbar', label: 'Auto-hide top bar',
           hint: 'Slides away until you move the mouse to the top edge',

@@ -39,6 +39,7 @@ mod marketplace;
 mod presets;
 mod presets_cloud;
 mod sandbox;
+mod platform;
 mod secrets;
 mod seed;
 mod session_store;
@@ -179,6 +180,7 @@ pub fn run() {
             spotify::spotify_disconnect,
             spotify::spotify_get_client_id,
             spotify::spotify_set_volume,
+            platform::platform_capabilities,
             spotify::spotify_play,
             spotify::spotify_skip_to_queued,
             spotify::spotify_sync_grid,
