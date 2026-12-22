@@ -736,7 +736,10 @@ export default function App() {
   // picker, the visualizer gallery, a filtered Library — so it opens filtered
   // to that kind. Reset on close so the next plain open starts at Discover.
   const [marketKind, setMarketKind] = useState<CatalogKind | null>(null);
-  const openMarket = (kind: CatalogKind | null = null) => { setMarketKind(kind); setShowMarket(true); };
+  // What the Library was being searched for, handed over with the kind.
+  const [marketQuery, setMarketQuery] = useState('');
+  useEffect(() => { if (!showMarket) setMarketQuery(''); }, [showMarket]);
+  const openMarket = (kind: CatalogKind | null = null, query = '') => { setMarketKind(kind); setMarketQuery(query); setShowMarket(true); };
   // Which section the next Library opens on. Cleared when it closes, so a
   // plain open starts at Installed.
   const [librarySection, setLibrarySection] = useState<LibrarySection | undefined>();
@@ -2398,6 +2401,7 @@ export default function App() {
           contentUpdates={contentUpdates}
           onContentUpdates={() => { setLibrarySection('updates'); setShowContentLibrary(true); }}
           onShortcuts={() => setShowShortcuts(true)}
+          onPalette={() => setShowPalette(true)}
           closeTitle={t.closeToTray ? 'Close to tray' : 'Quit'}
           onCloseWindow={() => {
             if (t.closeToTray && !t.closeChoiceMade) setCloseChoice('closing');
@@ -2684,7 +2688,7 @@ export default function App() {
             initialSection={librarySection}
             onClose={() => setShowContentLibrary(false)}
             initialQuery={librarySearch}
-            onGetMore={(kind) => { setShowContentLibrary(false); openMarket(kind); }}
+            onGetMore={(kind, query) => { setShowContentLibrary(false); openMarket(kind, query); }}
           />
           </ErrorBoundary>
         )}
@@ -2701,6 +2705,7 @@ export default function App() {
               catalogRemoved={t.catalogRemoved}
               setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
               initialFacets={marketKind ? { tags: [], kind: marketKind } : undefined}
+              initialQuery={marketQuery}
               onClose={() => { setShowMarket(false); setMarketKind(null); }}
               onOpenLibrary={(section) => { setShowMarket(false); setMarketKind(null); setLibrarySection(section); setShowContentLibrary(true); }}
               profileNames={t.profiles.map((p) => p.name)}
@@ -2930,12 +2935,11 @@ export default function App() {
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, contentUpdates, onContentUpdates, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onPalette, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, contentUpdates, onContentUpdates, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
-  /** Streamer mode quick toggle (0.7.1 §2) — active state uses the accent
-   *  like the Edit button. */
+  /** Streamer mode (0.7.1 §2): a menu item, plus a button on the bar while on. */
   streamerMode: boolean;
   setStreamerMode: (b: boolean) => void;
   profiles: Profile[];
@@ -2945,11 +2949,12 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   onOnboarding: () => void;
   onSettings: () => void;
   onShortcuts: () => void;
+  onPalette: () => void;
   /** Your marketplace identity. In the top bar rather than behind Settings:
    *  it is a place you go, not a preference you configure. */
   onProfile: () => void;
-  /** The store. The only bar button with words, because it is the one people
-   *  go looking for; narrow windows keep just the glyph. */
+  /** The store. Named in full at every width: it is the one people go looking
+   *  for, and the less used places share the menu to make room. */
   onMarket: () => void;
   compact: boolean;
   /** The community home — same reasoning. */
@@ -3112,18 +3117,14 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           fontWeight: 500, letterSpacing: '.03em',
         }}>{shortcutLabel('mod+E')}</span>
       </button>
-      <button
-        onClick={() => setStreamerMode(!streamerMode)}
-        title="Streamer mode — hide location data"
-        aria-label="Streamer mode"
-        aria-pressed={streamerMode}
-        style={{
-          ...ghostButton, padding: '5px 9px',
-          background: streamerMode ? accent : 'transparent',
-          color: streamerMode ? '#000' : 'rgba(255,255,255,0.7)',
-          border: streamerMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
-        }}
-      >⊘</button>
+      {/* Switched on from the menu; while on it stays in sight, one click from off. */}
+      {streamerMode && (
+        <button
+          onClick={() => setStreamerMode(false)}
+          title="Streamer mode is on: location data is hidden. Click to turn it off"
+          style={{ ...ghostButton, background: accent, color: '#000', border: '1px solid transparent', whiteSpace: 'nowrap' }}
+        >⊘ Streamer</button>
+      )}
       {contentUpdates > 0 && (
         <button
           onClick={onContentUpdates}
@@ -3148,50 +3149,79 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         )}
       </button>
 
-      {onAdmin && (
-        <button
-          onClick={onAdmin}
-          title="Staff — users and reports"
-          aria-label="Staff"
-          style={{ ...ghostButton, padding: '5px 9px' }}
-        >⚔</button>
-      )}
       <button
         onClick={onMarket}
         title="Marketplace — new tiles, visualizers and presets"
-        style={{ ...ghostButton, padding: compact ? '5px 9px' : '5px 10px', whiteSpace: 'nowrap' }}
-      >⇄{compact ? '' : ' Marketplace'}</button>
-      <button
-        onClick={onCommunity}
-        title="Community — creators, forum, shoutbox"
-        aria-label="Community"
-        style={{ ...ghostButton, padding: '5px 9px' }}
-      >❖</button>
-      <button
-        onClick={onProfile}
-        title="Your profile — marketplace account, creators you follow, favourites"
-        aria-label="Your profile"
-        style={{ ...ghostButton, padding: '5px 9px', color: accent }}
-      >☺</button>
+        style={{ ...ghostButton, whiteSpace: 'nowrap' }}
+      >⇄ Marketplace</button>
       <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
-          title="More"
-          aria-label="More options"
+          title="Community, your profile, streamer mode and help"
+          aria-label="Menu"
           aria-expanded={menuOpen}
           style={{
-            ...ghostButton, padding: '5px 9px',
+            ...ghostButton, padding: '5px 9px', whiteSpace: 'nowrap',
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
           }}
-        >⋯</button>
+        >⋯{compact ? '' : ' Menu'}</button>
         {menuOpen && (
           <div style={{
-            position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 190,
+            position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 230,
             background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 8, padding: 4, zIndex: 30,
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
           }}>
+            <button
+              onClick={() => { closeMenuForDialog(); onPalette(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Find anything</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{shortcutLabel('mod+K')}</span>
+            </button>
+            <button
+              onClick={() => { closeMenuForDialog(); onCommunity(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Community</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>creators, forum</span>
+            </button>
+            <button
+              onClick={() => { closeMenuForDialog(); onProfile(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Your profile</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>marketplace account</span>
+            </button>
+            {onAdmin && (
+            <button
+              onClick={() => { closeMenuForDialog(); onAdmin(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Staff</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>users and reports</span>
+            </button>
+            )}
+            <button
+              role="switch" aria-checked={streamerMode}
+              onClick={() => setStreamerMode(!streamerMode)}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Streamer mode</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{streamerMode ? 'On' : 'Off'}</span>
+            </button>
+            <div style={{ height: 1, margin: '4px 6px', background: 'rgba(255,255,255,0.08)' }} />
             <button
               onClick={() => { closeMenuForDialog(); onOnboarding(); }}
               style={menuItem}
@@ -3499,7 +3529,7 @@ function BottomStatus({
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
       <span style={{ color: 'var(--text-muted)' }}>·</span>
-      <span>{shortcutLabel('mod+K')} find anything · {shortcutLabel('mod+E')} edit · V cycle viz · {shortcutLabel('mod+1-9')} profile</span>
+      <span style={{ whiteSpace: 'nowrap' }}>{shortcutLabel('mod+K')} find anything · {shortcutLabel('mod+E')} edit</span>
     </div>
   );
 }

@@ -57,8 +57,9 @@ export function LibraryView({
   onClose: () => void;
   initialSection?: LibrarySection;
   initialQuery?: string;
-  /** Opens the marketplace, on one kind when the list is filtered to it. */
-  onGetMore: (kind: 'visualizer' | 'tile' | 'preset' | null) => void;
+  /** Opens the marketplace, on one kind when the list is filtered to it, and
+   *  searching for `query` when there is one. */
+  onGetMore: (kind: 'visualizer' | 'tile' | 'preset' | null, query?: string) => void;
 }) {
   const data = useCatalogData({ catalogRemoved });
   const mutations = useContentMutations({
@@ -374,6 +375,15 @@ export function LibraryView({
               onAction={(a) => handleAction(item, a)}
             />
           ))}
+          {section === 'installed' && (
+            <button
+              onClick={() => onGetMore(kind === 'all' ? null : kind, query.trim())}
+              style={{
+                width: '100%', padding: '10px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 11.5,
+                background: 'transparent', color: accent, border: `1px dashed ${accent}55`,
+              }}
+            >{query.trim() ? `Search the marketplace for “${query.trim()}” →` : 'Find more in the marketplace →'}</button>
+          )}
         </div>
 
         {mutations.notice && (

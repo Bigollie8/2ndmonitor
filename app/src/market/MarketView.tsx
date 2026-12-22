@@ -61,7 +61,7 @@ const SETTLE_MS = 5000;
  *  is here is composition and effects. */
 export function MarketView({
   accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary, useLabelFor, onUse, profileNames, onAddLayout,
-  onOpenProfile, onOpenCommunity, initialCreator, onCreatorConsumed, initialFacets,
+  onOpenProfile, onOpenCommunity, initialCreator, onCreatorConsumed, initialFacets, initialQuery = '',
 }: {
   accent: string;
   accent2: string;
@@ -94,11 +94,16 @@ export function MarketView({
    *  freshly-opened store, not a controlled value that keeps following the
    *  prop while the user navigates. */
   initialFacets?: Facets;
+  /** Open already searching for this. Read once at mount, like the facets. */
+  initialQuery?: string;
 }) {
   const [browse, dispatch] = useReducer(
     browseReducer,
     initialFacets,
-    (f) => (f ? { ...INITIAL_BROWSE, view: 'grid' as const, facets: f, sort: 'name' as const } : INITIAL_BROWSE),
+    (f) => {
+      const start = f ? { ...INITIAL_BROWSE, view: 'grid' as const, facets: f, sort: 'name' as const } : INITIAL_BROWSE;
+      return initialQuery.trim() ? browseReducer(start, { type: 'set-query', query: initialQuery }) : start;
+    },
   );
   const data = useCatalogData({ catalogRemoved, holdLive: true });
   const [width, setWidth] = useState(() => window.innerWidth);
