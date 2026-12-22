@@ -2,32 +2,87 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
-import { useTweaks } from './useTweaks';
+import { toLoadProblem, useTweaks } from './useTweaks';
 
 const settle = async () => { for (let n = 0; n < 12; n++) await Promise.resolve(); };
-test('slow hydration never saves defaults; failures pause saving and retry recovers', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] });
-  let resolve!: (value: unknown) => void;
-  let reject!: (error: Error) => void;
-  const writes: unknown[] = [];
-  const store = { load: () => new Promise<unknown>((ok, fail) => { resolve = ok; reject = fail; }), save: async (value: unknown) => { writes.push(value); } };
-  let state!: ReturnType<typeof useTweaks<{ name: string }>>;
-  function Probe() { state = useTweaks({ name: 'default' }, { store }); return null; }
+type Store = { load: () => Promise<unknown>; save: (value: unknown) => Promise<void> };
+async function mount(store: Store, migrate?: (raw: Record<string, unknown>) => Record<string, unknown>) {
+  const probe = { state: undefined as unknown as ReturnType<typeof useTweaks<{ name: string }>> };
+  function Probe() { probe.state = useTweaks({ name: 'default' }, { store, migrate }); return null; }
   let tree!: ReactTestRenderer;
-  await act(async () => { tree = create(createElement(Probe)); });
+  await act(async () => { tree = create(createElement(Probe)); await settle(); });
+  return { probe, unmount: () => act(async () => tree.unmount()) };
+}
+
+test('slow hydration never saves defaults', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const writes: unknown[] = [];
+  let resolve!: (value: unknown) => void;
+  const { probe, unmount } = await mount({ load: () => new Promise(ok => { resolve = ok; }), save: async v => { writes.push(v); } });
   await act(async () => { t.mock.timers.tick(1000); await settle(); });
   assert.deepEqual(writes, []);
-  await act(async () => { reject(new Error('unreadable')); await settle(); });
-  assert.match(state[4].error!, /Saving is paused/);
-  await act(async () => { state[1]('name', 'edited'); t.mock.timers.tick(1000); await settle(); });
-  assert.deepEqual(writes, []);
-  await act(async () => { state[4].retry(); });
+  assert.equal(probe.state[3], false);
   await act(async () => { resolve({ name: 'saved' }); await settle(); });
-  await act(async () => { t.mock.timers.tick(300); await settle(); });
-  assert.equal(state[0].name, 'saved'); assert.equal(state[4].error, null);
-  assert.deepEqual(writes, [{ name: 'saved' }]);
-  await act(async () => tree.unmount());
+  assert.equal(probe.state[0].name, 'saved'); assert.equal(probe.state[3], true);
+  await unmount();
 });
+
+test('a file that is briefly locked is retried without bothering the user', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let loads = 0;
+  const { probe, unmount } = await mount({ load: async () => { if (++loads < 3) throw { kind: 'io', path: 'p', reason: 'locked' }; return { name: 'saved' }; }, save: async () => {} });
+  assert.equal(probe.state[4].problem, null); assert.equal(probe.state[3], false);
+  await act(async () => { t.mock.timers.tick(300); await settle(); });
+  await act(async () => { t.mock.timers.tick(1000); await settle(); });
+  assert.equal(loads, 3);
+  assert.equal(probe.state[0].name, 'saved'); assert.equal(probe.state[4].problem, null);
+  await unmount();
+});
+
+test('a file that stays unreadable pauses saving, never hydrates, and Retry recovers', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const writes: unknown[] = [];
+  let locked = true;
+  const { probe, unmount } = await mount({ load: async () => { if (locked) throw new Error('unreadable'); return { name: 'saved' }; }, save: async v => { writes.push(v); } });
+  for (const ms of [300, 1000, 2500]) await act(async () => { t.mock.timers.tick(ms); await settle(); });
+  assert.deepEqual(probe.state[4].problem, { kind: 'io', path: '', reason: 'unreadable' });
+  assert.equal(probe.state[3], false);
+  await act(async () => { probe.state[1]('name', 'edited'); });
+  await act(async () => { t.mock.timers.tick(1000); await settle(); });
+  assert.deepEqual(writes, []);
+  locked = false;
+  await act(async () => { probe.state[4].retry(); await settle(); });
+  await act(async () => { t.mock.timers.tick(300); await settle(); });
+  assert.equal(probe.state[4].problem, null); assert.equal(probe.state[3], true);
+  assert.deepEqual(writes, [{ name: 'saved' }]);
+  await unmount();
+});
+
+test('a damaged file is reported at once and saving resumes only after a recovery', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const writes: unknown[] = [];
+  let loads = 0;
+  const { probe, unmount } = await mount({ load: async () => { loads++; throw { kind: 'corrupt', path: 'C:/x/tweaks.json', reason: 'EOF' }; }, save: async v => { writes.push(v); } });
+  assert.equal(loads, 1);
+  assert.deepEqual(probe.state[4].problem, { kind: 'corrupt', path: 'C:/x/tweaks.json', reason: 'EOF' });
+  assert.equal(probe.state[3], false);
+  await act(async () => { probe.state[4].restore({ name: 'from backup' }); });
+  assert.equal(probe.state[4].problem, null); assert.equal(probe.state[3], true);
+  await act(async () => { t.mock.timers.tick(300); await settle(); });
+  assert.deepEqual(writes, [{ name: 'from backup' }]);
+  await act(async () => { probe.state[4].restore(null); });
+  assert.equal(probe.state[0].name, 'default');
+  await unmount();
+});
+
+test('load problems: damage is told apart from anything that may pass', () => {
+  assert.equal(toLoadProblem(new SyntaxError('Unexpected end')).kind, 'corrupt');
+  assert.equal(toLoadProblem('parse: EOF while parsing').kind, 'corrupt');
+  assert.equal(toLoadProblem('Saved settings must be a JSON object').kind, 'corrupt');
+  assert.equal(toLoadProblem('phone link lost').kind, 'io');
+  assert.equal(toLoadProblem({ kind: 'other' }).kind, 'io');
+});
+
 test('serialized saves preserve newest edit and expose recoverable save errors', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let finish!: () => void;

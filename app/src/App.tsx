@@ -53,6 +53,7 @@ import { planImport, type ImportPlan } from './state/settingsImport';
 import { createBackup } from './state/settingsBackups';
 import { mergeSetupTiles } from './state/profileIO';
 import { ImportDialog, UndoNotice } from './components/SettingsDialogs';
+import { SettingsRecovery } from './components/SettingsBackups';
 import type { AudioSource } from './state/audioSource';
 import { describeAudioSource, effectiveSensitivity, migrateAudioSource, migrateSensitivity } from './state/audioSource';
 import { resolveHour12, type ClockFormatSetting } from './state/dateTime';
@@ -2303,6 +2304,12 @@ export default function App() {
         />
       )}
 
+      {tweaksStorage.problem && (
+        <SettingsRecovery
+          problem={tweaksStorage.problem} accent={accent} current={TWEAK_DEFAULTS} migrate={migrateTweaks}
+          onRetry={tweaksStorage.retry} onRestore={tweaksStorage.restore}
+        />
+      )}
       {importPlan && (
         <ImportDialog plan={importPlan} accent={accent} onApply={() => applyImport(importPlan)} onClose={() => setImportPlan(null)} />
       )}

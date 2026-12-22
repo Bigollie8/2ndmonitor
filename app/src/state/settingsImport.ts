@@ -135,10 +135,10 @@ export function planImport(raw: unknown, current: Raw & { profiles: Profile[]; t
     summary: [
       profiles
         ? `Replaces your ${plural(current.profiles.length, 'profile')} (${names(current.profiles)}) with ${profiles.length} from the file (${names(profiles)}).`
-        : `Your ${plural(current.profiles.length, 'profile')} and layouts stay as they are.`,
+        : 'Your profiles and layouts stay as they are.',
       todos
         ? `Replaces your ${plural(current.todos.length, 'to-do')} with ${todos.length} from the file.`
-        : `Your ${plural(current.todos.length, 'to-do')} stay as they are.`,
+        : 'Your to-dos stay as they are.',
       others ? `Changes ${plural(others, 'other setting')}.` : 'No other settings change.',
     ],
   };

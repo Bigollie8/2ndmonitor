@@ -30,6 +30,26 @@ export function mergeTweaks<T extends Record<string, unknown>>(defaults: T, load
   return out as T;
 }
 
+/** Why loading failed. `corrupt` will fail the same way every time and needs a
+ *  recovery; `io` (a locked file, a phone that lost its link) may pass. */
+export interface LoadProblem { kind: 'corrupt' | 'io'; path: string; reason: string }
+
+/** Rust rejects with a tagged object (tweaks.rs LoadError). A phone's own blob
+ *  comes through the relay as plain text, and this hook throws SyntaxErrors
+ *  for a damaged browser copy. Exported for unit tests. */
+export function toLoadProblem(err: unknown): LoadProblem {
+  if (isPlainObject(err) && (err.kind === 'corrupt' || err.kind === 'io')) {
+    return { kind: err.kind, path: String(err.path ?? ''), reason: String(err.reason ?? '') };
+  }
+  const reason = err instanceof Error ? err.message : String(err);
+  const damaged = err instanceof SyntaxError || /^parse: |must be a JSON object$/.test(reason);
+  return { kind: damaged ? 'corrupt' : 'io', path: '', reason };
+}
+
+/** Waits between attempts to read a file that could not be opened. Antivirus
+ *  and backup tools hold one for a moment, typically right after sign-in. */
+const LOAD_RETRY_MS = [300, 1000, 2500];
+
 async function tauriLoad(): Promise<unknown | null> {
   if (!isTauri) return null;
   const { invoke } = await import('@tauri-apps/api/core');
@@ -44,7 +64,7 @@ async function tauriSave(value: unknown): Promise<void> {
 export function useTweaks<T extends Record<string, unknown>>(
   defaults: T,
   opts?: { migrate?: (loaded: Record<string, unknown>) => Record<string, unknown>; store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> } },
-): [T, <K extends keyof T>(key: K, value: T[K]) => void, (raw: Record<string, unknown>) => void, boolean, { error: string | null; retry: () => void; restore: (raw: Record<string, unknown> | null) => void }] {
+): [T, <K extends keyof T>(key: K, value: T[K]) => void, (raw: Record<string, unknown>) => void, boolean, { error: string | null; problem: LoadProblem | null; retry: () => void; restore: (raw: Record<string, unknown> | null) => void }] {
   // Synchronous initial state from localStorage (browser dev + first-paint hint).
   const [values, setValues] = useState<T>(() => {
     try {
@@ -59,51 +79,64 @@ export function useTweaks<T extends Record<string, unknown>>(
     return defaults;
   });
 
-  // True once the async Tauri hydrate below has settled (loaded, migrated-from-
-  // localStorage, or failed) — whichever path ran, `values` reflects everything
-  // this hook is ever going to load from disk. Consumers that must not act on
+  // True once the async Tauri hydrate below has succeeded (loaded, migrated-from-
+  // localStorage, or nothing saved yet) — `values` then reflects everything
+  // this hook is ever going to load from disk. Stays false when loading failed:
+  // `values` is then only the defaults, and seeding starter profiles or opening
+  // onboarding on top of them looked like a wiped install. Consumers that must not act on
   // the pre-hydrate default (e.g. a boot-time seed sync reading `catalogRemoved`,
   // which starts `[]` in TWEAK_DEFAULTS) gate on this instead of guessing with a
   // timeout — see App.tsx's seed_sync effect.
   const [hydrated, setHydrated] = useState(false);
   const [loadOk, setLoadOk] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<LoadProblem | null>(null);
   const [retryCount, setRetryCount] = useState(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
 
   // Async hydrate from Tauri file (single-shot on mount).
   useEffect(() => {
     let cancelled = false;
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const load = async (): Promise<unknown | null> => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await (opts?.store?.load ?? tauriLoad)();
+        } catch (err) {
+          const delay = LOAD_RETRY_MS[attempt];
+          if (cancelled || delay === undefined || toLoadProblem(err).kind === 'corrupt') throw err;
+          await new Promise<void>((resolve) => { wait = setTimeout(resolve, delay); });
+        }
+      }
+    };
     (async () => {
       try {
-        const fromFile = await (opts?.store?.load ?? tauriLoad)();
+        const fromFile = await load();
         if (cancelled) return;
         if (isPlainObject(fromFile)) {
           let raw = fromFile;
           if (opts?.migrate) raw = opts.migrate(raw);
           setValues(mergeTweaks(defaults, raw));
         } else if (fromFile !== null) {
-          throw new Error('Saved settings are not a JSON object.');
+          throw new SyntaxError('Saved settings are not a JSON object.');
         } else {
           const legacy = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
           if (legacy !== null) {
             let raw: unknown = JSON.parse(legacy);
-            if (!isPlainObject(raw)) throw new Error('Legacy settings are not a JSON object.');
+            if (!isPlainObject(raw)) throw new SyntaxError('Legacy settings are not a JSON object.');
             if (opts?.migrate) raw = opts.migrate(raw);
             setValues(mergeTweaks(defaults, raw as Record<string, unknown>));
           }
         }
-        if (!cancelled) { setLoadOk(true); setError(null); }
+        if (!cancelled) { setLoadOk(true); setHydrated(true); setProblem(null); }
       } catch (err) {
         if (!cancelled) {
           setLoadOk(false);
-          setError(`Settings could not be loaded. Saving is paused to protect your file. ${String(err)}`);
+          setProblem(toLoadProblem(err));
         }
-      } finally {
-        if (!cancelled) setHydrated(true);
       }
     })();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(wait); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [retryCount]);
 
@@ -163,12 +196,17 @@ export function useTweaks<T extends Record<string, unknown>>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Replace everything: undoing an import, or going back to a backup. Unlike
-  // replaceAll this starts from the defaults, so nothing of the current state
-  // survives. null means start fresh.
+  // Replace everything: undoing an import, going back to a backup, or
+  // recovering from a file that would not load. Unlike replaceAll this starts
+  // from the defaults, so nothing of the current state survives. null means
+  // start fresh. Saving resumes, so a caller recovering from a damaged file
+  // must have moved it aside first (settingsBackups.ts setAsideDamaged).
   const restore = useCallback((raw: Record<string, unknown> | null) => {
     const copy = raw ? structuredClone(raw) : {};
     setValues(mergeTweaks(defaults, raw && opts?.migrate ? opts.migrate(copy) : copy));
+    setLoadOk(true);
+    setHydrated(true);
+    setProblem(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -176,5 +214,5 @@ export function useTweaks<T extends Record<string, unknown>>(
     if (!loadOk) setRetryCount(n => n + 1);
     else setValues(prev => ({ ...prev }));
   };
-  return [values, setTweak, replaceAll, hydrated, { error, retry, restore }];
+  return [values, setTweak, replaceAll, hydrated, { error, problem, retry, restore }];
 }
