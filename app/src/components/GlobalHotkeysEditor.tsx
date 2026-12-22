@@ -49,7 +49,12 @@ export function GlobalHotkeysEditor({ value, problems, set, setRecording, accent
           <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minHeight: 32 }}>
             <span style={{ flex: '1 1 160px', fontSize: 12, color: 'rgba(255,255,255,0.8)' }}>{label}</span>
             <button
-              onClick={() => record(active ? null : id)}
+              // WebKit (macOS) does not focus a button on click, and recording
+              // lives on this button's key and blur events. While recording, a
+              // press must not take the focus away either, or it would end the
+              // recording and the click would start it again.
+              onMouseDown={(e) => { if (active) e.preventDefault(); }}
+              onClick={(e) => { e.currentTarget.focus(); record(active ? null : id); }}
               onKeyDown={onKeyDown(id)}
               onBlur={() => { if (active) record(null); }}
               aria-label={active ? `Press the shortcut for ${label}` : `${label}: ${keys ? hotkeyLabel(keys, IS_MAC) : 'no shortcut'}. Change it`}

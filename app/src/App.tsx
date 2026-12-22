@@ -2728,7 +2728,7 @@ export default function App() {
               setSelectedInstanceId(id);
               addedInLibraryRef.current = id;
             }}
-            onShowTile={(type) => { setShowContentLibrary(false); showTile(type); }}
+            onShowTile={(type) => { addedInLibraryRef.current = null; setShowContentLibrary(false); showTile(type); }}
             initialKind={libraryForTiles ? 'tile' : 'all'}
             onUse={(item) => {
               if (!performUse(item)) return false;
