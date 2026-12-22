@@ -6,6 +6,7 @@ import {
 } from '../state/staff';
 import { avatarSrc } from '../state/avatarUrl';
 import { BadgeChips } from '../market/BadgeChips';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -178,7 +179,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
         background: 'rgba(0,0,0,0.55)',
       }}
     >
-      <div
+      <ModalPanel label="Staff"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(960px, 94vw)', height: 'min(680px, 88vh)',
@@ -186,7 +187,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
           background: 'rgba(16,17,22,0.98)', border: '1px solid rgba(255,255,255,0.1)',
           backdropFilter: 'blur(18px)', overflow: 'hidden',
         }}
-      >{children}</div>
+      >{children}</ModalPanel>
     </div>
   );
 

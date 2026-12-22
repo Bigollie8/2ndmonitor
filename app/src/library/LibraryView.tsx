@@ -12,6 +12,7 @@ import { getSecret, bundleSecretKey } from '../state/secrets';
 import { TileCredentialPanel } from '../components/TileCredentialPanel';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -172,7 +173,7 @@ export function LibraryView({
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       background: 'rgba(0,0,0,0.5)',
     }} onClick={onClose}>
-      <div
+      <ModalPanel label="Library"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(760px, 92vw)', maxHeight: '86vh',
@@ -371,7 +372,7 @@ export function LibraryView({
             borderTop: '1px solid rgba(255,255,255,0.06)',
           }}>{mutations.notice}</div>
         )}
-      </div>
+      </ModalPanel>
 
       {/* The existing credential surface, unchanged. Config is per PLACED
           INSTANCE (see state/catalog.ts) so this catalog-level use passes an
@@ -386,7 +387,7 @@ export function LibraryView({
             background: 'rgba(0,0,0,0.55)',
           }}
         >
-          <div onClick={(e) => e.stopPropagation()} style={{
+          <ModalPanel label={`Set up ${setupFor.name}`} onClick={(e) => e.stopPropagation()} style={{
             width: 'min(420px, 92vw)', padding: 18, borderRadius: 12,
             background: 'rgba(18,20,26,0.98)', border: '1px solid rgba(255,255,255,0.1)',
           }}>
@@ -406,7 +407,7 @@ export function LibraryView({
                 void data.refreshInstalled();
               }}
             />
-          </div>
+          </ModalPanel>
         </div>
       )}
     </div>

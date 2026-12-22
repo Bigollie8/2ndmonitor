@@ -11,6 +11,7 @@ import {
 import { AccountSignIn } from './AccountSignIn';
 import { AccountPanel } from './AccountPanel';
 import { BadgeChips } from '../market/BadgeChips';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -182,7 +183,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
         background: 'rgba(0,0,0,0.5)',
       }}
     >
-      <div
+      <ModalPanel label="Your profile"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(560px, 92vw)', maxHeight: '86vh', minHeight: 320,
@@ -363,7 +364,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
             </div>
           </>
         )}
-      </div>
+      </ModalPanel>
     </div>
   );
 }

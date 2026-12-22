@@ -4,6 +4,7 @@ import type { VizMode } from '../types';
 import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
+import { ModalPanel } from './ModalPanel';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -72,7 +73,7 @@ export function VizGallery({
   const focusedStyle = focused ? vizStyles.find((s) => s.id === focused) : null;
 
   return (
-    <div onClick={onClose} style={{
+    <ModalPanel label="Visualizer gallery" onClick={onClose} style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-overlay, rgba(6,7,10,0.92))', backdropFilter: 'blur(20px)',
       overflowY: 'auto',
@@ -165,7 +166,7 @@ export function VizGallery({
       </div>
 
       {focusedStyle && (
-        <div onClick={() => setFocused(null)} style={{
+        <ModalPanel label={`${focusedStyle.label} preview`} onClick={() => setFocused(null)} style={{
           position: 'fixed', inset: 0, zIndex: 100,
           background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(12px)',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
@@ -207,9 +208,9 @@ export function VizGallery({
                 catalogRemoved={catalogRemoved} />
             )}
           </div>
-        </div>
+        </ModalPanel>
       )}
-    </div>
+    </ModalPanel>
   );
 }
 

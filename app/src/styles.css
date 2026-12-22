@@ -44,6 +44,8 @@ button {
 input:focus-visible, textarea:focus-visible, select:focus-visible {
   outline-offset: 0;
 }
+/* A dialog's panel holds focus only until the first Tab; no ring round it. */
+[data-modal-panel]:focus { outline: none; box-shadow: none; }
 /* Borderless input: the ring goes round its row. */
 .focus-row:focus-within {
   outline: 2px solid var(--focus, #fff);

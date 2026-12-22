@@ -3,6 +3,7 @@ import { useMarketplaceAuth } from '../state/marketplaceAuth';
 import { CreatorsDirectory } from './CreatorsDirectory';
 import { ForumView } from './ForumView';
 import { ShoutBox } from './ShoutBox';
+import { ModalPanel } from '../components/ModalPanel';
 
 type Tab = 'creators' | 'forum';
 
@@ -46,7 +47,7 @@ export function CommunityView({ accent, onClose, onOpenCreator }: {
         background: 'rgba(0,0,0,0.5)',
       }}
     >
-      <div
+      <ModalPanel label="Community"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(1040px, 94vw)', height: 'min(700px, 88vh)',
@@ -88,7 +89,7 @@ export function CommunityView({ accent, onClose, onOpenCreator }: {
             <ShoutBox accent={accent} signedIn={signedIn} />
           </div>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

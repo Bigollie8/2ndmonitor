@@ -30,6 +30,7 @@ import { authorIndexOf } from '../state/authorIndex';
 import { planMultiInstall, type InstallPlan } from '../state/installPlan';
 import { fetchFeedIds } from '../state/social';
 import { feedShelf } from '../state/socialFeed';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -536,7 +537,7 @@ export function MarketView({
           : <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>{gridBody}</div>;
 
   return (
-    <div style={{
+    <ModalPanel label="Marketplace" style={{
       position: 'fixed', inset: 0, zIndex: 60,
       display: 'flex', flexDirection: 'column',
       background: 'rgba(9,10,13,0.97)',
@@ -636,7 +637,7 @@ export function MarketView({
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           background: 'rgba(0,0,0,0.55)',
         }}>
-          <div style={{
+          <ModalPanel label={`Install ${confirming.item.name}`} style={{
             width: 380, padding: 18, borderRadius: 12,
             background: 'rgba(18,20,26,0.98)', border: '1px solid rgba(255,255,255,0.1)',
           }}>
@@ -677,9 +678,9 @@ export function MarketView({
                 }}
               >Install</button>
             </div>
-          </div>
+          </ModalPanel>
         </div>
       )}
-    </div>
+    </ModalPanel>
   );
 }

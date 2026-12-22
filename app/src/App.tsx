@@ -96,6 +96,7 @@ import { TileFrame } from './components/TileFrame';
 import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
+import { ModalPanel } from './components/ModalPanel';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -1340,7 +1341,10 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showSwitcher, editMode, showOnboarding, showGallery, showSettings, showContentLibrary, showShortcuts, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
+  }, [showSwitcher, editMode, showOnboarding, showGallery, showSettings, showContentLibrary, showShortcuts,
+    // Escape reads these too; without them it kept a stale copy and ignored
+    // an open Community, Profile, Notifications or Staff panel.
+    showMarket, showProfile, showNotifications, showAdmin, showCommunity, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
     // Arrow-key nudge (0.8.4). Everything else it needs (live tiles, canvas,
     // top inset) is read through refs, because those are declared further down
     // the component body than this listener is bound.
@@ -1883,6 +1887,9 @@ export default function App() {
         width: '100%', height: '100%',
         background: 'var(--surface-canvas, #06070a)', position: 'relative', overflow: 'hidden',
       }}>
+        {/* Goes inert while a dialog is open (see ModalPanel). display:contents
+            so the bars and tiles still lay out against the canvas root. */}
+        <div data-modal-background style={{ display: 'contents' }}>
         {isPhone && (
           <PhoneDashboard
             accent={accent}
@@ -1998,6 +2005,7 @@ export default function App() {
           audioSource={t.vizAudioSource}
           streamer={t.streamerMode}
         />}
+        </div>
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
       </div>}
@@ -2368,6 +2376,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
     onMenuOpenChange?.(menuOpen);
   }, [menuOpen, onMenuOpenChange]);
 
+  /** For items that open a dialog: they unmount with the menu, so hand focus
+   *  to the menu button first and the dialog can give it back there. */
+  const closeMenuForDialog = () => {
+    setMenuOpen(false);
+    menuRef.current?.querySelector('button')?.focus();
+  };
+
   const ghostButton: React.CSSProperties = {
     padding: '5px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
     background: 'transparent', color: 'rgba(255,255,255,0.7)',
@@ -2395,7 +2410,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       // is treated as focus-left. Because focus can never land on an
       // invisible control, no aria-hidden/inert juggling is needed — the
       // bar is guaranteed visible before anything inside it can be focused.
-      onFocusCapture={onBarEnter}
+      // Keyboard focus only: a closing dialog hands focus back to the button
+      // that opened it, and for a mouse user that must not pin the bar open.
+      onFocusCapture={(e) => { if (e.target.matches(':focus-visible')) onBarEnter(); }}
       onBlurCapture={(e) => {
         const next = e.relatedTarget as Node | null;
         if (next === null || !e.currentTarget.contains(next)) onBarLeave();
@@ -2523,7 +2540,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
           }}>
             <button
-              onClick={() => { setMenuOpen(false); onOnboarding(); }}
+              onClick={() => { closeMenuForDialog(); onOnboarding(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
@@ -2532,7 +2549,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>↻</span>
             </button>
             <button
-              onClick={() => { setMenuOpen(false); onShortcuts(); }}
+              onClick={() => { closeMenuForDialog(); onShortcuts(); }}
               style={menuItem}
               onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
@@ -2675,7 +2692,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div
+      <ModalPanel label="Keyboard shortcuts"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 420, maxWidth: 'calc(100vw - 48px)',
@@ -2709,7 +2726,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
             <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)' }}>{desc}</span>
           </div>
         ))}
-      </div>
+      </ModalPanel>
     </div>
   );
 }

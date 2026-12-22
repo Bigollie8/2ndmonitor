@@ -8,6 +8,7 @@ import {
   DEFAULT_ICONS,
 } from '../state/actions';
 import type { Profile } from '../types';
+import { ModalPanel } from './ModalPanel';
 
 const KIND_LABELS: Record<ActionConfig['kind'], string> = {
   spotifyPlayPause: '🎵 Spotify play/pause',
@@ -166,7 +167,7 @@ export function StreamDeckActionPicker({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div
+      <ModalPanel label={initial ? 'Edit button' : 'Add button'}
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(440px, 90%)', maxHeight: '85%',
@@ -359,7 +360,7 @@ export function StreamDeckActionPicker({
             }}
           >Save</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>,
     document.body,
   );

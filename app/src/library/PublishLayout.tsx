@@ -4,6 +4,7 @@ import { toPublishedLayout, layoutDependencies, type PublishSource } from '../st
 import { wireframePngBase64 } from '../state/layoutPreviewPng';
 import { wireframeDataUri } from '../state/layoutWireframe';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -82,7 +83,7 @@ export function PublishLayout({
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       background: 'rgba(0,0,0,0.55)',
     }}>
-      <div style={{
+      <ModalPanel label={`Publish ${layoutName}`} style={{
         width: 'min(520px, 94vw)', maxHeight: '86vh', overflowY: 'auto', padding: 18,
         borderRadius: 12, background: 'rgba(18,20,26,0.98)',
         border: '1px solid rgba(255,255,255,0.1)',
@@ -179,7 +180,7 @@ export function PublishLayout({
             }}
           >{busy ? 'Publishing…' : 'Publish'}</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

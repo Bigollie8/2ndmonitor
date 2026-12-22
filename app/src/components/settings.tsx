@@ -24,6 +24,7 @@ import {
 import { PresetCloudSync } from './PresetCloudSync';
 import { PhonePanel } from './PhonePanel';
 import { isPhone } from '../phone/env';
+import { ModalPanel } from './ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -645,7 +646,7 @@ export function SettingsWindow({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div style={{
+      <ModalPanel label="Settings" style={{
         // FIXED height (0.9.6): the box used to fit its content, so clicking
         // between a short category (Advanced) and a tall one (Appearance)
         // visibly grew and shrank the whole dialog. min===max pins it; the
@@ -673,7 +674,7 @@ export function SettingsWindow({
           flexShrink: 0,
         }}>
           <div style={{ width: 8, height: 8, borderRadius: 2, background: accent }} />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>Settings</span>
+          <h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Settings</h1>
           <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: MONO }}>⌘,</span>
           <div style={{ flex: 1 }} />
           <input
@@ -713,6 +714,7 @@ export function SettingsWindow({
               return (
                 <button
                   key={p.id}
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => { setActivePane(p.id); setQuery(''); }}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 8,
@@ -724,7 +726,7 @@ export function SettingsWindow({
                     fontWeight: active ? 600 : 400,
                   }}
                 >
-                  <span style={{ width: 14, textAlign: 'center', fontSize: 12 }}>{p.icon}</span>
+                  <span aria-hidden style={{ width: 14, textAlign: 'center', fontSize: 12 }}>{p.icon}</span>
                   {p.title}
                 </button>
               );
@@ -757,7 +759,7 @@ export function SettingsWindow({
             )}
           </div>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }
@@ -787,14 +789,14 @@ export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[
 
 function PaneHeading({ icon, title }: { icon: string; title: string }) {
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4,
+    <h2 style={{
+      display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 4px',
       fontSize: 10, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
       color: 'rgba(255,255,255,0.4)',
     }}>
-      <span style={{ fontSize: 11 }}>{icon}</span>
+      <span aria-hidden style={{ fontSize: 11 }}>{icon}</span>
       {title}
-    </div>
+    </h2>
   );
 }
 

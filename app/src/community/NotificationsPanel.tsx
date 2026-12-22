@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { fetchNotifications, markRead, type Notification } from '../state/social';
 import { avatarSrc } from '../state/avatarUrl';
+import { ModalPanel } from '../components/ModalPanel';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -76,7 +77,7 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
         background: 'rgba(0,0,0,0.35)', paddingTop: 46, paddingRight: 14,
       }}
     >
-      <div
+      <ModalPanel label="Notifications"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(380px, 92vw)', maxHeight: '76vh',
@@ -168,7 +169,7 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
             ))
           )}
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { ProfilePreview } from './profile';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
 import type { WeatherLocation } from '../types';
+import { ModalPanel } from './ModalPanel';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -35,7 +36,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
   });
 
   return (
-    <div style={{
+    <ModalPanel label="Set up your dashboard" style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-canvas, #06070a)',
       display: 'flex', flexDirection: 'column',
@@ -103,7 +104,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
           }}>Launch Hub →</button>
         )}
       </div>
-    </div>
+    </ModalPanel>
   );
 }
 

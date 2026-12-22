@@ -9,6 +9,7 @@ import {
 } from '../state/profileIO';
 import { TILE_META } from '../state/tileMeta';
 import type { BuiltinTileType } from '../state/layout';
+import { ModalPanel } from './ModalPanel';
 
 const CARD_PALETTE = [
   '#a78bfa', '#f59e0b', '#22d3ee', '#22c55e',
@@ -175,7 +176,7 @@ export function ProfileSwitcher({
       background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(12px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <ModalPanel label="Switch profile" onClick={(e) => e.stopPropagation()} style={{
         width: 1600, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto', padding: 32, borderRadius: 18,
         background: 'var(--surface-overlay, rgba(15,17,22,0.95))',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -323,7 +324,7 @@ export function ProfileSwitcher({
             onCancel={() => setImportPending(null)}
           />
         )}
-      </div>
+      </ModalPanel>
     </div>
   );
 }
@@ -473,7 +474,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
       background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <ModalPanel label={`Import ${parsed.name}`} onClick={(e) => e.stopPropagation()} style={{
         maxHeight: '88vh', overflowY: 'auto', width: 480, maxWidth: 'calc(100vw - 48px)', padding: 20, borderRadius: 12,
         background: 'var(--surface-overlay, rgba(20,22,28,0.96))',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -509,7 +510,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
             }}
           >Import</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }
