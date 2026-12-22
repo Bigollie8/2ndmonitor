@@ -41,7 +41,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
   return (
     <HFTile title="Gold" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 12,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 8,
       }}>
         <TileBody

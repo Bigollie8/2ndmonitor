@@ -1,22 +1,29 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { HFTile } from './tiles';
 import type { Density } from '../types';
 import { RetryButton } from './tileStates';
-import { type Weather, useWeather } from '../state/tauri';
+import { useWeather } from '../state/tauri';
 import { weatherView } from '../state/weatherView';
 import { CityPrompt } from './CityPrompt';
+import { WeatherIcon, WeatherScene } from './SkyScene';
+import { currentSunPhase, solarTimes } from '../state/solar';
+import { isNightHour } from '../state/sky';
 import type { WeatherLocation } from '../types';
 import { redactLocation } from '../state/streamer';
 import { formatClockParts, formatHourLabel } from '../state/dateTime';
 import { formatTemp, type TempUnit, formatWind, type WindUnit } from '../state/units';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 
-function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity }: {
+function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity, location, sceneMoving }: {
   density: Density; accent: string; accent2: string; streamer?: boolean;
   /** No city chosen yet — ask for one instead of loading forever. */
   needsCity: boolean;
   /** Absent on the phone, where the forecast is for the PC's city. */
   onPickCity?: (loc: WeatherLocation) => void;
+  /** Where the forecast is for: decides day, dusk or night in the scene. */
+  location: WeatherLocation;
+  /** Clouds, rain and snow may move. Off in Battery mode and behind overlays. */
+  sceneMoving: boolean;
   /** Resolved platform clock format (0.7.2 §3) — resolveHour12 in App. */
   hour12: boolean;
   /** Resolved platform temperature unit — resolveTempUnit in App. */
@@ -41,7 +48,14 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   const view = weather ? weatherView(weather, time.getTime()) : null;
   const dateLabel = time.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 
-  const grad = bgFor(weather, accent, accent2);
+  const minute = Math.floor(time.getTime() / 60_000);
+  const phase = useMemo(() => {
+    const at = new Date(minute * 60_000);
+    return currentSunPhase(at, solarTimes(location.lat, location.lon, at));
+  }, [minute, location.lat, location.lon]);
+  const nightHours = useMemo(() => new Set((weather?.hourly ?? [])
+    .filter((h) => isNightHour(h.iso, weather?.utc_offset_seconds, location.lat, location.lon))
+    .map((h) => h.iso)), [weather, location.lat, location.lon]);
 
   return (
     <HFTile
@@ -52,17 +66,22 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           {weather ? <span title={view?.staleText ?? undefined}>{redactLocation(weather.location, streamer)}</span> : ''}
         </span>
       }
-      style={{ height: '100%' }}
+      bodyPadding="none"
+      // The scene is opaque, so blurring what is behind it would only cost GPU
+      // time, and again for every step the clouds take.
+      style={{ height: '100%', backdropFilter: 'none', WebkitBackdropFilter: 'none' }}
       source={{ id: poll.healthId }}
     >
+      {weather
+        ? <WeatherScene code={weather.current_code} windMph={weather.wind_mph} phase={phase} moving={sceneMoving} />
+        : <div style={{ position: 'absolute', inset: 0, background: `linear-gradient(135deg, ${accent}18, ${accent2}10), #0a0c11` }} />}
       <div style={{
         position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-        background: grad,
         overflow: 'hidden',
       }}>
         {/* TOP — clock + current conditions */}
         {narrow ? (
-          <div style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: 8, padding: '12px 14px 8px' }}>
+          <div style={{ flex: '0 0 auto', display: 'flex', flexDirection: 'column', gap: 8, padding: '12px var(--tile-pad) 8px' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
               <span style={{ fontSize: 44, fontWeight: 700, fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)', letterSpacing: '-0.04em', lineHeight: 0.9, color: '#fff' }}>{clock.hm}</span>
               <span style={{ fontSize: 18, fontWeight: 500, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: accent, lineHeight: 1 }}>:{ss}</span>
@@ -71,7 +90,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             </div>
             {weather ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 34, lineHeight: 1 }}>{weather.current_icon}</span>
+                <WeatherIcon code={weather.current_code} night={phase === 'night'} size={40} />
                 <span style={{ fontSize: 38, fontWeight: 700, color: '#fff', fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)', lineHeight: 0.9, letterSpacing: '-0.04em' }}>
                   {formatTemp(weather.current_temp_f, 'f', tempUnit)}
                 </span>
@@ -93,7 +112,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             )}
           </div>
         ) : (
-        <div style={{ flex: '0 0 auto', display: 'flex', padding: '14px 14px 6px', gap: 14, minHeight: 0 }}>
+        <div style={{ flex: '0 0 auto', display: 'flex', padding: '14px var(--tile-pad) 6px', gap: 14, minHeight: 0 }}>
           {/* Left: time + date */}
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', minWidth: 0 }}>
             <div>
@@ -139,8 +158,8 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           }}>
             {weather ? (
               <>
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-                  <span style={{ fontSize: 56, lineHeight: 1 }}>{weather.current_icon}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <WeatherIcon code={weather.current_code} night={phase === 'night'} size={60} />
                   <span style={{
                     fontSize: 64, fontWeight: 700, color: '#fff',
                     fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)',
@@ -184,7 +203,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           overflowX: narrow ? 'auto' : 'hidden', overflowY: 'hidden',
         }}>
           {(view?.hourly.length ? view.hourly : Array.from({ length: 12 }, () => null)).slice(0, 12).map((h, i) => (
-            <HourlyCell key={i} hour={h} accent={accent2} isNow={i === 0 && view?.firstHourIsNow !== false} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} />
+            <HourlyCell key={i} hour={h} night={nightHours.has(h?.iso)} accent={accent2} isNow={i === 0 && view?.firstHourIsNow !== false} hour12={hour12} tempUnit={tempUnit} fixedWidth={narrow ? 52 : undefined} />
           ))}
         </div>
 
@@ -216,8 +235,9 @@ function ForecastPending({ poll }: { poll: { error: string | null; refresh: () =
 }
 
 function HourlyCell({
-  hour, accent, isNow, hour12, tempUnit, fixedWidth,
+  hour, night, accent, isNow, hour12, tempUnit, fixedWidth,
 }: {
+  night: boolean;
   /** Phone: cells keep this width and the strip scrolls. */
   fixedWidth?: number;
   hour: import('../state/tauri').HourForecast | null;
@@ -244,7 +264,7 @@ function HourlyCell({
       }}>
         {isNow ? 'NOW' : hourLabelOf(hour, hour12)}
       </span>
-      <span style={{ fontSize: 18, lineHeight: 1 }}>{hour?.icon ?? '·'}</span>
+      {hour ? <WeatherIcon code={hour.code} night={night} size={20} /> : <span style={{ fontSize: 18, lineHeight: 1 }}>·</span>}
       <span style={{
         fontSize: 11, fontWeight: 700, color: '#fff',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -300,7 +320,7 @@ function ForecastDay({
       }}>
         {day?.day_of_week ?? '—'}
       </span>
-      <span style={{ fontSize: 22, lineHeight: 1 }}>{day?.icon ?? '·'}</span>
+      {day ? <WeatherIcon code={day.code} size={24} label={day.label} /> : <span style={{ fontSize: 22, lineHeight: 1 }}>·</span>}
       <div style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', gap: stacked ? 1 : 6, alignItems: stacked ? 'center' : 'baseline', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}
@@ -316,43 +336,6 @@ function ForecastDay({
 function weekNumber(d: Date): number {
   const onejan = new Date(d.getFullYear(), 0, 1);
   return Math.ceil(((d.getTime() - onejan.getTime()) / 86400000 + onejan.getDay() + 1) / 7);
-}
-
-/**
- * Background gradient picks up the dominant weather mood — sunny gets warm,
- * rainy gets cool blue, snow gets pale, etc. Falls back to the global accent
- * gradient when we don't have weather yet.
- */
-function bgFor(weather: Weather | null, accent: string, accent2: string): string {
-  if (!weather) {
-    return `linear-gradient(135deg, ${accent}18, ${accent2}10), #0a0c11`;
-  }
-  const code = weather.current_code;
-  // Sunny / clear
-  if (code === 0 || code === 1) {
-    return 'radial-gradient(ellipse at 80% 0%, rgba(251,191,36,0.18), transparent 55%), linear-gradient(135deg, #1a1814 0%, #0a0c11 60%)';
-  }
-  // Partly cloudy
-  if (code === 2 || code === 3) {
-    return 'radial-gradient(ellipse at 75% 10%, rgba(186,210,255,0.10), transparent 60%), linear-gradient(135deg, #131820 0%, #0a0c11 60%)';
-  }
-  // Fog
-  if (code === 45 || code === 48) {
-    return 'radial-gradient(ellipse at 50% 30%, rgba(180,180,180,0.13), transparent 70%), #11141a';
-  }
-  // Rain / showers
-  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
-    return 'radial-gradient(ellipse at 60% 0%, rgba(96,165,250,0.18), transparent 55%), linear-gradient(135deg, #0e1722 0%, #0a0c11 60%)';
-  }
-  // Snow
-  if (code >= 71 && code <= 86) {
-    return 'radial-gradient(ellipse at 50% 0%, rgba(220,231,255,0.18), transparent 55%), linear-gradient(135deg, #131822 0%, #0a0c11 60%)';
-  }
-  // Thunderstorm
-  if (code === 95 || code === 96 || code === 99) {
-    return 'radial-gradient(ellipse at 70% 0%, rgba(167,139,250,0.22), transparent 55%), linear-gradient(135deg, #0c0e18 0%, #06070a 60%)';
-  }
-  return `linear-gradient(135deg, ${accent}18, ${accent2}10), #0a0c11`;
 }
 
 /** Memoised (0.7.3 P2): App re-renders on any tweak change, and this tile's

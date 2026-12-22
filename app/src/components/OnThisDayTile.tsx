@@ -41,7 +41,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
   );
 
   return (
-    <HFTile title="On this day" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId, staleAfterMs: 24 * 60 * 60 * 1000 }}>
+    <HFTile title="On this day" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId, staleAfterMs: 24 * 60 * 60 * 1000 }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
@@ -70,7 +70,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
         </div>
         <div style={{
           flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto',
-          padding: '6px 10px',
+          padding: '6px calc(var(--tile-pad) / var(--tile-zoom))', zoom: 'var(--tile-zoom)',
         }}>
           <TileBody
             poll={poll}

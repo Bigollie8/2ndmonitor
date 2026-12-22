@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HFTile } from './tiles';
 import {
   type StockQuote,
@@ -8,7 +8,7 @@ import {
   quoteErrorLabel,
 } from '../state/stocks';
 import { usePoll } from '../state/usePoll';
-import { TileBody, TileEmpty } from './tileStates';
+import { TileBody, TileNeedsSetup } from './tileStates';
 import type { Density } from '../types';
 
 const REFRESH_MS = 60 * 1000;
@@ -42,6 +42,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
 
   const [draft, setDraft] = useState<string>('');
   const [showEdit, setShowEdit] = useState<boolean>(false);
+  useEffect(() => { if (!editing) setShowEdit(false); }, [editing]);
 
   const addSymbol = () => {
     const s = draft.trim().toUpperCase();
@@ -63,7 +64,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
         fontSize: 10, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{parsed.symbols.length} {parsed.symbols.length === 1 ? 'ticker' : 'tickers'}</span>
-      {editing && (
+      {(editing || showEdit) && (
         <button
           onClick={() => setShowEdit((v) => !v)}
           style={{
@@ -82,12 +83,12 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   return (
     <HFTile title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 4,
-        overflow: 'hidden',
       }}>
         {parsed.symbols.length === 0 && (
-          <TileEmpty icon="▲" line="No tickers. Add some in edit mode." />
+          !showEdit && <TileNeedsSetup accent={accent} line="Follow the prices of the stocks you pick."
+            buttonLabel="Add a ticker →" onSetup={() => setShowEdit(true)} />
         )}
         <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
           {parsed.symbols.length > 0 && (
@@ -102,14 +103,14 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
                   symbol={sym}
                   quote={quotes.find((x) => x.symbol === sym)}
                   accent={accent}
-                  showRemove={editing && showEdit}
+                  showRemove={showEdit}
                   onRemove={() => removeSymbol(sym)}
                 />
               ))}
             </TileBody>
           )}
         </div>
-        {editing && showEdit && (
+        {showEdit && (
           <div style={{
             display: 'flex', gap: 6, paddingTop: 6,
             borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0,

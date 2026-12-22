@@ -102,9 +102,8 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
       onSettings={ready ? () => setSetupOpen((v) => !v) : undefined}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {loaded && !configured && isPhone && (
           <TileNeedsSetup line="Connect Home Assistant on the PC, then reopen this page. The access token stays there." />

@@ -3,7 +3,9 @@ import { isAppHidden } from '../state/framePace';
 import { useSpectrumDemand } from '../state/spectrumDemand';
 import { startFrameLoop } from '../state/frameLoop';
 import { playbackPosition } from '../state/playbackProgress';
+import { playerLayout } from '../state/playerLayout';
 import { PlaybackProgress } from './playback-progress';
+import { ArtBackdrop } from './art-backdrop';
 import { getVizMaxFps } from './viz';
 import React, { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
@@ -22,12 +24,12 @@ import { IS_MAC } from '../state/platform';
 import { Slider } from './Slider';
 import { PlayButton } from './PlayButton';
 import { CoverArt, TrackText } from './CoverArt';
-import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { busiestMetric, countTo, loadColor, sysmonLayout, type SysmonMetric } from '../state/sysmonView';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
 export function HFTile({
-  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings,
+  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, bodyPadding = 'normal',
 }: {
   title?: React.ReactNode;
   badge?: React.ReactNode;
@@ -44,16 +46,30 @@ export function HFTile({
   source?: TileSource;
   /** Reopens the tile's setup. Adds a gear to the header, shown on hover. */
   onSettings?: () => void;
+  /** 'none' for maps, pictures and tiles with full-width bars. Those pad their
+   *  own text with var(--tile-pad). */
+  bodyPadding?: 'normal' | 'none';
 }) {
   const D = getDensity(density);
   const [hovered, setHovered] = useState(false);
   const bodyStyle: React.CSSProperties = { flex: 1, minHeight: 0, position: 'relative' };
+  const body = bodyPadding === 'none' ? children : (
+    <div style={{ position: 'absolute', inset: 0, padding: 'var(--tile-pad)' }}>
+      <div style={{
+        position: 'relative', width: '100%', height: '100%',
+        ...(D.zoom === 1 ? null : { zoom: D.zoom }),
+        '--tile-state-pad': '0px',
+      } as React.CSSProperties}>{children}</div>
+    </div>
+  );
   return (
     <div
       onClick={onClick}
       onMouseEnter={onSettings && (() => setHovered(true))}
       onMouseLeave={onSettings && (() => setHovered(false))}
       style={{
+      '--tile-pad': `${D.pad}px`,
+      '--tile-zoom': D.zoom,
       background: 'var(--surface-tile, rgba(22,24,30,0.78))',
       backdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
       WebkitBackdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
@@ -68,12 +84,12 @@ export function HFTile({
       // state cues (selection, needs-attention, live meters).
       boxShadow: 'var(--tile-shadow, 0 8px 24px -8px rgba(0,0,0,0.4))',
       ...style,
-    }}>
+    } as React.CSSProperties}>
       {!noHead && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8,
           padding: `${D.headerPad}px ${D.pad}px`,
-          fontSize: 10, color: 'rgba(255,255,255,0.55)',
+          fontSize: D.fontTitle, color: 'rgba(255,255,255,0.55)',
           letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600,
           flexShrink: 0,
         }}>
@@ -99,8 +115,8 @@ export function HFTile({
         </div>
       )}
       {source
-        ? <StaleBody source={source} style={bodyStyle}>{children}</StaleBody>
-        : <div style={bodyStyle}>{children}</div>}
+        ? <StaleBody source={source} style={bodyStyle}>{body}</StaleBody>
+        : <div style={bodyStyle}>{body}</div>}
     </div>
   );
 }
@@ -155,6 +171,7 @@ export function SpotifyTile({ density, accent, accent2, track, playback, sourceA
       title="Now playing"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -163,7 +180,7 @@ export function SpotifyTile({ density, accent, accent2, track, playback, sourceA
           {tab === 'now' && (
             <SpotifyNowView
               accent={accent} accent2={accent2} track={track}
-              playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef}
+              playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef} withLyrics
             />
           )}
           {tab === 'lyrics' && <SpotifyLyricsView accent={accent} track={track} playback={playback} />}
@@ -201,6 +218,7 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
       title="Player"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -226,6 +244,7 @@ export function MusicLyricsTile({ density, accent, liveTrack, playback, sourceAp
       title="Lyrics"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -248,6 +267,7 @@ export function MusicQueueTile({ density, accent, playback, sourceAppId }: {
       title="Up next"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -341,11 +361,13 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
  *  footer variant — "music controller should always be visible on tabs".
  *  GSMTC-backed, so it works for every media source the tile supports, not
  *  just Spotify. */
-function MediaTransportRow({ playback, compact, bare }: {
+function MediaTransportRow({ playback, compact, bare, playOnly }: {
   playback?: Playback | null;
   compact?: boolean;
   /** Inline in the sideways player: full-size play button, no row padding. */
   bare?: boolean;
+  /** Just play/pause, for a player too small for more. */
+  playOnly?: boolean;
 }) {
   const side = compact || bare ? 26 : 32;
   const main = compact ? 32 : bare ? 40 : 44;
@@ -364,19 +386,19 @@ function MediaTransportRow({ playback, compact, bare }: {
       padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      <button title="Previous" aria-label="Previous track" onClick={() => press(mediaControls.previous)} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
+      {!playOnly && <button title="Previous" aria-label="Previous track" onClick={() => press(mediaControls.previous)} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>}
       <PlayButton
         playback={playback} size={compact ? 13 : 16} onResult={report}
         style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)' }}
       />
-      <button title="Next" aria-label="Next track" onClick={() => press(mediaControls.next)} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      {!playOnly && <button title="Next" aria-label="Next track" onClick={() => press(mediaControls.next)} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>}
       {error && <div role="alert" style={{ flexBasis: '100%', textAlign: 'center', fontSize: 10.5, lineHeight: 1.4, color: '#fca5a5', padding: '0 8px' }}>{error}</div>}
     </div>
   );
 }
 
 /** Live size of an element, for layouts that depend on the room they get. */
-function useElementSize() {
+export function useElementSize() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -392,10 +414,6 @@ function useElementSize() {
   return [ref, size] as const;
 }
 
-/** Below this body height the stacked player squeezes its artwork to a sliver
- *  and pushes the play button out of view, so it turns sideways instead. */
-const PLAYER_STACKED_MIN_H = 260;
-
 /** Mounted only while there is no track, so its listener costs nothing else. */
 function NothingPlaying() {
   const missing = whyMissing(useCapabilities(), 'nowPlaying');
@@ -410,13 +428,24 @@ function NothingPlaying() {
   );
 }
 
-function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef }: {
+const ellipsis: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+
+function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef, withLyrics = false }: {
   accent: string; accent2: string; track: Track | null;
   playback?: Playback | null;
   sourceKind: MediaSourceKind;
   spectrumRef?: MutableRefObject<SpectrumState>;
+  /** Show the lyrics beside the player when there is room for both. */
+  withLyrics?: boolean;
 }) {
   const [bodyRef, body] = useElementSize();
+  const layout = playerLayout(body.w, body.h);
+  const room = withLyrics && layout.kind === 'wide';
+  const lyricsState = lyricsViewState(useLyrics(room), trackKeyOf(track));
+  // Kept while the next song's lyrics load, so a skip does not re-lay the tile.
+  const hadLyrics = useRef(false);
+  const lyricsBeside = room && (lyricsState === 'found' || (lyricsState === 'loading' && hadLyrics.current));
+  useEffect(() => { hadLyrics.current = lyricsBeside; }, [lyricsBeside]);
   const fill: React.CSSProperties = { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' };
   if (!track) {
     return (
@@ -432,65 +461,118 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
       </div>
     );
   }
-  const sideways = body.h > 0 && body.h < PLAYER_STACKED_MIN_H;
   const song = `${track.title}|${track.artist}`;
+
+  if (layout.kind === 'mini') {
+    return (
+      <div ref={bodyRef} style={{ ...fill, position: 'relative', isolation: 'isolate' }}>
+        <CoverArt cover={track.cover} style={{ position: 'absolute', inset: 0, zIndex: -1, opacity: 0.45 }} />
+        <div style={{ position: 'absolute', inset: 0, zIndex: -1, background: 'rgba(8,9,12,0.5)' }} />
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 var(--tile-pad)' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <TrackText song={song}>
+              <div title={track.title} style={{ fontSize: 13, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.8)', ...ellipsis }}>{track.artist}</div>
+            </TrackText>
+          </div>
+          <MediaTransportRow playback={playback} bare playOnly={body.w < 260} />
+        </div>
+      </div>
+    );
+  }
+
+  const art = (size: React.CSSProperties) => (
+    <CoverArt cover={track.cover} style={{
+      aspectRatio: '1 / 1',
+      borderRadius: 12,
+      boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
+      ...size,
+    }}>
+      {!track.cover.startsWith('center') && (
+        <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
+      )}
+    </CoverArt>
+  );
+  const info = (
+    <div style={{ padding: '0 var(--tile-pad)', flexShrink: 0, textAlign: 'center' }}>
+      <TrackText song={song}>
+      <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+      <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
+      {track.album && (
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, ...ellipsis }}>{track.album}</div>
+      )}
+      </TrackText>
+    </div>
+  );
+  const progress = (
+    <div style={{ padding: '10px var(--tile-pad) 6px', flexShrink: 0 }}>
+      <PlaybackProgress playback={playback ?? null} trackKey={trackKeyOf(track)} accent={accent} accent2={accent2} variant="stacked" />
+    </div>
+  );
+  const extras = <>
+    {/* Spotify Web API volume — only meaningful when Spotify is the source.
+     *  For Apple Music / browser playback / etc. the user adjusts volume
+     *  through the system mixer (or the audio mixer tile). */}
+    {sourceKind === 'spotify' && layout.volume && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
+    {/* Mini reactive visualizer */}
+    {spectrumRef && layout.meter && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+  </>;
+  const column = <>
+    {/* Big album art */}
+    <div style={{
+      flex: '1 1 auto',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
+    }}>
+      {art({ height: '100%', maxHeight: Math.min(230, body.w - 24) })}
+    </div>
+    {info}
+    {progress}
+    <MediaTransportRow playback={playback} />
+    {extras}
+  </>;
+
   return (
-    <div ref={bodyRef} style={fill}>
-      {sideways && (
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px 14px 0' }}>
+    <div ref={bodyRef} style={{ ...fill, position: 'relative', isolation: 'isolate' }}>
+      {/* Faint enough that muted text stays readable over a white cover. */}
+      <ArtBackdrop cover={track.cover} style={{ zIndex: -1, mixBlendMode: 'normal', opacity: 0.16 }} />
+      {layout.kind === 'row' && <>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px var(--tile-pad) 0' }}>
           {body.w >= 320 && (
             <CoverArt cover={track.cover} style={{ width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0 }} />
           )}
           <div style={{ flex: 1, minWidth: 0 }}>
             <TrackText song={song}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+              <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
             </TrackText>
           </div>
           <MediaTransportRow playback={playback} bare />
         </div>
-      )}
-      {!sideways && <>
-      {/* Big album art */}
-      <div style={{
-        flex: '1 1 auto',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
-      }}>
-        <CoverArt cover={track.cover} style={{
-          aspectRatio: '1 / 1',
-          maxWidth: 'min(100%, 230px)', maxHeight: '100%', width: '100%',
-          borderRadius: 12,
-          boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
-        }}>
-          {!track.cover.startsWith('center') && (
-            <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
-          )}
-        </CoverArt>
-      </div>
-      {/* Track info */}
-      <div style={{ padding: '0 14px', flexShrink: 0, textAlign: 'center' }}>
-        <TrackText song={song}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-        <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
-        {track.album && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
-        )}
-        </TrackText>
-      </div>
+        {progress}
+        {extras}
       </>}
-      {/* Progress + time */}
-      <div style={{ padding: '10px 14px 6px', flexShrink: 0 }}>
-        <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="stacked" />
-      </div>
-      {/* Controls */}
-      {!sideways && <MediaTransportRow playback={playback} />}
-      {/* Spotify Web API volume — only meaningful when Spotify is the source.
-       *  For Apple Music / browser playback / etc. the user adjusts volume
-       *  through the system mixer (or the audio mixer tile). */}
-      {sourceKind === 'spotify' && (!sideways || body.h >= 150) && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
-      {/* Mini reactive visualizer */}
-      {spectrumRef && (!sideways || body.h >= 190) && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+      {layout.kind === 'stacked' && column}
+      {layout.kind === 'wide' && (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {lyricsBeside ? <>
+            <div style={{ width: '42%', maxWidth: 380, display: 'flex', flexDirection: 'column', minHeight: 0 }}>{column}</div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--hairline, rgba(255,255,255,0.06))' }}>
+              <SpotifyLyricsView accent={accent} track={track} playback={playback} />
+            </div>
+          </> : <>
+            <div style={{ flex: '0 1 auto', maxWidth: '50%', padding: 'var(--tile-pad)', display: 'flex', alignItems: 'center' }}>
+              {art({ width: Math.min(body.h - 32, body.w * 0.5 - 32) })}
+            </div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              {info}
+              {progress}
+              <MediaTransportRow playback={playback} />
+              {extras}
+            </div>
+          </>}
+        </div>
+      )}
     </div>
   );
 }
@@ -863,7 +945,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   if (lyrics.syncedLines.length > 0) {
     return (
       <div ref={containerRef} key={key} style={{
-        flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
+        flex: 1, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
         scrollBehavior: 'smooth',
@@ -895,7 +977,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   // Plain-text fallback
   return (
     <div key={key} style={{
-      flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
+      flex: 1, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: 12, lineHeight: 1.7, color: 'rgba(255,255,255,0.7)',
     }}>
@@ -947,7 +1029,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
     <div
       title={hint ?? undefined}
       style={{
-        padding: '2px 14px 8px',
+        padding: '2px var(--tile-pad) 8px',
         flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
@@ -1156,10 +1238,10 @@ export function NotesTile({
       style={{ height: '100%' }}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 10, fontSize: 11,
+        position: 'absolute', inset: 0, fontSize: 11,
         color: 'rgba(255,255,255,0.85)', lineHeight: 1.5,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        display: 'flex', flexDirection: 'column', gap: 2, overflow: 'hidden',
+        display: 'flex', flexDirection: 'column', gap: 2,
       }}>
         {reminder && (
           <div style={{
@@ -1393,126 +1475,230 @@ export function NotesTile({
 }
 
 // ── Sysmon ───────────────────────────────────────────────────────────────────
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+/** A reading that counts to its next value when it jumps, over about 300 ms.
+ *  Written to the element directly, so the tile renders once per sample. */
+function LiveNumber({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRef(text);
+  useLayoutEffect(() => {
+    const from = shown.current;
+    shown.current = text;
+    if (!ref.current) return;
+    const animate = !isAppHidden() && !prefersReducedMotion();
+    return countTo(ref.current, from, text, animate);
+  }, [text]);
+  return <span ref={ref}>{text}</span>;
+}
+
+interface Metric {
+  id: SysmonMetric;
+  name: string;
+  value: string;
+  sub: string;
+  data: number[];
+  color: string;
+  /** 0..1, or null for the network, which has no ceiling to be near. */
+  load: number | null;
+  /** (0.9.2) Big and beside the value: at the bottom it was easy to miss.
+   *  Absent reading → nothing, never "0°". */
+  temp: TempDisplay | null;
+}
+
+/** The metric's name, and the way to and from its large view. */
+function MetricName({ m, focused, onFocus }: { m: Metric; focused?: boolean; onFocus: (id: SysmonMetric) => void }) {
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onFocus(m.id); }}
+      aria-pressed={!!focused}
+      title={focused ? 'Show everything' : `Show only ${m.name}`}
+      style={{
+        background: 'none', border: 'none', padding: 0, cursor: 'pointer', flexShrink: 0,
+        fontSize: 10, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: MONO,
+      }}
+    >{m.name}{focused ? ' ×' : ''}</button>
+  );
+}
+
+const eased = 'color var(--dur-slow), stroke var(--dur-slow)';
+
+function MetricCell({ m, variant, tight, onFocus }: {
+  m: Metric;
+  /** row: a slice of a short, wide tile. card: a small box. panel: a large
+   *  box with a scale on its chart. */
+  variant: 'row' | 'card' | 'panel';
+  /** Short of room: smaller numbers in a row, no scale on a panel's chart. */
+  tight: boolean;
+  onFocus: (id: SysmonMetric) => void;
+}) {
+  const warn = m.load === null ? null : loadColor(m.load);
+  const row = variant === 'row';
+  return (
+    <div
+      // In edit mode a click only selects the tile.
+      onClick={(e) => { if (!e.currentTarget.closest('[data-tile-editing]')) onFocus(m.id); }}
+      style={{
+        flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', cursor: 'pointer',
+        display: 'flex', flexDirection: 'column', gap: row ? 6 : 4,
+        ...(row
+          ? null
+          : { padding: variant === 'panel' ? '10px 12px' : 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }),
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: row ? 'flex-start' : 'space-between', gap: row ? 6 : 8, minHeight: row ? undefined : 18, whiteSpace: 'nowrap' }}>
+        <MetricName m={m} onFocus={onFocus} />
+        {row && <span style={{ fontSize: tight ? 14 : 18, fontWeight: 700, color: warn ?? '#fff', transition: eased, fontFamily: MONO, lineHeight: 1 }}><LiveNumber text={m.value} /></span>}
+        {!row && m.temp && <span style={{ fontSize: 13, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO }}>{m.temp.text}</span>}
+      </div>
+      {row
+        ? m.temp && <div style={{ fontSize: 15, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>
+        : <div style={{ fontSize: variant === 'panel' ? 28 : 22, fontWeight: 700, color: warn ?? '#fff', transition: eased, fontFamily: MONO, lineHeight: 1.05, flexShrink: 0, ...ellipsis }}><LiveNumber text={m.value} /></div>}
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <MetricChart m={m} color={warn ?? m.color} scale={variant === 'panel' && !tight} />
+      </div>
+      <div style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0, ...ellipsis }}>{m.sub}</div>
+    </div>
+  );
+}
+
+function MetricChart({ m, color, scale }: { m: Metric; color: string; scale: boolean }) {
+  const mark: React.CSSProperties = { position: 'absolute', fontSize: 9, lineHeight: 1, color: 'var(--text-muted)', fontFamily: MONO };
+  return (
+    <div style={{ position: 'absolute', inset: 0 }}>
+      {scale && [0, 50, 100].map((y) => (
+        <div key={y} style={{ position: 'absolute', left: 0, right: 0, top: `${y}%`, height: 1, background: 'rgba(255,255,255,0.06)' }} />
+      ))}
+      <Sparkline data={m.data} color={color} height="100%" />
+      {scale && m.load !== null && <span style={{ ...mark, right: 0, top: 3 }}>100%</span>}
+      {scale && <span style={{ ...mark, left: 0, bottom: 3 }}>1 min ago</span>}
+    </div>
+  );
+}
+
+/** One metric with the whole tile to itself. */
+function MetricFocus({ m, w, h, pinned, onFocus }: {
+  m: Metric; w: number; h: number; pinned: boolean; onFocus: (id: SysmonMetric) => void;
+}) {
+  const color = (m.load === null ? null : loadColor(m.load)) ?? m.color;
+  const size = Math.max(40, Math.min(h, w * 0.48, 180));
+  const r = size / 2 - 5;
+  const length = 2 * Math.PI * r;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', height: '100%' }}>
+      {m.load !== null && (
+        <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+          <svg width={size} height={size} aria-hidden style={{ display: 'block', transform: 'rotate(-90deg)' }}>
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={7} />
+            <circle
+              cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round"
+              strokeDasharray={`${Math.max(0.01, Math.min(1, m.load)) * length} ${length}`} style={{ transition: eased }}
+            />
+          </svg>
+          <div style={{
+            position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: size * 0.25, fontWeight: 700, color: '#fff', fontFamily: MONO, letterSpacing: '-0.04em',
+          }}><LiveNumber text={m.value} /></div>
+        </div>
+      )}
+      <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', gap: 5 }}>
+        <MetricName m={m} focused={pinned} onFocus={onFocus} />
+        {m.load === null && <div style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: MONO, lineHeight: 1, maxWidth: '100%', ...ellipsis }}>{m.value}</div>}
+        {m.temp && <div style={{ fontSize: 17, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>}
+        <div title={m.sub} style={{ fontSize: 10, color: 'var(--text-muted)', maxWidth: '100%', ...ellipsis }}>{m.sub}</div>
+        {w >= 260 && h >= 80 && (
+          <div style={{ flex: 1, alignSelf: 'stretch', minHeight: 0, position: 'relative' }}>
+            <MetricChart m={m} color={color} scale={h >= 150} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The four busiest processes; Rust sends them busiest first. */
+function TopProcesses({ top, accent }: { top: { name: string; cpu: number }[]; accent: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+      <div style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Top processes</div>
+      {top.length === 0 && <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>—</div>}
+      {top.slice(0, 4).map((p, i) => (
+        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10.5, fontFamily: MONO, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
+          <span style={ellipsis}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Density; accent: string; accent2: string; tempUnit: TempUnit }) {
   // Subscribes itself so the 1Hz sample stream re-renders only this tile,
   // not the App root that used to own the subscription.
-  const history = useSysmon();
-  // Phone card (src/phone/tileBox.tsx): 2×2 metric grid + process list
-  // instead of five side-by-side columns. Null on the desktop.
-  const box = useTileBox();
-  const narrow = !!box && box.w < NARROW_W;
-  // `temp` (0.9.2): the part's temperature as big bold glanceable text right
-  // under the usage figure — the tester feedback was that the bottom chip
-  // strip was easy to miss entirely. Absent reading → no line, never "0°".
-  const Cell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '0 14px', borderRight: '1px solid rgba(255,255,255,0.05)' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{k}</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>{v}</span>
-      </div>
-      {temp && (
-        <div style={{ fontSize: 15, fontWeight: 700, color: temp.color, fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>
-          {temp.text}
-        </div>
-      )}
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <Sparkline data={data} color={color} height="100%" />
-      </div>
-      <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{sub}</div>
-    </div>
-  );
-  const top = history.latest.top.slice(0, 4);
-  const cpuTemp = tempDisplayFor(history.latest.temps, 'CPU', tempUnit);
-  const gpuTemp = tempDisplayFor(history.latest.temps, 'GPU', tempUnit);
-  // The strip keeps the non-CPU/GPU parts (Board/drives) so nothing is lost.
-  const tempChips = tempsToChips(stripReadings(history.latest.temps), tempUnit);
-  const watts = formatWatts(history.latest.power_watts);
+  const { latest, cpu, ram, gpu, net } = useSysmon();
+  const [bodyRef, { w, h }] = useElementSize();
+  /** The metric the user chose to look at alone. */
+  const [chosen, setChosen] = useState<SysmonMetric | null>(null);
+  const busiest = useRef<SysmonMetric>('cpu');
+  busiest.current = busiestMetric(latest, busiest.current);
+
   const noGpu = whyMissing(useCapabilities(), 'gpu');
-  if (narrow) {
-    const mono = '"JetBrains Mono", ui-monospace, monospace';
-    const NarrowCell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: mono }}>{k}</span>
-          {temp && <span style={{ fontSize: 13, fontWeight: 700, color: temp.color, fontFamily: mono }}>{temp.text}</span>}
-        </div>
-        <span style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: mono, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v}</span>
-        <div style={{ height: 26 }}><Sparkline data={data} color={color} height="100%" /></div>
-        <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
-      </div>
-    );
-    return (
-      <HFTile title="System · live" density={density}
-              headRight={watts ? <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)', fontFamily: mono }}>⚡ {watts}</span> : undefined}
-              style={{ height: '100%' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0, padding: '8px 10px 10px', overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            <NarrowCell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
-            <NarrowCell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-            {!noGpu && <NarrowCell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />}
-            <NarrowCell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          </div>
-          {top.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minHeight: 0, overflow: 'hidden' }}>
-              {top.map((p, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11.5, fontFamily: mono, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </HFTile>
-    );
-  }
+  const metrics: Metric[] = [
+    { id: 'cpu', name: 'CPU', value: latest.cpu_pct_text, sub: latest.cpu_sub, data: cpu, color: accent, load: latest.cpu, temp: tempDisplayFor(latest.temps, 'CPU', tempUnit) },
+    { id: 'ram', name: 'RAM', value: latest.ram_text, sub: latest.ram_sub, data: ram, color: accent2, load: latest.ram, temp: null },
+    ...(noGpu ? [] : [{ id: 'gpu' as const, name: 'GPU', value: latest.gpu_pct_text, sub: latest.gpu_sub, data: gpu, color: '#facc15', load: latest.gpu, temp: tempDisplayFor(latest.temps, 'GPU', tempUnit) }]),
+    { id: 'net', name: 'NET', value: latest.net_text, sub: latest.net_sub, data: net, color: '#22c55e', load: null, temp: null },
+  ];
+  const onFocus = (id: SysmonMetric) => setChosen((now) => (now === id ? null : id));
+  const layout = chosen ? 'focus' : sysmonLayout(w, h);
+  // The parts without a cell of their own (board, drives), where there is room.
+  const tempChips = tempsToChips(stripReadings(latest.temps), tempUnit);
+  const showChips = tempChips.length > 0 && layout !== 'focus' && h >= (layout === 'grid' ? 290 : 90);
+  const watts = formatWatts(latest.power_watts);
+  const cells = (variant: 'row' | 'card' | 'panel') => metrics.map((m) => <MetricCell key={m.id} m={m} variant={variant} tight={variant === 'row' ? w < 420 : h < 330} onFocus={onFocus} />);
+  const pairs: React.CSSProperties = {
+    flex: 1, minWidth: 0, minHeight: 0, display: 'grid', gap: 8,
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
+  };
+
   return (
-    <HFTile title="System · live" density={density}
-            headRight={<span style={{ fontSize: 10, color: 'var(--text-muted)' }}>1Hz</span>}
-            style={{ height: '100%' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        <div style={{ display: 'flex', flex: 1, padding: '8px 0', minHeight: 0 }}>
-          <Cell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
-          <Cell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-          {!noGpu && <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />}
-          <Cell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          <div style={{ flex: 0.9, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
-            <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>Top processes</div>
-            {top.length === 0 && (
-              <div style={{ fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'var(--text-muted)' }}>—</div>
-            )}
-            {top.map((p, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: i === 1 ? accent : 'rgba(255,255,255,0.7)' }}>
-                <span>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
-              </div>
-            ))}
+    <HFTile
+      title="System · live" density={density}
+      headRight={watts ? (
+        <span
+          title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
+          style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.88)', fontFamily: MONO, whiteSpace: 'nowrap' }}
+        >⚡ {watts}</span>
+      ) : undefined}
+      style={{ height: '100%' }}
+    >
+      <div ref={bodyRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0 }}>
+        {layout === 'focus' && (
+          <MetricFocus m={metrics.find((m) => m.id === (chosen ?? busiest.current))!} w={w} h={h} pinned={!!chosen} onFocus={onFocus} />
+        )}
+        {layout === 'row' && (
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, gap: 12 }}>
+            {cells('row')}
+            {w >= 560 && <div style={{ flex: 1.1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}><TopProcesses top={latest.top} accent={accent} /></div>}
           </div>
-        </div>
-        {(tempChips.length > 0 || watts) && (
-          <div
-            title={tempsTooltip(tempChips)}
-            style={{
-              display: 'flex', alignItems: 'center', flexShrink: 0,
-              padding: '4px 14px 6px', borderTop: '1px solid rgba(255,255,255,0.05)',
-              fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-              whiteSpace: 'nowrap', overflow: 'hidden',
-            }}
-          >
+        )}
+        {layout === 'grid' && <>
+          <div style={{ ...pairs, maxHeight: 340 }}>{cells('card')}</div>
+          {h >= 380 && latest.top.length > 0 && <TopProcesses top={latest.top} accent={accent} />}
+        </>}
+        {layout === 'panels' && (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 14 }}>
+            <div style={pairs}>{cells('panel')}</div>
+            {w >= 620 && <div style={{ width: 190, flexShrink: 0, paddingTop: 10 }}><TopProcesses top={latest.top} accent={accent} /></div>}
+          </div>
+        )}
+        {showChips && (
+          <div title={tempsTooltip(tempChips)} style={{ flexShrink: 0, fontSize: 10, fontFamily: MONO, ...ellipsis }}>
             {tempChips.map((c, i) => (
               <span key={c.label} style={{ color: c.color }}>
                 {i > 0 && <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}>·</span>}
                 {c.text}
               </span>
             ))}
-            {/* Total draw (0.9.2) — right-aligned, bold, and simply absent
-                when no power sensor exists (no fake 0 W). */}
-            {watts && (
-              <span
-                title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
-                style={{ marginLeft: 'auto', fontWeight: 700, fontSize: 11, color: 'rgba(255,255,255,0.88)' }}
-              >
-                ⚡ {watts}
-              </span>
-            )}
           </div>
         )}
       </div>

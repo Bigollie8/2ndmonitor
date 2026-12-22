@@ -25,3 +25,8 @@ export function progressStepMs(duration: number): number {
 export function isSeek(from: number, to: number, duration: number): boolean {
   return Math.abs(to - from) * duration > 2;
 }
+
+/** Where a seek to `seconds` may land. */
+export function seekPosition(seconds: number, duration: number): number {
+  return Math.max(0, Math.min(duration - 1, seconds));
+}

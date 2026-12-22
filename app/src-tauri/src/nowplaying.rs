@@ -41,6 +41,8 @@ pub struct NowPlaying {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
+    /// The player accepts a new position (`media_seek`). Always false on macOS.
+    pub can_seek: bool,
     /// Identifies this track's cover; the image itself (up to several MB) is
     /// fetched once with `nowplaying_art`, never carried by the tick. None
     /// when the track has no cover, or while `art_pending`.
@@ -114,6 +116,13 @@ impl ArtStore {
 fn art_id(data_url: &str) -> String {
     use sha2::{Digest, Sha256};
     hex::encode(&Sha256::digest(data_url.as_bytes())[..8])
+}
+
+/// Seconds to the 100 ns ticks Windows counts positions in. None for a value
+/// no player position can have.
+fn seek_ticks(position: f64) -> Option<i64> {
+    // A week: far beyond any track, far below where the cast would overflow.
+    (0.0..=604_800.0).contains(&position).then(|| (position * 10_000_000.0).round() as i64)
 }
 
 /// Decides whether a poll is worth sending to the UI, which advances the
@@ -256,6 +265,15 @@ mod payload_tests {
     }
 
     #[test]
+    fn a_seek_position_becomes_ticks_or_nothing() {
+        assert_eq!(seek_ticks(0.0), Some(0));
+        assert_eq!(seek_ticks(83.5), Some(835_000_000));
+        for bad in [-1.0, f64::NAN, f64::INFINITY, 1e12] {
+            assert_eq!(seek_ticks(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn only_news_and_the_resync_are_emitted() {
         let mut gate = EmitGate::default();
         let t0 = Instant::now();
@@ -373,8 +391,13 @@ mod backend {
             };
 
             let playing = playback
+                .as_ref()
                 .and_then(|p| p.PlaybackStatus().ok())
                 .map(|s| s == Status::Playing)
+                .unwrap_or(false);
+            let can_seek = playback
+                .and_then(|p| p.Controls().ok())
+                .and_then(|c| c.IsPlaybackPositionEnabled().ok())
                 .unwrap_or(false);
 
             let np = NowPlaying {
@@ -385,6 +408,7 @@ mod backend {
                 playing,
                 position,
                 duration,
+                can_seek,
                 source_app_id,
                 ..Default::default()
             };
@@ -439,6 +463,16 @@ mod backend {
             .get()
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    pub fn seek(ticks: i64) -> Result<(), String> {
+        let s = current_session().ok_or("no session")?;
+        let accepted = s
+            .TryChangePlaybackPositionAsync(ticks)
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        if accepted { Ok(()) } else { Err("the player did not take the new position".into()) }
     }
 }
 
@@ -558,6 +592,8 @@ mod backend {
     pub fn toggle_play_pause() -> Result<(), String> { command("playpause") }
     pub fn next() -> Result<(), String> { command("next track") }
     pub fn previous() -> Result<(), String> { command("previous track") }
+    /// Not offered: `can_seek` stays false here, so the bar has no knob.
+    pub fn seek(_ticks: i64) -> Result<(), String> { Err("not available on this platform".into()) }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -571,6 +607,7 @@ mod backend {
     pub fn toggle_play_pause() -> Result<(), String> { Err("not available on this platform".into()) }
     pub fn next() -> Result<(), String> { Err("not available on this platform".into()) }
     pub fn previous() -> Result<(), String> { Err("not available on this platform".into()) }
+    pub fn seek(_ticks: i64) -> Result<(), String> { Err("not available on this platform".into()) }
 }
 
 // What the two replay commands below answer from.
@@ -657,4 +694,13 @@ pub async fn media_next() -> Result<(), String> {
 #[tauri::command]
 pub async fn media_previous() -> Result<(), String> {
     transport(backend::previous).await
+}
+
+/// Move the current track to `position` seconds.
+#[tauri::command]
+pub async fn media_seek(position: f64) -> Result<(), String> {
+    let ticks = seek_ticks(position).ok_or("not a position")?;
+    tauri::async_runtime::spawn_blocking(move || backend::seek(ticks))
+        .await
+        .map_err(|e| e.to_string())?
 }

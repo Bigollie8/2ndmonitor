@@ -205,3 +205,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 /* Loading skeletons, and a status dot that wants attention. */
 @keyframes pulse-soft { 0%, 100% { opacity: 1 } 50% { opacity: .5 } }
 @keyframes pulse-deep { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+
+/* Living tiles: sky changes and the forecast's weather
+   (components/SkyScene.tsx). Rain and snow move in steps(), which
+   cost a sixth of the GPU time of a smooth fall when measured. */
+@keyframes fade-layer-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes sky-fall { to { transform: translate3d(0, 160px, 0) } }
+@keyframes sky-glow { 0%, 86% { opacity: 0 } 91% { opacity: 1 } 100% { opacity: 0 } }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject 
 import type { SysmonHistory, SysmonSample, Track } from '../types';
 import { IDLE_ACCENTS } from '../data';
 import { loadArtPalette, trackColors, type TrackColors } from './artPalette';
-import { deriveNextPlayback, nextArt, tickSignature, type HeldArt } from './playbackDerive';
+import { deriveNextPlayback, nextArt, settleSeek, tickSignature, type HeldArt, type SeekHold } from './playbackDerive';
 import { wakeFrameLoops } from './frameLoop';
 import { UNKNOWN_ARTIST } from './lyrics';
 import { pollHealth } from './pollHealth';
@@ -11,7 +11,8 @@ import { WEATHER_POLL_MS } from './weatherView';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const HISTORY_LEN = 40;
+/** One sample a second: the charts show the last minute. */
+const HISTORY_LEN = 60;
 
 function emptyHistory(): SysmonHistory {
   const zeros = (n: number) => Array.from({ length: HISTORY_LEN }, () => n);
@@ -52,9 +53,9 @@ function startMockSysmon(onSample: (s: SysmonSample) => void): () => void {
       net_sub: '↑0.4 MB/s · Wi-Fi',
       top: [
         { name: 'chrome.exe', cpu: 12.4 },
-        { name: 'Hub.exe', cpu: 1.2 },
-        { name: 'Discord.exe', cpu: 3.1 },
         { name: 'Code.exe', cpu: 4.7 },
+        { name: 'Discord.exe', cpu: 3.1 },
+        { name: 'Hub.exe', cpu: 1.2 },
       ],
       app: { cpu: 1.5 + Math.random() * 2, ram_mb: 130 + Math.random() * 30, gpu: 2 + Math.random() * 4 },
       temps: [
@@ -138,6 +139,8 @@ interface NowPlayingPayload {
   playing: boolean;
   position: number;
   duration: number;
+  /** Absent from an older PC side. */
+  can_seek?: boolean;
   /** Pass to `nowplaying_art` for the image. Null when there is no cover, or
    *  not yet (`art_pending`). */
   art_id: string | null;
@@ -155,6 +158,8 @@ export interface Playback {
   playing: boolean;
   /** performance.now() timestamp when positionAtSync was set, for local tick interpolation. */
   syncedAt: number;
+  /** The player takes a new position (mediaControls.seek). */
+  canSeek?: boolean;
 }
 
 // Five accent palettes the GSMTC hash maps into. Used as the cover and accents
@@ -281,6 +286,9 @@ export interface NowPlayingState {
   sourceAppId: string;
 }
 
+/** Told about a seek before the player is; each returns how to undo it. */
+const seekListeners = new Set<(position: number) => () => void>();
+
 /**
  * Returns the currently-playing track AND timeline data from Windows GSMTC.
  * Both fields are null when nothing is playing / not in Tauri.
@@ -344,13 +352,42 @@ export function useNowPlaying(): NowPlayingState {
         .finally(() => { if (fetchingArt === id) fetchingArt = null; });
     };
 
-    const onTick = (p: NowPlayingPayload) => {
+    let hold: SeekHold | null = null;
+    let heldTrack = '';
+    let currentTrack = '';
+    // Move the bar at once; the returned function puts it back if the player refuses.
+    const onSeek = (position: number) => {
+      const at = performance.now();
+      hold = { position, at };
+      heldTrack = currentTrack;
+      let before: Playback | null = null;
+      setState((prev) => {
+        if (!prev.playback) return prev;
+        before = prev.playback;
+        return { ...prev, playback: { ...prev.playback, positionAtSync: position, syncedAt: at } };
+      });
+      return () => {
+        hold = null;
+        // Unless a tick has re-anchored it since.
+        setState((prev) => (before && prev.playback?.syncedAt === at ? { ...prev, playback: before } : prev));
+      };
+    };
+    seekListeners.add(onSeek);
+
+    const onTick = (raw: NowPlayingPayload) => {
+        currentTrack = `${raw.title}\n${raw.artist}`;
+        if (currentTrack !== heldTrack) hold = null;
+        const settled = settleSeek(raw, hold, performance.now());
+        hold = settled.hold;
+        const p = settled.tick;
+        const { resync } = settled;
         const art = nextArt(held, p);
         held = art.held;
         wantedArt = p.art_id;
         if (art.fetchId) fetchArt(art.fetchId, p);
         const sig = tickSignature(p);
-        if (sig === lastSig) return;
+        // A paused player that refused a seek repeats its tick from before it.
+        if (sig === lastSig && !resync) return;
         lastSig = sig;
         if (p.playing) everSawPlaying = true;
         // Suppression covers the WHOLE tick, not just the track: a stale
@@ -372,7 +409,7 @@ export function useNowPlaying(): NowPlayingState {
         setState((prev) => {
           const trackChanged =
             !prev.track || track?.title !== prev.track.title || track?.artist !== prev.track.artist;
-          const nextPlayback = deriveNextPlayback(prev.playback, p, trackChanged, performance.now());
+          const nextPlayback = deriveNextPlayback(prev.playback, p, trackChanged, performance.now(), resync);
           // Referential stability: returning `prev` when nothing actually
           // changed lets React bail out of the re-render entirely — this
           // hook sits at the App root.
@@ -415,6 +452,7 @@ export function useNowPlaying(): NowPlayingState {
 
     return () => {
       cancelled = true;
+      seekListeners.delete(onSeek);
       cleanup?.();
     };
   }, []);
@@ -614,6 +652,18 @@ export const mediaControls = {
   togglePlayPause: () => invokeMedia('media_toggle'),
   next: () => { previousPressedAt = -Infinity; return invokeMedia('media_next'); },
   previous: () => { previousPressedAt = performance.now(); return invokeMedia('media_previous'); },
+  /** Jump to `position` seconds in the current track. */
+  seek: async (position: number): Promise<void> => {
+    const undo = [...seekListeners].map((moveBar) => moveBar(position));
+    if (!isTauri) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('media_seek', { position });
+    } catch (err) {
+      console.error('media_seek failed', err);
+      for (const putBack of undo) putBack();
+    }
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

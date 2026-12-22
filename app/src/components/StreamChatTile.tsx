@@ -7,7 +7,7 @@ import {
   parseTwitchChatConfig,
 } from '../state/twitchChat';
 import type { Density } from '../types';
-import { TileNeedsSetup } from './tileStates';
+import { TileEmpty, TileNeedsSetup } from './tileStates';
 
 const MAX_MESSAGES = 200;
 
@@ -79,11 +79,11 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
 
   return (
     <HFTile
-      title="Stream chat" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}
+      title="Stream chat" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}
       onSettings={parsed.channel ? () => setSetupOpen((v) => !v) : undefined}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 0,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
         overflow: 'hidden',
       }}>
@@ -104,17 +104,15 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
             ref={scrollerRef}
             onScroll={onScroll}
             style={{
-              flex: 1, minHeight: 0, overflowY: 'auto',
-              padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 3,
+              flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto',
+              padding: '8px calc(var(--tile-pad) / var(--tile-zoom))', zoom: 'var(--tile-zoom)', display: 'flex', flexDirection: 'column', gap: 3,
               fontSize: 11.5, lineHeight: 1.4,
             }}
           >
             {messages.length === 0 && (
-              <div style={{ color: 'var(--text-muted)', fontSize: 10, padding: 4 }}>
-                {status.kind === 'connecting' ? 'connecting…'
-                  : status.kind === 'connected' ? 'waiting for chatter…'
-                  : 'disconnected.'}
-              </div>
+              <TileEmpty icon="❝" line={status.kind === 'connecting' ? 'Connecting to chat…'
+                : status.kind === 'connected' ? 'Connected. New messages show up here.'
+                : 'Chat is disconnected.'} />
             )}
             {messages.map((m) => (
               <div key={m.id} style={{ overflowWrap: 'break-word' }}>
@@ -160,7 +158,7 @@ function ConfigPanel({
   const [draft, setDraft] = useState<string>(initial);
   return (
     <div style={{
-      flex: 1, padding: 10,
+      flex: 1, padding: 'var(--tile-pad)',
       display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'center',
     }}>
       <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', lineHeight: 1.5 }}>

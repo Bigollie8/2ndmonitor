@@ -112,7 +112,7 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
   );
 
   return (
-    <HFTile title="ISS · live" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile title="ISS · live" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

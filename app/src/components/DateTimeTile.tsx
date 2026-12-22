@@ -62,7 +62,7 @@ function DateTimeTileImpl({ density, accent, config, setConfig, hour12 }: DateTi
   });
 
   return (
-    <HFTile title="Date & time" accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Date & time" accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}

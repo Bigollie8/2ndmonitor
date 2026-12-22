@@ -76,12 +76,12 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
   );
 
   return (
-    <HFTile title={`News · ${label}`} headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile title={`News · ${label}`} headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         {/* Category strip — always visible, not gated on edit mode: switching
             what you read is daily use, not layout configuration. */}
         <div style={{
-          display: 'flex', gap: 4, padding: '6px 10px', flexWrap: 'wrap', flexShrink: 0,
+          display: 'flex', gap: 4, padding: '6px var(--tile-pad)', flexWrap: 'wrap', flexShrink: 0,
           borderBottom: '1px solid rgba(255,255,255,0.05)',
         }}>
           {NEWS_CATEGORIES.map((c) => {
@@ -103,7 +103,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
           })}
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', padding: '4px 0' }}>
+        <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', padding: '4px 0', zoom: 'var(--tile-zoom)' }}>
           <TileBody
             poll={poll}
             skeletonRows={5}
@@ -121,7 +121,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                 title={h.title}
                 style={{
                   display: 'flex', alignItems: 'baseline', gap: 8, width: '100%',
-                  padding: '5px 12px', background: 'transparent', border: 'none',
+                  padding: '5px calc(var(--tile-pad) / var(--tile-zoom))', background: 'transparent', border: 'none',
                   cursor: editing ? 'default' : 'pointer', textAlign: 'left',
                 }}
               >

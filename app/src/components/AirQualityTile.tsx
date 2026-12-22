@@ -51,9 +51,8 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
   return (
     <HFTile title="Air & UV" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 12,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 8,
-        overflow: 'hidden',
       }}>
         <TileBody poll={poll} errorLine="Can't reach the air quality service.">
         {/* Big AQI + UV side-by-side */}

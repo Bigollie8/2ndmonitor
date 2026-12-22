@@ -102,8 +102,7 @@ export function PetTile({ density, accent, editing, state, setState }: PetTilePr
       <div style={{
         display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center',
-        width: '100%', height: '100%', gap: 6, padding: '0 10px 8px',
-        boxSizing: 'border-box',
+        width: '100%', height: '100%', gap: 6,
       }}>
         <Creature mood={mood} reaction={reaction} accent={accent} />
 

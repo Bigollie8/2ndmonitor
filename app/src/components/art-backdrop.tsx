@@ -30,8 +30,9 @@ interface Layer { id: number; cover: string; image: HTMLImageElement | null }
  *  behind it: visualizers paint their own opaque background, so anything behind
  *  is never seen. Screen blending tints the dark areas and leaves bright ones
  *  alone. Mount only while the setting is on, since blending over a moving
- *  picture adds a full recomposite to each frame. */
-export function ArtBackdrop({ cover }: { cover: string }) {
+ *  picture adds a full recomposite to each frame. The player tile overrides
+ *  both through `style`: there it is a plain tint behind the content. */
+export function ArtBackdrop({ cover, style }: { cover: string; style?: React.CSSProperties }) {
   const [layers, setLayers] = useState<Layer[]>([]);
   const nextId = useRef(1);
   useEffect(() => {
@@ -56,7 +57,7 @@ export function ArtBackdrop({ cover }: { cover: string }) {
   return (
     <div style={{
       position: 'absolute', inset: 0, zIndex: 1, pointerEvents: 'none',
-      mixBlendMode: 'screen', opacity: 0.35,
+      mixBlendMode: 'screen', opacity: 0.35, ...style,
     }}>
       {layers.map((layer) => <ArtLayer key={layer.id} layer={layer} />)}
     </div>

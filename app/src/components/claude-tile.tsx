@@ -1,4 +1,5 @@
 import { HFTile } from './tiles';
+import { TileEmpty } from './tileStates';
 import type { Density } from '../types';
 import { type ClaudeSession, type ClaudeStatus, useClaudeSessions } from '../state/tauri';
 
@@ -33,11 +34,9 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
       headRight={<span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
       style={{ height: '100%' }}
     >
-      <div style={{ position: 'absolute', inset: 0, padding: 8, display: 'flex', flexDirection: 'column', gap: 4, overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {sessions.length === 0 ? (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11, textAlign: 'center', padding: 16 }}>
-            No active Claude Code sessions in the last 24 h.
-          </div>
+          <TileEmpty icon="❯" line="No active Claude Code sessions in the last 24 h." />
         ) : (
           sessions.slice(0, 6).map((s) => (
             <SessionRow key={`${s.project_path}/${s.session_id}`} session={s} accent={accent} />

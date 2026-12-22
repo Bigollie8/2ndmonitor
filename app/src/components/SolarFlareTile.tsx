@@ -43,7 +43,7 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
   );
 
   return (
-    <HFTile title="Sun · X-ray" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile title="Sun · X-ray" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

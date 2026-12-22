@@ -5,17 +5,19 @@ import type { Density, AccentTheme } from './types';
 export const IDLE_ACCENTS = { accent: '#fb923c', accent2: '#ec4899' } as const;
 
 export interface DensitySpec {
-  gap: number;
+  /** Space between a tile's edge and its content. */
   pad: number;
   headerPad: number;
   fontTitle: number;
-  fontBody: number;
+  /** Scale of everything inside the body. Tiles set their own sizes for
+   *  compact, so 1 there leaves the default look alone. */
+  zoom: number;
 }
 
 export function getDensity(d: Density): DensitySpec {
-  if (d === 'compact')  return { gap: 10, pad: 10, headerPad: 8,  fontTitle: 11, fontBody: 11 };
-  if (d === 'spacious') return { gap: 18, pad: 16, headerPad: 12, fontTitle: 13, fontBody: 13 };
-  return                       { gap: 14, pad: 13, headerPad: 10, fontTitle: 12, fontBody: 12 };
+  if (d === 'compact')  return { pad: 10, headerPad: 8,  fontTitle: 10, zoom: 1 };
+  if (d === 'spacious') return { pad: 16, headerPad: 12, fontTitle: 12, zoom: 1.18 };
+  return                       { pad: 13, headerPad: 10, fontTitle: 11, zoom: 1.09 };
 }
 
 export interface PaletteSpec {

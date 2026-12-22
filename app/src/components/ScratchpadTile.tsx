@@ -37,7 +37,7 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
   );
 
   return (
-    <HFTile title="Scratchpad" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Scratchpad" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -46,7 +46,7 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
         style={{
           position: 'absolute', inset: 0,
           width: '100%', height: '100%',
-          padding: 12, resize: 'none',
+          padding: 'calc(var(--tile-pad) / var(--tile-zoom))', zoom: 'var(--tile-zoom)', resize: 'none',
           background: 'transparent', color: 'rgba(255,255,255,0.9)',
           border: 'none', outlineOffset: -2,
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',

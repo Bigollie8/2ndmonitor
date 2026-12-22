@@ -247,9 +247,8 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
   return (
     <HFTile title={title} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {loadState.kind === 'loading' && <TileSkeleton rows={3} />}
         {loadState.kind === 'error' && <TileError line={loadState.message} />}
