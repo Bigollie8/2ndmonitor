@@ -2238,24 +2238,27 @@ function drawGL(f, dt) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 3);
   }
 
-  // 5. Sparks.
+  // 5. Sparks: only the living, packed at the front in pool order.
+  var live = 0;
   for (i = 0; i < SPARKS; i++) {
-    var b = i * 8;
-    sparkData[b + 3] = sp.life[i];
     if (sp.life[i] <= 0) continue;
+    var b = live++ * 8;
+    sparkData[b + 3] = sp.life[i];
     sparkData[b] = sp.x[i]; sparkData[b + 1] = sp.y[i]; sparkData[b + 2] = sp.z[i];
     sparkData[b + 4] = sp.vx[i]; sparkData[b + 5] = sp.vy[i]; sparkData[b + 6] = sp.vz[i];
     sparkData[b + 7] = sp.kind[i] * 10 + sp.size[i];
   }
-  gl.bindBuffer(gl.ARRAY_BUFFER, G.sparkBuf);
-  gl.bufferSubData(gl.ARRAY_BUFFER, 0, sparkData);
-  u = G.pSpark.u; gl.useProgram(G.pSpark.prog); setFire(u);
-  gl.uniform4f(u.uPx, post.scene.w, post.scene.h, 0.0085 * post.scene.h * cam.proj[5] * 0.5, 0.045);
-  gl.uniform3f(u.uA, colT.accent[0] * 1.3, colT.accent[1] * 1.3, colT.accent[2] * 1.3);
-  gl.uniform3f(u.uB, colT.accent2[0] * 1.3, colT.accent2[1] * 1.3, colT.accent2[2] * 1.3);
-  gl.uniform1f(u.uTw, 0.9 + hat.pulse * calm);
-  gl.bindVertexArray(G.sparks.vao);
-  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, SPARKS);
+  if (live > 0) {   // (a length of 0 would mean "all of it" to bufferSubData)
+    gl.bindBuffer(gl.ARRAY_BUFFER, G.sparkBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, sparkData, 0, live * 8);
+    u = G.pSpark.u; gl.useProgram(G.pSpark.prog); setFire(u);
+    gl.uniform4f(u.uPx, post.scene.w, post.scene.h, 0.0085 * post.scene.h * cam.proj[5] * 0.5, 0.045);
+    gl.uniform3f(u.uA, colT.accent[0] * 1.3, colT.accent[1] * 1.3, colT.accent[2] * 1.3);
+    gl.uniform3f(u.uB, colT.accent2[0] * 1.3, colT.accent2[1] * 1.3, colT.accent2[2] * 1.3);
+    gl.uniform1f(u.uTw, 0.9 + hat.pulse * calm);
+    gl.bindVertexArray(G.sparks.vao);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, live);
+  }
 
   // 6. Bloom, shimmer, tone mapping.
   m4Point(pTmp, cam.viewProj, 0, 0.75, FIRE_Z);

@@ -1164,6 +1164,7 @@ var T=0, drift=0, bass=envNew(.04,.35), mid=envNew(.06,.5), treble=envNew(.03,.2
 var kick=beatNew(.22), snare=beatNew(.25), hat=beatNew(.15), needle=springNew(3.8,.72),needleR=springNew(3.4,.76);
 var energy=new Float32Array(8), pops=new Float32Array(8), thermalPulse=envNew(.28,.5), hitGlow=0, hatTravel=1, hatValve=0;
 var cam=camNew(32,.1,100), gov=govNew({budgetMs:6}), G=null, builtGen=-1, glFailed=false;
+var Q_MSAA=[4,4,2,0,0]; // by gov.level; level 0 is the full-quality picture
 var POST={exposure:1.05,bloom:.60,threshold:.85,knee:.65,radius:1,vignette:.23,grain:.018,aberration:0,saturation:1,time:0};
 var model=m4(), identity=m4(), plateY=.9, scratchCol=new Float32Array(3);
 function stepAudio(f,dt){
@@ -1360,7 +1361,7 @@ function buildGL(){
 function uniforms(p,f){var u=p.u;gl.useProgram(p.prog);gl.uniformMatrix4fv(u.uVP,false,cam.viewProj);gl.uniformMatrix4fv(u.uModel,false,identity);gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uA,colT.accent);gl.uniform3fv(u.uB,colT.accent2);gl.uniform3fv(u.uHot,colT.hot);gl.uniform4f(u.uAudio,bass.v,mid.v,treble.v+hat.pulse*.2,thermal.v);gl.uniform1fv(u.uEnergy,energy);gl.uniform1fv(u.uPops,pops);gl.uniform1f(u.uMirror,0);gl.uniform1i(u.uReflection,4);gl.uniform1f(u.uTime,T);gl.uniform1f(u.uKick,hitGlow);gl.uniform1f(u.uHatTravel,hatTravel);gl.uniform1f(u.uHatValve,hatValve);gl.uniform2f(u.uResolution,post.scene.w,post.scene.h);gl.uniform1f(u.uNeedle,clamp01(thermal.v*1.4));gl.uniform1f(u.uReduced,f.reducedMotion?1:0);gl.uniform1i(u.uPrint,2);gl.uniform1i(u.uDial,3);gl.uniform1i(u.uWave,1);}
 function drawGL(f,dt){
  if(builtGen!==glGen){try{G=buildGL();builtGen=glGen;}catch(e){if(gl.isContextLost())return;glFailed=true;console.error('valves: '+e.message);return;}}
- colTheme(f.theme);govBegin(gov);var scale=Math.min(1,1440/glH)*gov.scale;postResize(Math.round(glW*scale),Math.round(glH*scale));
+ colTheme(f.theme);govBegin(gov);var scale=Math.min(1,1440/glH)*gov.scale;postSamples(Q_MSAA[gov.level]);postResize(Math.round(glW*scale),Math.round(glH*scale));
  var aspect=glW/glH,tall=clamp01((1.4-aspect)/.65),yaw=.17+tall*.90+Math.sin(drift*.12)*.035;
  cam.target[0]=-tall*.35;cam.target[1]=1.30-tall*.10;cam.target[2]=tall*.4;
  camOrbit(cam,yaw,.15+tall*.18,camFit(cam,5.1-tall*2.25,2.0,aspect)+1.5-tall*1.25);camUpdate(cam,aspect);
