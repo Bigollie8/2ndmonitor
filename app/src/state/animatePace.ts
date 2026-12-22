@@ -1,3 +1,4 @@
+import { paceFrame } from './framePace';
 import { idleFpsCap } from './idlePace';
 
 /** How long a freshly started visualizer plays its idle animation before a
@@ -35,32 +36,6 @@ export function lowerFpsCap(a: number, b = 0): number {
   return b > 0 ? Math.min(a, b) : a;
 }
 
-/** A frame was drawn now: set the deadline of the next one.
- *
- *  Deadlines are absolute, so a display above the cap skips ticks evenly, and
- *  they never fall behind the frame just drawn: at one cap, any `n` frames in a
- *  row span at least `n - 2` intervals.
- *
- *  Unlike paceFrame, being more than an interval late does not start the cadence
- *  over. On a display that runs at the cap a refused tick makes the next one an
- *  interval late, give or take the wobble. That lateness is what carries the
- *  following ticks clear of their deadlines; dropping it refuses them again.
- *
- *  The price is evenness. A frame drawn an interval or more past its deadline is
- *  followed by one made-up frame on the very next tick, however soon that is
- *  (7 ms on a 144 Hz display), and then the cadence goes on from there. Every
- *  stall of over two intervals does this, and one of over one interval does if a
- *  frame was nearly due when it began. paceFrame waited at least an interval
- *  instead. So with frequent hitches this draws more frames, less evenly spaced,
- *  and a bundle slower than the cap is sent more of them. The `TRADE-OFF` tests
- *  in vizGate.test.ts hold the amounts; they are simulated ticks, not a display. */
-function advance(now: number, state: PaceStateOf): void {
-  const next = Math.max(now, state.nextDue + state.interval);
-  // Only an owed frame is drawn before its deadline. It is this interval's frame:
-  // the next one waits, so an owed redraw adds no draw to the cadence after it.
-  state.nextDue = Math.min(next, now + state.interval);
-}
-
 /** One deadline for all caps. Observe transitions even on rejected frames. */
 export function animateFrame(now: number, state: PaceStateOf,
   blocked: boolean, live: boolean | undefined, maxFps: number,
@@ -72,7 +47,6 @@ export function animateFrame(now: number, state: PaceStateOf,
   const resumed = state.blocked && !off;
   const audioReturned = live === true && !state.live;
   if (live || resumed) state.lastLiveAt = now;
-  if (resumed || audioReturned) state.nextDue = now;
   state.live = live === true;
   state.blocked = off;
   if (!off) state.introMs = Math.max(0, state.introMs - Math.min(250, now - state.seenAt));
@@ -82,7 +56,7 @@ export function animateFrame(now: number, state: PaceStateOf,
   state.parked = false;
   if (state.owed > 0 && !hidden) {
     state.owed--;
-    advance(now, state);
+    state.nextDue = now;
     return true;
   }
   if (off || (holdWhenQuiet && live === false && state.introMs <= 0)) {
@@ -92,32 +66,7 @@ export function animateFrame(now: number, state: PaceStateOf,
   const idleCap = live === false ? idleFpsCap(now - state.lastLiveAt) : null;
   const cap = Math.min(maxFps > 0 ? maxFps : Infinity, idleCap ?? Infinity);
   const interval = Number.isFinite(cap) ? 1000 / cap : 0;
-  // A new cap counts from the last frame: neither an extra frame now nor a wait.
-  // Entering an idle stage is a new cap too, so it does not draw at once.
-  if (interval !== state.interval && !resumed && !audioReturned) {
-    state.nextDue = Math.max(now, state.nextDue + interval - state.interval);
-  }
+  if (resumed || audioReturned || interval !== state.interval) state.nextDue = now;
   state.interval = interval;
-  // Uncapped, the deadline follows the frames, ready for a cap to count from.
-  if (interval > 0 && now < state.nextDue) return false;
-  advance(now, state);
-  return true;
-}
-
-/** What one surface asks of its gate. */
-export interface GateInputs {
-  paused?: boolean;
-  liveRef?: { current: { live: boolean } };
-  followSound?: boolean;
-  maxFps?: number;
-}
-
-/** The whole per-frame decision of `useAnimateGate` (components/viz.tsx): the
- *  surface's own inputs together with the app-wide ones. */
-export function gateFrame(now: number, state: PaceStateOf, surface: GateInputs,
-  globalMaxFps: number, holdWhenQuiet: boolean, resting: boolean, hidden: boolean): boolean {
-  return animateFrame(now, state,
-    !!surface.paused || (!!surface.followSound && resting), surface.liveRef?.current.live,
-    lowerFpsCap(globalMaxFps, surface.maxFps),
-    !!surface.followSound && holdWhenQuiet, hidden);
+  return interval === 0 || paceFrame(now, state, interval);
 }
