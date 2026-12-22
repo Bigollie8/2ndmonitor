@@ -16,6 +16,7 @@
 //! After that, "Connect" opens the browser, user clicks Authorize once, and
 //! we cache the access+refresh tokens to %APPDATA%/Second-Monitor Hub/.
 
+use crate::oauth;
 use base64::Engine;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -26,9 +27,8 @@ use std::{
     fs,
     io::Cursor,
     path::PathBuf,
-    process::Command,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
     thread,
@@ -165,91 +165,11 @@ fn pkce_challenge(verifier: &str) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-fn open_browser(url: &str) -> Result<(), String> {
-    // Avoid `cmd /C start ...` — cmd interprets `&` as a command separator,
-    // which silently strips everything after the first `&` in our query
-    // string (so client_id, redirect_uri, etc. all get lost). rundll32 isn't
-    // a shell, so the URL is passed through to the default browser intact.
-    Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .map_err(|e| format!("open browser: {e}"))?;
-    Ok(())
-}
+/// Set by `discord_cancel_connect`; polled while waiting for the redirect.
+static CANCEL_CONNECT: AtomicBool = AtomicBool::new(false);
 
-/// Sentinel error for a user-initiated cancel — the caller resets state
-/// WITHOUT surfacing an error message (cancelling is not a failure).
-pub const CONNECT_CANCELLED: &str = "__connect_cancelled__";
-
-/// Set by `discord_cancel_connect`; polled by `wait_for_callback`'s loop.
-static CANCEL_CONNECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// How long we wait for Discord to redirect back. Was 300s (0.9.5): with a
-/// mistyped Application ID Discord shows its own error page and NEVER
-/// redirects, so the wait always ran to the full deadline with the button
-/// stuck on "Authorizing…". 120s leaves room for a real Discord login;
-/// the Cancel button covers the impatient path.
-const CALLBACK_DEADLINE: Duration = Duration::from_secs(120);
-
-/// Block until exactly one valid HTTP request hits the redirect port, return
-/// the `code` query param. Sends a friendly HTML response so the browser tab
-/// shows confirmation and self-closes. Chrome fetches favicon.ico on the
-/// callback page, so we may need to consume a few stray requests before we
-/// see one with a code. Waits in 500ms slices so a cancel lands promptly.
-fn wait_for_callback() -> Result<String, String> {
-    let server = tiny_http::Server::http(("127.0.0.1", REDIRECT_PORT))
-        .map_err(|e| format!("bind callback server: {e}"))?;
-
-    let deadline = std::time::Instant::now() + CALLBACK_DEADLINE;
-    loop {
-        if CANCEL_CONNECT.load(std::sync::atomic::Ordering::Relaxed) {
-            return Err(CONNECT_CANCELLED.into());
-        }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(
-                "Didn't hear back from Discord — check that the Application ID is correct \
-                 and that http://localhost:14201/callback is added under OAuth2 → Redirects"
-                    .into(),
-            );
-        }
-        let slice = remaining.min(Duration::from_millis(500));
-        let request = match server.recv_timeout(slice) {
-            Ok(Some(r)) => r,
-            Ok(None) => continue, // slice elapsed — re-check cancel/deadline
-            Err(e) => return Err(format!("recv: {e}")),
-        };
-
-        let url = request.url().to_string();
-        let code = url
-            .split_once('?')
-            .and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("code=")))
-            .map(|s| s.to_string());
-        let error = url
-            .split_once('?')
-            .and_then(|(_, q)| q.split('&').find_map(|kv| kv.strip_prefix("error=")))
-            .map(|s| s.to_string());
-
-        let body = if code.is_some() {
-            "<!doctype html><html><body style=\"font-family:system-ui;padding:40px;background:#06070a;color:#eee\"><h2>Connected ✓</h2><p>You can close this tab.</p><script>setTimeout(()=>window.close(),1500)</script></body></html>"
-        } else {
-            "<!doctype html><html><body style=\"font-family:system-ui;padding:40px;background:#06070a;color:#fca5a5\"><h2>Discord auth failed</h2><p>Check the application logs.</p></body></html>"
-        };
-        let response = tiny_http::Response::from_data(body.as_bytes()).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                .unwrap(),
-        );
-        let _ = request.respond(response);
-
-        if let Some(c) = code {
-            return Ok(c);
-        }
-        if let Some(e) = error {
-            return Err(format!("Discord returned error: {e}"));
-        }
-        // Stray request (favicon, etc) — keep waiting.
-    }
-}
+const NO_ANSWER: &str = "Didn't hear back from Discord. Check that the Application ID is correct \
+     and that http://localhost:14201/callback is added under OAuth2 → Redirects";
 
 fn exchange_code(client_id: &str, code: &str, verifier: &str) -> Result<TokenResponse, String> {
     http()
@@ -509,13 +429,17 @@ pub async fn discord_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
 
     {
         let mut s = STATE.lock();
+        // A second attempt would only fail on the busy redirect port.
+        if s.connecting {
+            return Ok(());
+        }
         s.connecting = true;
         s.error = None;
         drop(s);
         emit_state(&app);
     }
     // A fresh attempt clears any stale cancel from a previous one.
-    CANCEL_CONNECT.store(false, std::sync::atomic::Ordering::Relaxed);
+    CANCEL_CONNECT.store(false, Ordering::Relaxed);
 
     // spawn_blocking (0.9.5): this body blocks for up to the whole callback
     // deadline — parked directly on a tokio worker it was the same
@@ -526,15 +450,18 @@ pub async fn discord_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
         move || -> Result<(), String> {
             let verifier = random_verifier();
             let challenge = pkce_challenge(&verifier);
+            let state = oauth::random_state();
             let auth_url = format!(
-                "https://discord.com/api/oauth2/authorize?response_type=code&client_id={cid}&scope={scope}&redirect_uri={ru}&code_challenge={ch}&code_challenge_method=S256",
+                "https://discord.com/api/oauth2/authorize?response_type=code&client_id={cid}&scope={scope}&redirect_uri={ru}&code_challenge={ch}&code_challenge_method=S256&state={state}",
                 cid = client_id,
                 scope = SCOPES.replace(' ', "+"),
                 ru = "http%3A%2F%2Flocalhost%3A14201%2Fcallback",
                 ch = challenge,
             );
-            open_browser(&auth_url)?;
-            let code = wait_for_callback()?;
+            let server = oauth::listen(REDIRECT_PORT)?;
+            oauth::open_browser(&auth_url)?;
+            let code = oauth::wait_for_code(&server, "Discord", &state, &CANCEL_CONNECT, NO_ANSWER)?;
+            drop(server);
             let tokens = exchange_code(&client_id, &code, &verifier)?;
             eprintln!("discord: token granted with scopes = [{}]", tokens.scope);
             let mut creds = CREDS.lock();
@@ -558,10 +485,10 @@ pub async fn discord_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
         s.connecting = false;
         // A user-initiated cancel is not a failure — no error banner, just
         // back to the editable form.
-        s.error = if e == CONNECT_CANCELLED { None } else { Some(e.clone()) };
+        s.error = if e == oauth::CANCELLED { None } else { Some(e.clone()) };
         drop(s);
         emit_state(&app);
-        if e == CONNECT_CANCELLED {
+        if e == oauth::CANCELLED {
             return Ok(());
         }
     } else {
@@ -576,7 +503,7 @@ pub async fn discord_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
 /// emits — so the tile returns to the editable form without a restart.
 #[tauri::command]
 pub async fn discord_cancel_connect() {
-    CANCEL_CONNECT.store(true, std::sync::atomic::Ordering::Relaxed);
+    CANCEL_CONNECT.store(true, Ordering::Relaxed);
 }
 
 #[tauri::command]

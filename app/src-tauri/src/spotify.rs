@@ -8,6 +8,7 @@
 //! tick (10 s effective) for the upcoming-track list. State diffs emit on
 //! `spotify:state`; queue snapshots also emit on `spotify:queue`.
 
+use crate::oauth;
 use base64::Engine;
 use parking_lot::Mutex;
 use rand::RngCore;
@@ -15,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use sha2::Digest;
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 const REDIRECT_URI: &str = "http://127.0.0.1:14202/callback";
@@ -148,7 +150,7 @@ fn poll_worker<R: Runtime>(app: AppHandle<R>) {
             // e.g. a 401 raced a refresh, or a pre-0.9.2 build dropped the
             // session. Try roughly every 30 s; only finish_exchange used to
             // be able to set `connected` back, which required the browser.
-            if try_refresh(&app) == RefreshOutcome::Refreshed {
+            if try_refresh(&app, None) == RefreshOutcome::Refreshed {
                 let mut s = STATE.lock();
                 s.connected = true;
                 s.error = None;
@@ -165,6 +167,7 @@ fn apply_player<R: Runtime>(app: &AppHandle<R>) {
     match fetch_player(app) {
         Ok(Some(d)) => {
             let mut s = STATE.lock();
+            clear_rejected(&mut s);
             s.volume_percent = d.volume_percent;
             s.device_id = d.id;
             s.device_name = d.name;
@@ -175,6 +178,7 @@ fn apply_player<R: Runtime>(app: &AppHandle<R>) {
         }
         Ok(None) => {
             let mut s = STATE.lock();
+            clear_rejected(&mut s);
             s.volume_percent = None;
             s.device_id = None;
             s.device_name = None;
@@ -205,6 +209,7 @@ fn apply_player<R: Runtime>(app: &AppHandle<R>) {
             drop(s);
             emit_state(app);
         }
+        Err(ApiErr::Rejected) => mark_rejected(app),
         Err(ApiErr::Other(e)) => {
             eprintln!("spotify player: {e}");
         }
@@ -245,9 +250,40 @@ fn apply_queue<R: Runtime>(app: &AppHandle<R>) {
             drop(s);
             emit_state(app);
         }
+        Err(ApiErr::Rejected) => mark_rejected(app),
         Err(ApiErr::Other(e)) => {
             eprintln!("spotify queue: {e}");
         }
+    }
+}
+
+/// What a playback command tells the user when it could not even be sent.
+fn command_error(e: ApiErr) -> String {
+    match e {
+        ApiErr::Transient => "Spotify unreachable — try again",
+        ApiErr::Rejected => "Spotify refused this sign-in — sign out and connect again",
+        _ => "Spotify is not connected",
+    }
+    .into()
+}
+
+/// Set while `needs_reauth` is up because of `ApiErr::Rejected`, so a later
+/// good poll can take it down again. A missing scope sets `needs_reauth`
+/// without this, and polls succeeding says nothing about that.
+static REJECTED: AtomicBool = AtomicBool::new(false);
+
+fn mark_rejected<R: Runtime>(app: &AppHandle<R>) {
+    REJECTED.store(true, Ordering::Relaxed);
+    let mut s = STATE.lock();
+    s.needs_reauth = true;
+    s.error = Some("Spotify refused this sign-in — sign out and connect again".into());
+    drop(s);
+    emit_state(app);
+}
+
+fn clear_rejected(s: &mut SpotifyState) {
+    if REJECTED.swap(false, Ordering::Relaxed) {
+        s.needs_reauth = false;
     }
 }
 
@@ -257,6 +293,9 @@ enum ApiErr {
     /// The GRANT is gone (revoked or never existed) — only this drops the
     /// session to the Connect form.
     Unauthorized,
+    /// Spotify refuses even a freshly minted token. The session stays, with the
+    /// reconnect banner: only signing in again can help.
+    Rejected,
     /// Network/server trouble; the session stays connected and the next poll
     /// tick retries. Surfaced as a soft banner, never the Connect form.
     Transient,
@@ -300,35 +339,43 @@ struct PlayerDevice {
     supports_volume: Option<bool>,
 }
 
-fn fetch_queue<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<SpotifyTrack>, ApiErr> {
+/// Make one API call with a valid token. If Spotify rejects the token, refresh
+/// it once and repeat the call. Anything but a 401 is the caller's to classify.
+/// Blocking.
+fn with_token<R: Runtime>(
+    app: &AppHandle<R>,
+    call: impl Fn(&str) -> Result<ureq::Response, ureq::Error>,
+) -> Result<Result<ureq::Response, ureq::Error>, ApiErr> {
     let token = ensure_fresh_token(app)?;
-    let resp = ureq::get("https://api.spotify.com/v1/me/player/queue")
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(8))
-        .call();
+    let first = call(&token);
+    if !matches!(first, Err(ureq::Error::Status(401, _))) {
+        return Ok(first);
+    }
+    match try_refresh(app, Some(&token)) {
+        RefreshOutcome::Refreshed => {}
+        RefreshOutcome::Refused => return Err(ApiErr::Rejected),
+        RefreshOutcome::Transient => return Err(ApiErr::Transient),
+        RefreshOutcome::Revoked => return Err(ApiErr::Unauthorized),
+    }
+    let token = CREDS.lock().access_token.clone().ok_or(ApiErr::Unauthorized)?;
+    match call(&token) {
+        Err(ureq::Error::Status(401, _)) => Err(ApiErr::Rejected),
+        second => Ok(second),
+    }
+}
+
+fn fetch_queue<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<SpotifyTrack>, ApiErr> {
+    let resp = with_token(app, |token| {
+        ureq::get("https://api.spotify.com/v1/me/player/queue")
+            .set("Authorization", &format!("Bearer {token}"))
+            .timeout(Duration::from_secs(8))
+            .call()
+    })?;
     match resp {
         Ok(r) => {
             let q: QueueResp = r.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
             let items = q.queue.unwrap_or_default();
             Ok(items.into_iter().take(20).map(map_item).collect())
-        }
-        Err(ureq::Error::Status(401, _)) => {
-            // One more refresh attempt then bail — and only a REVOKED grant
-            // bails to Unauthorized; a transient refresh failure keeps the
-            // session for the next tick.
-            match try_refresh(app) {
-                RefreshOutcome::Refreshed => {
-                    let token = CREDS.lock().access_token.clone().ok_or(ApiErr::Unauthorized)?;
-                    let r2 = ureq::get("https://api.spotify.com/v1/me/player/queue")
-                        .set("Authorization", &format!("Bearer {token}"))
-                        .timeout(Duration::from_secs(8))
-                        .call().map_err(|e| ApiErr::Other(e.to_string()))?;
-                    let q: QueueResp = r2.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
-                    Ok(q.queue.unwrap_or_default().into_iter().take(20).map(map_item).collect())
-                }
-                RefreshOutcome::Transient => Err(ApiErr::Transient),
-                RefreshOutcome::Revoked => Err(ApiErr::Unauthorized),
-            }
         }
         Err(ureq::Error::Status(403, _)) => Err(ApiErr::PremiumRequired),
         Err(ureq::Error::Status(404, _)) => Ok(Vec::new()), // no active player
@@ -337,11 +384,12 @@ fn fetch_queue<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<SpotifyTrack>, ApiE
 }
 
 fn fetch_player<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PlayerDevice>, ApiErr> {
-    let token = ensure_fresh_token(app)?;
-    let resp = ureq::get("https://api.spotify.com/v1/me/player")
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(8))
-        .call();
+    let resp = with_token(app, |token| {
+        ureq::get("https://api.spotify.com/v1/me/player")
+            .set("Authorization", &format!("Bearer {token}"))
+            .timeout(Duration::from_secs(8))
+            .call()
+    })?;
     match resp {
         Ok(r) => {
             // Spotify returns 204 No Content when no device is active. ureq
@@ -352,22 +400,6 @@ fn fetch_player<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PlayerDevice>, 
             }
             let p: PlayerResp = r.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
             Ok(p.device)
-        }
-        Err(ureq::Error::Status(401, _)) => {
-            match try_refresh(app) {
-                RefreshOutcome::Refreshed => {
-                    let token = CREDS.lock().access_token.clone().ok_or(ApiErr::Unauthorized)?;
-                    let r2 = ureq::get("https://api.spotify.com/v1/me/player")
-                        .set("Authorization", &format!("Bearer {token}"))
-                        .timeout(Duration::from_secs(8))
-                        .call().map_err(|e| ApiErr::Other(e.to_string()))?;
-                    if r2.status() == 204 { return Ok(None); }
-                    let p: PlayerResp = r2.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
-                    Ok(p.device)
-                }
-                RefreshOutcome::Transient => Err(ApiErr::Transient),
-                RefreshOutcome::Revoked => Err(ApiErr::Unauthorized),
-            }
         }
         Err(ureq::Error::Status(403, _)) => Err(ApiErr::PremiumRequired),
         Err(ureq::Error::Status(404, _)) => Ok(None), // no active player
@@ -406,10 +438,11 @@ fn ensure_fresh_token<R: Runtime>(app: &AppHandle<R>) -> Result<String, ApiErr> 
     // Expired (the normal case at every launch — access tokens live 1 hour)
     // or access token missing but a refresh grant survives: refresh, and let
     // the outcome say whether the session is over or merely unreachable.
-    match try_refresh(app) {
+    match try_refresh(app, None) {
         RefreshOutcome::Refreshed => {
             CREDS.lock().access_token.clone().ok_or(ApiErr::Unauthorized)
         }
+        RefreshOutcome::Refused => Err(ApiErr::Rejected),
         RefreshOutcome::Transient => Err(ApiErr::Transient),
         RefreshOutcome::Revoked => Err(ApiErr::Unauthorized),
     }
@@ -440,7 +473,25 @@ enum RefreshOutcome {
     /// ONLY outcome that erases stored credentials and surfaces the
     /// interactive Connect flow again.
     Revoked,
+    /// The token just rejected came from a refresh moments ago. Another one
+    /// would not help, and the 5 s poll would ask for it forever.
+    Refused,
 }
+
+/// Whether to contact Spotify. `rejected` is the token an API call just got a
+/// 401 for; its stored expiry then means nothing. If the stored token is a
+/// different one, another thread has already refreshed.
+fn refresh_needed(stored: Option<&str>, expires_at: u64, now: u64, rejected: Option<&str>) -> bool {
+    match (stored, rejected) {
+        (None, _) => true,
+        (Some(s), Some(r)) if s == r => true,
+        _ => expires_at <= now + 60,
+    }
+}
+
+/// When a rejected token last forced a refresh ahead of its expiry.
+static LAST_FORCED: Mutex<Option<Instant>> = Mutex::new(None);
+const FORCED_REFRESH_GAP: Duration = Duration::from_secs(300);
 
 /// Serializes refreshes across the poll thread and command handlers
 /// (`spotify_set_volume`'s 401 path). Spotify rotates PKCE refresh tokens:
@@ -449,15 +500,20 @@ enum RefreshOutcome {
 static REFRESH_LOCK: once_cell::sync::Lazy<Mutex<()>> =
     once_cell::sync::Lazy::new(|| Mutex::new(()));
 
-fn try_refresh<R: Runtime>(app: &AppHandle<R>) -> RefreshOutcome {
+fn try_refresh<R: Runtime>(app: &AppHandle<R>, rejected: Option<&str>) -> RefreshOutcome {
     let _serialized = REFRESH_LOCK.lock();
     let creds = CREDS.lock().clone();
     let Some(client_id) = creds.client_id else { return RefreshOutcome::Revoked };
     let Some(refresh_token) = creds.refresh_token else { return RefreshOutcome::Revoked };
     // Another caller may have refreshed while we waited on the lock — if the
     // token is fresh again, don't spend the rotated refresh token twice.
-    if creds.expires_at.unwrap_or(0) > now_secs() + 60 {
+    let stored = creds.access_token.as_deref();
+    if !refresh_needed(stored, creds.expires_at.unwrap_or(0), now_secs(), rejected) {
         return RefreshOutcome::Refreshed;
+    }
+    let forced = rejected.is_some() && stored == rejected;
+    if forced && LAST_FORCED.lock().is_some_and(|t| t.elapsed() < FORCED_REFRESH_GAP) {
+        return RefreshOutcome::Refused;
     }
     let body = format!(
         "grant_type=refresh_token&refresh_token={}&client_id={}",
@@ -477,6 +533,9 @@ fn try_refresh<R: Runtime>(app: &AppHandle<R>) -> RefreshOutcome {
             // is gone — keep the session and let a later attempt decide.
             if status == 400 && text.contains("invalid_grant") {
                 let mut c = CREDS.lock();
+                if c.refresh_token.as_deref() != Some(refresh_token.as_str()) {
+                    return RefreshOutcome::Transient;
+                }
                 c.access_token = None;
                 c.refresh_token = None;
                 c.expires_at = None;
@@ -494,10 +553,17 @@ fn try_refresh<R: Runtime>(app: &AppHandle<R>) -> RefreshOutcome {
     // A 2xx whose body we can't parse is a server hiccup, not a revocation.
     let Ok(tok): Result<TokenResp, _> = r.into_json() else { return RefreshOutcome::Transient };
     let mut c = CREDS.lock();
+    if c.refresh_token.as_deref() != Some(refresh_token.as_str()) {
+        // Signed out, or signed in afresh, while this was in flight.
+        return RefreshOutcome::Transient;
+    }
     c.access_token = Some(tok.access_token);
     if let Some(rt) = tok.refresh_token { c.refresh_token = Some(rt); }
     c.expires_at = Some(now_secs() + tok.expires_in.unwrap_or(3600));
     save_creds(app, &c);
+    if forced {
+        *LAST_FORCED.lock() = Some(Instant::now());
+    }
     RefreshOutcome::Refreshed
 }
 
@@ -536,89 +602,89 @@ pub async fn spotify_disconnect<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
     Ok(())
 }
 
+/// Set by `spotify_cancel_connect`; polled while waiting for the redirect.
+static CANCEL_CONNECT: AtomicBool = AtomicBool::new(false);
+
+const NO_ANSWER: &str = "Didn't hear back from Spotify. Check that the Client ID is right and \
+     that http://127.0.0.1:14202/callback is listed as a Redirect URI";
+
+/// Spotify Client IDs are 32 hex digits. Spotify answers anything else with an
+/// error page of its own and never redirects back.
+fn is_client_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 #[tauri::command]
 pub async fn spotify_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -> Result<(), String> {
+    let client_id = client_id.trim().to_string();
+    if !is_client_id(&client_id) {
+        return Err("A Spotify Client ID is 32 letters and digits".into());
+    }
     {
         let mut s = STATE.lock();
+        // A second attempt would only fail on the busy redirect port.
+        if s.connecting {
+            return Ok(());
+        }
         s.connecting = true;
         s.error = None;
     }
+    CANCEL_CONNECT.store(false, Ordering::Relaxed);
     emit_state(&app);
 
-    {
-        let mut c = CREDS.lock();
-        c.client_id = Some(client_id.clone());
-        save_creds(&app, &c);
-    }
-
-    let verifier = random_verifier();
-    let challenge = pkce_challenge(&verifier);
-    let auth_url = format!(
-        "https://accounts.spotify.com/authorize?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={}&scope={}",
-        urlencode(&client_id),
-        urlencode(REDIRECT_URI),
-        urlencode(&challenge),
-        urlencode(SCOPES),
-    );
-
-    let app_inner = app.clone();
     std::thread::spawn(move || {
-        let server = match tiny_http::Server::http(("127.0.0.1", CALLBACK_PORT)) {
-            Ok(s) => s,
-            Err(e) => {
-                let mut s = STATE.lock();
-                s.connecting = false;
-                s.error = Some(format!("callback server: {e}"));
-                drop(s);
-                emit_state(&app_inner);
-                return;
+        let result = sign_in(&app, &client_id);
+        let mut s = STATE.lock();
+        s.connecting = false;
+        match result {
+            Ok(()) => {
+                REJECTED.store(false, Ordering::Relaxed);
+                *LAST_FORCED.lock() = None;
+                s.connected = true;
+                s.error = None;
+                s.needs_reauth = false;
+                s.premium_required = false;
             }
-        };
-
-        let _ = open_browser(&auth_url);
-
-        let deadline = std::time::Instant::now() + Duration::from_secs(120);
-        loop {
-            match server.recv_timeout(Duration::from_secs(2)) {
-                Ok(Some(req)) => {
-                    let url = req.url().to_string();
-                    if let Some(code) = extract_query_value(&url, "code") {
-                        let body = "<html><body><h2>Spotify connected</h2><p>You can close this tab.</p></body></html>";
-                        let resp = tiny_http::Response::from_string(body).with_header("Content-Type: text/html".parse::<tiny_http::Header>().unwrap());
-                        let _ = req.respond(resp);
-                        finish_exchange(&app_inner, &client_id, &code, &verifier);
-                        return;
-                    } else if let Some(err) = extract_query_value(&url, "error") {
-                        let body = format!("<html><body><h2>Error: {err}</h2></body></html>");
-                        let _ = req.respond(tiny_http::Response::from_string(body));
-                        let mut s = STATE.lock();
-                        s.connecting = false;
-                        s.error = Some(format!("Spotify auth: {err}"));
-                        drop(s);
-                        emit_state(&app_inner);
-                        return;
-                    } else {
-                        let _ = req.respond(tiny_http::Response::from_string("not found").with_status_code(404));
-                    }
-                }
-                Ok(None) => {
-                    if std::time::Instant::now() > deadline {
-                        let mut s = STATE.lock();
-                        s.connecting = false;
-                        s.error = Some("Spotify auth timed out".into());
-                        drop(s);
-                        emit_state(&app_inner);
-                        return;
-                    }
-                }
-                Err(e) => {
-                    eprintln!("spotify oauth recv: {e}");
-                    return;
-                }
-            }
+            Err(e) if e == oauth::CANCELLED => s.error = None,
+            Err(e) => s.error = Some(e),
         }
+        drop(s);
+        emit_state(&app);
     });
+    Ok(())
+}
 
+/// Aborts a pending `spotify_connect` within about half a second.
+#[tauri::command]
+pub async fn spotify_cancel_connect() {
+    CANCEL_CONNECT.store(true, Ordering::Relaxed);
+}
+
+/// The whole browser sign-in. Blocking. The Client ID is stored only together
+/// with working tokens, so a typo cannot replace one that works.
+fn sign_in<R: Runtime>(app: &AppHandle<R>, client_id: &str) -> Result<(), String> {
+    let verifier = random_verifier();
+    let state = oauth::random_state();
+    let auth_url = format!(
+        "https://accounts.spotify.com/authorize?client_id={}&response_type=code&redirect_uri={}&code_challenge_method=S256&code_challenge={}&scope={}&state={}",
+        urlencode(client_id),
+        urlencode(REDIRECT_URI),
+        urlencode(&pkce_challenge(&verifier)),
+        urlencode(SCOPES),
+        urlencode(&state),
+    );
+    let server = oauth::listen(CALLBACK_PORT)?;
+    oauth::open_browser(&auth_url)?;
+    let code = oauth::wait_for_code(&server, "Spotify", &state, &CANCEL_CONNECT, NO_ANSWER)?;
+    drop(server);
+
+    let tok = exchange_code(client_id, &code, &verifier)?;
+    let mut c = CREDS.lock();
+    c.client_id = Some(client_id.to_string());
+    c.access_token = Some(tok.access_token);
+    c.refresh_token = tok.refresh_token;
+    c.expires_at = Some(now_secs() + tok.expires_in.unwrap_or(3600));
+    save_creds(app, &c);
     Ok(())
 }
 
@@ -641,10 +707,6 @@ pub async fn spotify_set_volume<R: Runtime>(app: AppHandle<R>, percent: u8) -> R
     // worker, which a few slider drags on a bad network could multiply into
     // starving the runtime's small worker pool.
     tauri::async_runtime::spawn_blocking(move || {
-    let token = ensure_fresh_token(&app).map_err(|e| match e {
-        ApiErr::Transient => "Spotify unreachable — try again".to_string(),
-        _ => "Not connected".to_string(),
-    })?;
     let mut url = format!(
         "https://api.spotify.com/v1/me/player/volume?volume_percent={percent}"
     );
@@ -653,14 +715,9 @@ pub async fn spotify_set_volume<R: Runtime>(app: AppHandle<R>, percent: u8) -> R
         url.push_str(&urlencode(id));
     }
 
-    // Classify a single ureq response. Used for both the first attempt and
-    // the post-refresh retry. The retry's 401 must NOT trigger another
-    // refresh — that's caller's responsibility — so this closure treats 401
-    // as terminal "auth expired".
     let classify = |resp: Result<ureq::Response, ureq::Error>, app: &AppHandle<R>| -> Result<(), String> {
         match resp {
             Ok(_) => Ok(()),
-            Err(ureq::Error::Status(401, _)) => Err("Spotify auth expired".into()),
             Err(ureq::Error::Status(403, r)) => {
                 // 403 covers two cases:
                 //   - PREMIUM_REQUIRED: free account
@@ -688,28 +745,14 @@ pub async fn spotify_set_volume<R: Runtime>(app: AppHandle<R>, percent: u8) -> R
         }
     };
 
-    let resp = ureq::put(&url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .set("Content-Length", "0")
-        .timeout(Duration::from_secs(8))
-        .call();
-
-    // First attempt: if it's 401, refresh once and retry. Anything else is
-    // classified directly.
-    if let Err(ureq::Error::Status(401, _)) = &resp {
-        match try_refresh(&app) {
-            RefreshOutcome::Refreshed => {}
-            RefreshOutcome::Transient => return Err("Spotify unreachable — try again".into()),
-            RefreshOutcome::Revoked => return Err("Spotify auth expired".into()),
-        }
-        let token = CREDS.lock().access_token.clone().ok_or("Auth refresh failed")?;
-        let r2 = ureq::put(&url)
+    let resp = with_token(&app, |token| {
+        ureq::put(&url)
             .set("Authorization", &format!("Bearer {token}"))
             .set("Content-Length", "0")
             .timeout(Duration::from_secs(8))
-            .call();
-        return classify(r2, &app);
-    }
+            .call()
+    })
+    .map_err(command_error)?;
     classify(resp, &app)
     })
     .await
@@ -745,7 +788,6 @@ fn classify_control<R: Runtime>(
 ) -> Result<(), String> {
     match resp {
         Ok(_) => Ok(()),
-        Err(ureq::Error::Status(401, _)) => Err("Spotify auth expired".into()),
         Err(ureq::Error::Status(403, r)) => {
             let body = r.into_string().unwrap_or_default();
             if body.contains("insufficient_scope") {
@@ -777,20 +819,7 @@ fn control_request<R: Runtime>(
     app: &AppHandle<R>,
     make: impl Fn(&str) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<(), String> {
-    let token = ensure_fresh_token(app).map_err(|e| match e {
-        ApiErr::Transient => "Spotify unreachable — try again".to_string(),
-        _ => "Not connected".to_string(),
-    })?;
-    let resp = make(&token);
-    if let Err(ureq::Error::Status(401, _)) = &resp {
-        match try_refresh(app) {
-            RefreshOutcome::Refreshed => {}
-            RefreshOutcome::Transient => return Err("Spotify unreachable — try again".into()),
-            RefreshOutcome::Revoked => return Err("Spotify auth expired".into()),
-        }
-        let token = CREDS.lock().access_token.clone().ok_or("Auth refresh failed")?;
-        return classify_control(make(&token), app);
-    }
+    let resp = with_token(app, make).map_err(command_error)?;
     classify_control(resp, app)
 }
 
@@ -952,31 +981,17 @@ pub async fn spotify_search<R: Runtime>(
         return Ok(Vec::new());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let token = ensure_fresh_token(&app).map_err(|e| match e {
-            ApiErr::Transient => "Spotify unreachable — try again".to_string(),
-            _ => "Not connected".to_string(),
-        })?;
         let url = format!(
             "https://api.spotify.com/v1/search?type=track&limit=10&q={}",
             urlencode(&q)
         );
-        let call = |token: &str| {
+        let resp = with_token(&app, |token| {
             ureq::get(&url)
                 .set("Authorization", &format!("Bearer {token}"))
                 .timeout(Duration::from_secs(8))
                 .call()
-        };
-        let mut resp = call(&token);
-        if let Err(ureq::Error::Status(401, _)) = &resp {
-            match try_refresh(&app) {
-                RefreshOutcome::Refreshed => {
-                    let token = CREDS.lock().access_token.clone().ok_or("Auth refresh failed")?;
-                    resp = call(&token);
-                }
-                RefreshOutcome::Transient => return Err("Spotify unreachable — try again".into()),
-                RefreshOutcome::Revoked => return Err("Spotify auth expired".into()),
-            }
-        }
+        })
+        .map_err(command_error)?;
         let r = resp.map_err(|e| match e {
             ureq::Error::Status(code, _) => format!("Spotify search failed: HTTP {code}"),
             e => format!("Spotify search failed: {e}"),
@@ -995,94 +1010,23 @@ pub async fn spotify_search<R: Runtime>(
     .map_err(|e| format!("search task failed: {e}"))?
 }
 
-fn finish_exchange<R: Runtime>(app: &AppHandle<R>, client_id: &str, code: &str, verifier: &str) {
+fn exchange_code(client_id: &str, code: &str, verifier: &str) -> Result<TokenResp, String> {
     let body = format!(
         "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&code_verifier={}",
         urlencode(code), urlencode(REDIRECT_URI), urlencode(client_id), urlencode(verifier),
     );
-    let resp = ureq::post("https://accounts.spotify.com/api/token")
+    ureq::post("https://accounts.spotify.com/api/token")
         .set("Content-Type", "application/x-www-form-urlencoded")
         .timeout(Duration::from_secs(8))
-        .send_string(&body);
-    let Ok(r) = resp else {
-        let mut s = STATE.lock();
-        s.connecting = false;
-        s.error = Some("Spotify token exchange failed".into());
-        drop(s);
-        emit_state(app);
-        return;
-    };
-    let Ok(tok): Result<TokenResp, _> = r.into_json() else {
-        let mut s = STATE.lock();
-        s.connecting = false;
-        s.error = Some("Spotify token parse failed".into());
-        drop(s);
-        emit_state(app);
-        return;
-    };
-    {
-        let mut c = CREDS.lock();
-        c.access_token = Some(tok.access_token);
-        c.refresh_token = tok.refresh_token;
-        c.expires_at = Some(now_secs() + tok.expires_in.unwrap_or(3600));
-        save_creds(app, &c);
-    }
-    {
-        let mut s = STATE.lock();
-        s.connecting = false;
-        s.connected = true;
-        s.error = None;
-    }
-    emit_state(app);
-}
-
-fn extract_query_value(url: &str, key: &str) -> Option<String> {
-    let q = url.split('?').nth(1)?;
-    for pair in q.split('&') {
-        let mut kv = pair.splitn(2, '=');
-        let k = kv.next()?;
-        let v = kv.next().unwrap_or("");
-        if k == key {
-            let decoded = v.replace('+', " ");
-            return Some(percent_decode(&decoded));
-        }
-    }
-    None
-}
-
-fn percent_decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(b) = u8::from_str_radix(std::str::from_utf8(&bytes[i+1..i+3]).unwrap_or(""), 16) {
-                out.push(b); i += 3; continue;
-            }
-        }
-        out.push(bytes[i]); i += 1;
-    }
-    String::from_utf8(out).unwrap_or_default()
-}
-
-fn open_browser(url: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        // Avoid `cmd /C start ...` — cmd interprets `&` as a command separator,
-        // which silently strips everything after the first `&` in our query
-        // string (client_id, redirect_uri, etc. all get lost). rundll32 isn't
-        // a shell, so the URL is passed through to the default browser intact.
-        std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn()
-            .map_err(|e| format!("open browser: {e}"))?;
-        return Ok(());
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = url;
-        Err("non-windows browser open not implemented".into())
-    }
+        .send_string(&body)
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!(
+                "Spotify would not finish the sign-in (HTTP {code}). Check the Client ID and try again."
+            ),
+            _ => "Lost the connection to Spotify during sign-in. Try again.".to_string(),
+        })?
+        .into_json()
+        .map_err(|_| "Spotify sent an unreadable answer. Try again.".to_string())
 }
 
 // ── Musically-synced visuals: the beat/bar/section grid (0.9.10) ─────────────
@@ -1217,25 +1161,14 @@ fn fetch_analysis_slim(token: &str, track_id: &str) -> Result<Option<AnalysisSli
 
 /// Blocking — call from spawn_blocking only. Resolves what's playing NOW.
 fn fetch_now_playing<R: Runtime>(app: &AppHandle<R>) -> Result<Option<(String, u64, bool)>, ApiErr> {
-    let token = ensure_fresh_token(app)?;
-    let resp = ureq::get("https://api.spotify.com/v1/me/player")
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(8))
-        .call();
+    let resp = with_token(app, |token| {
+        ureq::get("https://api.spotify.com/v1/me/player")
+            .set("Authorization", &format!("Bearer {token}"))
+            .timeout(Duration::from_secs(8))
+            .call()
+    })?;
     let r = match resp {
         Ok(r) => r,
-        Err(ureq::Error::Status(401, _)) => match try_refresh(app) {
-            RefreshOutcome::Refreshed => {
-                let token = CREDS.lock().access_token.clone().ok_or(ApiErr::Unauthorized)?;
-                ureq::get("https://api.spotify.com/v1/me/player")
-                    .set("Authorization", &format!("Bearer {token}"))
-                    .timeout(Duration::from_secs(8))
-                    .call()
-                    .map_err(|e| ApiErr::Other(e.to_string()))?
-            }
-            RefreshOutcome::Transient => return Err(ApiErr::Transient),
-            RefreshOutcome::Revoked => return Err(ApiErr::Unauthorized),
-        },
         Err(ureq::Error::Status(404, _)) => return Ok(None),
         Err(e) => return Err(ApiErr::Other(e.to_string())),
     };
@@ -1319,6 +1252,37 @@ mod sync_grid_tests {
         let a: AnalysisResp = serde_json::from_str(json).unwrap();
         assert_eq!(a.beats.as_ref().unwrap().len(), 1);
         assert_eq!(a.sections.as_ref().unwrap()[0].tempo, Some(128.0));
+    }
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::{is_client_id, refresh_needed};
+
+    #[test]
+    fn a_rejected_token_is_refreshed_whatever_its_expiry_says() {
+        assert!(refresh_needed(Some("a"), 5000, 1000, Some("a")));
+    }
+
+    #[test]
+    fn a_token_someone_else_already_replaced_is_not_refreshed_again() {
+        assert!(!refresh_needed(Some("b"), 5000, 1000, Some("a")));
+        assert!(refresh_needed(Some("b"), 1030, 1000, Some("a")), "unless it is due anyway");
+    }
+
+    #[test]
+    fn without_a_rejection_only_the_expiry_counts() {
+        assert!(!refresh_needed(Some("a"), 5000, 1000, None));
+        assert!(refresh_needed(Some("a"), 1030, 1000, None));
+        assert!(refresh_needed(None, 5000, 1000, None));
+    }
+
+    #[test]
+    fn client_ids_are_32_hex_digits() {
+        assert!(is_client_id("0123456789abcdef0123456789ABCDEF"));
+        assert!(!is_client_id("0123456789abcdef"));
+        assert!(!is_client_id("https://open.spotify.com/app/123"));
+        assert!(!is_client_id(""));
     }
 }
 

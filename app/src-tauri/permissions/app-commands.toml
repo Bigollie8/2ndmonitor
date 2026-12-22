@@ -110,6 +110,7 @@ commands.allow = [
   # spotify (src/state/tauri.ts).
   "spotify_status",
   "spotify_connect",
+  "spotify_cancel_connect",
   "spotify_disconnect",
   "spotify_get_client_id",
   "spotify_set_volume",

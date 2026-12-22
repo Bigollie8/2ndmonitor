@@ -8,6 +8,7 @@ import type { Todo } from '../types';
 import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos } from '../state/todos';
 import { type Playback, type SpectrumState, mediaControls, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
 import { useLyrics, currentLineIndex } from '../state/lyrics';
+import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
@@ -411,7 +412,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
 }
 
 function SpotifyUpNextView({ accent }: { accent: string }) {
-  const { state, connect, disconnect, getStoredClientId, play, queueAdd, search, skipToQueued } = useSpotify();
+  const { state, connect, cancelConnect, disconnect, getStoredClientId, play, queueAdd, search, skipToQueued } = useSpotify();
   const [draftId, setDraftId] = useState('');
   const [showHelp, setShowHelp] = useState(false);
 
@@ -420,10 +421,15 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
   }, []);
 
   if (!state.connected) {
+    const idCheck = checkSpotifyClientId(draftId);
+    const canSubmit = idCheck.ok && !state.connecting;
+    const submit = () => {
+      if (canSubmit) connect(draftId.trim()).catch((err) => console.error('spotify connect failed', err));
+    };
     return (
       <div style={{ flex: 1, padding: 14, display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' }}>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)', lineHeight: 1.5 }}>
-          Connect Spotify to see your queue. Read-only — we never play, pause, or skip on your behalf.
+          Connect Spotify to see your queue, search for songs and set the volume. Playback only changes when you press something here.
         </div>
         <input
           value={draftId}
@@ -435,19 +441,39 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
             borderRadius: 6, color: '#fff', padding: '7px 10px', fontSize: 12,
             fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
           }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && draftId.trim()) connect(draftId.trim()); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
         />
-        <button
-          onClick={() => { if (draftId.trim()) connect(draftId.trim()); }}
-          disabled={!draftId.trim() || state.connecting}
-          style={{
-            padding: '8px 12px', fontSize: 12, fontWeight: 700,
-            background: draftId.trim() && !state.connecting ? accent : 'rgba(255,255,255,0.06)',
-            color: draftId.trim() && !state.connecting ? '#000' : 'rgba(255,255,255,0.4)',
-            border: 'none', borderRadius: 6,
-            cursor: draftId.trim() && !state.connecting ? 'pointer' : 'not-allowed',
-          }}
-        >{state.connecting ? 'Authorizing…' : 'Connect Spotify'}</button>
+        {draftId.trim() !== '' && idCheck.problem && (
+          <span style={{ fontSize: 10.5, color: '#fca5a5', lineHeight: 1.45 }}>{idCheck.problem}</span>
+        )}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={submit}
+            disabled={!canSubmit}
+            style={{
+              flex: 1, padding: '8px 12px', fontSize: 12, fontWeight: 700,
+              background: canSubmit ? accent : 'rgba(255,255,255,0.06)',
+              color: canSubmit ? '#000' : 'rgba(255,255,255,0.4)',
+              border: 'none', borderRadius: 6,
+              cursor: canSubmit ? 'pointer' : 'not-allowed',
+            }}
+          >{state.connecting ? 'Authorizing…' : 'Connect Spotify'}</button>
+          {state.connecting && (
+            <button
+              onClick={() => void cancelConnect()}
+              style={{
+                padding: '8px 12px', fontSize: 11, fontWeight: 600,
+                background: 'rgba(239,68,68,0.1)', color: '#fca5a5',
+                border: '1px solid rgba(239,68,68,0.3)', borderRadius: 6, cursor: 'pointer',
+              }}
+            >Cancel</button>
+          )}
+        </div>
+        {state.connecting && (
+          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', lineHeight: 1.4 }}>
+            Waiting for the browser. Finish authorizing there, or Cancel to try a different ID.
+          </div>
+        )}
         {state.error && (
           <div style={{ fontSize: 11, color: '#fca5a5', padding: 8, borderRadius: 6, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)' }}>
             {state.error}
@@ -482,7 +508,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
       fontSize: 11,
       lineHeight: 1.45,
     }}>
-      Reconnect to enable playback control (volume).
+      {state.error ?? 'Reconnect to enable playback control (volume).'}
       <button
         onClick={() => disconnect()}
         style={{

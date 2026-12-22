@@ -706,6 +706,8 @@ const EMPTY_SPOTIFY: SpotifyState = {
 export function useSpotify(): {
   state: SpotifyState;
   connect: (clientId: string) => Promise<void>;
+  /** Aborts a pending connect, like Discord's. */
+  cancelConnect: () => Promise<void>;
   disconnect: () => Promise<void>;
   getStoredClientId: () => Promise<string | null>;
   setVolume: (percent: number) => Promise<void>;
@@ -750,6 +752,11 @@ export function useSpotify(): {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('spotify_connect', { clientId });
   };
+  const cancelConnect = async () => {
+    if (!isTauri) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('spotify_cancel_connect');
+  };
   const disconnect = async () => {
     if (!isTauri) return;
     const { invoke } = await import('@tauri-apps/api/core');
@@ -788,7 +795,7 @@ export function useSpotify(): {
     await invoke('spotify_skip_to_queued', { uri, index });
   };
 
-  return { state, connect, disconnect, getStoredClientId, setVolume, play, queueAdd, search, skipToQueued };
+  return { state, connect, cancelConnect, disconnect, getStoredClientId, setVolume, play, queueAdd, search, skipToQueued };
 }
 
 export function useClaudeSessions(): ClaudeSession[] {

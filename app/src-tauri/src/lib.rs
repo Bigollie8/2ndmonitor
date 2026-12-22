@@ -30,6 +30,7 @@ mod news;
 mod crash_log;
 mod mixer;
 mod nowplaying;
+mod oauth;
 mod phone;
 mod marketplace;
 mod presets;
@@ -141,6 +142,7 @@ pub fn run() {
             docker_tile::docker_list_containers,
             spotify::spotify_status,
             spotify::spotify_connect,
+            spotify::spotify_cancel_connect,
             spotify::spotify_disconnect,
             spotify::spotify_get_client_id,
             spotify::spotify_set_volume,
