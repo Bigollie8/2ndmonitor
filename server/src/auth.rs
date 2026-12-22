@@ -44,7 +44,12 @@ pub fn bearer_user(state: &AppState, headers: &HeaderMap) -> Result<i64, StatusC
         rusqlite::params![token_key(token), now()],
         |r| r.get(0),
     )
-    .map_err(|_| StatusCode::UNAUTHORIZED)
+    .map_err(|e| match e {
+        rusqlite::Error::QueryReturnedNoRows => StatusCode::UNAUTHORIZED,
+        // The app signs itself out on a 401, so a database having a bad
+        // moment must not answer with one.
+        other => crate::db::db_err("looking up a session")(other),
+    })
 }
 
 /// Refuse anyone whose account is suspended. Suspending somebody hides what
@@ -193,21 +198,44 @@ pub struct RegisterBody {
     invite: Option<String>,
 }
 
+/// Argon2 is slow and hungry on purpose. Run on the threads that serve
+/// requests, a few sign-ups at once would stall everybody else, so it gets
+/// threads of its own, and no more of them than there are cores.
+async fn off_the_request_threads<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, StatusCode> {
+    static SLOTS: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+        tokio::sync::Semaphore::new(std::thread::available_parallelism().map_or(2, usize::from))
+    });
+    let slot = SLOTS.acquire().await.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    tokio::task::spawn_blocking(move || {
+        // Given back when the work ends, not when the caller stops waiting.
+        let _slot = slot;
+        work()
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 /// Argon2 with a fresh salt. Shared so registration and an admin reset can
 /// never disagree about how a password is stored.
-pub fn hash_password(password: &str) -> Result<String, ()> {
-    let salt = SaltString::generate(&mut OsRng);
-    Argon2::default()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|h| h.to_string())
-        .map_err(|_| ())
+pub async fn hash_password(password: String) -> Result<String, StatusCode> {
+    off_the_request_threads(move || {
+        let salt = SaltString::generate(&mut OsRng);
+        Argon2::default().hash_password(password.as_bytes(), &salt).map(|h| h.to_string())
+    })
+    .await?
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 /// False for a stored value that is not a hash at all, which is how an
 /// account nobody may sign in to is written.
-pub fn password_matches(hash: &str, password: &str) -> bool {
-    PasswordHash::new(hash)
-        .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+pub async fn password_matches(hash: String, password: String) -> Result<bool, StatusCode> {
+    off_the_request_threads(move || {
+        PasswordHash::new(&hash)
+            .is_ok_and(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+    })
+    .await
 }
 
 pub async fn register(
@@ -237,11 +265,7 @@ pub async fn register(
         None => false,
     };
 
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(body.password.as_bytes(), &salt)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .to_string();
+    let hash = hash_password(body.password).await?;
 
     let token = rand_token();
     let failed = |_| StatusCode::INTERNAL_SERVER_ERROR;
@@ -294,15 +318,18 @@ pub async fn register(
     // The user row is already inserted above, so a delivery failure has to
     // roll it back: leaving an unverifiable account behind would also block
     // the address from ever registering again (email is UNIQUE).
-    let dev_token = match deliver(&state, "verify", &email, &token) {
-        Ok(t) => t,
-        Err(status) => {
+    // Waiting for the relay must not hold up other requests. The rollback goes
+    // with it, because somebody who stops waiting takes this function with
+    // them, but not a task that has already started.
+    let dev_token = tokio::task::spawn_blocking(move || {
+        deliver(&state, "verify", &email, &token).inspect_err(|_| {
             let db = state.db.lock();
             let _ = db.execute("DELETE FROM tokens WHERE user_id = ?1 AND kind = 'verify'", [user_id]);
             let _ = db.execute("DELETE FROM users WHERE id = ?1", [user_id]);
-            return Err(status);
-        }
-    };
+        })
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
     Ok(Json(match dev_token {
         Some(t) => json!({ "ok": true, "verify_token": t }),
         None => json!({ "ok": true }),
@@ -396,7 +423,7 @@ pub async fn login(
             crate::limits::record(&state, &guesser, "login-failed");
             StatusCode::UNAUTHORIZED
         })?;
-    if !password_matches(&hash, &body.password) {
+    if !password_matches(hash, body.password).await? {
         crate::limits::record(&state, &guesser, "login-failed");
         return Err(StatusCode::UNAUTHORIZED);
     }
@@ -485,11 +512,7 @@ pub async fn reset(
     if body.password.len() < 8 {
         return Err(StatusCode::BAD_REQUEST);
     }
-    let salt = SaltString::generate(&mut OsRng);
-    let hash = Argon2::default()
-        .hash_password(body.password.as_bytes(), &salt)
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .to_string();
+    let hash = hash_password(body.password).await?;
     let db = state.db.lock();
     let (user_id, email): (i64, String) = db
         .query_row(

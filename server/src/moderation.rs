@@ -165,7 +165,16 @@ fn capture_prior(db: &rusqlite::Connection, action: &str, args: &Value) -> Value
 
 /// Apply one action. Permission is the caller's job — both `act` and `undo`
 /// check before calling in.
-fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) -> Result<(), Err> {
+///
+/// `new_hash` is for "set-password" alone: hashing takes a while, so it is
+/// done before the database is locked for this.
+fn apply(
+    db: &rusqlite::Connection,
+    actor: Actor,
+    action: &str,
+    body: &Value,
+    new_hash: Option<&str>,
+) -> Result<(), Err> {
     let want_id = || -> Result<i64, Err> {
         body.get("id")
             .and_then(Value::as_i64)
@@ -426,12 +435,7 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             // storing a way back into somebody's account long after the reset,
             // which is a worse thing to own than a lost password.
             let handle = want_handle();
-            let password = body.get("password").and_then(Value::as_str).unwrap_or("");
-            if password.len() < 8 {
-                return Err((StatusCode::BAD_REQUEST, "password must be at least 8 characters".into()));
-            }
-            let hash = crate::auth::hash_password(password)
-                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "could not hash".to_string()))?;
+            let hash = new_hash.ok_or((StatusCode::BAD_REQUEST, "password required".to_string()))?;
             let n = db
                 .execute(
                     "UPDATE users SET pass_hash = ?1 WHERE handle = ?2",
@@ -533,9 +537,20 @@ pub async fn act(
     let actor = require(&state, &headers, needed_for(&action))
         .map_err(|s| (s, "you do not have permission for that".to_string()))?;
 
+    let new_hash = if action == "set-password" {
+        let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+        if password.len() < 8 {
+            return Err((StatusCode::BAD_REQUEST, "password must be at least 8 characters".into()));
+        }
+        let hash = crate::auth::hash_password(password.to_string()).await;
+        Some(hash.map_err(|s| (s, "could not hash".to_string()))?)
+    } else {
+        None
+    };
+
     let db = state.db.lock();
     let prior = capture_prior(&db, &action, &body);
-    apply(&db, actor, &action, &body)?;
+    apply(&db, actor, &action, &body, new_hash.as_deref())?;
 
     let args = loggable(&body);
     let undoable = inverse(&action, &args, &prior).is_some();
@@ -627,7 +642,7 @@ pub async fn undo(
         .map_err(|s| (s, "you do not have permission to undo that".to_string()))?;
 
     let db = state.db.lock();
-    apply(&db, actor, &inv_action, &inv_args)?;
+    apply(&db, actor, &inv_action, &inv_args, None)?;
 
     let undone_by: Option<String> = match actor.user_id() {
         Some(uid) => db
