@@ -284,7 +284,8 @@ export function ForumView({ accent, signedIn, bundleId }: {
       {topicsFailed && (
         <div style={{ marginTop: 16 }}><Offline what="The forum" onRetry={retry} /></div>
       )}
-      {topics == null ? !topicsFailed && (
+      {/* An empty list from before the failure is not news about the forum. */}
+      {topics == null || (topicsFailed && topics.length === 0) ? !topicsFailed && (
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>Loading…</div>
       ) : topics.length === 0 ? (
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
