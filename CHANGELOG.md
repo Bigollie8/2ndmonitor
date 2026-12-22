@@ -6,6 +6,84 @@ All notable changes to 2ndMonitor are documented here. Format follows
 ## [Unreleased]
 
 ### Added
+- **Find anything with Ctrl+K** (Command+K on a Mac): tiles, settings, profiles,
+  visualizers and actions. Highlight a visualizer to try it on; it is kept only
+  when you press Enter.
+- **Global shortcuts.** In Settings → Shortcuts you can give keys to showing the
+  hub, changing profile or visualizer, streamer mode and muting Discord. They
+  work from any program, and the hub answers with a word you can read from the
+  other screen. None are set until you choose them.
+- **A useful tray menu.** Switch profile, pause the visualizer for an hour or
+  until you resume, move the hub to another display, fill the display, reload the
+  dashboard, restart, report a problem, open Settings, check for updates and
+  start with your computer. The tooltip names the song that is playing.
+- **Open any tile large.** Double-click its title. Esc puts it back exactly where
+  it was, and lyrics opened this way fill the screen.
+- **Choose the hub's monitor** from a small map in Settings → Appearance or during
+  setup. Fullscreen is remembered, and F11 still returns the window to its
+  earlier size. Start hidden at sign-in is a new option next to Launch at startup.
+- **Automatic profiles can switch back** to your earlier profile, or to one you
+  choose, ten seconds after you leave the app that triggered them. Existing rules
+  work as before until you change this.
+- **Game mode.** While a game is fullscreen the dashboard eases off, and your
+  performance mode comes back when the game ends. A label in the status bar shows
+  when it is on; click it for full speed. Settings → Performance can pause the
+  visuals instead, or leave everything alone. The dashboard also eases off on
+  battery. Windows only.
+- **Todo and Pomodoro alerts on every profile**, even without their tiles. The
+  edge of the hub glows and a large card comes up, then shrinks to a small dot
+  until you deal with it. Mark a todo done or snooze it from the card. Settings →
+  System has a switch for each.
+- **Safe mode.** If the app crashes twice in a row soon after starting, the next
+  start pauses visualizers, media, system readings and add-ons so you can get
+  back in. Your layout is not changed. You can also choose it from the tray menu.
+- **Report a problem**, in Settings → System, the tray menu and the crash screen.
+  It gathers facts about your PC and the newest lines of the crash log into one
+  text you can read before you copy or save it. Nothing is sent by itself. After
+  a crash, a small note offers to create one.
+- **A Motion setting.** Follow your computer's own animation switch, always
+  animate, or keep only short fades.
+- **Reduce flashing.** The first visualizer is preceded by a notice about
+  flashing, and a switch in Settings → Visualizer skips styles known to flash,
+  softens the rest and draws at most 30 frames a second. It makes flashing less
+  likely but cannot rule it out. Styles known to flash carry a badge.
+- **Visualizers take their colors from the album cover** and fade to the new ones
+  when the song changes. Vinyl and Cassette show the cover itself, and your own
+  scripted visualizers can use the cover and its palette.
+- **Pictures in the visualizer gallery.** Hover over a card, or reach it with the
+  arrow keys, to see it live.
+- **The sky in the forecast.** The tile shows day, dusk or night, with clouds,
+  rain and snow. The Sun & golden hour tile draws the sun's path with a marker
+  for now, and larger ones add solar noon, golden hours and day length.
+- **Jump within a song** by dragging the bar in the player tile, when the music
+  app allows it (Windows only). A wide player shows the lyrics beside it.
+- **Look closer at a system reading.** Click it to see it large with its last
+  minute.
+- **Lyrics that are ready in time.** The next Spotify song's lyrics are fetched
+  ahead, and songs you have played before are kept on this PC. Shift the timing
+  for your headphones or for one song, and watch three dots count in the first
+  line. Settings → Privacy can delete saved lyrics.
+- **Controls for the streaming browser.** It shows which site you are really on,
+  with Back, Reload and Open in my browser. Settings → System can sign you out of
+  all sites.
+- **Tiles line up with each other** while you move or resize them, with guide
+  lines and live measurements. Hold Alt to place freely.
+- **Text size in setup.** First-time setup suggests a size for your monitor and
+  shows a sample. Interface scale now goes up to 200% on screens with room for it.
+- **More on a Mac.** Now playing works with the Music and Spotify apps, the mixer
+  controls the master volume and lists the apps that are playing, and the System
+  monitor shows graphics use and temperatures. macOS asks once for permission.
+- **Easier phone pairing.** The card shows how long the code works, names the
+  phone once it is paired, and says what to check when nothing arrives. You can
+  rename phones, copy the layout of one to another, and pick another port when
+  the usual one is taken.
+- **The phone follows you.** It finds your PC over Tailscale when you leave home
+  and returns to the home network when you next open it there. Changes made as
+  the link dropped are kept. Needs the updated Hub Remote app.
+- **The store says why it cannot load**: no connection, a problem on the server,
+  or an app that is too old, with the update right there.
+- **Data sources.** Tiles name the service their data comes from, and Settings →
+  System lists them all.
 - **Automatic backups of your settings.** Your profiles, to-dos and preferences
   are copied every day, after an app update, and before an import, layout
   reset, profile deletion or restore. Look inside a copy and bring back
@@ -33,8 +111,9 @@ All notable changes to 2ndMonitor are documented here. Format follows
 - **Shared layouts from the marketplace.** Add one as a new profile, after
   seeing what it needs, or publish your own from the profile switcher. Your
   existing profiles, colors and visualizer stay as they are.
-- **Use what you just installed.** The store offers Use now or Add to dashboard
-  and briefly outlines the new tile.
+- **Use what you just installed.** The store offers Use now, Add to dashboard or
+  Set up, and briefly outlines the new tile. Visualizers and MilkDrop presets
+  have a Use button in the Library, and an item with an update says what changed.
 - **Editing shortcuts.** The shortcut sheet (press ?) lists the editing keys,
   and edit mode shows them until you click Got it. Esc puts a tile back while
   you drag or resize it. Ctrl+1 to Ctrl+9 (Command on a Mac) switch between
@@ -54,9 +133,63 @@ All notable changes to 2ndMonitor are documented here. Format follows
 - **Tile setup on the phone.** Settings for a tile can be changed from the
   phone with a set up button, and they are saved.
 - **Help with a marketplace password.** Sign-in has Forgot password and Send
-  the link again. Both need the updated marketplace server.
+  the link again. Both need the updated marketplace server, with email set up.
+- **Report a written review**, the same way as a comment. Moderators can take a
+  published item down and put it back.
 
 ### Changed
+- **New icons.** One matching set drawn by the app replaces symbols and emoji that
+  looked different on every PC. Weather icons are part of it, with a moon on
+  clear nights.
+- **Bigger small print.** The smallest text is now 11 px; only the map credits
+  stay smaller. Settings grows with the interface scale, except while you drag
+  that slider.
+- **Things move instead of jumping.** Tiles glide when you use Tidy, Undo or
+  Restore checkpoint, visualizer styles fade into each other, the cover, title
+  and colors change over smoothly with the song, and panels ease in and out.
+  Buttons react when you point at them and press them.
+- **Tidy replaces Auto-fit.** It keeps your arrangement, evens out the gaps and
+  shows a preview first. The old equal-size grid is still there as Even grid.
+- **A calmer top bar.** Community, your profile and streamer mode are in one menu.
+  Marketplace is written out at every width, and streamer mode shows on the bar
+  while it is on. On very short displays the bar hides until you move to the top
+  edge.
+- **Add tile lists tiles by category** with a description, and marks the ones
+  already on screen. A Library search that finds nothing can carry on in the
+  marketplace.
+- **Streamer mode hides more**: Discord message previews, window titles, todos,
+  scratchpads and Claude Code project names and messages. Discord names and
+  servers still show.
+- **Player and system monitor fit their size** instead of cutting things off.
+  Readings turn amber, then red, when the load gets very high.
+- **Tile density changes the inside of tiles too**, not just the header. Regular
+  and spacious have larger text than before; compact, the default, is unchanged.
+- **The window appears when it is ready**, already in its place. Launched at
+  sign-in, it no longer takes the keyboard from what you are typing.
+- **Rests while the PC is locked** or its screens are off, as if minimized. Music,
+  browser tiles and a connected phone carry on. Windows only.
+- **Less work for sound.** Audio is analysed only while something shows it, and
+  the mixer updates only when something changes.
+- **MilkDrop hears left and right separately**, and follows Sensitivity and
+  Adaptive gain.
+- **The streaming browser keeps its sign-ins separate from the app.** You need to
+  sign in to your streaming sites once more after this update.
+- **Spotify is contacted only when needed**: while a music tile or lyrics use it,
+  and less often while paused.
+- **Sign in where you are.** Rating, reviewing, following or favouriting while
+  signed out opens the sign-in form, then finishes what you started.
+- **The store downloads less.** It no longer fetches the whole catalog again when
+  nothing has changed. Items that ask for nothing are labelled “no permissions”.
+- **Pairing a phone again keeps its layout, name and permissions**, and the phone
+  learns your PC's new addresses by itself. Needs the updated Hub Remote app.
+  Visualizers on the phone use about five times less data.
+- **On a Mac**, audio access is asked for during setup, after explaining why, and
+  features that do not work there yet are hidden or explained.
+- **Up next shows the Spotify connection** even when nothing is playing, and a
+  play or skip button that fails says why.
+- **The Pomodoro beep** is now a soft two-note chime.
+- **Exported settings leave out what you typed into installed tiles**, as well as
+  keys and sign-ins. Backups on this PC include it.
 - **The visualizer follows the sound itself.** It moves for games, calls and
   any other app, including on Mac, not only for players Windows recognises.
 - **Less work when it is quiet.** In silence the visualizer holds its last
@@ -73,7 +206,8 @@ All notable changes to 2ndMonitor are documented here. Format follows
   allow them.
 - **Lyrics are looked up only when you can see them.** Song titles are sent
   only while lyrics are on screen, and only from music apps unless you allow
-  other sources. Settings → Privacy can turn lookups off.
+  other sources. With Spotify connected, that includes the next song in your
+  queue. Settings → Privacy can turn lookups off.
 - **Closing the window asks once** whether to keep running in the tray or quit.
 - **Tiles ask for your city** instead of showing Knoxville. If you never picked
   one, you will be asked once, and no forecast is fetched until you do.
@@ -93,17 +227,64 @@ All notable changes to 2ndMonitor are documented here. Format follows
   that hits an error tries again after 30 seconds, then after 2 minutes.
 - **The marketplace opens right away** on the saved catalog while the latest
   one loads, keeps pictures on disk, and returns to your place when you go back
-  from an item.
+  from an item. With an item open, the arrow keys step through the list.
+- **Marketplace reviews and publishing.** Reviews show a handle instead of the
+  first letters of an email address, and you cannot rate your own work.
+  Publishing is limited to 10 items an hour and 50 a day, and versions must be
+  numbers such as 1.0.0.
 - **Todos holds 300 items**, up from 50.
 - **Active windows shows Away** after five minutes without keyboard or mouse
   input, and stops counting.
 - **Easier to read and to use without a mouse.** Faint text has more contrast,
   every control shows a focus ring when reached with the keyboard, keyboard
-  focus stays inside an open dialog, and buttons, sliders and fields have names
-  for screen readers.
-- **Headlines and tile links open on the phone** when you tap them there.
+  focus stays inside an open dialog and returns to the button that opened it,
+  and buttons, sliders and fields have names for screen readers. MilkDrop and
+  scripted visualizer controls appear when you tab to them.
+- **Headlines and tile links open on the phone** when you tap them there, and
+  the phone's Smart home tile uses the address and token saved on the PC.
+- **Releases are checked before you are offered them.** Every release has to
+  pass the full tests on Windows and macOS first, and the download is checked
+  before the app calls it an update.
 
 ### Fixed
+- **Unplugging the hub's monitor** no longer leaves it stuck on top of your main
+  screen. It steps aside, and returns when the monitor is back.
+- **Fullscreen** fits bar displays and scaled portrait monitors, and the window no
+  longer grows a little each time you leave it. Its place is kept after an update
+  or a crash. On a Mac, fullscreen covers the menu bar and Dock.
+- **The dashboard comes back after a crash.** If its display engine fails, the hub
+  reloads or restarts itself, and an error in one background service no longer
+  closes the whole app.
+- **Play and pause respond at once** instead of up to two seconds later.
+- **Visualizer speed.** Fifteen styles, including Bars, Aurora and Starfield, now
+  move at the same speed in every performance mode. One that is too heavy for
+  your PC skips frames instead of falling behind the music, and the lowest bass
+  bars move separately.
+- **Notes and tile setup are part of backups.** Scratchpad notes and the settings
+  of installed tiles are saved with your profiles, and duplicating a profile
+  copies them.
+- **Reminders and timers.** A Pomodoro keeps running when you switch to a profile
+  without its tile, and a reminder that comes due while the hub is minimized waits
+  until you open it.
+- **New tiles find their place.** A new tile shrinks to fit the space that is
+  left, or offers to make room, and a tile that can exist only once is no longer
+  added twice. The editing grid shows where tiles really snap.
+- **V and Ctrl+1 to 9 no longer act behind an open panel.**
+- **The marketplace during an outage.** Tiles and visualizers that ship with the
+  app can still be installed, the forum and creator list say they could not be
+  loaded, and a session that has run out signs you out and says so.
+- **Lyrics and queue.** Remasters and songs with featured artists are found more
+  often, and Up next says when Spotify cannot be reached instead of showing an old
+  queue.
+- **Album art** in a short player is no longer squashed, and the System monitor
+  highlights the busiest process, not the second busiest.
+- **Phone on a weak connection.** It no longer falls seconds behind the music, and
+  taps no longer wait behind old audio.
+- **On a Mac.** The download is properly sealed, so macOS should offer Open Anyway
+  instead of calling it damaged. The Dock icon brings the window back, automatic
+  profiles recognise apps, the Docker tile finds Docker, Command+S saves in the
+  code editor, plain http web tiles work, and the visualizer recovers when audio
+  capture stalls.
 - **The equalizer no longer overwrites an existing Equalizer APO setup.** Your
   config is left alone until you turn the equalizer on, is backed up before the
   first edit, and then gets one added line. If the equalizer cannot be updated,
@@ -159,14 +340,29 @@ All notable changes to 2ndMonitor are documented here. Format follows
 - **Links open in full** instead of being cut off at the first &.
 - **Spotify and Discord sign-in.** Spotify sign-in can be cancelled, both say
   what is likely wrong, and a short outage no longer looks like being signed
-  out. Signing out of Discord now ends the live connection too.
+  out. Both open the browser on a Mac. Discord recovers after sleep or a network
+  change, and Spotify when it rejects a sign-in early. Signing out of Discord now
+  ends the live connection too.
 - **Marketplace details.** Kind filters are back on portrait and narrow windows,
-  and built-in tiles that use the internet no longer claim they cannot.
+  the store no longer closes by itself after you press Esc, pictures that failed
+  to load are tried again, and built-in tiles that use the internet no longer
+  claim they cannot. If the server has trouble reading its catalog, the app keeps
+  its last good copy.
+- **Marketplace password reset.** The link in the email opens a page where you
+  can choose a new password, and you can sign in straight away afterwards.
+- **Licence notices** were out of date and left out the fonts, the MilkDrop
+  preset artists and several components.
 - **Phone companion.** Tiles keep running when the PC window is hidden to the
   tray, a lost connection is noticed within seconds, and the phone keeps its
   layout when settings are loaded again.
 
 ### Security
+- **Visualizers can no longer use WebRTC to send data out**, and the streaming
+  browser refuses addresses that are not ordinary web pages.
+- **The phone checks it has reached the right PC** before opening your hub, so
+  another device at a saved address is refused. Needs the updated Hub Remote app.
+- **Ready for a new marketplace key.** The app can trust more than one signing
+  key, and saving the official server in Settings no longer pins you to today's.
 - **Links can no longer run a program on your PC.** Links in News, On This Day
   and marketplace tiles used to pass through the Windows command prompt, which
   treated anything after an & as a second command.
@@ -178,13 +374,17 @@ All notable changes to 2ndMonitor are documented here. Format follows
   add-ons need your permission for each phone in Settings → Phone. Saved keys
   and tokens stay on the PC.
 - **Tighter phone connections.** You can choose which networks phones may use,
-  removing a phone ends its session at once, and the phone asks before a link
-  pairs it or replaces another PC.
+  addresses on the public internet are refused, and other devices are no longer
+  told your PC's name or app version. Removing a phone ends its session at once,
+  and the phone asks before a link pairs it or replaces another PC.
 - **Spotify and Discord sign-ins are now stored encrypted.** Existing ones move
   over the first time this version runs.
 - **Marketplace accounts and moderation.** Signing out ends the session on the
-  server, taken-down items leave the store, and hidden reviews stay hidden.
-  These take effect once the marketplace server is updated.
+  server, sign-in tokens are stored in a form that is useless if copied, and
+  password guessing is properly limited. Suspending a creator hides everything
+  they published, taken-down items leave the store, hidden reviews stay hidden,
+  and an item's name can no longer run code in the review page. These take
+  effect once the marketplace server is updated.
 
 ## [0.9.23] - 2026-11-30
 
@@ -205,9 +405,9 @@ All notable changes to 2ndMonitor are documented here. Format follows
 
 ### Security
 - Phone access is opt-in and listens only while enabled. Pairing uses a
-  one-time key from the QR code that expires after five minutes, and all
-  phone traffic is encrypted with a per-phone key kept in the system
-  credential store. Remove a phone in Settings → Phone at any time. Phones
+  one-time key from the QR code that expires after five minutes. Live data and
+  commands are encrypted with a per-phone key kept in the system credential
+  store; the page itself loads over plain HTTP on your own network. Remove a phone in Settings → Phone at any time. Phones
   cannot change this PC's window, tray, updater or pairing settings.
 
 ## [0.9.22] - 2026-10-03
