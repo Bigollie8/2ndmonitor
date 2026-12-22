@@ -266,24 +266,36 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             };
             let versions = bundle_versions(db, action, body)
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            for v in &versions {
-                db.execute(
-                    "UPDATE bundles SET status = ?1 WHERE id = ?2 AND version = ?3",
-                    rusqlite::params![to, id, v],
-                )
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            }
             touched(versions.len(), what)?;
+            // Putting work back can overfill the index just as publishing can.
+            crate::index::within_budget(db, None, |db| {
+                for v in &versions {
+                    db.execute(
+                        "UPDATE bundles SET status = ?1 WHERE id = ?2 AND version = ?3",
+                        rusqlite::params![to, id, v],
+                    )
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                }
+                Ok(())
+            })?;
         }
         "suspend" | "unsuspend" => {
             let suspended = i64::from(action == "suspend");
-            let n = db
-                .execute(
-                    "UPDATE users SET suspended = ?1 WHERE handle = ?2",
-                    rusqlite::params![suspended, want_handle()],
-                )
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            touched(n, "creator")?;
+            let change = |db: &rusqlite::Connection| {
+                let n = db
+                    .execute(
+                        "UPDATE users SET suspended = ?1 WHERE handle = ?2",
+                        rusqlite::params![suspended, want_handle()],
+                    )
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                touched(n, "creator")
+            };
+            if suspended != 0 {
+                change(db)?;
+            } else {
+                // Everything they published comes back at once.
+                crate::index::within_budget(db, None, change)?;
+            }
         }
         "rename-handle" => {
             // The one path that can change a handle. Self-service renaming

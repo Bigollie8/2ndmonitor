@@ -501,3 +501,57 @@ async fn an_enormous_name_or_manifest_is_refused() {
         assert_eq!(st, StatusCode::BAD_REQUEST);
     }
 }
+
+/// The other ways into the index: a longer name on everything somebody has
+/// published, and staff putting work back.
+#[tokio::test]
+async fn nothing_but_publishing_can_overfill_the_index_either() {
+    let state = test_state();
+    let app = router(state.clone());
+    let t = make_user(&app, "namer@x.y").await;
+    let id: i64 = {
+        let db = state.db.lock();
+        db.execute("INSERT INTO users (id, email, pass_hash, created_at) VALUES (99, 'full@x.y', 'x', 0)", []).unwrap();
+        db.execute(
+            "INSERT INTO users (id, email, pass_hash, handle, suspended, created_at)
+             VALUES (98, 'gone@x.y', 'x', 'gone', 1, 0)", []).unwrap();
+        db.query_row("SELECT id FROM users WHERE email = 'namer@x.y'", [], |r| r.get(0)).unwrap()
+    };
+    fill(&state, 98, 5);
+    fill(&state, id, 25);
+    // Top the index up to just under the budget, whatever an entry weighs.
+    let budget = 1_048_576 / 10 * 9;
+    let start = index_size(&app).await;
+    fill(&state, 99, 1);
+    let each = index_size(&app).await - start;
+    state.db.lock().execute("DELETE FROM bundles WHERE author_id = 99", []).unwrap();
+    fill(&state, 99, (budget - start) / each);
+    let spare = budget - index_size(&app).await;
+    state.db.lock().execute(
+        "UPDATE bundles SET summary = ?1 WHERE id = 'fill-99-0'", ["s".repeat(spare)]).unwrap();
+    state.db.lock().execute(
+        "INSERT INTO bundles (id, version, kind, name, author_id, status, manifest, description, created_at)
+         VALUES ('pulled', '1.0.0', 'preset', 'F', 99, 'removed', '{}', ?1, 1)", ["d".repeat(4000)]).unwrap();
+    let before = index_size(&app).await;
+
+    let patch = |body: serde_json::Value| call(&app, "PATCH", "/account", Some(&t), Some(body));
+    let (st, _) = patch(serde_json::json!({ "displayName": "\u{1F600}".repeat(40), "bio": "new" })).await;
+    assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE);
+    let saved: (Option<String>, Option<String>) = state.db.lock()
+        .query_row("SELECT display_name, bio FROM users WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(saved.0, None);
+    assert_ne!(saved.1.as_deref(), Some("new"), "a refused change must not half-apply");
+
+    for action in [
+        serde_json::json!({ "action": "unhide-bundle", "id": "pulled" }),
+        serde_json::json!({ "action": "unsuspend", "handle": "gone" }),
+    ] {
+        let (st, _) = call(&app, "POST", "/admin/moderate", Some("test-admin"), Some(action.clone())).await;
+        assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE, "{action}");
+    }
+    assert_eq!(index_size(&app).await, before);
+
+    // What adds nothing still works in a full store.
+    let (st, _) = patch(serde_json::json!({ "displayName": "Al", "bio": "new" })).await;
+    assert_eq!(st, StatusCode::OK);
+}

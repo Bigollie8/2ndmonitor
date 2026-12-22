@@ -90,7 +90,8 @@ pub fn index_entries(db: &rusqlite::Connection) -> Result<Vec<(i64, Value)>, Sta
         .query_map([], |r| {
             index_entry(r).inspect_err(|e| {
                 eprintln!(
-                    "[index] cannot read bundle {:?} version {:?}: {e}",
+                    "[index] {} cannot read bundle {:?} version {:?}: {e}",
+                    crate::observe::request_id(),
                     r.get_ref(0),
                     r.get_ref(1)
                 )
@@ -113,7 +114,10 @@ pub fn index_entries(db: &rusqlite::Connection) -> Result<Vec<(i64, Value)>, Sta
             )
             .map_err(db_err("counting approved bundles"))?;
         if expected > 0 {
-            eprintln!("[index] refusing to sign an empty index: {expected} approved bundles exist");
+            eprintln!(
+                "[index] {} refusing to sign an empty index: {expected} approved bundles exist",
+                crate::observe::request_id()
+            );
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
@@ -125,7 +129,7 @@ pub fn index_entries(db: &rusqlite::Connection) -> Result<Vec<(i64, Value)>, Sta
 /// over does not degrade the store, it closes it: for everybody, at once.
 pub const CLIENT_INDEX_CAP: usize = 1_048_576;
 /// Nothing is published past this. The gap below the cap is for growth that
-/// does not come through publishing: metadata edits, display names, counters.
+/// does not come through publishing: metadata edits by staff, counters.
 const INDEX_BUDGET: usize = CLIENT_INDEX_CAP / 10 * 9;
 const INDEX_WARN: usize = CLIENT_INDEX_CAP / 10 * 6;
 /// The most of it one ordinary account may fill. Without this the budget
@@ -167,6 +171,29 @@ pub fn check_fits(
         ));
     }
     Ok(())
+}
+
+/// Make a change that may put more into the index without publishing anything
+/// new, and undo it if the index no longer fits. A change that adds nothing is
+/// never refused, so a full store does not stop people doing something else.
+pub fn within_budget(
+    db: &rusqlite::Connection,
+    author: Option<i64>,
+    change: impl FnOnce(&rusqlite::Connection) -> Result<(), (StatusCode, String)>,
+) -> Result<(), (StatusCode, String)> {
+    let failed = |e| (db_err("changing what the index holds")(e), "could not save that".to_string());
+    let size = |db: &rusqlite::Connection| -> Result<usize, (StatusCode, String)> {
+        let entries = index_entries(db).map_err(|s| (s, "could not read the index".to_string()))?;
+        Ok(entries.iter().map(|(_, entry)| entry.to_string().len()).sum())
+    };
+    // Dropped without a commit, a transaction rolls back.
+    let tx = db.unchecked_transaction().map_err(failed)?;
+    let before = size(&tx)?;
+    change(&tx)?;
+    if size(&tx)? > before {
+        check_fits(&tx, author)?;
+    }
+    tx.commit().map_err(failed)
 }
 
 pub async fn index_json(State(state): State<AppState>) -> Result<Response, StatusCode> {
