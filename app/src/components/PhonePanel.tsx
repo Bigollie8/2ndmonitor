@@ -128,7 +128,7 @@ export function PhonePanel({ accent }: { accent: string }) {
                 ? <>Phones can only connect at home, on the same network as this PC.</>
                 : tailscale.length > 0
                 ? <>Away from home: Tailscale <code style={{ fontFamily: MONO }}>{tailscale[0]!.addr}</code> is included, so a phone on your tailnet connects from anywhere.</>
-                : <>Away from home: install Tailscale on this PC and the phone, then pair again so the phone learns the Tailscale address.</>}
+                : <>Away from home: install Tailscale on this PC and the phone, then open the hub on the phone once at home. It learns the Tailscale address by itself.</>}
             </>
             : <span style={{ color: '#fca5a5' }}>{status.error ?? 'Not running'}</span>}
         </div>

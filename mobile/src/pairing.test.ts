@@ -1,6 +1,6 @@
 import nacl from 'tweetnacl';
 import {
-  b64decode, b64encode, injectedConfig, open, pair, parsePairLink, pickHost, provesItself, rankHosts, replacedBy, seal, type Hub, type PairPayload,
+  b64decode, b64encode, injectedConfig, mergeHosts, open, pair, pairedBefore, parsePairLink, pickHost, provesItself, rankHosts, replacedBy, seal, type Hub, type PairPayload,
 } from './pairing';
 
 const link = (p: object) =>
@@ -108,6 +108,34 @@ test('a PC that only shares the name never silently replaces the saved one', () 
   const old = pc('d0');
   expect(replacedBy([old], pc('d2', 'mine'))).toEqual({ same: [], maybe: [old] });
   expect(replacedBy([old], pc('d2', 'mine', { port: 1 }))).toEqual({ same: [], maybe: [] });
+});
+
+test('new addresses are added in the order to try them', () => {
+  expect(mergeHosts(['192.168.1.200'], ['192.168.1.57', '100.72.197.4'])).toEqual(['192.168.1.57', '192.168.1.200', '100.72.197.4']);
+  expect(mergeHosts(['10.0.0.1'], ['evil.com', 'a/b', 7, '10.0.0.1'])).toEqual(['10.0.0.1']);
+  expect(mergeHosts(['10.0.0.1'], undefined)).toEqual(['10.0.0.1']);
+  const many = Array.from({ length: 20 }, (_, i) => `10.0.0.${i}`);
+  expect(mergeHosts(many, ['100.72.197.4'])).toHaveLength(8);
+  expect(mergeHosts(many, ['100.72.197.4'])).toContain('100.72.197.4');
+});
+
+test('pairing again proves which phone this was', async () => {
+  const pc = (deviceId: string, hubName: string, hubId?: string): Hub =>
+    ({ deviceId, hubName, port: 1, hosts: [], pairedAt: 0, ...(hubId ? { hubId } : {}) });
+  const same = pc('aa', 'OLDNAME', 'u1'), other = pc('bb', 'OLIVERPC', 'u2'), noId = pc('cc', 'OLIVERPC'), else_ = pc('dd', 'LAPTOP');
+  expect(pairedBefore([same, other, noId, else_], { ...payload, u: 'u1' })).toEqual([same, noId]);
+  expect(pairedBefore([same, noId], payload)).toEqual([]);
+
+  const oldKey = nacl.randomBytes(32);
+  let sent: { name: string; prev?: { id: string; proof: string }[] } | null = null;
+  const real = fakePc(['192.168.1.200']);
+  const spy = (url: string, init?: Init) => {
+    if (init?.body) sent = open(pkey, (JSON.parse(init.body) as { proof: string }).proof);
+    return real.fetchImpl(url, init);
+  };
+  await pair(spy, payload, 'x', [{ deviceId: 'aa', key: b64encode(oldKey) }]);
+  expect(sent!.prev!.map((p) => p.id)).toEqual(['aa']);
+  expect(open(oldKey, sent!.prev![0]!.proof)).toEqual({ t: 're-pair', pairing: 'abc' });
 });
 
 test('unreachable PC gives an actionable error', async () => {

@@ -5,7 +5,7 @@
 // MUST be the first import in main.tsx: several modules capture
 // `isTauri = '__TAURI_INTERNALS__' in window` at import time.
 import { Bridge, type SocketLike } from './bridge';
-import { isPermissionRefusal, phoneConfig, setPhoneLinkState, showPhoneNotice } from './env';
+import { isPermissionRefusal, phoneConfig, postToShell, setPhoneLinkState, showPhoneNotice } from './env';
 
 type Handler = (ev: { event: string; id: number; payload: unknown }) => void;
 
@@ -77,6 +77,8 @@ export function installPhoneShim(connect: (url: string) => SocketLike = openSock
     connect,
     onState: setPhoneLinkState,
     onEvent: dispatch,
+    onHosts: (hosts) => { if (Array.isArray(hosts)) postToShell({ type: 'hosts', hosts }); },
+    onReload: () => location.reload(),
     isUnpaired: async () => {
       // Bounded: reconnecting waits for this answer.
       const ctl = new AbortController();

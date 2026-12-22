@@ -1,6 +1,7 @@
 // Pairing and host selection for Hub Remote. Pure apart from the injected
 // `fetch`, so it runs under jest. Wire format: 2ndmonitor/app/src-tauri/src/phone.
 import nacl from 'tweetnacl';
+import { isTailscale } from './follow';
 
 /** What the PC's QR code carries (`secondmonitor://pair?d=<base64url JSON>`). */
 export interface PairPayload {
@@ -15,6 +16,8 @@ export interface PairPayload {
   i: string;
   /** one-time pairing key, base64 */
   k: string;
+  /** the PC's own id. Missing from an older Hub. */
+  u?: string;
 }
 
 /** A paired PC as stored on the phone (the key is stored separately). */
@@ -78,6 +81,18 @@ export function open<T>(key: Uint8Array, frame: string): T | null {
   return plain ? (JSON.parse(utf8.decode(plain)) as T) : null;
 }
 
+const isHost = (h: unknown): h is string => typeof h === 'string' && h.length <= 45 && /^[0-9a-fA-F:.]+$/.test(h);
+const MAX_HOSTS = 8;
+
+/** The saved addresses after the PC reports the ones it has now. New ones come
+ *  first; older ones stay for a PC that moves between networks. Home network
+ *  addresses go before Tailscale, as the PC orders them. */
+export function mergeHosts(saved: string[], reported: unknown): string[] {
+  const fresh = Array.isArray(reported) ? reported.filter(isHost) : [];
+  const all = [...new Set([...fresh, ...saved])].slice(0, MAX_HOSTS);
+  return [...all.filter((h) => !isTailscale(h)), ...all.filter(isTailscale)];
+}
+
 /** Accepts the QR text / deep link; null if it isn't a Hub pairing link. */
 export function parsePairLink(text: string): PairPayload | null {
   const m = /^secondmonitor:\/\/pair\?(?:.*&)?d=([A-Za-z0-9_\-+/=]+)/.exec(text.trim());
@@ -85,7 +100,7 @@ export function parsePairLink(text: string): PairPayload | null {
   try {
     const p = JSON.parse(utf8.decode(b64decode(m[1]!))) as PairPayload;
     const ok = p && p.v === 1 && typeof p.n === 'string' && Number.isInteger(p.p) && p.p > 0 && p.p < 65536
-      && Array.isArray(p.h) && p.h.every((h) => typeof h === 'string' && /^[0-9a-fA-F:.]+$/.test(h))
+      && Array.isArray(p.h) && p.h.every(isHost)
       && typeof p.i === 'string' && typeof p.k === 'string' && b64decode(p.k).length === 32;
     return ok ? p : null;
   } catch {
@@ -159,17 +174,29 @@ export async function pickHost(
 
 export class PairError extends Error {}
 
-/** Pair with the PC from a scanned payload. Returns the hub record and its device key (base64). */
-export async function pair(fetchImpl: Fetch, p: PairPayload, deviceName: string): Promise<{ hub: Hub; key: string }> {
+/** Saved PCs that may be the one in this code: the same id, or for one saved
+ *  before PCs had ids, the same name. */
+export function pairedBefore(saved: Hub[], p: PairPayload): Hub[] {
+  if (!p.u) return []; // an older Hub, which cannot take the phone back
+  return saved.filter((h) => (h.hubId ? h.hubId === p.u : h.hubName === p.n)).slice(0, 4);
+}
+
+/** Pair with the PC from a scanned payload. Returns the hub record and its device key (base64).
+ *  `before` are this phone's earlier pairings with it (`pairedBefore`) and their
+ *  keys: with proof of one the PC keeps the phone's layout and permissions. */
+export async function pair(
+  fetchImpl: Fetch, p: PairPayload, deviceName: string, before: { deviceId: string; key: string }[] = [],
+): Promise<{ hub: Hub; key: string }> {
   const host = await pickHost(fetchImpl, p.h, p.p);
   if (!host) {
     throw new PairError(`Can't reach ${p.n}. Make sure this phone is on the same Wi-Fi as the PC (or on your Tailscale network).`);
   }
   const pkey = b64decode(p.k);
+  const prev = before.map((b) => ({ id: b.deviceId, proof: seal(b64decode(b.key), { t: 're-pair', pairing: p.i }) }));
   const r = await withTimeout(10000, (signal) => fetchImpl(`http://${host}:${p.p}/api/pair`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ pairing: p.i, proof: seal(pkey, { name: deviceName }) }),
+    body: JSON.stringify({ pairing: p.i, proof: seal(pkey, { name: deviceName, ...(prev.length ? { prev } : {}) }) }),
     signal,
   }));
   const j = (await r.json()) as { ok?: boolean; reply?: string; error?: string };

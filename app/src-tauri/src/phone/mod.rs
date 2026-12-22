@@ -36,6 +36,8 @@ pub(crate) use outbox::Out;
 
 pub const DEFAULT_PORT: u16 = 47290;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
+/// How often to look for a changed address while a phone is connected.
+const HOSTS_EVERY: Duration = Duration::from_secs(20);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(60);
 /// Desktop webview event carrying relayed invokes (see app/src/phone/relay.ts).
 pub const RELAY_EVENT: &str = "phone://invoke";
@@ -87,7 +89,7 @@ pub struct Config {
     pub networks: Networks,
     /// Random, made once. Lets a phone recognise this PC when it pairs again
     /// without trusting the computer name, which anyone can use. Only ever
-    /// sent inside the sealed pairing reply.
+    /// shown in the pairing QR and sent inside the sealed pairing reply.
     #[serde(default)]
     pub hub_id: String,
 }
@@ -265,6 +267,7 @@ pub(crate) fn register(
         unregister(id);
         return None;
     }
+    devices::forget_old_key(app(), device);
     notify_status();
     Some((id, cancelled))
 }
@@ -341,6 +344,26 @@ fn release_listener(event: &str) {
             let (id, _) = listeners.remove(event).unwrap();
             app().unlisten(id);
         }
+    }
+}
+
+/// Tell phones that are connected where else this PC can be reached, whenever
+/// that changes (a new Wi-Fi, Tailscale installed later).
+async fn announce_hosts() {
+    let mut known = phone_hosts();
+    loop {
+        tokio::time::sleep(HOSTS_EVERY).await;
+        if !any_connected() {
+            continue; // `ready` tells the next one
+        }
+        let now = phone_hosts();
+        if now == known {
+            continue;
+        }
+        for c in STATE.lock().conns.values() {
+            let _ = c.tx.try_send(Out::Msg(json!({ "t": "hosts", "hosts": now })));
+        }
+        known = now;
     }
 }
 
@@ -472,6 +495,7 @@ pub(crate) fn complete_pairing(
     let plain = crypto::open(&pkey, sealed).ok_or("Pairing proof did not verify")?;
     let msg: Value = serde_json::from_slice(&plain).map_err(|_| "Bad pairing message")?;
     let name = msg.get("name").and_then(Value::as_str).unwrap_or("Phone");
+    let known = earlier_device(&msg, pairing_id, |id| devices::re_pair_keys(app(), id));
     // One-time: consume before creating so a replay can't mint a second device.
     {
         let mut st = STATE.lock();
@@ -480,9 +504,35 @@ pub(crate) fn complete_pairing(
         }
         st.pairing = None;
     }
-    let (device, key) = devices::create(app(), name).map_err(|_| "Could not save the phone")?;
+    let (device, key) = match known {
+        Some((id, proven)) => {
+            let paired = devices::rotate_key(app(), &id, &proven);
+            disconnect(&STATE.lock(), |c| c.device == id); // it used the old key
+            paired
+        }
+        None => devices::create(app(), name),
+    }
+    .map_err(|_| "Could not save the phone")?;
     notify_status();
     Ok((pkey, device, key))
+}
+
+/// A phone that was paired before says which device it was, each claim sealed
+/// with that device's key: `"prev": [{"id", "proof"}]`. Returns the first that
+/// holds, with the key that proved it. The proof names this pairing, so one
+/// seen in another pairing is worth nothing.
+fn earlier_device(
+    msg: &Value,
+    pairing_id: &str,
+    keys: impl Fn(&str) -> Vec<crypto::Key>,
+) -> Option<(String, crypto::Key)> {
+    msg.get("prev")?.as_array()?.iter().take(4).find_map(|p| {
+        let (id, sealed) = (p.get("id")?.as_str()?, p.get("proof")?.as_str()?);
+        keys(id).into_iter().find_map(|key| {
+            let claim: Value = serde_json::from_slice(&crypto::open(&key, sealed)?).ok()?;
+            (claim["t"] == "re-pair" && claim["pairing"] == pairing_id).then(|| (id.to_string(), key))
+        })
+    })
 }
 
 #[derive(Serialize)]
@@ -503,11 +553,7 @@ pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
         .ok_or("Turn on phone access first")?;
     let id = crypto::random_b64(9).replace(['+', '/', '='], "");
     let key = crypto::random_key();
-    let hosts: Vec<String> = local_hosts()
-        .into_iter()
-        .filter(|h| networks().include(h.kind))
-        .map(|h| h.addr)
-        .collect();
+    let hosts = phone_hosts();
     if hosts.is_empty() {
         return Err("This PC is not connected to a network that phones may use".into());
     }
@@ -518,6 +564,7 @@ pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
         "h": hosts,
         "i": id,
         "k": crypto::key_to_b64(&key),
+        "u": hub_id(),
     });
     let link = format!(
         "secondmonitor://pair?d={}",
@@ -585,6 +632,11 @@ pub fn local_hosts() -> Vec<Host> {
     found.into_iter().map(|(_, h)| h).collect()
 }
 
+/// Where phones may reach this PC, best first.
+pub(crate) fn phone_hosts() -> Vec<String> {
+    local_hosts().into_iter().filter(|h| networks().include(h.kind)).map(|h| h.addr).collect()
+}
+
 pub fn hub_name() -> String {
     // COMPUTERNAME on Windows; macOS GUI apps get no HOSTNAME, so ask the OS.
     std::env::var("COMPUTERNAME")
@@ -601,6 +653,8 @@ pub struct DeviceStatus {
     #[serde(flatten)]
     device: devices::Device,
     connected: bool,
+    /// Has saved profiles and tiles that another phone could start from.
+    has_layout: bool,
 }
 
 #[derive(Serialize)]
@@ -636,7 +690,11 @@ pub fn phone_status(app: AppHandle) -> Status {
         hosts: local_hosts(),
         devices: devices::list(&app)
             .into_iter()
-            .map(|d| DeviceStatus { connected: connected.contains(&d.id), device: d })
+            .map(|d| DeviceStatus {
+                connected: connected.contains(&d.id),
+                has_layout: devices::has_tweaks(&app, &d.id),
+                device: d,
+            })
             .collect(),
         pairing,
     }
@@ -686,6 +744,18 @@ pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> 
     Ok(())
 }
 
+/// Start `to` off with the layout of `from`, replacing its own.
+#[tauri::command]
+pub async fn phone_copy_layout(app: AppHandle, from: String, to: String) -> Result<(), String> {
+    devices::copy_tweaks(&app, &from, &to)?;
+    // An open page still has the old layout and would save it over this one.
+    for c in STATE.lock().conns.values().filter(|c| c.device == to) {
+        let _ = c.tx.try_send(Out::Msg(json!({ "t": "reload" })));
+    }
+    notify_status();
+    Ok(())
+}
+
 #[tauri::command]
 pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
     devices::revoke(&app, &id)?;
@@ -705,6 +775,30 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"enabled":true,"port":47290}"#).unwrap();
         assert_eq!(c.networks, Networks::All);
         assert_eq!(serde_json::to_value(Networks::Tailscale).unwrap(), "tailscale");
+    }
+
+    #[test]
+    fn a_phone_pairing_again_must_prove_which_device_it_was() {
+        let (mine, before) = ([1u8; 32], [2u8; 32]);
+        let keys = |id: &str| if id == "aa" { vec![mine, before] } else { vec![] };
+        let claim = |id: &str, key: &crypto::Key, t: &str, pairing: &str| {
+            let proof = crypto::seal(key, json!({ "t": t, "pairing": pairing }).to_string().as_bytes());
+            json!({ "id": id, "proof": proof })
+        };
+        let found = |prev: Vec<Value>| earlier_device(&json!({ "prev": prev }), "p1", keys);
+
+        assert_eq!(found(vec![claim("aa", &mine, "re-pair", "p1")]), Some(("aa".into(), mine)));
+        // The reply with the newer key never arrived.
+        assert_eq!(found(vec![claim("aa", &before, "re-pair", "p1")]), Some(("aa".into(), before)));
+        // One of several claims.
+        let other = claim("bb", &mine, "re-pair", "p1");
+        assert_eq!(found(vec![other.clone(), claim("aa", &mine, "re-pair", "p1")]), Some(("aa".into(), mine)));
+
+        assert_eq!(found(vec![other]), None);
+        assert_eq!(found(vec![claim("aa", &[3; 32], "re-pair", "p1")]), None);
+        assert_eq!(found(vec![claim("aa", &mine, "re-pair", "p0")]), None);
+        assert_eq!(found(vec![claim("aa", &mine, "hub-proof", "p1")]), None);
+        assert_eq!(earlier_device(&json!({ "name": "iPhone" }), "p1", keys), None);
     }
 
     #[test]

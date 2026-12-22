@@ -295,6 +295,7 @@ pub fn run() {
             phone::phone_begin_pairing,
             phone::phone_cancel_pairing,
             phone::phone_revoke,
+            phone::phone_copy_layout,
             phone::phone_set_grants,
             phone::phone_set_networks,
             phone::phone_relay_reply,

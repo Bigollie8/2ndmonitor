@@ -27,8 +27,12 @@ so new tiles reach the phone with a PC update, not an app update. The shell does
 2. Phone: **Pair a PC** → scan. The phone opens straight into its own layout.
 3. Customize: **✎ Edit** on the phone. The ⋯ menu has **Switch PC…**.
 
-Away from home: install Tailscale on the PC and the phone, then pair (again)
-so the QR includes the Tailscale address.
+Away from home: install Tailscale on the PC and the phone, then open the hub
+once at home so the phone learns the Tailscale address. The PC reports its
+addresses on every connection, so there is no need to pair again.
+
+Pairing again keeps the phone's layout: the phone proves with its old key which
+device it was, and the PC gives that device a new key.
 
 ## Develop
 

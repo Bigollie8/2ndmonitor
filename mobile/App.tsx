@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { injectedConfig, pair, parsePairLink, pickHost, provesItself, replacedBy, type Hub, type PairPayload } from './src/pairing';
+import { injectedConfig, mergeHosts, pair, pairedBefore, parsePairLink, pickHost, provesItself, replacedBy, type Hub, type PairPayload } from './src/pairing';
 import { isTailscale, LinkFollower } from './src/follow';
 import { isExternalLink, isHubUrl, onOpenedLink } from './src/links';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
@@ -161,7 +161,12 @@ function PairScreen({ initial, onPaired, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      const { hub, key } = await pair(fetch, p, name.trim() || 'Phone');
+      const before: { deviceId: string; key: string }[] = [];
+      for (const h of pairedBefore(await loadHubs(), p)) {
+        const k = await hubKey(h.deviceId);
+        if (k) before.push({ deviceId: h.deviceId, key: k });
+      }
+      const { hub, key } = await pair(fetch, p, name.trim() || 'Phone', before);
       onPaired(hub, key);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -280,9 +285,13 @@ function HubScreen({ hub, onSaved, onPair, onExit, onUnpaired }: {
   }, [shown]);
 
   const onMessage = (e: WebViewMessageEvent) => {
-    let msg: { type?: string; state?: string; on?: boolean };
+    let msg: { type?: string; state?: string; on?: boolean; hosts?: unknown };
     try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
     if (msg.type === 'hubs') onExit();
+    if (msg.type === 'hosts') {
+      const hosts = mergeHosts(saved.current.hosts, msg.hosts);
+      if (hosts.join() !== saved.current.hosts.join()) save({ hosts });
+    }
     if (msg.type === 'editing') follower.current?.setEditing(msg.on === true);
     if (msg.type === 'link' && msg.state) follower.current?.link(msg.state);
     if (msg.type === 'link' && msg.state === 'unpaired') {

@@ -20,6 +20,10 @@ export interface BridgeOptions {
   connect: (url: string) => SocketLike;
   onState?: (s: PhoneLinkState) => void;
   onEvent?: (event: string, payload: unknown) => void;
+  /** Every address the PC has now, for the shell to try when this one stops working. */
+  onHosts?: (hosts: unknown) => void;
+  /** The PC replaced this phone's saved layout. */
+  onReload?: () => void;
   /** Asked after repeated failures; resolves true if the PC no longer knows this phone. */
   isUnpaired?: () => Promise<boolean>;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -260,6 +264,7 @@ export class Bridge {
         this.ready = true;
         this.retries = 0;
         this.setState('ready');
+        this.opts.onHosts?.(msg.hosts);
         this.stopWatch();
         this.beat(this.sock!);
         for (const ev of this.events) this.send({ t: 'listen', event: ev });
@@ -277,6 +282,12 @@ export class Bridge {
         if (msg.ok) p.resolve(msg.value ?? null); else p.reject(msg.error ?? 'error');
         break;
       }
+      case 'hosts':
+        this.opts.onHosts?.(msg.hosts);
+        break;
+      case 'reload':
+        this.opts.onReload?.();
+        break;
       case 'event':
         this.opts.onEvent?.(String(msg.event), msg.payload);
         break;

@@ -312,6 +312,7 @@ commands.allow = [
   "phone_begin_pairing",
   "phone_cancel_pairing",
   "phone_revoke",
+  "phone_copy_layout",
   "phone_set_grants",
   "phone_set_networks",
   "phone_relay_reply",

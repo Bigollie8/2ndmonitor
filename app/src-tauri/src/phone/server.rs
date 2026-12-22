@@ -18,6 +18,8 @@
 //! messages (outbox.rs), which count in the same `n`. Then:
 //!   phone → `invoke {id, cmd, args}` · `listen {event}` · `unlisten {event}` · `ping`
 //!   PC    → `result {id, ok, value|error}` · `event {event, payload}` · `pong`
+//!           · `hosts {hosts}` (this PC's addresses changed; also in `ready`)
+//!           · `reload` (the phone's saved layout was replaced)
 //! A frame that fails to open, or replays/reorders `n`, ends the connection.
 
 use super::outbox::{write_loop, Latest};
@@ -77,11 +79,13 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
         .fallback(get(asset))
         .layer(DefaultBodyLimit::max(4096)); // only /api/pair takes a body
     let listener = gate::PhoneListener::new(listener, super::networks);
-    let _ = axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = shutdown.await;
-        })
-        .await;
+    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = shutdown.await;
+    });
+    tokio::select! {
+        _ = server => {}
+        _ = super::announce_hosts() => {}
+    }
 }
 
 /// Anyone on the network can ask, so it says what this is and nothing about
@@ -249,6 +253,7 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
             "hub": super::hub_name(),
             "version": env!("CARGO_PKG_VERSION"),
             "deviceId": device,
+            "hosts": super::phone_hosts(),
         })))
         .await;
 
