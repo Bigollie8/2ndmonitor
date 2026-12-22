@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CatalogKind } from '../state/catalog';
+import { animate, DUR } from '../state/motion';
 import { previewCacheKey } from './previewCacheKey';
 import { loadPreview, onPreviewRetry, peekPreview, previewRetryAt, releasePreview } from './previewCache';
 
@@ -115,8 +116,7 @@ export function PreviewImage({
   // there, or scrolling back up would flicker.
   const waited = loaded?.key === key;
   const fadeIn = useCallback((img: HTMLImageElement | null) => {
-    if (!img || !waited || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    img.animate([{ opacity: 0 }, { opacity: 1 }], 150);
+    if (waited) animate(img, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR.fast });
   }, [waited]);
 
   // The wrapper div exists to give the IntersectionObserver a real box to

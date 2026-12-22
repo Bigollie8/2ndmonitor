@@ -242,7 +242,7 @@ function ActionButton({ onClick, accent, primary, children }: {
 
 // ---------------------------------------------------------------- CSS
 // All idle motion is transform/opacity keyframes (compositor-only, no layout
-// or paint on the main thread) and stops under prefers-reduced-motion.
+// or paint on the main thread) and stops when motion is reduced (styles.css).
 
 const PET_CSS = `
 .pet-stage { position: relative; width: 72px; height: 66px; flex-shrink: 0; }

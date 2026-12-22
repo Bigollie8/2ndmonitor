@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { animate } from '../state/motion';
 
 const SIZE = 64;
 const FADE_MS = 800;
@@ -40,7 +41,7 @@ export function ArtBackdrop({ cover }: { cover: string }) {
       if (cancelled) return;
       const layer = { id: nextId.current++, cover, image };
       setLayers((prev) => [...prev.slice(-1), layer]);
-      drop = window.setTimeout(() => setLayers((prev) => prev.slice(-1)), FADE_MS + 50);
+      drop = window.setTimeout(() => setLayers((prev) => prev.slice(-1)), FADE_MS * 1.25 + 50) /* the slowest theme's fade */;
     };
     const url = coverUrl(cover);
     if (url === null) {
@@ -68,7 +69,7 @@ function ArtLayer({ layer }: { layer: Layer }) {
     if (ref.current && layer.image) blurInto(ref.current, layer.image);
   }, [layer]);
   useEffect(() => {
-    const fade = ref.current?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease' });
+    const fade = animate(ref.current, [{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: 'ease' });
     return () => fade?.cancel();
   }, []);
   return (
