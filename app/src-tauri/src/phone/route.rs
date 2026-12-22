@@ -46,9 +46,13 @@ pub fn route(cmd: &str) -> Route {
 }
 
 /// Events a phone may subscribe to. `phone://` carries relay traffic for the
-/// desktop webview and must never be mirrored to a phone.
+/// desktop webview and must never be mirrored to a phone; `hub://` describes
+/// the PC's own window (hidden to the tray, ...), which is not the phone's state.
 pub fn may_listen(event: &str) -> bool {
-    !event.is_empty() && event.len() <= 128 && !event.starts_with("phone://")
+    !event.is_empty()
+        && event.len() <= 128
+        && !event.starts_with("phone://")
+        && !event.starts_with("hub://")
 }
 
 #[cfg(test)]
@@ -94,6 +98,7 @@ mod tests {
     fn relay_channel_is_not_listenable() {
         assert!(may_listen("audio:spectrum"));
         assert!(!may_listen("phone://invoke"));
+        assert!(!may_listen("hub://window-visibility"));
         assert!(!may_listen(""));
     }
 }

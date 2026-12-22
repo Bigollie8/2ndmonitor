@@ -1138,6 +1138,9 @@ export default function App() {
   // sandboxed catalog-card preview, via `SandboxVizSurface`) reads through
   // `framePace.ts`'s `isWindowHidden()`.
   useEffect(() => {
+    // The event describes the PC's window. The phone goes by its own page
+    // visibility, so closing the PC to the tray must not pause its tiles.
+    if (isPhone) return;
     // `cancelled` is load-bearing, not boilerplate: `listen()` is async, and
     // under StrictMode the first effect's promise resolves AFTER its cleanup
     // has already run — so without this the first listener is never released
