@@ -120,6 +120,55 @@ pub fn index_entries(db: &rusqlite::Connection) -> Result<Vec<(i64, Value)>, Sta
     Ok(entries)
 }
 
+/// The app refuses an index larger than this (`FETCH_CAP` in
+/// app/src-tauri/src/marketplace.rs), and it downloads the whole thing. Going
+/// over does not degrade the store, it closes it: for everybody, at once.
+pub const CLIENT_INDEX_CAP: usize = 1_048_576;
+/// Nothing is published past this. The gap below the cap is for growth that
+/// does not come through publishing: metadata edits, display names, counters.
+const INDEX_BUDGET: usize = CLIENT_INDEX_CAP / 10 * 9;
+const INDEX_WARN: usize = CLIENT_INDEX_CAP / 10 * 6;
+/// The most of it one ordinary account may fill. Without this the budget
+/// would only change what a single account could do to everybody else, from
+/// breaking the store to filling it.
+const AUTHOR_SHARE: usize = CLIENT_INDEX_CAP / 8;
+
+/// Does the index still fit, as it stands? Call it inside the transaction that
+/// publishes something and roll back on `Err`: measuring the real thing beats
+/// estimating it. `author` is None when the per-author share does not apply.
+pub fn check_fits(
+    db: &rusqlite::Connection,
+    author: Option<i64>,
+) -> Result<(), (StatusCode, String)> {
+    let (mut total, mut theirs) = (0usize, 0usize);
+    for (author_id, entry) in index_entries(db).map_err(|s| (s, "could not read the index".to_string()))? {
+        let size = entry.to_string().len() + 1;
+        total += size;
+        if Some(author_id) == author {
+            theirs += size;
+        }
+    }
+    if total > INDEX_WARN {
+        eprintln!(
+            "[index] ALERT: the index is {total} bytes; publishing stops at {INDEX_BUDGET} \
+             and the app stops loading it at {CLIENT_INDEX_CAP}"
+        );
+    }
+    if total > INDEX_BUDGET {
+        return Err((
+            StatusCode::INSUFFICIENT_STORAGE,
+            "the store is full right now -- please tell its owner".into(),
+        ));
+    }
+    if theirs > AUTHOR_SHARE {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "you have published as much as one account can -- ask a moderator to make room".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub async fn index_json(State(state): State<AppState>) -> Result<Response, StatusCode> {
     let bundles: Vec<Value> =
         index_entries(&state.db.lock())?.into_iter().map(|(_, entry)| entry).collect();

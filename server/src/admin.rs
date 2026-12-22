@@ -116,12 +116,17 @@ pub async fn decide(
         // `created_at` is submit time; the store's New and Recently-updated
         // shelves need approval time, which is a different instant and can be
         // much later.
-        db.execute(
+        let tx = db.unchecked_transaction().map_err(db_err("starting an approval"))?;
+        tx.execute(
             "UPDATE bundles SET status='approved', zip=?1, sha256=?2, size=?3, review_note=?4, approved_at=?5
              WHERE id=?6 AND version=?7",
             rusqlite::params![zip, sha, size, body.note, crate::db::now(), body.id, body.version],
         )
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        .map_err(db_err("approving a bundle"))?;
+        // A person said yes, so only the hard limit applies, not the author's
+        // share: past it the app cannot load the index at all.
+        crate::index::check_fits(&tx, None).map_err(|(status, _)| status)?;
+        tx.commit().map_err(db_err("committing an approval"))?;
     } else {
         db.execute(
             "UPDATE bundles SET status='rejected', review_note=?1 WHERE id=?2 AND version=?3",

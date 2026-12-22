@@ -394,3 +394,110 @@ async fn an_empty_index_is_refused_when_approved_bundles_exist() {
     let (st, _) = call(&app, "GET", "/index.json", None, None).await;
     assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+// ── the index must stay small enough for the app to load ────────────────────
+
+/// `n` approved presets by `author`, each about 4 KB in the index.
+fn fill(state: &hub_marketplace::state::AppState, author: i64, n: usize) {
+    let db = state.db.lock();
+    for i in 0..n {
+        db.execute(
+            "INSERT INTO bundles (id, version, kind, name, author_id, status, manifest, description, created_at)
+             VALUES (?1, '1.0.0', 'preset', 'F', ?2, 'approved', '{}', ?3, 1)",
+            rusqlite::params![format!("fill-{author}-{i}"), author, "d".repeat(4000)],
+        )
+        .unwrap();
+    }
+}
+
+async fn publish_as(app: &axum::Router, token: &str, id: &str, kind: &str) -> (StatusCode, serde_json::Value) {
+    let manifest = serde_json::json!({
+        "id": id, "name": "P", "version": "1.0.0", "api": 1, "permissions": [], "description": "d".repeat(3500)
+    }).to_string();
+    let (st, b) = call(app, "POST", "/submissions", Some(token), Some(serde_json::json!({
+        "kind": kind, "manifest": manifest, "preset_json": "{}", "code": "v()"
+    }))).await;
+    (st, serde_json::from_slice(&b).unwrap_or(serde_json::json!(null)))
+}
+
+async fn index_size(app: &axum::Router) -> usize {
+    let (st, body) = call(app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    body.len()
+}
+
+#[tokio::test]
+async fn publishing_stops_before_the_index_outgrows_what_the_app_accepts() {
+    let state = test_state();
+    let app = router(state.clone());
+    let t = make_user(&app, "late@x.y").await;
+    // Somebody else (or several somebodies) got it nearly full.
+    state.db.lock().execute(
+        "INSERT INTO users (id, email, pass_hash, created_at) VALUES (99, 'full@x.y', 'x', 0)", []).unwrap();
+    fill(&state, 99, 215);
+    let before = index_size(&app).await;
+
+    // A visualizer waits for a person, so it can still be handed in.
+    let (st, _) = publish_as(&app, &t, "queued", "visualizer").await;
+    assert_eq!(st, StatusCode::OK);
+
+    let mut refused = false;
+    for i in 0..9 {
+        let (st, _) = publish_as(&app, &t, &format!("more-{i}"), "preset").await;
+        if st == StatusCode::INSUFFICIENT_STORAGE {
+            refused = true;
+            break;
+        }
+        assert_eq!(st, StatusCode::OK);
+    }
+    assert!(refused, "nothing stopped the index growing from {before}");
+    assert!(index_size(&app).await < 1_048_576);
+
+    // Approval is the other door onto the shelf.
+    let (st, _) = call(&app, "POST", "/admin/decide", Some("test-admin"),
+        Some(serde_json::json!({ "id": "queued", "version": "1.0.0", "approve": true }))).await;
+    assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE);
+    let status: String = state.db.lock()
+        .query_row("SELECT status FROM bundles WHERE id = 'queued'", [], |r| r.get(0)).unwrap();
+    assert_eq!(status, "pending", "a refused approval must not half-apply");
+}
+
+#[tokio::test]
+async fn one_account_cannot_fill_the_store_for_everybody_else() {
+    let state = test_state();
+    let app = router(state.clone());
+    let greedy = make_user(&app, "greedy@x.y").await;
+    let other = make_user(&app, "other@x.y").await;
+    let id: i64 = state.db.lock()
+        .query_row("SELECT id FROM users WHERE email = 'greedy@x.y'", [], |r| r.get(0)).unwrap();
+    fill(&state, id, 31);
+
+    let (st, _) = publish_as(&app, &greedy, "one-more", "preset").await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = publish_as(&app, &other, "theirs", "preset").await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Staff publish the first-party catalogue from one account.
+    state.db.lock().execute("UPDATE users SET role = 'admin' WHERE id = ?1", [id]).unwrap();
+    let (st, _) = publish_as(&app, &greedy, "one-more", "preset").await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_enormous_name_or_manifest_is_refused() {
+    let app = router(test_state());
+    let t = make_user(&app, "big@x.y").await;
+    for extra in [
+        serde_json::json!({ "name": "n".repeat(1_100_000) }),
+        serde_json::json!({ "name": "n".repeat(81) }),
+        serde_json::json!({ "junk": "j".repeat(40_000) }),
+        serde_json::json!({ "description": "\u{0001}".repeat(100) }),
+    ] {
+        let mut m = serde_json::json!({ "id": "big", "name": "P", "version": "1.0.0", "api": 1, "permissions": [] });
+        m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let (st, _) = call(&app, "POST", "/submissions", Some(&t), Some(serde_json::json!({
+            "kind": "preset", "manifest": m.to_string(), "preset_json": "{}"
+        }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+}

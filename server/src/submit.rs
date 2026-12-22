@@ -16,6 +16,9 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 
 pub const CODE_MAX: usize = 262_144; // 256 KB
+/// Everything a manifest legitimately carries fits several times over; the
+/// largest single field, `previewData`, is capped at 8 KB.
+pub const MANIFEST_MAX: usize = 32 * 1024;
 pub const PRESET_MAX: usize = 1_048_576; // 1 MiB
 pub const PREVIEW_CAP: usize = 262_144; // 256 KiB — mirrors the app's PREVIEW_CAP
 
@@ -163,6 +166,14 @@ pub async fn submit(
     // ever wrote into a real one.
     crate::auth::require_active_author(&state.db.lock(), author_id, "publishing")?;
 
+    // In bytes and before parsing: every other limit counts characters.
+    if body.manifest.len() > MANIFEST_MAX {
+        return Err((StatusCode::BAD_REQUEST, format!("manifest too large (max {MANIFEST_MAX} bytes)")));
+    }
+    // Staff publish the first-party catalogue, hundreds of bundles from one
+    // account. Resolved before any lock is held, like bearer_user.
+    let staff = crate::roles::role_of(&state, author_id) >= crate::roles::Role::Moderator;
+
     let validated = validate(&body.kind, &body.manifest)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
@@ -273,7 +284,9 @@ pub async fn submit(
 
     {
         let db = state.db.lock();
-        let inserted = db.execute(
+        // Dropped without a commit, a transaction rolls back.
+        let tx = db.unchecked_transaction().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        let inserted = tx.execute(
             "INSERT OR IGNORE INTO bundles (id, version, kind, name, author_id, status, permissions, manifest, code, sha256, size, zip, created_at, preview,
                  summary, description, category, tags, icon, changelog, min_app_version, approved_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
@@ -292,6 +305,10 @@ pub async fn submit(
         if inserted == 0 {
             return Err((StatusCode::CONFLICT, "this id+version already exists".into()));
         }
+        if auto_approve {
+            crate::index::check_fits(&tx, (!staff).then_some(author_id))?;
+        }
+        tx.commit().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     }
 
     // Advisory AI review for queued kinds (never blocks; see ai_review.rs).

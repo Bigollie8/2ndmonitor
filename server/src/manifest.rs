@@ -117,6 +117,11 @@ fn opt_string(
     if s.chars().count() > max {
         return Err(format!("{key} must be at most {max} characters"));
     }
+    // Line breaks are fine in a description. Anything else non-printing is
+    // noise that costs six bytes a character once it is JSON in the index.
+    if s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+        return Err(format!("{key} must not contain control characters"));
+    }
     Ok(Some(s.to_string()))
 }
 
