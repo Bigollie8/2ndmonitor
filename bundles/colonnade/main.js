@@ -1397,6 +1397,9 @@ function common(p){var u=p.u;gl.useProgram(p.prog);gl.uniform3fv(u.uA,colT.accen
  gl.uniform2f(u.uSnare,S.snareAge,S.snareDirection);
  gl.uniform3fv(u.uEye,cam.eye);gl.uniform1i(u.uSpec,0);gl.uniform1i(u.uWave,1);glBindTex(0,audTex.spec);glBindTex(1,audTex.wave);
 }
+// Floor and haze sit at far depth: drawn after the stone, only where none covers
+// them. The stone itself keeps the default LESS test.
+function behind(reflect,rt){gl.depthFunc(gl.LEQUAL);background(reflect,rt.w,rt.h);gl.depthFunc(gl.LESS);}
 function hall(mirror){
  common(G.p);var u=G.p.u;
  gl.uniformMatrix4fv(u.uViewProj,false,cam.viewProj);gl.uniform1f(u.uMirror,mirror);
@@ -1423,8 +1426,8 @@ function drawGL(f,dt){
  cam.target[0]=cam.eye[0]*.25;cam.target[1]=3.85+tall*2;cam.target[2]=-35;camUpdate(cam,aspect);audTexUpdate(f);
  gl.disable(gl.CULL_FACE);gl.disable(gl.BLEND);gl.depthMask(true);gl.clearDepth(1);
  rtBind(G.reflection);gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
- gl.disable(gl.DEPTH_TEST);background(1,G.reflection.w,G.reflection.h);gl.enable(gl.DEPTH_TEST);hall(-1);
- postBegin();gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);background(0,post.scene.w,post.scene.h);gl.enable(gl.DEPTH_TEST);hall(1);
+ glBindTex(2,null);gl.enable(gl.DEPTH_TEST);hall(-1);behind(1,G.reflection);
+ postBegin();gl.clear(gl.DEPTH_BUFFER_BIT);hall(1);behind(0,post.scene);
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);
  common(G.beam);gl.uniformMatrix4fv(G.beam.u.uViewProj,false,cam.viewProj);gl.bindVertexArray(glEmptyVao());gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,84);
  common(G.dustP);partUniforms(G.dustP.u,cam,.7);partDraw(G.dust,glW<600||gov.level>1?700:2400);gl.disable(gl.BLEND);gl.depthMask(true);
