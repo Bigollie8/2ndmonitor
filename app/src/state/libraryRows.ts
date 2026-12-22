@@ -10,6 +10,8 @@
 // shipping. "Hide" is what that button does.
 // ─────────────────────────────────────────────────────────────────────────────
 import type { CatalogItem } from './catalog';
+import type { TileEntry } from '../tiles/tileRegistry';
+import { TILE_CATEGORY_LABELS } from './tileMeta';
 import { EMPTY_FACETS, type Facets } from './catalogFilter';
 import { isCompatible } from './appCompat';
 
@@ -64,4 +66,22 @@ export function rowPlanFor(item: CatalogItem, appVersion: string): RowPlan {
   actions.sort((a, b) => order.indexOf(a) - order.indexOf(b));
 
   return { actions, removeLabel, incompatibleNote };
+}
+
+/** How many of this tile are on the layout in view, and whether another may
+ *  join them. A tile the dashboard has not listed yet counts as single. */
+export function placementOf(
+  type: string, placed: readonly string[], catalog: readonly { type: TileEntry['type']; meta: Pick<TileEntry['meta'], 'multiInstance'> }[],
+): { count: number; canAdd: boolean } {
+  const count = placed.filter((p) => p === type).length;
+  return { count, canAdd: count === 0 || catalog.find((e) => e.type === type)?.meta.multiInstance === true };
+}
+
+/** Tiles under their category headings; anything without a known one is last. */
+export function groupTiles(items: readonly CatalogItem[]): { title: string; items: CatalogItem[] }[] {
+  const known = Object.keys(TILE_CATEGORY_LABELS);
+  return [
+    ...Object.entries(TILE_CATEGORY_LABELS).map(([id, title]) => ({ title, items: items.filter((i) => i.category === id) })),
+    { title: 'Other', items: items.filter((i) => !known.includes(i.category)) },
+  ].filter((g) => g.items.length > 0);
 }

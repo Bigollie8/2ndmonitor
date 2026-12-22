@@ -104,7 +104,7 @@ import { catalogKey, type CatalogItem, type CatalogKind } from './state/catalog'
 import { usePlanFor } from './state/useItem';
 import { applyLayout, uniqueLayoutName } from './state/layoutInstall';
 import type { PublishedLayout } from './state/layoutPublish';
-import type { LibrarySection } from './state/libraryRows';
+import { placementOf, type LibrarySection } from './state/libraryRows';
 import { useContentUpdateCount } from './state/useContentUpdateCount';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
@@ -744,6 +744,10 @@ export default function App() {
   // plain open starts at Installed.
   const [librarySection, setLibrarySection] = useState<LibrarySection | undefined>();
   useEffect(() => { if (!showContentLibrary) setLibrarySection(undefined); }, [showContentLibrary]);
+  // Opened to add a tile, so it starts on tiles rather than everything.
+  const [libraryForTiles, setLibraryForTiles] = useState(false);
+  useEffect(() => { if (!showContentLibrary) setLibraryForTiles(false); }, [showContentLibrary]);
+  const openTileLibrary = () => { setLibraryForTiles(true); setShowContentLibrary(true); };
   const contentUpdates = useContentUpdateCount({
     enabled: tweaksHydrated && !isPhone, removed: t.catalogRemoved,
     recountKey: showMarket || showContentLibrary,
@@ -1775,7 +1779,10 @@ export default function App() {
   // addTileByType above, this allows a second instance of a multi-instance
   // type rather than no-op'ing — it backs ContentLibrary's "+ Add" button,
   // the catalog's restored counterpart to placing a tile outside edit mode.
+  // A tile that can only exist once is never doubled: its id comes back instead.
   const addTileInstance = (type: TileType): string => {
+    const placed = isPhone ? phoneTiles : activeOrientation.tiles;
+    if (!placementOf(type, placed.map((p) => p.type), tileCatalog).canAdd) return placed.find((p) => p.type === type)!.instanceId;
     const instanceId = newId();
     if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId, type })); return instanceId; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
@@ -1798,6 +1805,13 @@ export default function App() {
     const timer = setTimeout(() => setSpotlightId(null), 2500);
     return () => clearTimeout(timer);
   }, [spotlightId]);
+  // Added behind the Library's dialog: pointed out once that is out of the way.
+  const addedInLibraryRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (showContentLibrary || addedInLibraryRef.current === null) return;
+    setSpotlightId(addedInLibraryRef.current);
+    addedInLibraryRef.current = null;
+  }, [showContentLibrary]);
   // A shared layout always becomes a new profile, never a change to one. Only
   // the arrangement is taken: colours and the visualizer are shared by every
   // profile, so applying the author's would restyle dashboards they never saw.
@@ -1935,9 +1949,9 @@ export default function App() {
   const pickCity = useCallback((loc: WeatherLocation) => setTweak('weatherLocation', loc), [setTweak]);
 
   // What Ctrl+K lists. Built only while it is open.
-  const showTile = (type: TileType, multiInstance: boolean) => {
-    const existing = multiInstance ? undefined : findInstance(activeOrientation.tiles, type)?.instanceId;
-    const id = existing ?? addTileInstance(type);
+  /** Adds the tile, or finds the one that is there, and points it out. */
+  const showTile = (type: TileType) => {
+    const id = addTileInstance(type);
     setSelectedInstanceId(id);
     setSpotlightId(id);
   };
@@ -1975,7 +1989,7 @@ export default function App() {
       ...tileCatalog.map((e): PaletteItem => ({
         id: `tile:${e.type}`, group: 'Tiles', label: e.meta.label, keywords: `${e.meta.description} add tile widget`,
         hint: !e.meta.multiInstance && findInstance(activeOrientation.tiles, e.type) ? 'Show' : 'Add',
-        run: () => showTile(e.type, e.meta.multiInstance),
+        run: () => showTile(e.type),
       })),
       ...SETTINGS_ROWS.map(([id, pane, label]): PaletteItem => ({
         id: `setting:${id}`, group: 'Settings', label, hint: pane.charAt(0).toUpperCase() + pane.slice(1).replace('-', ' '),
@@ -2468,7 +2482,7 @@ export default function App() {
             orientation={orientation}
             otherHasTiles={activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.length > 0}
             canUndo={historyAvailable.undo}
-            onAddTile={() => setShowContentLibrary(true)}
+            onAddTile={openTileLibrary}
             onUseTiles={(tiles) => updateActiveOrientation({ tiles })}
             onCopyOther={() => updateActiveOrientation({
               tiles: arrangeTiles(
@@ -2518,7 +2532,7 @@ export default function App() {
             onRemove={(instanceId) => updateActiveOrientation({
               tiles: removeInstance(activeOrientation.tiles, instanceId),
             })}
-            onOpenLibrary={() => setShowContentLibrary(true)}
+            onOpenLibrary={openTileLibrary}
             tiles={activeOrientation.tiles}
             setTiles={(next) => updateActiveOrientation({ tiles: next })}
             selectedInstanceId={selectedInstanceId}
@@ -2678,7 +2692,15 @@ export default function App() {
                 },
               });
             }}
-            onAddTileInstance={addTileInstance}
+            placedTypes={placedTiles.map((p) => p.type)}
+            tileCatalog={tileCatalog}
+            onAddTileInstance={(type) => {
+              const id = addTileInstance(type);
+              setSelectedInstanceId(id);
+              addedInLibraryRef.current = id;
+            }}
+            onShowTile={(type) => { setShowContentLibrary(false); showTile(type); }}
+            initialKind={libraryForTiles ? 'tile' : 'all'}
             onUse={(item) => {
               if (!performUse(item)) return false;
               setShowContentLibrary(false);
