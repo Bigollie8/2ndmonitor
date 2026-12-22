@@ -5,6 +5,187 @@ All notable changes to 2ndMonitor are documented here. Format follows
 
 ## [Unreleased]
 
+### Added
+- **Automatic backups of your settings.** Your profiles, to-dos and preferences
+  are copied every day, after an app update, and before an import, layout
+  reset, profile deletion or restore. Look inside a copy and bring back
+  everything or just one profile in Settings → Advanced → Backups.
+- **A way back from a damaged settings file.** The app now offers to restore
+  the last good copy, import a file or start fresh, instead of showing
+  first-time setup. The damaged file is kept.
+- **Undo in more places.** Hiding a built-in tile, deleting a profile and
+  restoring the default bookmarks can be undone for ten seconds, and the
+  Library says how many profiles a tile will be removed from. The Todos tile
+  has Clear completed and a short Undo.
+- **Three ready-made layouts.** Work, Gaming and Chill are now different
+  layouts with no empty gaps, and the setup cards show exactly what you will
+  get. Existing layouts are not moved. An empty screen offers ways forward.
+- **A clearer update prompt.** It shows what is new and how far the download
+  has got, and lets you choose when to restart. After an update, a small card
+  points out a few things to try.
+- **Accounts and Privacy pages in Settings.** Accounts covers Spotify, Discord
+  and Home Assistant. Privacy lists every online service the app can contact,
+  what it sends and how to stop it, with the same list in PRIVACY.md.
+  Open-source licences and a Fullscreen switch are in Settings too.
+- **Marketplace button in the top bar**, plus links to it from the Library and
+  the visualizer gallery. The top bar also shows when something you installed
+  has an update, and the Updates shelf has Update all.
+- **Shared layouts from the marketplace.** Add one as a new profile, after
+  seeing what it needs, or publish your own from the profile switcher. Your
+  existing profiles, colors and visualizer stay as they are.
+- **Use what you just installed.** The store offers Use now or Add to dashboard
+  and briefly outlines the new tile.
+- **Editing shortcuts.** The shortcut sheet (press ?) lists the editing keys,
+  and edit mode shows them until you click Got it. Esc puts a tile back while
+  you drag or resize it. Ctrl+1 to Ctrl+9 (Command on a Mac) switch between
+  your first nine profiles.
+- **Tiles say how old their data is.** When a source stops answering, an amber
+  note such as “14m ago” appears in the header. Click it to try again.
+- **Easier tile setup.** Tides, Stream chat, Pollen, Energy and Smart home are
+  set up from a button in the tile, and a gear in the header reopens it. Smart
+  home and Energy have a searchable list of your Home Assistant devices, and
+  Connect says what is wrong with an address or token. Tides lists the nearest
+  US stations and can show metres.
+- **A note when the visualizer cannot hear your audio.** Settings explains the
+  cause and has a Retry button.
+- **Visualizers restart by themselves** if the graphics driver drops them. If
+  it keeps happening, a Restart visualizer button appears instead of a black
+  tile.
+- **Tile setup on the phone.** Settings for a tile can be changed from the
+  phone with a set up button, and they are saved.
+- **Help with a marketplace password.** Sign-in has Forgot password and Send
+  the link again. Both need the updated marketplace server.
+
+### Changed
+- **The visualizer follows the sound itself.** It moves for games, calls and
+  any other app, including on Mac, not only for players Windows recognises.
+- **Less work when it is quiet.** In silence the visualizer holds its last
+  picture and stops using the graphics card. Uncapped mode keeps animating.
+  The bottom bar now counts the frames really drawn and says “viz idle” at
+  rest.
+- **Lighter in the background.** Song progress bars use much less processing,
+  album art is sent once per song instead of every two seconds, launch no
+  longer builds every tile before showing your layout, and the app no longer
+  contacts Discord's servers every few seconds while Discord is closed.
+- **Your music is not shown on Discord until you say yes.** Rich Presence now
+  starts off, and the Discord tile asks once with a preview, even if it was on
+  before. Titles from browsers and video players are never shown unless you
+  allow them.
+- **Lyrics are looked up only when you can see them.** Song titles are sent
+  only while lyrics are on screen, and only from music apps unless you allow
+  other sources. Settings → Privacy can turn lookups off.
+- **Closing the window asks once** whether to keep running in the tray or quit.
+- **Tiles ask for your city** instead of showing Knoxville. If you never picked
+  one, you will be asked once, and no forecast is fetched until you do.
+- **Importing settings shows what will change first** and offers Undo
+  afterwards. A shared profile or setup file chosen by mistake is added instead
+  of being treated as settings.
+- **Settings search understands everyday words** such as fullscreen, 24 hour,
+  privacy and spotify, and can pass a search on to your Library.
+- **Size and position fields apply when you press Enter** or leave the field.
+  Up and Down step by one pixel, with Shift by one grid cell, and Esc reverts.
+- **Clearer names and symbols.** Market is now Marketplace and Content library
+  is now Library. Windows shows Ctrl shortcuts instead of the Mac symbol. The
+  Gold tile is labelled as gold futures, which is the price it always showed.
+- **Tiles recover sooner.** After a failure, slow tiles try again within a
+  minute, and as soon as your network returns or the PC wakes. Tiles that cannot
+  reach their source say so and offer Retry instead of Loading forever. A tile
+  that hits an error tries again after 30 seconds, then after 2 minutes.
+- **The marketplace opens right away** on the saved catalog while the latest
+  one loads, keeps pictures on disk, and returns to your place when you go back
+  from an item.
+- **Todos holds 300 items**, up from 50.
+- **Active windows shows Away** after five minutes without keyboard or mouse
+  input, and stops counting.
+- **Easier to read and to use without a mouse.** Faint text has more contrast,
+  every control shows a focus ring when reached with the keyboard, keyboard
+  focus stays inside an open dialog, and buttons, sliders and fields have names
+  for screen readers.
+- **Headlines and tile links open on the phone** when you tap them there.
+
+### Fixed
+- **The equalizer no longer overwrites an existing Equalizer APO setup.** Your
+  config is left alone until you turn the equalizer on, is backed up before the
+  first edit, and then gets one added line. If the equalizer cannot be updated,
+  the Audio mixer tile says why.
+- **Visualizer audio.** On Windows it recovers by itself when your audio device
+  was briefly busy or restarting. It should also settle when a player or game
+  closes abruptly, instead of freezing on the last loud moment.
+- **Visualizer display.** A newly chosen visualizer no longer stays black when
+  nothing is playing, the render resolution setting works, MilkDrop no longer
+  does hidden extra work on scaled displays, and the album-art backdrop is
+  visible.
+- **Minimizing the window on Windows** now puts background work to sleep, like
+  hiding it to the tray.
+- **Moving and resizing tiles.** Tiles no longer shrink against the right or
+  bottom edge, resizing moves only the side you hold, and the visualizer can be
+  dragged from anywhere on it. Holding an arrow key is one undo step, and arrow
+  keys no longer move tiles behind an open panel.
+- **Esc closes Community, Profile, Notifications and Staff**, and only the top
+  dialog when several are open.
+- **Videos stay in their place.** A playing video no longer covers open panels,
+  and it moves with its tile.
+- **Settings and to-dos that could be lost.** Importing a partial or wrong file
+  no longer replaces your profiles and to-dos, adding to a full to-do list no
+  longer deletes an unfinished one, a briefly locked settings file is retried at
+  startup, and Save & close in the script editor keeps your code when saving
+  fails.
+- **An error in one panel no longer takes down the dashboard.** It is written to
+  the crash log, with web address details and your account name removed.
+- **Now playing.** No made-up song appears before you play anything, the play
+  buttons stay visible in a short tile, and a song without cover art no longer
+  keeps the previous cover.
+- **Lyrics.** The previous song no longer scrolls while the next one loads, a
+  dropped connection no longer marks a song as having no lyrics, and lyrics
+  timed for another version are looked up again.
+- **Forecast.** Old hours are no longer labelled as now, and the forecast
+  appears under Settings → Data status.
+- **Aurora works again.** It had stopped reading the space weather feed and
+  always said Not visible. It now covers the coming 24 hours and names the peak.
+- **Sun times.** The tile no longer says Night in the afternoon in the Americas
+  or in the morning in New Zealand, handles the midnight sun, and counts down to
+  tomorrow's sunrise.
+- **Smart home** no longer goes blank when Home Assistant is off or the token is
+  wrong. Mistyped devices are marked not found, and a switch that did not
+  respond goes back and says why.
+- **Other tiles.** Stock and gold prices survive a short network drop, and a
+  mistyped ticker says so. Lightning shows the nearest strike. Active windows
+  starts fresh at midnight, news ages keep counting, On this day changes at
+  midnight, and Tides no longer empties after the day's last tide. A rejected
+  pollen key no longer hides the smoke reading.
+- **Docker and processes.** The Docker tile no longer flashes a console window,
+  and says when Docker is not running. Top processes no longer lists programs
+  that have closed.
+- **Links open in full** instead of being cut off at the first &.
+- **Spotify and Discord sign-in.** Spotify sign-in can be cancelled, both say
+  what is likely wrong, and a short outage no longer looks like being signed
+  out. Signing out of Discord now ends the live connection too.
+- **Marketplace details.** Kind filters are back on portrait and narrow windows,
+  and built-in tiles that use the internet no longer claim they cannot.
+- **Phone companion.** Tiles keep running when the PC window is hidden to the
+  tray, a lost connection is noticed within seconds, and the phone keeps its
+  layout when settings are loaded again.
+
+### Security
+- **Links can no longer run a program on your PC.** Links in News, On This Day
+  and marketplace tiles used to pass through the Windows command prompt, which
+  treated anything after an & as a second command.
+- **Marketplace updates ask before gaining new permissions**, and installed
+  tiles and visualizers are held to what you approved. The app also uses only
+  the part of the catalog that its signature covers.
+- **Phones can do less by default.** A paired phone can show tiles and control
+  media and volume. Sending shortcuts, opening links on the PC and changing
+  add-ons need your permission for each phone in Settings → Phone. Saved keys
+  and tokens stay on the PC.
+- **Tighter phone connections.** You can choose which networks phones may use,
+  removing a phone ends its session at once, and the phone asks before a link
+  pairs it or replaces another PC.
+- **Spotify and Discord sign-ins are now stored encrypted.** Existing ones move
+  over the first time this version runs.
+- **Marketplace accounts and moderation.** Signing out ends the session on the
+  server, taken-down items leave the store, and hidden reviews stay hidden.
+  These take effect once the marketplace server is updated.
+
 ## [0.9.23] - 2026-11-30
 
 ### Added
