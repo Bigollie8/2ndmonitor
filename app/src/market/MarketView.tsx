@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useMemo, useReducer, useRef, useState, type MutableRefObject,
+  useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject,
 } from 'react';
 import type { CatalogItem, IndexBundle } from '../state/catalog';
 import type { SpectrumState } from '../state/tauri';
@@ -7,31 +7,38 @@ import { TILE_META } from '../state/tileMeta';
 import { withoutRemoval } from '../state/removedContent';
 import { applyOptimisticVote } from '../state/catalog';
 import { useCatalogData } from '../state/useCatalogData';
-import { browseReducer, INITIAL_BROWSE } from '../state/browseState';
+import { bodyDepthOf, bodyViewOf, browseReducer, INITIAL_BROWSE } from '../state/browseState';
+import { paneArrowStep } from '../state/paneKeys';
 import { storeLayoutFor } from '../state/storeLayout';
 import { filterItems, EMPTY_FACETS, type Facets } from '../state/catalogFilter';
 import { sortItems, type SortMode } from '../state/catalogSort';
 import { searchItems } from '../components/catalogSearch';
 import { buildShelves } from '../state/catalogShelves';
 import { buildRail } from '../components/catalogRail';
-import { describePermission } from '../state/permissionBadges';
 import { cfgUrl } from '../state/marketplaceConfig';
 import { MarketHeader } from './MarketHeader';
 import { MarketSidebar, MarketKindStrip } from './MarketSidebar';
 import { FilterChips } from './FilterChips';
 import { MarketGrid } from './MarketGrid';
 import { MarketShelf } from './MarketShelf';
+import { MarketSkeleton } from './MarketSkeleton';
 import { MarketDetail } from './MarketDetail';
 import { CollectionDetail } from './CollectionDetail';
 import { AuthorPage } from './AuthorPage';
 import { CreatorProfile } from './CreatorProfile';
 import { MultiInstallDialog } from './MultiInstallDialog';
+import { ConsentDialog, UpdateConsentDialog } from './ConsentDialog';
+import { isDialogOpen } from './Dialog';
+import { SetupDialog } from '../library/SetupDialog';
+import { permissionDelta, planUpdates, type UpdateEntry } from '../state/permissionDelta';
+import type { LibrarySection } from '../state/libraryRows';
 import { authorIndexOf } from '../state/authorIndex';
 import { planMultiInstall, type InstallPlan } from '../state/installPlan';
+import { InstallLayoutDialog } from './InstallLayoutDialog';
+import { isPublishedLayout, type PublishedLayout } from '../state/layoutPublish';
+import { resolveLayout, type LayoutResolution } from '../state/layoutInstall';
 import { fetchFeedIds } from '../state/social';
 import { feedShelf } from '../state/socialFeed';
-
-const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const isEditableTarget = (t: EventTarget | null): boolean => {
   const el = t as HTMLElement | null;
@@ -39,6 +46,10 @@ const isEditableTarget = (t: EventTarget | null): boolean => {
   const tag = el.tagName;
   return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
 };
+
+/** Longer than the watcher ever takes. Past this the content is on disk but the
+ *  dashboard will not have it, so stop promising. */
+const SETTLE_MS = 5000;
 
 /** The full-bleed store.
  *
@@ -48,7 +59,7 @@ const isEditableTarget = (t: EventTarget | null): boolean => {
  *  (state/storeLayout.ts, state/catalogFilter.ts, state/gridWindow.ts); what
  *  is here is composition and effects. */
 export function MarketView({
-  accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary,
+  accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary, useLabelFor, onUse, profileNames, onAddLayout,
   onOpenProfile, onOpenCommunity, initialCreator, onCreatorConsumed, initialFacets,
 }: {
   accent: string;
@@ -57,7 +68,15 @@ export function MarketView({
   catalogRemoved: string[];
   setCatalogRemoved: (next: string[]) => void;
   onClose: () => void;
-  onOpenLibrary: () => void;
+  onOpenLibrary: (section?: LibrarySection) => void;
+  /** What "use this" would do right now, or null while there is nothing to
+   *  offer. App answers because it owns the layout and the visualizer mode. */
+  useLabelFor: (item: CatalogItem) => string | null;
+  /** Does it, closing the store on the way. */
+  onUse: (item: CatalogItem) => void;
+  profileNames: string[];
+  /** Makes a new profile from a shared layout and switches to it. */
+  onAddLayout: (name: string, layout: PublishedLayout) => void;
   /** Opens the profile popout. The store closes itself first (App owns
    *  both), so the popout never has to fight this view's capture-phase Esc
    *  handler. */
@@ -80,7 +99,7 @@ export function MarketView({
     initialFacets,
     (f) => (f ? { ...INITIAL_BROWSE, view: 'grid' as const, facets: f, sort: 'name' as const } : INITIAL_BROWSE),
   );
-  const data = useCatalogData({ catalogRemoved });
+  const data = useCatalogData({ catalogRemoved, holdLive: true });
   const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const onResize = () => setWidth(window.innerWidth);
@@ -93,6 +112,17 @@ export function MarketView({
   const [ratingBusy, setRatingBusy] = useState<string | null>(null);
   const [votedStars, setVotedStars] = useState<Record<string, number>>({});
   const [confirming, setConfirming] = useState<{ item: CatalogItem; bundle: IndexBundle } | null>(null);
+  /** Updates waiting on the user because they ask for something new. */
+  const [askingFor, setAskingFor] = useState<UpdateEntry[] | null>(null);
+  const [setupFor, setSetupFor] = useState<CatalogItem | null>(null);
+  /** Just installed. The dashboard hears about new content from a watcher up
+   *  to about a second later, so "use" waits for it instead of failing. */
+  const [settlingKey, setSettlingKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (settlingKey === null) return;
+    const timer = setTimeout(() => setSettlingKey(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settlingKey]);
   const [notice, setNotice] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [columns, setColumns] = useState(1);
@@ -112,18 +142,29 @@ export function MarketView({
 
   // ── navigation ────────────────────────────────────────────────────────────
 
-  const [escapedAt, setEscapedAt] = useState(0);
+  // Back at the root closes the store: `browseReducer` signals "nothing left to
+  // pop" by returning the same reference. Decided here, from refs, rather than
+  // in an effect watching for "back changed nothing": that effect also re-ran
+  // whenever App re-rendered with a new `onClose`, and closed the store then.
+  const browseRef = useRef(browse);
+  browseRef.current = browse;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const goBack = useCallback(() => {
+    if (browseReducer(browseRef.current, { type: 'back' }) === browseRef.current) onCloseRef.current();
+    else dispatch({ type: 'back' });
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A dialog on top owns the keyboard, Escape included (see Dialog.tsx).
+      if (isDialogOpen()) return;
       if (e.key === 'Escape') {
         // Esc pops ONE level (detail -> grid -> discover) and only closes the
-        // store when there is nothing left to pop. `browseReducer` signals
-        // that by returning the SAME state reference for 'back' at the root.
+        // store when there is nothing left to pop.
         // Capture phase + stopPropagation so App's own Esc cascade does not
         // also fire and close something underneath.
         e.stopPropagation();
-        dispatch({ type: 'back' });
-        setEscapedAt((n) => n + 1);
+        goBack();
         return;
       }
       // '/' focuses search, unless the user is already typing into something —
@@ -135,17 +176,38 @@ export function MarketView({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
+  }, [goBack]);
 
-  // A 'back' that changed nothing means the root — close the store. Comparing
-  // the reference is exactly the contract browseReducer documents; comparing
-  // `view === 'discover'` instead would wrongly close on a back from a grid
-  // reached directly.
-  const prevBrowse = useRef(browse);
-  useEffect(() => {
-    if (escapedAt > 0 && prevBrowse.current === browse) onClose();
-    prevBrowse.current = browse;
-  }, [browse, escapedAt, onClose]);
+  // Going somewhere else is when nothing is under the pointer, so that is when
+  // a newer index waiting in the wings may take over.
+  const { applyPending } = data;
+  const bodyView = bodyViewOf(browse);
+  useEffect(() => { applyPending(); }, [bodyView, applyPending]);
+
+  // ── keeping your place ────────────────────────────────────────────────────
+
+  // Opening an item leaves the body mounted, so its scroll takes care of
+  // itself. Going from one body to another unmounts it, so each level of the
+  // history remembers how far down it was, and Back puts that back.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const bodyDepth = bodyDepthOf(browse);
+  const scrollAt = useRef(new Map<number, number>());
+  const lastDepth = useRef(bodyDepth);
+  useLayoutEffect(() => {
+    const wentBack = bodyDepth < lastDepth.current;
+    lastDepth.current = bodyDepth;
+    const top = scrollAt.current.get(bodyDepth) ?? 0;
+    if (!wentBack) { scrollAt.current.delete(bodyDepth); return; }
+    const restore = () => {
+      const el = bodyRef.current?.querySelector<HTMLElement>('[data-market-scroll]');
+      if (el) el.scrollTop = top;
+    };
+    restore();
+    // The grid only knows its full height once it has measured itself.
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  }, [bodyDepth]);
 
   // ── derived lists ─────────────────────────────────────────────────────────
 
@@ -235,6 +297,14 @@ export function MarketView({
   // an index into a list that no longer exists points at the wrong card.
   useEffect(() => { setSelectedIndex(-1); }, [gridItems]);
 
+  // The open item is the selection while it is open, and stays it afterwards,
+  // so closing the pane leaves you on the card you were looking at.
+  const openKey = browse.view === 'detail' ? browse.selectedKey : null;
+  const openIndex = openKey !== null && bodyView === 'grid'
+    ? gridItems.findIndex((i) => i.key === openKey)
+    : -1;
+  useEffect(() => { if (openIndex >= 0) setSelectedIndex(openIndex); }, [openIndex]);
+
   // ── mutations ─────────────────────────────────────────────────────────────
 
   // Lifted from ContentLibrary rather than reimplemented: same command, same
@@ -242,17 +312,20 @@ export function MarketView({
   const runInstall = useCallback(async (item: CatalogItem, bundle: IndexBundle) => {
     setConfirming(null);
     setBusyKey(item.key);
+    setSettlingKey(null);
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('marketplace_install', {
         url: cfgUrl(), id: bundle.id, version: bundle.version, sha256: bundle.sha256, kind: bundle.kind,
+        approved: bundle.permissions,
       });
       // Clear any tombstone from a prior removal — otherwise the next
       // seed_sync skips the thing the user just asked to install.
       setCatalogRemoved(withoutRemoval(catalogRemoved, item.key));
       await data.refreshInstalled();
       if (item.kind === 'preset') window.dispatchEvent(new Event('market-presets:changed'));
-      flash(`Installed ${item.name}`);
+      setSettlingKey(item.key);
+      flash(`${item.updateAvailable ? 'Updated' : 'Installed'} ${item.name}`);
     } catch (e) {
       flash(String(e));
     } finally {
@@ -260,15 +333,54 @@ export function MarketView({
     }
   }, [catalogRemoved, setCatalogRemoved, data, flash]);
 
+  // A layout is fetched and shown before anything is decided: what it needs is
+  // only known once it has been read.
+  const [layoutPlan, setLayoutPlan] = useState<{
+    item: CatalogItem; layout: PublishedLayout; resolution: LayoutResolution;
+  } | null>(null);
+  const openLayout = useCallback(async (item: CatalogItem, bundle: IndexBundle) => {
+    setBusyKey(item.key);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const raw = await invoke<unknown>('marketplace_fetch_layout', {
+        url: cfgUrl(), id: bundle.id, version: bundle.version, sha256: bundle.sha256,
+      });
+      if (!isPublishedLayout(raw)) throw new Error('This layout was made by a version this app cannot read.');
+      setLayoutPlan({ item, layout: raw, resolution: resolveLayout(raw, data.items) });
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [data.items, flash]);
+
   const handleInstall = useCallback((item: CatalogItem) => {
     const bundle = data.indexByKey.get(item.key);
     if (!bundle) { flash('Not available from the marketplace right now.'); return; }
+    if (item.kind === 'layout') { void openLayout(item, bundle); return; }
+    if (item.updateAvailable) {
+      const delta = permissionDelta(item.installedPermissions, bundle.permissions);
+      if (delta.added.length > 0) setAskingFor([{ item, bundle, delta }]);
+      else void runInstall(item, bundle);
+      return;
+    }
     // A preset's `IndexBundle.permissions` is always `[]` — it's data, not
     // sandboxed code — so every preset takes the direct path, same as any
     // bundle that happens to declare nothing.
     if (bundle.permissions.length > 0) setConfirming({ item, bundle });
     else void runInstall(item, bundle);
-  }, [data.indexByKey, runInstall, flash]);
+  }, [data.indexByKey, runInstall, openLayout, flash]);
+
+  // One at a time, for the reason runMultiInstall gives below. The quiet ones
+  // go straight in; the rest are put to the user in one question at the end.
+  const runUpdates = useCallback(async (entries: UpdateEntry[]) => {
+    for (const e of entries) await runInstall(e.item, e.bundle);
+  }, [runInstall]);
+  const updateAll = useCallback(async () => {
+    const { quiet, needsOk } = planUpdates(data.items, data.indexByKey, data.appVersion);
+    await runUpdates(quiet);
+    if (needsOk.length > 0) setAskingFor(needsOk);
+  }, [data.items, data.indexByKey, data.appVersion, runUpdates]);
 
   // ── multi-install ─────────────────────────────────────────────────────────
 
@@ -276,7 +388,7 @@ export function MarketView({
   const [multiBusy, setMultiBusy] = useState(false);
   const [multiProgress, setMultiProgress] = useState('');
 
-  const runMultiInstall = useCallback(async (plan: InstallPlan) => {
+  const installEach = useCallback(async (plan: InstallPlan) => {
     setMultiBusy(true);
     const done: string[] = [];
     const failed: string[] = [];
@@ -285,7 +397,7 @@ export function MarketView({
       // tombstone writes (each install computes its next removal list from
       // state captured at call time), and firing five at once defeats it.
       for (let i = 0; i < plan.toInstall.length; i++) {
-        const { item } = plan.toInstall[i];
+        const { item, permissions } = plan.toInstall[i];
         setMultiProgress(`${i + 1} of ${plan.toInstall.length}`);
         const bundle = data.indexByKey.get(item.key);
         if (!bundle) { failed.push(item.name); continue; }
@@ -294,6 +406,9 @@ export function MarketView({
           await invoke('marketplace_install', {
             url: cfgUrl(), id: bundle.id, version: bundle.version,
             sha256: bundle.sha256, kind: bundle.kind,
+            // What the dialog listed, not what the index says by now: a newer
+            // version that wants more is refused rather than waved through.
+            approved: permissions,
           });
           setCatalogRemoved(withoutRemoval(catalogRemoved, item.key));
           if (item.kind === 'preset') window.dispatchEvent(new Event('market-presets:changed'));
@@ -306,15 +421,28 @@ export function MarketView({
     } finally {
       setMultiBusy(false);
       setMultiProgress('');
-      setMultiPlan(null);
     }
+    return { done, failed };
+  }, [data, catalogRemoved, setCatalogRemoved]);
+
+  const runMultiInstall = useCallback(async (plan: InstallPlan) => {
+    const { done, failed } = await installEach(plan);
+    setMultiPlan(null);
     // Report what actually happened rather than a blanket success: a bulk
     // action that half-worked and said "Installed" is worse than one that
     // says "Installed 3 of 5 — Radar and Pollen failed."
     flash(failed.length === 0
       ? `Installed ${done.length}`
       : `Installed ${done.length} of ${done.length + failed.length} — ${failed.join(', ')} failed`);
-  }, [data, catalogRemoved, setCatalogRemoved, flash]);
+  }, [installEach, flash]);
+
+  const runAddLayout = useCallback(async (plan: NonNullable<typeof layoutPlan>) => {
+    // Whatever failed keeps its place and shows as missing, with a way to
+    // install it, so the arrangement is worth having either way.
+    await installEach(planMultiInstall(plan.resolution.installable, data.appVersion));
+    setLayoutPlan(null);
+    onAddLayout(plan.item.name, plan.layout);
+  }, [installEach, data.appVersion, onAddLayout]);
 
   const handleRate = useCallback(async (item: CatalogItem, stars: number) => {
     const bundleId = item.id;
@@ -354,7 +482,7 @@ export function MarketView({
   useEffect(() => {
     if (browse.view !== 'grid') return;
     const onKey = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return; // arrows still move the caret
+      if (isDialogOpen() || isEditableTarget(e.target)) return; // arrows still move the caret
       const total = gridItems.length;
       if (total === 0) return;
       let next: number | null = null;
@@ -374,10 +502,35 @@ export function MarketView({
     return () => window.removeEventListener('keydown', onKey);
   }, [browse.view, gridItems, selectedIndex, columns]);
 
+  // With the pane open the arrow keys walk the list beside it.
+  useEffect(() => {
+    if (openKey === null || !layout.detailAsPane) return;
+    const list = bodyView === 'grid' ? gridItems
+      : bodyView === 'collection' ? collectionItems
+        : bodyView === 'discover' ? [...new Set(shelves.flatMap((s) => s.items))] : [];
+    const onKey = (e: KeyboardEvent) => {
+      if (isDialogOpen() || isEditableTarget(e.target)) return;
+      const by = paneArrowStep(e.key, {
+        handled: e.defaultPrevented,
+        insidePane: paneRef.current?.contains(e.target as Node) ?? false,
+        columns: bodyView === 'grid' ? columns : 0,
+      });
+      const at = list.findIndex((i) => i.key === openKey);
+      if (!by || at < 0) return;
+      e.preventDefault();
+      const next = list[Math.min(list.length - 1, Math.max(0, at + by))];
+      dispatch({ type: 'open-detail', key: next.key });
+      bodyRef.current?.querySelector(`[data-card-key="${CSS.escape(next.key)}"]`)
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openKey, layout.detailAsPane, bodyView, gridItems, collectionItems, shelves, columns]);
+
   // ── bodies ────────────────────────────────────────────────────────────────
 
   const cardProps = {
-    accent, accent2, spectrumRef, appVersion: data.appVersion, glyphOf,
+    accent, accent2, spectrumRef, appVersion: data.appVersion, glyphOf, openKey,
   };
 
   const noMatches = browse.query.trim() !== '' && gridItems.length === 0;
@@ -419,7 +572,7 @@ export function MarketView({
         <MarketGrid
           items={gridItems}
           cardMin={layout.cardMin}
-          selectedIndex={selectedIndex}
+          selectedIndex={openIndex >= 0 ? openIndex : selectedIndex}
           onColumns={setColumns}
           onOpen={(item) => dispatch({ type: 'open-detail', key: item.key })}
           {...cardProps}
@@ -429,16 +582,27 @@ export function MarketView({
   );
 
   const discoverBody = (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 18px' }}>
-      {shelves.length === 0 ? (
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 18px' }}>
+      {data.status === 'loading' ? (
+        <MarketSkeleton cardMin={layout.cardMin} />
+      ) : shelves.length === 0 ? (
         <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '28px 0' }}>
-          Nothing to show yet — the marketplace has no approved bundles this app can see.
+          {data.status === 'offline'
+            ? 'The marketplace could not be reached. Everything you have installed still works. '
+            : 'Nothing to show yet — the marketplace has no approved bundles this app can see. '}
+          <button
+            onClick={() => dispatch({ type: 'open-shelf', facets: { ...EMPTY_FACETS, installed: true }, sort: 'name' })}
+            style={{ background: 'transparent', border: 'none', padding: 0, color: accent, cursor: 'pointer', fontSize: 11.5 }}
+          >Show what is installed</button>
         </div>
       ) : shelves.map((s) => (
         <MarketShelf
           key={s.id}
           shelf={s}
           cardMin={layout.cardMin}
+          action={s.id === 'updates'
+            ? { label: busyKey ? 'Updating…' : 'Update all', disabled: busyKey != null, onClick: () => void updateAll() }
+            : undefined}
           onSeeAll={() => {
             // A collection shelf opens its curated PAGE, not a facet grid —
             // its membership is a hand-picked list, which no facet can
@@ -458,6 +622,8 @@ export function MarketView({
 
   const detailBody = selected ? (
     <MarketDetail
+      // A fresh page per item: a half-typed review must not follow you.
+      key={selected.key}
       item={selected}
       history={data.history.get(selected.key)}
       accent={accent}
@@ -466,12 +632,16 @@ export function MarketView({
       appVersion={data.appVersion}
       glyph={glyphOf(selected)}
       busy={busyKey === selected.key}
+      settling={settlingKey === selected.key}
       disabled={busyKey != null}
+      useLabel={useLabelFor(selected)}
       signedIn={data.signedIn}
       ratingBusy={ratingBusy === selected.id}
       onRate={(stars) => void handleRate(selected, stars)}
       onInstall={() => handleInstall(selected)}
-      onOpenLibrary={onOpenLibrary}
+      onUse={() => onUse(selected)}
+      onSetup={() => setSetupFor(selected)}
+      onOpenLibrary={() => onOpenLibrary(selected.updateAvailable ? 'updates' : undefined)}
       onTag={(tag) => dispatch({ type: 'toggle-tag', tag })}
       onAuthor={(author) => dispatch({ type: 'open-author', author })}
       onReviewError={flash}
@@ -482,23 +652,9 @@ export function MarketView({
     </div>
   );
 
-  // In `wide`, detail is a pane beside the grid and pushes it; everywhere
-  // else it takes the whole body, reached and left with Back.
-  const body = browse.view === 'detail'
-    ? (layout.detailAsPane
-      ? (
-        <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>{gridBody}</div>
-          <div style={{
-            width: layout.detailWidth, flexShrink: 0, display: 'flex', flexDirection: 'column',
-            borderLeft: '1px solid rgba(255,255,255,0.06)', minHeight: 0,
-          }}>{detailBody}</div>
-        </div>
-      )
-      : <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>{detailBody}</div>)
-    : browse.view === 'discover'
+  const body = bodyView === 'discover'
       ? discoverBody
-      : browse.view === 'collection'
+      : bodyView === 'collection'
         ? (
           <CollectionDetail
             collection={collection}
@@ -509,7 +665,7 @@ export function MarketView({
             {...cardProps}
           />
         )
-        : browse.view === 'author'
+        : bodyView === 'author'
           ? (
             // A handle means a real, server-backed creator page. Falling
             // back to AuthorPage keeps every bundle published before 0.9.0
@@ -547,11 +703,8 @@ export function MarketView({
         accent={accent}
         browse={browse}
         canGoBack={browse.stack.length > 0}
-        totalCount={browse.view === 'discover' ? data.items.length : gridItems.length}
-        onBack={() => {
-          const next = browseReducer(browse, { type: 'back' });
-          if (next === browse) onClose(); else dispatch({ type: 'back' });
-        }}
+        totalCount={bodyView === 'discover' ? data.items.length : gridItems.length}
+        onBack={goBack}
         onClose={onClose}
         onQuery={(q) => dispatch({ type: 'set-query', query: q })}
         onSort={(s: SortMode) => dispatch({ type: 'set-sort', sort: s })}
@@ -567,8 +720,8 @@ export function MarketView({
         }}>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', flex: 1 }}>
             {data.indexUnreachable
-              ? 'marketplace unreachable — showing local content'
-              : 'showing cached catalog — marketplace unreachable'}
+              ? 'The marketplace could not be reached.'
+              : 'The marketplace could not be reached. This is the last copy saved on this PC.'}
           </span>
           <button
             onClick={() => void data.retryIndex()}
@@ -603,9 +756,44 @@ export function MarketView({
               onPick={(f) => dispatch({ type: 'set-facets', facets: f })}
             />
           )}
-          {body}
+          {/* The body keeps its place in the tree whether or not an item is
+              open, so its scroll and images survive. With no room for a pane
+              the item covers it; `visibility` rather than `display`, because
+              the grid measures itself. */}
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
+            <div
+              ref={bodyRef}
+              onScrollCapture={(e) => {
+                const el = e.target as HTMLElement;
+                if (el.dataset.marketScroll !== undefined) scrollAt.current.set(bodyDepth, el.scrollTop);
+              }}
+              style={{
+                display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0,
+                visibility: browse.view === 'detail' && !layout.detailAsPane ? 'hidden' : undefined,
+              }}
+            >{body}</div>
+            {browse.view === 'detail' && (
+              <div ref={paneRef} style={layout.detailAsPane ? {
+                width: layout.detailWidth, flexShrink: 0, display: 'flex', flexDirection: 'column',
+                borderLeft: '1px solid rgba(255,255,255,0.06)', minHeight: 0,
+              } : {
+                position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+              }}>{detailBody}</div>
+            )}
+          </div>
         </div>
       </div>
+
+      {data.hasNews && (
+        <button
+          onClick={applyPending}
+          style={{
+            position: 'absolute', top: 62, left: '50%', transform: 'translateX(-50%)', zIndex: 1,
+            padding: '5px 14px', borderRadius: 999, fontSize: 11, fontWeight: 600, cursor: 'pointer',
+            background: 'rgba(20,22,28,0.96)', color: accent, border: `1px solid ${accent}55`,
+          }}
+        >The market has new items. Show them</button>
+      )}
 
       {notice && (
         <div style={{
@@ -614,6 +802,21 @@ export function MarketView({
           background: 'rgba(20,22,28,0.96)', color: 'rgba(255,255,255,0.85)',
           border: '1px solid rgba(255,255,255,0.12)',
         }}>{notice}</div>
+      )}
+
+      {layoutPlan && (
+        <InstallLayoutDialog
+          layoutName={layoutPlan.item.name}
+          layout={layoutPlan.layout}
+          resolution={layoutPlan.resolution}
+          appVersion={data.appVersion}
+          accent={accent}
+          busy={multiBusy}
+          progress={multiProgress}
+          existingNames={profileNames}
+          onCancel={() => setLayoutPlan(null)}
+          onConfirm={() => void runAddLayout(layoutPlan)}
+        />
       )}
 
       {multiPlan && (
@@ -627,58 +830,38 @@ export function MarketView({
         />
       )}
 
-      {/* Install confirm — lifted from ContentLibrary with its gating rule
-          unchanged: zero declared permissions installs directly, any
-          permission prompts. */}
+      {askingFor && (
+        <UpdateConsentDialog
+          entries={askingFor}
+          accent={accent}
+          onCancel={() => setAskingFor(null)}
+          onConfirm={() => { setAskingFor(null); void runUpdates(askingFor); }}
+        />
+      )}
+      {setupFor && (
+        <SetupDialog
+          item={setupFor}
+          accent={accent}
+          onClose={() => setSetupFor(null)}
+          onSaved={() => { setSetupFor(null); void data.refreshInstalled(); }}
+        />
+      )}
+
+      {/* Zero declared permissions installs directly, any permission prompts. */}
       {confirming && (
-        <div style={{
-          position: 'fixed', inset: 0, zIndex: 70,
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          background: 'rgba(0,0,0,0.55)',
-        }}>
-          <div style={{
-            width: 380, padding: 18, borderRadius: 12,
-            background: 'rgba(18,20,26,0.98)', border: '1px solid rgba(255,255,255,0.1)',
-          }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.92)' }}>
-              Install {confirming.item.name}?
-            </div>
-            {confirming.item.summary && (
-              <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.6)', marginTop: 6 }}>
-                {confirming.item.summary}
-              </div>
-            )}
-            <div style={{
-              fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-              color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', margin: '14px 0 7px',
-            }}>It will be able to</div>
-            <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {confirming.bundle.permissions.map((p) => (
-                <li key={p} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.7)' }}>
-                  · {describePermission(p)}
-                </li>
-              ))}
-            </ul>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 18 }}>
-              <button
-                onClick={() => setConfirming(null)}
-                style={{
-                  padding: '5px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
-                  background: 'transparent', color: 'rgba(255,255,255,0.65)',
-                  border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
-                }}
-              >Cancel</button>
-              <button
-                onClick={() => void runInstall(confirming.item, confirming.bundle)}
-                style={{
-                  padding: '5px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
-                  background: `${accent}22`, color: accent,
-                  border: `1px solid ${accent}44`, cursor: 'pointer',
-                }}
-              >Install</button>
-            </div>
-          </div>
-        </div>
+        <ConsentDialog
+          title={`Install ${confirming.item.name}?`}
+          summary={confirming.item.summary}
+          heading="It will be able to"
+          groups={[{
+            key: confirming.item.key, name: confirming.item.name,
+            permissions: confirming.bundle.permissions,
+          }]}
+          confirmLabel="Install"
+          accent={accent}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => void runInstall(confirming.item, confirming.bundle)}
+        />
       )}
     </div>
   );

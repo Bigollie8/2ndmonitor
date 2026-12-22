@@ -69,6 +69,7 @@ export function MarketCard({
   return (
     <div
       role="button"
+      data-card-key={item.key}
       tabIndex={0}
       onClick={onOpen}
       onKeyDown={(e) => {

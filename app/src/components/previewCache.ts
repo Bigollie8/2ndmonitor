@@ -1,35 +1,40 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// The decision `PreviewImage.tsx` used to make inline: whether a given cache
-// key needs a real fetch, and — if two mounts ask for the same key at once —
-// making sure only one fetch actually happens. Extracted to a pure module (no
-// React) so the risky part (cache-hit-skips-fetch, failure-cached-as-null,
-// concurrent-calls-share-one-fetch, in-flight cleared on both outcomes) is
-// node-testable with a plain recording stub, instead of only reachable by
-// mounting a real component — this repo has no React test harness, and this
-// task doesn't add one.
+// Which preview pictures are known, which are being fetched, and in what order
+// the rest are asked for.
 //
-// `PreviewImage.tsx` is now a thin effect: compute the key, call
-// `loadPreview(key, () => invoke(...))`, apply the result behind its own
-// `cancelled` guard.
+// Pure module (no React), so the risky parts are node-testable with a plain
+// recording stub: a hit skips the fetch, a failure is remembered for a while
+// but not forever, two asks for one key share a fetch, and the queue takes the
+// newest first and forgets what nobody is waiting for any more.
+//
+// `PreviewImage.tsx` is a thin effect over it.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** The durable result for a key: the fetched `data:` URL, or `null` recorded
- *  for a failed/invalid fetch — spec §9 says a missing preview is silent,
- *  but silent must still mean "asked once". Presence of the key (`!==
- *  undefined`), not truthiness of the value, is what distinguishes "never
- *  asked" from "asked and it has nothing". */
-const cache = new Map<string, string | null>();
+/** `url` null is a recorded failure, good until `retryAt`. */
+interface Entry { url: string | null; retryAt: number }
+const cache = new Map<string, Entry>();
 
 /** LRU bound (0.9.5 leak audit): this map held every preview data URL ever
  *  fetched — tens to hundreds of KB each — for the life of the process,
  *  unbounded. 150 comfortably covers a full catalog page plus gallery
  *  browsing; eviction is the same insertion-order Map trick MapView's tile
- *  caches use. A re-fetch after eviction is one invoke, not a bug. */
+ *  caches use. A re-fetch after eviction is one read from disk, not a bug. */
 const CACHE_CAP = 150;
 
-function touchAndTrim(key: string, value: string | null): void {
+/** A dropped connection is worth another try soon. */
+export const RETRY_MS = 30_000;
+/** "There is no picture" will not have changed in half a minute, and asking
+ *  for every previewless bundle that often would be constant traffic. */
+export const MISSING_RETRY_MS = 60 * 60_000;
+
+/** A server that answered "no picture", or answered with something that is not
+ *  one, as opposed to one that could not be reached. The strings are
+ *  marketplace.rs's. */
+const isMissing = (e: unknown): boolean => /status code 404|is not a /.test(String(e));
+
+function record(key: string, entry: Entry): void {
   cache.delete(key); // re-insert => moves to newest position
-  cache.set(key, value);
+  cache.set(key, entry);
   while (cache.size > CACHE_CAP) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
@@ -37,69 +42,116 @@ function touchAndTrim(key: string, value: string | null): void {
   }
 }
 
-/** In-flight de-dup, keyed the same as `cache`. A cache MISS is not, by
- *  itself, exclusive — two callers can both see a miss before either has
- *  written the result (this is exactly what React 18 StrictMode's dev-only
- *  double-effect surfaced live: the second effect invocation ran before the
- *  first's `await fetcher()` had resolved). Recording the in-flight promise
- *  here, and having a second caller for the same key await THAT promise
- *  instead of starting its own, makes "attempted once" hold under a genuine
- *  race, not just across a clean unmount/remount. */
-const inflight = new Map<string, Promise<string | null>>();
+/** Enough to fill a row quickly, few enough that a fast scroll through
+ *  hundreds of cards does not open hundreds of requests. */
+export const FETCH_CONCURRENCY = 6;
 
-/** Synchronous read of the durable cache — no fetch, no promise. `undefined`
- *  means this key has never been attempted; `null` means it was attempted
- *  and failed; otherwise the cached `data:` URL. Used by `PreviewImage` both
- *  for its initial render (so a cache hit never flashes the fallback first)
- *  and to reset synchronously when its key changes on an already-mounted
- *  instance (see that file's doc comment on the version-bump bug this
- *  fixes). */
-export function peekPreview(key: string): string | null | undefined {
-  return cache.get(key);
+interface Job {
+  key: string;
+  fetcher: () => Promise<string>;
+  promise: Promise<string | null>;
+  settle: (url: string | null) => void;
+  waiting: number;
+}
+/** Queued and running jobs both. A cache MISS is not, by itself, exclusive:
+ *  two callers can both see one before either has a result (React StrictMode's
+ *  double effect does exactly that), so the second shares the first's job. */
+const jobs = new Map<string, Job>();
+const queue: Job[] = [];
+let running = 0;
+
+function pump(): void {
+  while (running < FETCH_CONCURRENCY) {
+    // Newest first: what just scrolled into view is what is being looked at.
+    const job = queue.pop();
+    if (!job) return;
+    running += 1;
+    void job.fetcher()
+      .then(
+        (url) => { record(job.key, { url, retryAt: Infinity }); return url; },
+        (e: unknown) => {
+          record(job.key, { url: null, retryAt: Date.now() + (isMissing(e) ? MISSING_RETRY_MS : RETRY_MS) });
+          return null;
+        },
+      )
+      .then((url) => {
+        running -= 1;
+        jobs.delete(job.key);
+        job.settle(url);
+        pump();
+      });
+  }
 }
 
-/** Resolves to the cached/fetched `data:` URL, or `null` if the fetch has
- *  failed (recorded, not retried). `fetcher` is called AT MOST once per key
- *  until the process resets — a cache hit never calls it, and concurrent
- *  calls for the same key share one in-flight call rather than each
- *  starting their own. */
-export async function loadPreview(
+/** Synchronous read — no fetch, no promise. `undefined` means nothing is known
+ *  (never asked, or a failure old enough to ask again); `null` means it was
+ *  asked and has nothing; otherwise the `data:` URL. */
+export function peekPreview(key: string): string | null | undefined {
+  const hit = cache.get(key);
+  if (!hit || (hit.url === null && Date.now() >= hit.retryAt)) return undefined;
+  return hit.url;
+}
+
+/** When a failed key may be asked for again, or null if it did not fail. */
+export function previewRetryAt(key: string): number | null {
+  const hit = cache.get(key);
+  return hit && hit.url === null ? hit.retryAt : null;
+}
+
+/** Resolves to the `data:` URL, or `null` if there is none to be had. Pair
+ *  every call with one `releasePreview`, or a card that scrolled away keeps
+ *  its place in the queue. */
+export function loadPreview(
   key: string,
   fetcher: () => Promise<string>,
 ): Promise<string | null> {
-  const cached = cache.get(key);
-  if (cached !== undefined) return cached;
+  const known = peekPreview(key);
+  if (known !== undefined) return Promise.resolve(known);
 
-  const existing = inflight.get(key);
-  if (existing) return existing;
+  const existing = jobs.get(key);
+  if (existing) { existing.waiting += 1; return existing.promise; }
 
-  // Everything above this line, and the `inflight.set` below, runs
-  // synchronously within this async function's body — a second call for the
-  // same key made before this one's first `await` (i.e. before `fetcher()`
-  // yields) will find `existing` already set. That's what makes two
-  // concurrent calls share one real fetch rather than racing two.
-  const promise = (async (): Promise<string | null> => {
-    try {
-      const result = await fetcher();
-      touchAndTrim(key, result);
-      return result;
-    } catch {
-      touchAndTrim(key, null);
-      return null;
-    } finally {
-      // Cleared on BOTH outcomes — a key that failed and was later cleared
-      // from `cache` (e.g. by a test reset) must be re-fetchable, not
-      // wedged behind a stale settled promise.
-      inflight.delete(key);
-    }
-  })();
-  inflight.set(key, promise);
+  let settle: Job['settle'] = () => {};
+  const promise = new Promise<string | null>((resolve) => { settle = resolve; });
+  const job: Job = { key, fetcher, promise, settle, waiting: 1 };
+  jobs.set(key, job);
+  queue.push(job);
+  pump();
   return promise;
 }
 
-/** Test-only: clears both maps so a test starts from "never attempted" for
- *  every key, regardless of what an earlier test in the same process did. */
+/** The caller no longer wants `key`. A job nobody wants is dropped if it has
+ *  not started; one that has is left to finish, and its answer is kept. */
+export function releasePreview(key: string): void {
+  const job = jobs.get(key);
+  if (!job) return;
+  job.waiting -= 1;
+  const at = queue.indexOf(job);
+  if (job.waiting > 0 || at < 0) return;
+  queue.splice(at, 1);
+  jobs.delete(key);
+  job.settle(null);
+}
+
+const retryListeners = new Set<() => void>();
+/** Called when failures have been forgotten, so what is on screen can ask
+ *  again without being scrolled away and back. */
+export function onPreviewRetry(fn: () => void): () => void {
+  retryListeners.add(fn);
+  return () => { retryListeners.delete(fn); };
+}
+
+/** The network is back, or the user pressed Retry and it worked. */
+export function retryFailedPreviews(): void {
+  for (const [key, entry] of cache) if (entry.url === null) cache.delete(key);
+  for (const fn of retryListeners) fn();
+}
+
+/** Test-only: starts from "never attempted" for every key, regardless of what
+ *  an earlier test in the same process did. */
 export function __resetPreviewCacheForTest(): void {
   cache.clear();
-  inflight.clear();
+  jobs.clear();
+  queue.length = 0;
+  running = 0;
 }

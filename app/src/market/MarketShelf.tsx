@@ -12,7 +12,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
  *  a re-derived guess, so a shelf and the grid it opens cannot disagree about
  *  what they contain. */
 export function MarketShelf({
-  shelf, accent, accent2, spectrumRef, appVersion, glyphOf, cardMin, onSeeAll, onOpen,
+  shelf, accent, accent2, spectrumRef, appVersion, glyphOf, openKey, cardMin, action, onSeeAll, onOpen,
 }: {
   shelf: Shelf;
   accent: string;
@@ -20,7 +20,11 @@ export function MarketShelf({
   spectrumRef?: MutableRefObject<SpectrumState>;
   appVersion: string;
   glyphOf: (item: CatalogItem) => string | null;
+  /** The item open in the detail pane, highlighted here. */
+  openKey?: string | null;
   cardMin: number;
+  /** A button for the whole shelf, e.g. "Update all". */
+  action?: { label: string; disabled: boolean; onClick: () => void };
   onSeeAll: () => void;
   onOpen: (item: CatalogItem) => void;
 }) {
@@ -34,6 +38,17 @@ export function MarketShelf({
           {shelf.items.length}
         </span>
         <div style={{ flex: 1 }} />
+        {action && (
+          <button
+            onClick={action.onClick}
+            disabled={action.disabled}
+            style={{
+              padding: '3px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+              background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
+              cursor: action.disabled ? 'not-allowed' : 'pointer', opacity: action.disabled ? 0.55 : 1,
+            }}
+          >{action.label}</button>
+        )}
         <button
           onClick={onSeeAll}
           style={{
@@ -55,6 +70,7 @@ export function MarketShelf({
               spectrumRef={spectrumRef}
               appVersion={appVersion}
               glyph={glyphOf(item)}
+              selected={openKey === item.key}
               onOpen={() => onOpen(item)}
             />
           </div>

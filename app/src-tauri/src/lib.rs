@@ -222,6 +222,7 @@ pub fn run() {
             marketplace::marketplace_register,
             marketplace::marketplace_verify_account,
             marketplace::marketplace_publish_layout,
+            marketplace::marketplace_fetch_layout,
             marketplace::marketplace_follow_status,
             marketplace::marketplace_set_follow,
             marketplace::marketplace_follows_mine,

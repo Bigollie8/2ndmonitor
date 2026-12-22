@@ -13,7 +13,7 @@ import type { CatalogItem } from './catalog';
 import { EMPTY_FACETS, type Facets } from './catalogFilter';
 import { isCompatible } from './appCompat';
 
-export type RowAction = 'add' | 'setup' | 'update' | 'remove' | 'hide' | 'restore';
+export type RowAction = 'add' | 'use' | 'setup' | 'update' | 'remove' | 'hide' | 'restore';
 
 export interface RowPlan {
   /** In display order. The most blocking action leads. */
@@ -55,10 +55,12 @@ export function rowPlanFor(item: CatalogItem, appVersion: string): RowPlan {
   // Only a tile has a dashboard instance to place. A broken one is excluded:
   // placing it would draw an error frame the user then has to remove again.
   if (item.kind === 'tile' && item.brokenReason === null) actions.push('add');
+  // The other two kinds are not placed, they are switched to.
+  if ((item.kind === 'visualizer' || item.kind === 'preset') && item.brokenReason === null) actions.push('use');
   actions.push(isBuiltIn ? 'hide' : 'remove');
 
-  // 'setup' and 'update' lead; 'add' sits before the destructive action.
-  const order: RowAction[] = ['setup', 'update', 'add', 'remove', 'hide'];
+  // 'setup' and 'update' lead; 'add' or 'use' sits before the destructive action.
+  const order: RowAction[] = ['setup', 'update', 'add', 'use', 'remove', 'hide'];
   actions.sort((a, b) => order.indexOf(a) - order.indexOf(b));
 
   return { actions, removeLabel, incompatibleNote };

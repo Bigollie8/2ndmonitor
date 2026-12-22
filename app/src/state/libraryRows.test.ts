@@ -39,6 +39,12 @@ test('a preset has no add action either', () => {
   assert.equal(rowPlanFor(item({ kind: 'preset' }), APP).actions.includes('add'), false);
 });
 
+test('visualizers and presets can be switched to, unless they are broken', () => {
+  assert.deepEqual(rowPlanFor(item({ kind: 'visualizer' }), APP).actions, ['use', 'remove']);
+  assert.deepEqual(rowPlanFor(item({ kind: 'preset' }), APP).actions, ['use', 'remove']);
+  assert.deepEqual(rowPlanFor(item({ kind: 'visualizer', brokenReason: 'x' }), APP).actions, ['remove']);
+});
+
 test('an item awaiting a credential offers setup first', () => {
   const p = rowPlanFor(item({ needsSetup: true }), APP);
   assert.equal(p.actions[0], 'setup', 'the blocking action leads');

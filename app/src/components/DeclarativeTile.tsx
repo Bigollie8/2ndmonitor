@@ -13,6 +13,7 @@ import {
   type VizManifest,
 } from '../sandbox/manifest';
 import { brokerDecide, permissionsOf } from '../sandbox/broker';
+import { effectivePermissions } from '../state/permissionDelta';
 import { validateViewSpec, type ListRow, type TileView, type TileViewSpec } from '../tiles/viewSpec';
 import { resolvePath, substitute, type TemplateScope } from '../tiles/template';
 import { buildRequest } from '../tiles/request';
@@ -202,7 +203,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        const raw = await invoke<{ manifest: string; view: string }>('tiles_read', { id: bundleId });
+        const raw = await invoke<{ manifest: string; view: string; approved?: string[] | null }>('tiles_read', { id: bundleId });
 
         let manifestJson: unknown;
         try {
@@ -225,7 +226,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
         if (cancelled) return;
         setLoadState({
           kind: 'ready',
-          bundle: { manifest: mv.manifest, spec: vv.spec, perms: permissionsOf(mv.manifest.permissions) },
+          bundle: { manifest: mv.manifest, spec: vv.spec, perms: permissionsOf(effectivePermissions(mv.manifest.permissions, raw.approved)) },
         });
       } catch (e) {
         if (cancelled) return;

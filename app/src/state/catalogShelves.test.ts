@@ -38,6 +38,11 @@ test('buildShelves: a shelf at the minimum renders', () => {
   assert.ok(shelves.some((s) => s.id === 'featured'));
 });
 
+test('buildShelves: built-ins with no install count are never "Most installed"', () => {
+  // The offline and still-loading case: only compiled-in tiles are known.
+  assert.deepEqual(build(many(20, () => ({ downloads: null, installed: true }))), []);
+});
+
 test('buildShelves: shelves dedupe against each other in display order', () => {
   // The same 4 bundles are featured AND the most installed. With 37 bundles
   // total this overlap is the normal case, not an edge case.

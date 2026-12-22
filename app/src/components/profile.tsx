@@ -18,7 +18,7 @@ const CARD_PALETTE = [
 ];
 
 export function ProfileSwitcher({
-  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, onDeleted, orientation, onClose,
+  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, onDeleted, orientation, onPublish, onClose,
 }: {
   availableTiles: string[] | null;
   automationPanel?: React.ReactNode;
@@ -32,6 +32,8 @@ export function ProfileSwitcher({
   /** Which orientation setup export/import targets (0.9.8) — the one the
    *  user is looking at. */
   orientation: 'landscape' | 'portrait';
+  /** Opens the form that shares the active profile's layout on the market. */
+  onPublish?: () => void;
   onClose: () => void;
 }) {
   const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
@@ -243,6 +245,13 @@ export function ProfileSwitcher({
               borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
             }}
           >Export setup…</button>
+          {onPublish && (
+            <button onClick={onPublish} title={`Share the layout of ${activeProfile?.name ?? 'this profile'} on the market. Tile settings are never included`} style={{
+              padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.7)',
+              background: 'transparent', border: '1px solid var(--control-border, rgba(255,255,255,0.15))',
+              borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
+            }}>Publish layout…</button>
+          )}
           <button onClick={() => { void importSetup(); }} title="Merge a shared setup's tiles into this profile" style={{
             padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.7)',
             background: 'transparent', border: '1px solid var(--control-border, rgba(255,255,255,0.15))',

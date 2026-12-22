@@ -22,7 +22,7 @@
 import type { CatalogItem } from './catalog';
 import type { PublishedLayout, PublishedTile } from './layoutPublish';
 import { layoutDependencies } from './layoutPublish';
-import type { TileInstance, TileType } from './layout';
+import { ALL_TILE_TYPES, type TileInstance, type TileType } from './layout';
 
 export interface LayoutResolution {
   /** Bundle ids the layout needs that are not installed but ARE available. */
@@ -32,11 +32,22 @@ export interface LayoutResolution {
   /** Needed, but nothing in the catalog provides them. Named so the installer
    *  learns which tiles will land broken rather than discovering it after. */
   unavailable: string[];
+  /** Built-in tiles this version of the app does not have. These cannot be
+   *  placed at all: unlike a bundle there is nothing to install later. */
+  unsupported: string[];
 }
+
+/** Can this app put the tile on a canvas? Either a tile it ships, or a
+ *  well-formed bundle reference (which may still be missing). The type is a
+ *  stranger's string, so nothing else gets through. */
+const canPlace = (type: string): boolean =>
+  (ALL_TILE_TYPES as readonly string[]).includes(type) || /^bundle:[a-z0-9-]{1,64}$/.test(type);
 
 /** Resolve a layout's dependencies against the merged catalog. */
 export function resolveLayout(layout: PublishedLayout, items: CatalogItem[]): LayoutResolution {
-  const byId = new Map(items.map((i) => [i.id, i]));
+  // Tiles only: a visualizer or a layout may share a tile's id, and installing
+  // that instead would leave the tile missing.
+  const byId = new Map(items.filter((i) => i.kind === 'tile').map((i) => [i.id, i]));
   const installable: CatalogItem[] = [];
   const alreadyInstalled: CatalogItem[] = [];
   const unavailable: string[] = [];
@@ -50,7 +61,10 @@ export function resolveLayout(layout: PublishedLayout, items: CatalogItem[]): La
     if (item.installed) alreadyInstalled.push(item);
     else installable.push(item);
   }
-  return { installable, alreadyInstalled, unavailable };
+  const unsupported = [...new Set(
+    [...layout.landscape, ...layout.portrait].map((t) => String(t.type)).filter((t) => !canPlace(t)),
+  )];
+  return { installable, alreadyInstalled, unavailable, unsupported };
 }
 
 /** A fresh instance id. Injected rather than imported so the apply step is
@@ -77,12 +91,13 @@ export interface AppliedLayout {
 
 /** Turn a published layout into placed instances.
  *
- *  Every tile is kept, including ones whose bundle is missing — those render
- *  as `MissingTileCard`, which is how the user finds out and fixes it. */
+ *  A tile whose bundle is missing is kept and renders as `MissingTileCard`,
+ *  which is how the user finds out and fixes it. Only `unsupported` types are
+ *  left out. */
 export function applyLayout(layout: PublishedLayout, newId: NewId): AppliedLayout {
   return {
-    landscape: layout.landscape.map((t) => toInstance(t, newId)),
-    portrait: layout.portrait.map((t) => toInstance(t, newId)),
+    landscape: layout.landscape.filter((t) => canPlace(t.type)).map((t) => toInstance(t, newId)),
+    portrait: layout.portrait.filter((t) => canPlace(t.type)).map((t) => toInstance(t, newId)),
     theme: layout.theme,
   };
 }

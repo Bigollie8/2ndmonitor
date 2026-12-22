@@ -97,7 +97,12 @@ import {
 } from './state/contentRegistry';
 import { TILE_META } from './state/tileMeta';
 import { markSeedSettled } from './state/seedStatus';
-import { catalogKey, type CatalogKind } from './state/catalog';
+import { catalogKey, type CatalogItem, type CatalogKind } from './state/catalog';
+import { usePlanFor } from './state/useItem';
+import { applyLayout, uniqueLayoutName } from './state/layoutInstall';
+import type { PublishedLayout } from './state/layoutPublish';
+import type { LibrarySection } from './state/libraryRows';
+import { useContentUpdateCount } from './state/useContentUpdateCount';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
   SpotifyTile, MusicPlayerTile, MusicQueueTile, MusicLyricsTile, NotesTile,
@@ -157,6 +162,7 @@ const DateTimeTile = lazy(() => import('./components/DateTimeTile').then((m) => 
 const DeclarativeTile = lazy(() => import('./components/DeclarativeTile').then((m) => ({ default: m.DeclarativeTile })));
 const MissingTileCard = lazy(() => import('./components/MissingTileCard').then((m) => ({ default: m.MissingTileCard })));
 const MarketView = lazy(() => import('./market/MarketView').then((m) => ({ default: m.MarketView })));
+const PublishLayout = lazy(() => import('./library/PublishLayout').then((m) => ({ default: m.PublishLayout })));
 const ProfileView = lazy(() => import('./profile/ProfileView').then((m) => ({ default: m.ProfileView })));
 const CommunityView = lazy(() => import('./community/CommunityView').then((m) => ({ default: m.CommunityView })));
 const AdminPanel = lazy(() => import('./admin/AdminPanel').then((m) => ({ default: m.AdminPanel })));
@@ -625,6 +631,7 @@ export default function App() {
   const [editMode, setEditMode] = useState(false);
 
   const [showSwitcher, setShowSwitcher] = useState(false);
+  const [showPublish, setShowPublish] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -687,6 +694,14 @@ export default function App() {
   // to that kind. Reset on close so the next plain open starts at Discover.
   const [marketKind, setMarketKind] = useState<CatalogKind | null>(null);
   const openMarket = (kind: CatalogKind | null = null) => { setMarketKind(kind); setShowMarket(true); };
+  // Which section the next Library opens on. Cleared when it closes, so a
+  // plain open starts at Installed.
+  const [librarySection, setLibrarySection] = useState<LibrarySection | undefined>();
+  useEffect(() => { if (!showContentLibrary) setLibrarySection(undefined); }, [showContentLibrary]);
+  const contentUpdates = useContentUpdateCount({
+    enabled: tweaksHydrated && !isPhone, removed: t.catalogRemoved,
+    recountKey: showMarket || showContentLibrary,
+  });
   const [showShortcuts, setShowShortcuts] = useState(false);
   // One undo on offer at a time (Hide in the Library, a deleted profile,
   // restored bookmarks). Its closure must read live state, not the state from
@@ -1318,7 +1333,7 @@ export default function App() {
   // key listener through a ref, so a panel missing from its deps cannot leave
   // it acting on old state (Esc ignored four panels that way).
   const openPanel = topOverlay({
-    closeChoice: closeChoice !== null, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    closeChoice: closeChoice !== null, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
     switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
     admin: showAdmin, profile: showProfile, market: showMarket,
     library: showContentLibrary, community: showCommunity,
@@ -1329,6 +1344,8 @@ export default function App() {
   const nudgeIdleRef = useRef<ReturnType<typeof setTimeout>>();
   const closePanel: Record<OverlayKind, () => void> = {
     closeChoice: cancelCloseChoice,
+    // Owns its own Esc, which waits while an upload is running (market/Dialog).
+    publish: () => {},
     settings: () => setShowSettings(false),
     onboarding: () => {
       // Esc counts as "skip setup" — without marking done, the fresh-install
@@ -1622,14 +1639,67 @@ export default function App() {
   // addTileByType above, this allows a second instance of a multi-instance
   // type rather than no-op'ing — it backs ContentLibrary's "+ Add" button,
   // the catalog's restored counterpart to placing a tile outside edit mode.
-  const addTileInstance = (type: TileType) => {
-    if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId: newId(), type })); return; }
+  const addTileInstance = (type: TileType): string => {
+    const instanceId = newId();
+    if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId, type })); return instanceId; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
     const preferred = isBundleTile(type) ? DEFAULT_BUNDLE_TILE_RECT[orientation] : defaults[type];
     const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
     updateActiveOrientation({
-      tiles: addInstance(activeOrientation.tiles, { instanceId: newId(), type, rect }),
+      tiles: addInstance(activeOrientation.tiles, { instanceId, type, rect }),
     });
+    return instanceId;
+  };
+  // "Use now" / "Add to dashboard" from the Store and the Library. The decision
+  // is usePlanFor's (state/useItem.ts); this is only the doing.
+  const placedTiles = isPhone ? phoneTiles : activeOrientation.tiles;
+  const planUse = (item: CatalogItem) => usePlanFor(item, {
+    vizMode: t.vizMode, vizStyles, tileCatalog, placed: placedTiles.map((p) => p.type),
+  });
+  const [spotlightId, setSpotlightId] = useState<string | null>(null);
+  useEffect(() => {
+    if (spotlightId === null) return;
+    const timer = setTimeout(() => setSpotlightId(null), 2500);
+    return () => clearTimeout(timer);
+  }, [spotlightId]);
+  // A shared layout always becomes a new profile, never a change to one. Only
+  // the arrangement is taken: colours and the visualizer are shared by every
+  // profile, so applying the author's would restyle dashboards they never saw.
+  // Called after its tiles have installed, so it reads the profiles as they are
+  // then: the ones from the click would undo any change made meanwhile.
+  const profilesRef = useRef(t.profiles);
+  profilesRef.current = t.profiles;
+  const addLayoutProfile = (name: string, layout: PublishedLayout) => {
+    const applied = applyLayout(layout, newId);
+    const accentHex = applied.theme?.accent ?? '';
+    const created: Profile = {
+      id: newId(),
+      name: uniqueLayoutName(name, profilesRef.current.map((p) => p.name)),
+      color: /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : '#a78bfa',
+      landscape: { tiles: applied.landscape },
+      portrait: { tiles: applied.portrait },
+    };
+    setProfiles([...profilesRef.current, created]);
+    selectProfileManually(created.id);
+  };
+  const performUse = (item: CatalogItem): boolean => {
+    const plan = planUse(item);
+    if (!plan) return false;
+    const type: TileType = plan.kind === 'tile' ? plan.type : 'viz';
+    if (plan.kind === 'viz') setTweak('vizMode', plan.mode);
+    if (plan.kind === 'preset') {
+      // MilkDrop restores this key when it mounts; the event covers it already
+      // being on screen.
+      try { localStorage.setItem('milkdrop.preset', `m:${item.id}`); } catch { /* storage off */ }
+      setTweak('vizMode', 'milkdrop');
+      window.dispatchEvent(new Event('market-presets:use'));
+    }
+    // Choosing a visualizer shows nothing on a layout without a visualizer
+    // tile, so one is added.
+    const existing = placedTiles.find((p) => p.type === type)?.instanceId;
+    const add = plan.kind === 'tile' ? plan.add : existing === undefined;
+    setSpotlightId(add ? addTileInstance(type) : existing ?? null);
+    return true;
   };
   // Called by ContentLibrary after a visualizer is actually removed
   // (uninstall done, tombstone written), with its catalog key
@@ -2121,6 +2191,8 @@ export default function App() {
           onAdmin={isStaff ? () => setShowAdmin(true) : undefined}
           onNotifications={() => setShowNotifications(true)}
           unread={unread}
+          contentUpdates={contentUpdates}
+          onContentUpdates={() => { setLibrarySection('updates'); setShowContentLibrary(true); }}
           onShortcuts={() => setShowShortcuts(true)}
           closeTitle={t.closeToTray ? 'Close to tray' : 'Quit'}
           onCloseWindow={() => {
@@ -2163,6 +2235,7 @@ export default function App() {
               snap={t.editSnap}
               topInsetPx={topInsetPx}
               selected={selectedInstanceId === instance.instanceId}
+              highlight={spotlightId === instance.instanceId}
               onSelect={() => setSelectedInstanceId(instance.instanceId)}
               onChange={(r) => updateActiveOrientation({
                 tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { rect: r }),
@@ -2269,8 +2342,24 @@ export default function App() {
               },
             })}
             orientation={orientation}
+            onPublish={() => { setShowSwitcher(false); setShowPublish(true); }}
             onClose={() => setShowSwitcher(false)}
           />
+          </ErrorBoundary>
+        )}
+        {showPublish && (
+          <ErrorBoundary surface="Publish layout" onClose={() => setShowPublish(false)}>
+          <Suspense fallback={null}>
+            <PublishLayout
+              accent={accent}
+              layoutName={activeProfile.name}
+              source={{
+                landscape: activeProfile.landscape.tiles, portrait: activeProfile.portrait.tiles,
+                accent, accent2, density: t.density, glass: t.glassEnabled, vizMode: t.vizMode,
+              }}
+              onClose={() => setShowPublish(false)}
+            />
+          </Suspense>
           </ErrorBoundary>
         )}
         {showOnboarding && (
@@ -2378,7 +2467,13 @@ export default function App() {
               });
             }}
             onAddTileInstance={addTileInstance}
+            onUse={(item) => {
+              if (!performUse(item)) return false;
+              setShowContentLibrary(false);
+              return true;
+            }}
             onVisualizerRemoved={onVisualizerRemoved}
+            initialSection={librarySection}
             onClose={() => setShowContentLibrary(false)}
             initialQuery={librarySearch}
             onGetMore={(kind) => { setShowContentLibrary(false); openMarket(kind); }}
@@ -2399,7 +2494,11 @@ export default function App() {
               setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
               initialFacets={marketKind ? { tags: [], kind: marketKind } : undefined}
               onClose={() => { setShowMarket(false); setMarketKind(null); }}
-              onOpenLibrary={() => { setShowMarket(false); setMarketKind(null); setShowContentLibrary(true); }}
+              onOpenLibrary={(section) => { setShowMarket(false); setMarketKind(null); setLibrarySection(section); setShowContentLibrary(true); }}
+              profileNames={t.profiles.map((p) => p.name)}
+              onAddLayout={(name, layout) => { addLayoutProfile(name, layout); setShowMarket(false); setMarketKind(null); }}
+              useLabelFor={(item) => planUse(item)?.label ?? null}
+              onUse={(item) => { if (performUse(item)) { setShowMarket(false); setMarketKind(null); } }}
               onOpenProfile={() => { setShowMarket(false); setMarketKind(null); setShowProfile(true); }}
               onOpenCommunity={() => { setShowMarket(false); setMarketKind(null); setShowCommunity(true); }}
               initialCreator={marketCreator}
@@ -2608,7 +2707,7 @@ export default function App() {
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, contentUpdates, onContentUpdates, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
@@ -2638,6 +2737,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   onNotifications: () => void;
   /** Unread count for the bell's badge. */
   unread: number;
+  /** Installed marketplace items with a newer version. Zero hides the button. */
+  contentUpdates: number;
+  onContentUpdates: () => void;
   /** Auto-hide (0.6.7 §3): when true the bar translates up out of view.
    *  App owns the decision — see topBarHidden in App(). */
   hidden: boolean;
@@ -2788,6 +2890,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           border: streamerMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
         }}
       >⊘</button>
+      {contentUpdates > 0 && (
+        <button
+          onClick={onContentUpdates}
+          title={`${contentUpdates} installed ${contentUpdates === 1 ? 'item has an update' : 'items have updates'}. Open the Library`}
+          style={{ ...ghostButton, padding: '5px 9px', color: accent, border: `1px solid ${accent}55` }}
+        >↑ {contentUpdates}</button>
+      )}
       <button
         onClick={onNotifications}
         title="Notifications"

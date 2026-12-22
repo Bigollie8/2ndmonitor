@@ -318,8 +318,18 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
       userPromiseRef.current = null;
       void rebuildLibrary(namesRef.current, false);
     };
+    // "Use now" on a preset: the caller has already written LS_PRESET, which is
+    // enough when MilkDrop is not mounted yet. When it is, reload from it.
+    const onUsePreset = () => {
+      marketPromiseRef.current = null;
+      if (namesRef.current.length > 0) void rebuildLibrary(namesRef.current, true);
+    };
     window.addEventListener('market-presets:changed', onMarketChanged);
-    return () => window.removeEventListener('market-presets:changed', onMarketChanged);
+    window.addEventListener('market-presets:use', onUsePreset);
+    return () => {
+      window.removeEventListener('market-presets:changed', onMarketChanged);
+      window.removeEventListener('market-presets:use', onUsePreset);
+    };
   }, [rebuildLibrary]);
 
   const handleData = useCallback((payload: unknown) => {

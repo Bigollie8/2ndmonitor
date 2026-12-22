@@ -60,7 +60,7 @@ export interface Creator {
  *  bundle list is only used to decide which items belong to this creator, and
  *  as the fallback when the catalog has not seen one. */
 export function CreatorProfile({
-  handle, items, accent, accent2, spectrumRef, appVersion, glyphOf, cardMin, signedIn, onOpen,
+  handle, items, accent, accent2, spectrumRef, appVersion, glyphOf, openKey, cardMin, signedIn, onOpen,
 }: {
   handle: string;
   /** Gates the follow toggle; the count shows regardless. */
@@ -72,6 +72,8 @@ export function CreatorProfile({
   spectrumRef?: MutableRefObject<SpectrumState>;
   appVersion: string;
   glyphOf: (item: CatalogItem) => string | null;
+  /** The item open in the detail pane, highlighted here. */
+  openKey?: string | null;
   cardMin: number;
   onOpen: (item: CatalogItem) => void;
 }) {
@@ -130,7 +132,7 @@ export function CreatorProfile({
     });
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
       <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
         <img
           src={avatarSrc({ handle: creator.handle, hasAvatar: creator.hasAvatar, seed: creator.avatarSeed, size: 72 })}
@@ -193,6 +195,7 @@ export function CreatorProfile({
                       spectrumRef={spectrumRef}
                       appVersion={appVersion}
                       glyph={glyphOf(item)}
+                      selected={openKey === item.key}
                       onOpen={() => onOpen(item)}
                     />
                   </div>

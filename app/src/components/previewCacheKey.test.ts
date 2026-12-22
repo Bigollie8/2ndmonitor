@@ -25,6 +25,13 @@ test('an index distinguishes assets of the same bundle version', () => {
   );
 });
 
+test('the same bundle on another server is another picture', () => {
+  assert.notEqual(
+    previewCacheKey('tile', 'radar', '1.0.0', 0, 'https://a'),
+    previewCacheKey('tile', 'radar', '1.0.0', 0, 'https://b'),
+  );
+});
+
 test('omitting the index means asset 0, so existing call sites keep their keys', () => {
   assert.equal(previewCacheKey('tile', 'radar', '1.0.0'), previewCacheKey('tile', 'radar', '1.0.0', 0));
 });

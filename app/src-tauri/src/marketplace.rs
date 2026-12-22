@@ -55,6 +55,14 @@ fn extract_bundles_str(raw: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+/// One agent for every unauthenticated read, so they share connections.
+/// `ureq::get` builds a new agent per call, which made each store preview pay
+/// for its own TCP and TLS handshake. Same defaults as `ureq::get` otherwise.
+fn shared_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| ureq::AgentBuilder::new().max_idle_connections_per_host(6).build())
+}
+
 /// Size-capped HTTPS fetch shared by the index, bundle, and preview fetches.
 ///
 /// `cap` is the CALLER's to choose, not a constant hardcoded in here — every
@@ -71,7 +79,8 @@ fn get_capped(url: &str, cap: usize) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("only https URLs are allowed".into());
     }
-    let resp = ureq::get(url)
+    let resp = shared_agent()
+        .get(url)
         .timeout(std::time::Duration::from_secs(10))
         .call()
         .map_err(|e| format!("request failed: {e}"))?;
@@ -1770,6 +1779,13 @@ pub async fn marketplace_verify_index_body(
 
 /// The verification half of `marketplace_fetch_index`, factored out so the
 /// live fetch and the cache read cannot drift into two different checks.
+///
+/// Returns `{ "bundles": [...] }` parsed from the VERIFIED substring, never
+/// the outer document. The two are not the same thing: `extract_bundles_str`
+/// reads the first `"bundles"` key while serde_json keeps the last duplicate,
+/// so returning the outer parse let a forged second list ride in behind a
+/// genuine signature. Everything else in the body (`generated_at`, ...) is
+/// unsigned, so it is deliberately not handed back.
 fn verify_body(body: &str, pubkey: &str) -> Result<serde_json::Value, String> {
     let v: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("index not JSON: {e}"))?;
@@ -1778,7 +1794,9 @@ fn verify_body(body: &str, pubkey: &str) -> Result<serde_json::Value, String> {
     if !verify_index(bundles_str, sig, pubkey) {
         return Err("index signature does not verify — wrong key or tampered index".into());
     }
-    Ok(v)
+    let bundles: serde_json::Value =
+        serde_json::from_str(bundles_str).map_err(|e| format!("index not JSON: {e}"))?;
+    Ok(serde_json::json!({ "bundles": bundles }))
 }
 
 fn content_dir<R: Runtime>(
@@ -1808,12 +1826,17 @@ fn is_safe_id(id: &str) -> bool {
 ///
 /// `origin` ("seed" or "marketplace") comes from the caller, never from the
 /// zip — see `install_bundle_zip`.
+///
+/// `approved` is the permission list in force for this install. It is kept
+/// here, apart from manifest.json, so the manifest can only ever ask: what a
+/// bundle may do at runtime is the overlap of the two lists.
 fn write_installed_marker(
     dir: &std::path::Path,
     id: &str,
     version: &str,
     kind: &str,
     origin: &str,
+    approved: &[String],
 ) -> Result<(), String> {
     let installed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1825,9 +1848,59 @@ fn write_installed_marker(
         "kind": kind,
         "installed_at": installed_at,
         "origin": origin,
+        "approved": approved,
     });
     std::fs::write(dir.join("installed.json"), marker.to_string())
         .map_err(|e| format!("write installed.json: {e}"))
+}
+
+/// The `permissions` a manifest declares. Non-string entries are ignored here;
+/// the frontend's manifest validator rejects them before anything runs.
+pub fn declared_permissions(manifest: &serde_json::Value) -> Vec<String> {
+    manifest
+        .get("permissions")
+        .and_then(|p| p.as_array())
+        .map(|a| a.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
+/// The permission list recorded when this folder was installed, or None for a
+/// folder with no record: a hand-authored draft, or an install made before
+/// approvals were recorded. None means "treat the current manifest as
+/// approved", which is the migration for those older installs.
+pub fn approved_permissions(dir: &std::path::Path) -> Option<Vec<String>> {
+    let raw = std::fs::read_to_string(dir.join("installed.json")).ok()?;
+    let marker = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let list = marker.get("approved")?.as_array()?;
+    Some(list.iter().filter_map(|p| p.as_str().map(str::to_string)).collect())
+}
+
+/// What the bundle in `dir` may actually do: declared AND approved.
+pub fn permissions_in_force(dir: &std::path::Path, manifest: &serde_json::Value) -> Vec<String> {
+    let declared = declared_permissions(manifest);
+    match approved_permissions(dir) {
+        None => declared,
+        Some(approved) => declared.into_iter().filter(|p| approved.contains(p)).collect(),
+    }
+}
+
+/// Decides the approved list to record for a bundle about to be installed.
+///
+/// `approved` is what the user was shown and agreed to. A manifest that asks
+/// for anything beyond it is refused before a single file is written: the
+/// consent dialog reads the marketplace listing, not the zip, so the two must
+/// agree. `None` is for bundles shipped inside the app, which carry their own
+/// manifest as the approval.
+fn approve_manifest(manifest: &[u8], approved: Option<&[String]>) -> Result<Vec<String>, String> {
+    let v: serde_json::Value =
+        serde_json::from_slice(manifest).map_err(|e| format!("manifest.json invalid: {e}"))?;
+    let declared = declared_permissions(&v);
+    if let Some(approved) = approved {
+        if let Some(extra) = declared.iter().find(|p| !approved.contains(p)) {
+            return Err(format!("this bundle asks for a permission you were not shown ({extra}) — refusing to install"));
+        }
+    }
+    Ok(declared)
 }
 
 /// Whether `kind`/`id` is already installed: its install directory exists and
@@ -1918,6 +1991,8 @@ fn entries_of(zip: &[u8]) -> Result<std::collections::HashMap<String, Vec<u8>>, 
 /// traversal primitive.
 ///
 /// `origin` is recorded in installed.json as "seed" or "marketplace".
+///
+/// `approved` — see `approve_manifest`.
 pub fn install_bundle_zip<R: Runtime>(
     app: &AppHandle<R>,
     kind: &str,
@@ -1925,11 +2000,16 @@ pub fn install_bundle_zip<R: Runtime>(
     version: &str,
     zip: &[u8],
     origin: &str,
+    approved: Option<&[String]>,
 ) -> Result<(), String> {
     if !is_safe_id(id) {
         return Err("invalid bundle id".into());
     }
     let entries = entries_of(zip)?;
+    let approved = approve_manifest(
+        entries.get("manifest.json").ok_or("bundle missing manifest.json")?,
+        approved,
+    )?;
 
     match kind {
         "visualizer" => {
@@ -1939,7 +2019,7 @@ pub fn install_bundle_zip<R: Runtime>(
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {id}: {e}"))?;
             std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| format!("write manifest: {e}"))?;
             std::fs::write(dir.join("main.js"), code).map_err(|e| format!("write main.js: {e}"))?;
-            write_installed_marker(&dir, id, version, kind, origin)?;
+            write_installed_marker(&dir, id, version, kind, origin, &approved)?;
         }
         "tile" => {
             let manifest = entries.get("manifest.json").ok_or("bundle missing manifest.json")?;
@@ -1948,7 +2028,7 @@ pub fn install_bundle_zip<R: Runtime>(
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {id}: {e}"))?;
             std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| format!("write manifest: {e}"))?;
             std::fs::write(dir.join("view.json"), view).map_err(|e| format!("write view.json: {e}"))?;
-            write_installed_marker(&dir, id, version, kind, origin)?;
+            write_installed_marker(&dir, id, version, kind, origin, &approved)?;
         }
         "preset" => {
             let manifest = entries.get("manifest.json").ok_or("bundle missing manifest.json")?;
@@ -1957,7 +2037,7 @@ pub fn install_bundle_zip<R: Runtime>(
             std::fs::create_dir_all(&dir).map_err(|e| format!("create {id}: {e}"))?;
             std::fs::write(dir.join("manifest.json"), manifest).map_err(|e| format!("write manifest: {e}"))?;
             std::fs::write(dir.join("preset.json"), preset).map_err(|e| format!("write preset: {e}"))?;
-            write_installed_marker(&dir, id, version, kind, origin)?;
+            write_installed_marker(&dir, id, version, kind, origin, &approved)?;
             // Clean up the pre-0.6 flat-file layout for this id, if present — that
             // path was never exposed in the UI, but a leftover would show up as an
             // anonymous "user preset" in the picker.
@@ -2015,12 +2095,13 @@ pub async fn marketplace_install<R: Runtime>(
     version: String,
     sha256: String,
     kind: String,
+    approved: Vec<String>,
 ) -> Result<(), String> {
     if !is_safe_id(&id) {
         return Err("invalid bundle id".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        marketplace_install_blocking(&app, &url, &id, &version, &sha256, &kind)
+        marketplace_install_blocking(&app, &url, &id, &version, &sha256, &kind, &approved)
     })
     .await
     .map_err(|e| format!("install task failed: {e}"))?
@@ -2033,6 +2114,7 @@ fn marketplace_install_blocking<R: Runtime>(
     version: &str,
     sha256: &str,
     kind: &str,
+    approved: &[String],
 ) -> Result<(), String> {
     let base = url.trim_end_matches('/');
     // Offline reinstall: a network failure (no connection, server down, plane
@@ -2057,7 +2139,67 @@ fn marketplace_install_blocking<R: Runtime>(
         return Err("bundle hash does not match the signed index — refusing to install".into());
     }
 
-    install_bundle_zip(app, kind, id, version, &zip_bytes, "marketplace")
+    install_bundle_zip(app, kind, id, version, &zip_bytes, "marketplace", Some(approved))
+}
+
+/// The server's own ceiling for a layout payload is 64 KiB (submit.rs).
+const LAYOUT_CAP: usize = 64 * 1024;
+
+/// Reads the arrangement out of a layout bundle.
+///
+/// Its own reader rather than a wider `entries_of`: that allowlist guards what
+/// gets written to disk for code-bearing kinds, and a layout is never written.
+/// Exactly `manifest.json` and `layout.json`, each read through a cap so a
+/// small zip cannot expand without limit. The frontend validates the tiles
+/// (`isPublishedLayout`) before touching them.
+fn layout_of(zip: &[u8]) -> Result<serde_json::Value, String> {
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("bad zip: {e}"))?;
+    let mut layout = None;
+    for i in 0..archive.len() {
+        let f = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+        let name = f.name().to_string();
+        if name != "manifest.json" && name != "layout.json" {
+            return Err(format!("unexpected file in layout: {name}"));
+        }
+        let mut buf = Vec::new();
+        f.take(LAYOUT_CAP as u64 + 1).read_to_end(&mut buf).map_err(|e| format!("read {name}: {e}"))?;
+        if buf.len() > LAYOUT_CAP {
+            return Err(format!("{name} is too large"));
+        }
+        if name == "layout.json" {
+            layout = Some(serde_json::from_slice(&buf).map_err(|e| format!("layout not JSON: {e}"))?);
+        }
+    }
+    layout.ok_or_else(|| "layout.json is missing".to_string())
+}
+
+/// Downloads a shared layout and returns it, checked against the signed index
+/// like any bundle. Nothing is installed: a layout becomes a profile, which
+/// lives in the app's own settings.
+#[tauri::command]
+pub async fn marketplace_fetch_layout(
+    url: String,
+    id: String,
+    version: String,
+    sha256: String,
+) -> Result<serde_json::Value, String> {
+    if !is_safe_id(&id) {
+        return Err("invalid bundle id".into());
+    }
+    if !crate::seed::is_safe_version(&version) {
+        return Err("invalid bundle version".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = url.trim_end_matches('/');
+        let zip = get_capped(&format!("{base}/bundle/{id}/{version}"), ZIP_CAP)?;
+        if hex::encode(Sha256::digest(&zip)) != sha256 {
+            return Err("layout hash does not match the signed index — refusing to use it".into());
+        }
+        layout_of(&zip)
+    })
+    .await
+    .map_err(|e| format!("fetch task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -2131,6 +2273,112 @@ pub fn sniff_media(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
+/// How long a stored picture is used without asking again. Not forever: the
+/// server lets an existing version's picture be replaced, and preview
+/// backfills do exactly that, so the address alone does not pin the bytes.
+const PREVIEW_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+const PREVIEW_STORE_CAP: u64 = 100 * 1024 * 1024;
+
+/// A stored picture and whether it is still within `PREVIEW_MAX_AGE`. Re-checks
+/// the size cap and the magic number: the folder is ordinary user-writable
+/// disk, so what comes back is trusted no more than a download is.
+fn read_stored_image(
+    path: &std::path::Path,
+    cap: usize,
+    sniff: fn(&[u8]) -> Option<&'static str>,
+) -> Option<(Vec<u8>, bool)> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > cap as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    sniff(&bytes)?;
+    // A time in the future (the clock moved back) reads as an error: not fresh.
+    let fresh = meta.modified().ok()
+        .and_then(|m| SystemTime::now().duration_since(m).ok())
+        .is_some_and(|age| age < PREVIEW_MAX_AGE);
+    Some((bytes, fresh))
+}
+
+/// Deletes the oldest files until the folder is within `cap` bytes.
+fn trim_store(dir: &std::path::Path, cap: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<_> = entries
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (m.modified().unwrap_or(UNIX_EPOCH), m.len(), e.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    files.sort();
+    for (_, len, path) in files {
+        if total <= cap {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total -= len;
+        }
+    }
+}
+
+/// A store picture as a `data:` URL: from disk while fresh, otherwise from the
+/// network, and from an out-of-date copy when the network fails. Every disk
+/// problem falls through to a plain fetch.
+fn stored_or_fetched_image(
+    dir: Option<std::path::PathBuf>,
+    endpoint: &str,
+    cap: usize,
+    sniff: fn(&[u8]) -> Option<&'static str>,
+    refused: &str,
+    fetch: impl FnOnce(&str, usize) -> Result<Vec<u8>, String>,
+) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let data_url = |bytes: &[u8]| -> Result<String, String> {
+        let mime = sniff(bytes).ok_or(refused)?;
+        Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+    };
+    // The endpoint holds the server, id, version and index, so its hash is a
+    // key that no two pictures share and no input can turn into a path.
+    let path = dir.map(|d| d.join(hex::encode(Sha256::digest(endpoint.as_bytes()))));
+    let stored = path.as_deref().and_then(|p| read_stored_image(p, cap, sniff));
+    if let Some((bytes, true)) = &stored {
+        return data_url(bytes);
+    }
+    let bytes = match fetch(endpoint, cap) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            // "There is no picture" is an answer, not an outage.
+            let gone = e.contains("status code 404");
+            return match stored {
+                Some((bytes, _)) if !gone => data_url(&bytes),
+                _ => Err(e),
+            };
+        }
+    };
+    let url = data_url(&bytes)?;
+    if let Some(path) = path {
+        static WRITES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = path.with_extension(format!("tmp{n}"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+            if std::fs::write(&tmp, &bytes).and_then(|_| std::fs::rename(&tmp, &path)).is_err() {
+                let _ = std::fs::remove_file(&tmp);
+            }
+            // The first write of each run, then now and again.
+            if n % 50 == 0 {
+                trim_store(parent, PREVIEW_STORE_CAP);
+            }
+        }
+    }
+    Ok(url)
+}
+
+fn preview_store<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    app.path().app_cache_dir().ok().map(|d| d.join("market-previews"))
+}
+
 /// Fetches a bundle's preview image and hands it to the frontend as an inert
 /// `data:` URL.
 ///
@@ -2156,11 +2404,11 @@ pub fn sniff_media(bytes: &[u8]) -> Option<&'static str> {
 /// on the main thread and the window stopped responding (2026-08-02 report
 /// from the first outside user).
 #[tauri::command]
-pub async fn marketplace_fetch_preview(url: String, id: String, version: String, kind: String) -> Result<String, String> {
+pub async fn marketplace_fetch_preview<R: Runtime>(app: AppHandle<R>, url: String, id: String, version: String, kind: String) -> Result<String, String> {
     if !is_safe_id(&id) {
         return Err("invalid bundle id".into());
     }
-    if kind != "tile" && kind != "visualizer" && kind != "preset" {
+    if !matches!(kind.as_str(), "tile" | "visualizer" | "preset" | "layout") {
         return Err("invalid kind".into());
     }
     if !crate::seed::is_safe_version(&version) {
@@ -2172,10 +2420,9 @@ pub async fn marketplace_fetch_preview(url: String, id: String, version: String,
     }
     tauri::async_runtime::spawn_blocking(move || {
         let endpoint = format!("{base}/bundle/{id}/{version}/preview");
-        let bytes = get_capped(&endpoint, PREVIEW_CAP)?;
-        let mime = sniff_image(&bytes).ok_or("preview is not a PNG or JPEG")?;
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-        Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+        stored_or_fetched_image(
+            preview_store(&app), &endpoint, PREVIEW_CAP, sniff_image, "preview is not a PNG or JPEG", get_capped,
+        )
     })
     .await
     .map_err(|e| format!("fetch task failed: {e}"))?
@@ -2190,7 +2437,8 @@ pub async fn marketplace_fetch_preview(url: String, id: String, version: String,
 /// to the legacy blob there, so index 0 must keep taking the preview route or
 /// every pre-Market-v2 bundle loses its image.
 #[tauri::command]
-pub async fn marketplace_fetch_media(
+pub async fn marketplace_fetch_media<R: Runtime>(
+    app: AppHandle<R>,
     url: String,
     id: String,
     version: String,
@@ -2211,10 +2459,9 @@ pub async fn marketplace_fetch_media(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let endpoint = format!("{base}/bundle/{id}/{version}/media/{idx}");
-        let bytes = get_capped(&endpoint, MEDIA_CAP)?;
-        let mime = sniff_media(&bytes).ok_or("media is not a PNG, JPEG, GIF or WebP")?;
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
-        Ok(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+        stored_or_fetched_image(
+            preview_store(&app), &endpoint, MEDIA_CAP, sniff_media, "media is not a PNG, JPEG, GIF or WebP", get_capped,
+        )
     })
     .await
     .map_err(|e| format!("fetch task failed: {e}"))?
@@ -2367,6 +2614,118 @@ mod tests {
         assert!(!verify_index(bundles, &sig, &other));
     }
 
+    /// serde_json keeps the LAST duplicate key while `extract_bundles_str`
+    /// reads the first, so a forged list appended after the genuine one used
+    /// to pass verification and then be the one the app actually used.
+    #[test]
+    fn verify_body_returns_only_the_signed_bundles() {
+        let sk = SigningKey::from_bytes(&[3u8; 32]);
+        let pubkey = hex::encode(sk.verifying_key().to_bytes());
+        let good = r#"[{"id":"good","sha256":"aa"}]"#;
+        let sig = hex::encode(sk.sign(good.as_bytes()).to_bytes());
+
+        let honest = format!(r#"{{"generated_at":1,"bundles":{good},"pubkey":"{pubkey}","sig":"{sig}"}}"#);
+        let v = verify_body(&honest, &pubkey).unwrap();
+        assert_eq!(v["bundles"][0]["id"], "good");
+
+        let forged = format!(
+            r#"{{"generated_at":1,"bundles":{good},"pubkey":"{pubkey}","sig":"{sig}","bundles":[{{"id":"evil"}}]}}"#
+        );
+        // Rejecting outright would be fine too; using the forged list is not.
+        if let Ok(v) = verify_body(&forged, &pubkey) {
+            assert_eq!(v, serde_json::json!({ "bundles": [{ "id": "good", "sha256": "aa" }] }));
+        }
+    }
+
+    #[test]
+    fn an_install_may_not_ask_for_more_than_was_approved() {
+        let manifest = br#"{"id":"x","permissions":["net:a.com","secret:key"]}"#;
+        let both = ["net:a.com".to_string(), "secret:key".to_string()];
+        assert_eq!(approve_manifest(manifest, Some(&both)).unwrap(), both);
+        // A swapped host is a new permission even though the count matches.
+        let other = ["net:b.com".to_string(), "secret:key".to_string()];
+        assert!(approve_manifest(manifest, Some(&other)).unwrap_err().contains("net:a.com"));
+        assert!(approve_manifest(manifest, Some(&[])).is_err());
+        // Agreeing to more than the manifest uses records only what it uses,
+        // so a later version adding the rest asks again.
+        let narrow = br#"{"id":"x","permissions":["net:a.com"]}"#;
+        assert_eq!(approve_manifest(narrow, Some(&both)).unwrap(), ["net:a.com"]);
+        // Shipped content approves its own manifest.
+        assert_eq!(approve_manifest(manifest, None).unwrap(), both);
+    }
+
+    #[test]
+    fn permissions_in_force_are_the_overlap_of_manifest_and_approval() {
+        let dir = std::env::temp_dir().join(format!(
+            "2ndmonitor-approved-{:?}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = serde_json::json!({ "permissions": ["net:a.com", "net:b.com"] });
+        // No record (an install from before approvals existed): the manifest stands.
+        std::fs::write(dir.join("installed.json"), r#"{"version":"1.0.0"}"#).unwrap();
+        assert_eq!(approved_permissions(&dir), None);
+        assert_eq!(permissions_in_force(&dir, &manifest), ["net:a.com", "net:b.com"]);
+        // Recorded: a host the user never agreed to is dropped.
+        write_installed_marker(&dir, "x", "1.0.0", "tile", "marketplace", &["net:a.com".to_string()]).unwrap();
+        assert_eq!(permissions_in_force(&dir, &manifest), ["net:a.com"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1];
+    const JPG: &[u8] = &[0xFF, 0xD8, 0xFF, 2];
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "2ndmonitor-{tag}-{}",
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn age(path: &std::path::Path, by: std::time::Duration) {
+        let f = std::fs::File::options().write(true).open(path).unwrap();
+        f.set_modified(SystemTime::now() - by).unwrap();
+    }
+
+    #[test]
+    fn a_stored_picture_is_reused_then_refreshed_and_survives_an_outage() {
+        let dir = scratch("previews");
+        let get = |fetch: &dyn Fn() -> Result<Vec<u8>, String>| {
+            stored_or_fetched_image(Some(dir.clone()), "https://m/bundle/x/1.0.0/preview", 1024, sniff_image, "no", |_, _| fetch())
+        };
+        let first = get(&|| Ok(PNG.to_vec())).unwrap();
+        assert!(first.starts_with("data:image/png;base64,"));
+        assert_eq!(get(&|| panic!("a fresh picture must not be fetched again")).unwrap(), first);
+
+        let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        age(&file, PREVIEW_MAX_AGE * 2);
+        // Offline: the old picture beats none. Withdrawn: it does not.
+        assert_eq!(get(&|| Err("request failed: timed out".into())).unwrap(), first);
+        assert!(get(&|| Err("request failed: https://m: status code 404".into())).is_err());
+        // Online: the replacement is picked up.
+        assert!(get(&|| Ok(JPG.to_vec())).unwrap().starts_with("data:image/jpeg"));
+
+        // Something else in the file is ignored rather than handed to the page.
+        std::fs::write(&file, b"<svg onload=alert(1)>").unwrap();
+        assert!(get(&|| Err("offline".into())).is_err());
+        assert!(get(&|| Ok(b"<html>".to_vec())).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trimming_the_picture_store_drops_the_oldest_first() {
+        let dir = scratch("trim");
+        for (name, days) in [("old", 3u64), ("mid", 2), ("new", 1)] {
+            std::fs::write(dir.join(name), [0u8; 10]).unwrap();
+            age(&dir.join(name), std::time::Duration::from_secs(days * 86_400));
+        }
+        trim_store(&dir, 20);
+        assert!(!dir.join("old").exists() && dir.join("mid").exists() && dir.join("new").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn extracts_bundles_substring() {
         let raw = r#"{"generated_at":1,"bundles":[{"id":"x"}],"pubkey":"aa","sig":"bb"}"#;
@@ -2414,6 +2773,32 @@ mod tests {
         let seed_bytes = vec![0xDE, 0xAD, 0xBE, 0xEF];
         let got = resolve_zip_bytes(Err("timed out".into()), || Some(seed_bytes.clone()));
         assert_eq!(got, Ok(seed_bytes));
+    }
+
+    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        for (name, bytes) in files {
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(bytes).unwrap();
+        }
+        w.finish().unwrap();
+        buf
+    }
+
+    #[test]
+    fn layout_of_reads_a_layout_and_nothing_else() {
+        let good = zip_of(&[("manifest.json", b"{}"), ("layout.json", br#"{"v":1}"#)]);
+        assert_eq!(layout_of(&good).unwrap(), serde_json::json!({ "v": 1 }));
+        // The installer still refuses it: layouts must not reach the disk path.
+        assert!(entries_of(&good).unwrap_err().contains("layout.json"));
+
+        assert!(layout_of(&zip_of(&[("manifest.json", b"{}")])).unwrap_err().contains("missing"));
+        assert!(layout_of(&zip_of(&[("layout.json", b"{}"), ("main.js", b"")])).unwrap_err().contains("unexpected file"));
+        // Highly compressible: tiny on the wire, over the cap once read.
+        let bomb = vec![b' '; LAYOUT_CAP * 8];
+        assert!(layout_of(&zip_of(&[("layout.json", &bomb)])).unwrap_err().contains("too large"));
     }
 
     #[test]

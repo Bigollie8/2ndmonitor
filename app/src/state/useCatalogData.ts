@@ -11,7 +11,7 @@
 // (catalogSort, catalogFilter, catalogShelves, catalogVersions, appCompat,
 // browseState). What is left here is glue.
 // ─────────────────────────────────────────────────────────────────────────────
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   mergeCatalog, catalogKey, secretSetupCandidates,
   type CatalogItem, type IndexBundle, type RatingAgg,
@@ -22,9 +22,10 @@ import { BUILTIN_VIZ_STYLES } from '../components/viz-styles';
 import type { InstalledTileFolder } from '../tiles/tileRegistry';
 import type { InstalledVizFolder } from './contentRegistry';
 import { useMarketplaceAuth } from './marketplaceAuth';
-import { cfgUrl, cfgPubkey } from './marketplaceConfig';
+import { cfgUrl } from './marketplaceConfig';
 import { getSecret, bundleSecretKey } from './secrets';
-import { readCachedIndex, writeCachedIndex, clearCachedIndex } from './indexCache';
+import { retryFailedPreviews } from '../components/previewCache';
+import { fetchLiveIndex, readVerifiedCache, indexHasNews } from './marketIndex';
 import { buildVersionHistory, dateMapOf, type BundleHistory } from './catalogVersions';
 import type { DateMap } from './catalogSort';
 import { parseCollections, type Collection } from './catalogShelves';
@@ -36,6 +37,15 @@ export interface CatalogData {
   history: Map<string, BundleHistory>;
   dates: DateMap;
   collections: Collection[];
+  /** Where the index on screen came from. `loading` only while there is
+   *  nothing at all to show yet: no cached copy, and no answer. */
+  status: 'loading' | 'cached' | 'live' | 'offline';
+  /** A newer index is waiting because `holdLive` is set and one was already on
+   *  screen. True only when it has something new to show, not for moved
+   *  install counts. */
+  hasNews: boolean;
+  /** Puts the waiting index on screen. Does nothing when none is waiting. */
+  applyPending: () => void;
   /** The index could not be loaded at all — not even from cache. */
   indexUnreachable: boolean;
   /** The index came from the local cache because the live fetch failed. NOT
@@ -56,13 +66,32 @@ export interface CatalogData {
   retryIndex: () => Promise<void>;
 }
 
-export function useCatalogData(args: { catalogRemoved: string[] }): CatalogData {
-  const { catalogRemoved } = args;
+export function useCatalogData(args: {
+  catalogRemoved: string[];
+  /** Do not swap a cached index for the live one under the user's pointer;
+   *  keep it until `applyPending`. For the store, whose shelves reorder. */
+  holdLive?: boolean;
+}): CatalogData {
+  const { catalogRemoved, holdLive = false } = args;
 
   const [installedTiles, setInstalledTiles] = useState<InstalledTileFolder[]>([]);
   const [installedViz, setInstalledViz] = useState<InstalledVizFolder[]>([]);
   const [installedPresets, setInstalledPresets] = useState<InstalledPresetFolder[]>([]);
   const [index, setIndex] = useState<IndexBundle[]>([]);
+  const [status, setStatus] = useState<CatalogData['status']>('loading');
+  const [pending, setPending] = useState<{ bundles: IndexBundle[]; news: boolean } | null>(null);
+  const pendingRef = useRef(pending);
+  pendingRef.current = pending;
+  const showLive = useCallback((bundles: IndexBundle[]) => {
+    setIndex(bundles);
+    setStatus('live');
+    setPending(null);
+    setIndexUnreachable(false);
+    setUsingCache(false);
+  }, []);
+  const applyPending = useCallback(() => {
+    if (pendingRef.current) showLive(pendingRef.current.bundles);
+  }, [showLive]);
   const [collections, setCollections] = useState<Collection[]>([]);
   // Bundle id -> aggregate rating, from GET /ratings. Starts empty and STAYS
   // empty on a failed fetch — see fetchRatings below and MergeCatalogArgs.
@@ -102,47 +131,6 @@ export function useCatalogData(args: { catalogRemoved: string[] }): CatalogData 
     if (tiles.status === 'fulfilled') setInstalledTiles(tiles.value);
     if (viz.status === 'fulfilled') setInstalledViz(viz.value);
     if (presets.status === 'fulfilled') setInstalledPresets(presets.value);
-  }, []);
-
-  // Index load order: live fetch first, cached body as the fallback. A cache
-  // hit is NOT an error state — see `usingCache`'s doc comment.
-  //
-  // Fetches the index only — never touches installedTiles/installedViz. This
-  // is deliberately the exact thing the offline notice's Retry button reruns:
-  // a marketplace timeout is a network problem, not a "re-scan disk" problem.
-  // It does NOT touch state itself, so callers decide when (or whether) to
-  // apply the result. That split matters under React 18 StrictMode: an effect
-  // that gates a *shared* "am I still mounted" ref would see that ref
-  // flipped false by the dev-only extra mount/cleanup/mount pass before the
-  // fetch resolves, and never recover it — the real, lasting mount's fetch
-  // would silently never apply. A plain per-invocation `cancelled` local (see
-  // the mount effect below) doesn't have that failure mode, because each
-  // effect invocation gets its own fresh closure.
-  const loadIndex = useCallback(async (): Promise<{
-    bundles: IndexBundle[] | null; fromCache: boolean;
-  }> => {
-    const { invoke } = await import('@tauri-apps/api/core');
-    try {
-      const res = await invoke<{ body: string; value: { bundles: IndexBundle[] } }>(
-        'marketplace_fetch_index_body', { url: cfgUrl(), pubkey: cfgPubkey() },
-      );
-      writeCachedIndex(res.body, cfgUrl());
-      return { bundles: res.value.bundles ?? [], fromCache: false };
-    } catch {
-      const cached = readCachedIndex(cfgUrl());
-      if (!cached) return { bundles: null, fromCache: false };
-      try {
-        const value = await invoke<{ bundles: IndexBundle[] }>(
-          'marketplace_verify_index_body', { body: cached, pubkey: cfgPubkey() },
-        );
-        return { bundles: value.bundles ?? [], fromCache: true };
-      } catch {
-        // A cached body that no longer verifies is worse than none — the key
-        // rotated, or something tampered with localStorage. Drop it.
-        clearCachedIndex(cfgUrl());
-        return { bundles: null, fromCache: false };
-      }
-    }
   }, []);
 
   // Same silent-on-failure contract as PreviewImage's fetch: `null` on any
@@ -191,50 +179,70 @@ export function useCatalogData(args: { catalogRemoved: string[] }): CatalogData 
     return () => { cancelled = true; };
   }, []);
 
-  // The per-invocation `cancelled` local, NOT a shared mountedRef — see
-  // loadIndex's doc comment for why.
+  // Everything starts at once and is applied as it arrives. The verified cached
+  // index goes up first, usually before the live request has even connected;
+  // awaiting any one of these before another is how a slow ratings call used to
+  // hold back the whole store.
+  //
+  // A per-invocation `cancelled` local, NOT a shared mountedRef: under React 18
+  // StrictMode a shared ref is flipped false by the dev-only extra
+  // mount/cleanup/mount pass and the real mount's fetch would never apply. Each
+  // effect invocation gets its own fresh closure instead.
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
-      await refreshInstalled();
-      if (cancelled) return;
-      // Independent fetches — a slow/failed ratings or collections request
-      // must never delay the index from rendering.
-      const [idx, ratingsResult, cols] = await Promise.all([
-        loadIndex(), fetchRatings(), fetchCollections(),
-      ]);
-      if (cancelled) return;
-      if (idx.bundles) {
-        setIndex(idx.bundles);
-        setIndexUnreachable(false);
-        setUsingCache(idx.fromCache);
-      } else {
-        setIndexUnreachable(true);
-        setUsingCache(false);
-      }
-      if (ratingsResult) setRatings(ratingsResult);
-      setCollections(cols);
-    })();
-    return () => { cancelled = true; };
-  }, [refreshInstalled, loadIndex, fetchRatings, fetchCollections]);
+    let shown: IndexBundle[] | null = null;
+    let liveSettled = false;
 
-  // No mount guard here, unlike the effect above — a modal-closed-mid-fetch
-  // race just discards the result into an unmounted component (a dev-only
-  // warning, not a crash), the same tolerance every mutation in ContentLibrary
-  // already has.
+    // A local folder scan, so waiting for it costs nothing visible, and showing
+    // the index without it would paint installed items as not installed.
+    const disk = refreshInstalled().catch(() => {});
+    void fetchRatings().then((r) => { if (!cancelled && r) setRatings(r); });
+    void fetchCollections().then((c) => { if (!cancelled) setCollections(c); });
+
+    const cached = readVerifiedCache().then(async (bundles) => {
+      await disk;
+      if (cancelled || !bundles || (liveSettled && shown)) return;
+      shown = bundles;
+      setIndex(bundles);
+      setStatus('cached');
+    });
+    void fetchLiveIndex().then(async (live) => {
+      await disk;
+      if (live) {
+        if (cancelled) return;
+        liveSettled = true;
+        if (holdLive && shown) setPending({ bundles: live, news: indexHasNews(shown, live) });
+        else { shown = live; showLive(live); }
+        return;
+      }
+      // The live fetch can fail before the cache has been verified.
+      await cached;
+      if (cancelled) return;
+      if (shown) setUsingCache(true);
+      else { setStatus('offline'); setIndexUnreachable(true); }
+    });
+    return () => { cancelled = true; };
+  }, [refreshInstalled, fetchRatings, fetchCollections, showLive, holdLive]);
+
+  // The offline notice's button. Fetches the index only: a marketplace timeout
+  // is a network problem, not a "re-scan disk" problem. No mount guard, unlike
+  // the effect above: closing mid-fetch just discards the result.
   const retryIndex = useCallback(async () => {
     setRetrying(true);
-    const idx = await loadIndex();
-    if (idx.bundles) {
-      setIndex(idx.bundles);
-      setIndexUnreachable(false);
-      setUsingCache(idx.fromCache);
-    } else {
-      setIndexUnreachable(true);
-      setUsingCache(false);
+    const live = await fetchLiveIndex();
+    if (live) {
+      showLive(live);
+      retryFailedPreviews();
     }
     setRetrying(false);
-  }, [loadIndex]);
+  }, [showLive]);
+
+  // Windows reports the connection coming back; pictures that failed while it
+  // was down should not wait out their timers.
+  useEffect(() => {
+    window.addEventListener('online', retryFailedPreviews);
+    return () => window.removeEventListener('online', retryFailedPreviews);
+  }, []);
 
   const indexByKey = useMemo(() => {
     const m = new Map<string, IndexBundle>();
@@ -289,6 +297,7 @@ export function useCatalogData(args: { catalogRemoved: string[] }): CatalogData 
 
   return {
     items, index, indexByKey, history, dates, collections,
+    status, hasNews: pending?.news === true, applyPending,
     indexUnreachable, usingCache, retrying, appVersion, signedIn,
     ratings, setRatings, refreshInstalled, retryIndex,
   };

@@ -8,7 +8,7 @@ import { cfgUrl } from '../state/marketplaceConfig';
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const ACTION_LABEL: Record<RowAction, string> = {
-  add: '+ Add', setup: 'Set up', update: 'Update',
+  add: '+ Add', use: 'Use', setup: 'Set up', update: 'Update',
   remove: 'Remove', hide: 'Hide', restore: 'Restore',
 };
 

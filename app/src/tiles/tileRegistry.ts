@@ -29,6 +29,8 @@ export interface InstalledTileFolder {
    *  dropped or invalid folder must not occupy a slot on the user's
    *  dashboard. */
   source: 'marketplace' | 'local';
+  /** What the installed copy may do. Null when its manifest is unreadable. */
+  permissions?: string[] | null;
 }
 
 export interface TileEntry {

@@ -10,6 +10,7 @@ import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
 import { restartDelay } from '../state/contextLoss';
 import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from '../sandbox/frame';
 import { makeBrokerHandler, permissionsOf, type RpcRequest } from '../sandbox/broker';
+import { effectivePermissions } from '../state/permissionDelta';
 
 const settingsKey = (id: string) => `scripted.settings.${id}`;
 
@@ -300,7 +301,7 @@ export function SandboxVizSurface({
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        const src = await invoke<{ manifest: string; code: string }>('visualizers_read', { id: bundleId });
+        const src = await invoke<{ manifest: string; code: string; approved?: string[] | null }>('visualizers_read', { id: bundleId });
         if (cancelled) return;
         let manifestErr: string | null = null;
         try {
@@ -317,7 +318,7 @@ export function SandboxVizSurface({
             // per-frame stereo IPC is paid only while a stereo meter is up.
             setWantsStereo(v.manifest.stereo === true);
             setWantsSync(v.manifest.sync === true);
-            brokerRef.current = makeBrokerHandler(permissionsOf(v.manifest.permissions), {
+            brokerRef.current = makeBrokerHandler(permissionsOf(effectivePermissions(v.manifest.permissions, src.approved)), {
               fetch: async (url) => {
                 const { invoke } = await import('@tauri-apps/api/core');
                 return invoke('broker_fetch', { url });

@@ -26,7 +26,7 @@ function getCanvasPx(): { w: number; h: number } {
 
 export function TileFrame({
   id, rect, editing, selected, onSelect, onChange, accent, children, snap: snapEnabled = true,
-  topInsetPx = CHROME_TOP_PX, suppressBackdropBlur = false,
+  topInsetPx = CHROME_TOP_PX, suppressBackdropBlur = false, highlight = false,
 }: {
   id: string;
   rect: Rect;
@@ -36,6 +36,8 @@ export function TileFrame({
    *  its backdrop blur must switch off — see the perf comment on the root
    *  style (0.9.13). */
   suppressBackdropBlur?: boolean;
+  /** Briefly outlined so the user can find what they just added (App). */
+  highlight?: boolean;
   onSelect: () => void;
   onChange: (next: Rect) => void;
   accent: string;
@@ -233,10 +235,10 @@ export function TileFrame({
         top: `${(liveRectRef.current ?? rect).y * 100}%`,
         width: `${(liveRectRef.current ?? rect).w * 100}%`,
         height: `${(liveRectRef.current ?? rect).h * 100}%`,
-        outline: editing && selected ? `2px solid ${accent}` : 'none',
+        outline: (editing && selected) || highlight ? `2px solid ${accent}` : 'none',
         outlineOffset: 2,
         borderRadius: 14,
-        boxShadow: editing && selected ? `0 0 0 1px ${accent}55, 0 0 40px -8px ${accent}aa` : 'none',
+        boxShadow: (editing && selected) || highlight ? `0 0 0 1px ${accent}55, 0 0 40px -8px ${accent}aa` : 'none',
         transition: 'outline-color .12s, box-shadow .12s',
         userSelect: editing ? 'none' : 'auto',
         cursor: editing ? 'grab' : 'auto',
