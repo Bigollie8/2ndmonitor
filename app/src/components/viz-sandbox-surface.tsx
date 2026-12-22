@@ -5,7 +5,7 @@ import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
 import { prefersReducedMotion } from '../state/motion';
-import { isVizCalm } from '../state/calmViz';
+import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
@@ -519,6 +519,7 @@ export function SandboxVizSurface({
   // Frame pump.
   useEffect(() => {
     const reader = makeSpectrumReader(64, spectrumRef, sensitivity, smoothing, autoGain);
+    const calmWave = createCalmWave();
     let last = performance.now();
     const paceState: PaceState = { nextDue: 0 };
     // Returns false to park the loop. Woken by sendInit, a pause change, a
@@ -536,20 +537,24 @@ export function SandboxVizSurface({
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
       // onset decays are wall-clock-true since 0.8.7 (see read()'s doc).
       reader.read(clampDt(dtMs));
+      const { mono, left, right, stereoLive } = waveRef.current;
+      const calm = isVizCalm();
+      const waveGain = calm ? calmWave.step(mono, clampDt(dtMs)) : 1;
+      const wave = (w: Uint8Array, slot: number) => (calm ? calmWave.apply(w, slot) : w);
       const msg = buildFrameMessage({
         spectrum: reader.out,
-        waveform: waveRef.current.mono,
-        waveformL: waveRef.current.stereoLive ? waveRef.current.left : undefined,
-        waveformR: waveRef.current.stereoLive ? waveRef.current.right : undefined,
+        waveform: wave(mono, 0),
+        waveformL: stereoLive ? wave(left, 1) : undefined,
+        waveformR: stereoLive ? wave(right, 2) : undefined,
         bands: reader.bands,
         onset: reader.onset,
-        level: spectrumRef?.current.level ?? 0,
+        level: (spectrumRef?.current.level ?? 0) * waveGain,
         dtMs,
         ...resolutionRef.current(),
         theme: themeRef.current,
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
         playback: toVizPlayback(playbackRef.current, now),
-        reducedMotion: prefersReducedMotion() || isVizCalm(),
+        reducedMotion: prefersReducedMotion() || calm,
       });
       win.postMessage(msg, '*');
       return true;

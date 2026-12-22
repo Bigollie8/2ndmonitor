@@ -82,7 +82,7 @@ import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH 
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
 import { applyMotionSetting, resolveMotionSetting, useReducedMotion } from './state/motion';
-import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm } from './state/calmViz';
+import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm, setVizHeld } from './state/calmViz';
 import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
@@ -947,6 +947,7 @@ export default function App() {
   const vizNotice = !tweaksHydrated || showOnboarding ? null
     : !t.flashNoticeSeen ? 'flashing'
     : reducedMotion && !t.calmOfferSeen && !t.vizReduceFlashing ? 'motion' : null;
+  useEffect(() => setVizHeld(vizNotice === 'flashing'), [vizNotice]);
   const answerVizNotice = (reduce: boolean) => {
     if (reduce) setTweak('vizReduceFlashing', true);
     setTweak('flashNoticeSeen', true);
@@ -2558,6 +2559,8 @@ export default function App() {
               sensitivity={vizSensitivity}
             autoGain={t.vizAutoGain}
               smoothing={vizSmoothing}
+              held={vizNotice === 'flashing'}
+              onNoticeAnswer={answerVizNotice}
               onPick={(m) => setTweak('vizMode', m)}
               onClose={() => setShowGallery(false)}
               onGetMore={() => { setShowGallery(false); openMarket('visualizer'); }}

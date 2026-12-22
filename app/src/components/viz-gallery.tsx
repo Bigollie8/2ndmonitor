@@ -5,7 +5,7 @@ import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
 import { ModalPanel } from './ModalPanel';
-import { FlashingBadge } from './FlashNotice';
+import { FlashingBadge, FlashNotice } from './FlashNotice';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -25,7 +25,7 @@ const VIZ_GALLERY_SECTIONS: { key: string; title: string; blurb: string }[] = [
 
 export function VizGallery({
   accent, accent2, spectrumRef, currentMode, onPick, onClose, onGetMore,
-  sensitivity = 1, smoothing = 0, autoGain = false, catalogRemoved,
+  sensitivity = 1, smoothing = 0, autoGain = false, catalogRemoved, held = false, onNoticeAnswer,
 }: {
   accent: string; accent2: string;
   spectrumRef?: MutableRefObject<SpectrumState>;
@@ -37,6 +37,9 @@ export function VizGallery({
   sensitivity?: number;
   autoGain?: boolean;
   smoothing?: number;
+  /** The flashing notice is unanswered: ask it here, and play nothing yet. */
+  held?: boolean;
+  onNoticeAnswer: (reduce: boolean) => void;
   /** The catalog removal list — see state/removedContent.ts. */
   catalogRemoved: string[];
 }) {
@@ -124,6 +127,12 @@ export function VizGallery({
           }}>Esc</button>
         </div>
 
+        {held && (
+          <div style={{ position: 'relative', height: 200, marginBottom: 28, borderRadius: 12, overflow: 'hidden' }}>
+            <FlashNotice kind="flashing" accent={accent} onAnswer={onNoticeAnswer} />
+          </div>
+        )}
+
         {/* Grouped by category (0.9.11) — the flat 40-card wall was the
             "organize the existing ones better" report. Order runs from the
             engines and readable instruments down to the painterly scenes;
@@ -161,7 +170,7 @@ export function VizGallery({
                     sensitivity={sensitivity}
                     autoGain={autoGain}
                     smoothing={smoothing}
-                    surfaceMounted={i < mountedCount || s.id === currentMode}
+                    surfaceMounted={!held && (i < mountedCount || s.id === currentMode)}
                     onPick={() => { onPick(s.id); onClose(); }}
                     onFocus={() => setFocused(s.id)}
                     catalogRemoved={catalogRemoved}
@@ -201,7 +210,9 @@ export function VizGallery({
             border: `1px solid ${accent}33`,
             boxShadow: `0 30px 80px -20px ${accent}66`,
           }}>
-            {focusedStyle.source === 'bundle' ? (
+            {held ? (
+              <BundleCard style={focusedStyle} accent={accent} accent2={accent2} />
+            ) : focusedStyle.source === 'bundle' ? (
               // One sandbox for one fullscreen preview — the concurrency
               // argument that keeps grid cards static does not apply here.
               <Suspense fallback={<BundleCard style={focusedStyle} accent={accent} accent2={accent2} />}>
