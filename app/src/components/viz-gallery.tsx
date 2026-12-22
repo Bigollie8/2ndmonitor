@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useState, type MutableRefObject } from 'react';
+import React, { lazy, Suspense, useEffect, useState, useSyncExternalStore, type MutableRefObject } from 'react';
 import type { SpectrumState } from '../state/tauri';
 import type { VizMode } from '../types';
 import { HiFiVizSurface } from './viz';
@@ -6,6 +6,7 @@ import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
 import { cfgUrl } from '../state/marketplaceConfig';
 import { nextInGrid } from '../state/gridNav';
+import { subscribeVisualRest, visualsResting } from '../state/visualRest';
 import { ModalPanel } from './ModalPanel';
 import { FlashingBadge, FlashNotice } from './FlashNotice';
 import { PreviewImage } from './PreviewImage';
@@ -15,6 +16,11 @@ import { Icon } from './Icon';
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
 );
+
+/** Frame-rate ceiling for a preview, the same as the marketplace's cards
+ *  (LivePreview.tsx). Several can be alive at once here, on top of the
+ *  performance mode's own cap, which still applies when it is lower. */
+const PREVIEW_MAX_FPS = 30;
 
 /** Section order and voice for the grouped gallery (0.9.11). Every
  *  VizCategory appears here; a style with an unknown category files under
@@ -95,6 +101,10 @@ export function VizGallery({
     card?.querySelector<HTMLElement>('[data-gallery-main]')?.focus({ preventScroll: true });
     card?.scrollIntoView({ block: 'nearest' });
   };
+
+  // "Pause visuals" for a game covers previews as well: there is no sound to
+  // show then either. Cards fall back to their still picture.
+  const resting = useSyncExternalStore(subscribeVisualRest, visualsResting);
 
   const focusedStyle = focused ? vizStyles.find((s) => s.id === focused) : null;
 
@@ -190,6 +200,7 @@ export function VizGallery({
                     sensitivity={sensitivity}
                     autoGain={autoGain}
                     smoothing={smoothing}
+                    resting={resting}
                     surfaceMounted={!held && (i < mountedCount || s.id === currentMode)}
                     onPick={() => { onPick(s.id); onClose(); }}
                     onFocus={() => setFocused(s.id)}
@@ -239,12 +250,13 @@ export function VizGallery({
                 <SandboxVizSurface
                   bundleId={bundleIdOf(focusedStyle.id)}
                   accent={accent} accent2={accent2}
-                  spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} />
+                  spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain}
+                  paused={resting} maxFps={PREVIEW_MAX_FPS} />
               </Suspense>
             ) : (
               <HiFiVizSurface mode={focusedStyle.id} accent={accent} accent2={accent2}
                 spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing}
-                catalogRemoved={catalogRemoved} />
+                paused={resting} maxFps={PREVIEW_MAX_FPS} catalogRemoved={catalogRemoved} />
             )}
           </div>
         </ModalPanel>
@@ -255,7 +267,7 @@ export function VizGallery({
 
 function GalleryCard({
   style, index, accent, accent2, spectrumRef, active, sensitivity, smoothing,
-  autoGain, surfaceMounted, onPick, onFocus, catalogRemoved,
+  autoGain, resting, surfaceMounted, onPick, onFocus, catalogRemoved,
 }: {
   style: VizStyleEntry;
   index: number;
@@ -264,6 +276,8 @@ function GalleryCard({
   spectrumRef?: MutableRefObject<SpectrumState>;
   active: boolean;
   sensitivity: number; smoothing: number;
+  /** A game has the PC and visuals are paused for it: play nothing. */
+  resting: boolean;
   surfaceMounted: boolean;
   onPick: () => void;
   onFocus: () => void;
@@ -285,7 +299,7 @@ function GalleryCard({
   // Only the active card and the hovered card animate. Previously every card
   // ran at full fps for a 1200ms "warmup" window, which caused a hard freeze
   // when the gallery opened (~27 canvases ticking simultaneously).
-  const paused = !active && !previewing;
+  const paused = resting || (!active && !previewing);
   const isBundle = style.source === 'bundle';
   const live = isBundle && !paused && surfaceMounted;
   // The picture stays on top until the live one has something to show.
@@ -335,7 +349,7 @@ function GalleryCard({
                   bundleId={bundleIdOf(style.id)}
                   accent={accent} accent2={accent2}
                   spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain}
-                  paused={paused} suppressErrorBanner onDrawn={() => setDrawn(true)} />
+                  paused={paused} maxFps={PREVIEW_MAX_FPS} suppressErrorBanner onDrawn={() => setDrawn(true)} />
               </Suspense>
             )}
             <div style={{
