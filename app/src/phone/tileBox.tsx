@@ -14,15 +14,19 @@ import type { TileType } from '../state/layout';
 
 export interface TileBox { w: number; h: number }
 
-const TileBoxContext = createContext<TileBox | null>(null);
+/** Also provided by TileFrame, with the tile's size, while it is open large. */
+export const TileBoxContext = createContext<TileBox | null>(null);
 
-/** The phone card's size in CSS px, or null on the desktop. */
+/** The phone card's size in CSS px. On the desktop, the size of a tile opened
+ *  large, and null for every other tile. */
 export function useTileBox(): TileBox | null {
   return useContext(TileBoxContext);
 }
 
 /** Below this card width a tile's narrow layout applies. */
 export const NARROW_W = 520;
+/** From this width a tile may use its large layout. */
+export const LARGE_W = 700;
 /** Fallback layout width for tiles without a narrow layout. */
 export const MIN_LAYOUT_W = 440;
 

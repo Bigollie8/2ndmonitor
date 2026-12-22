@@ -26,6 +26,7 @@ import {
   moveRectFrac,
   nudgeStep,
   renderRectFrac,
+  enlargedRectFrac,
 } from './state/layout';
 import { seedStarterProfiles, withStarterExtras, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
@@ -116,7 +117,7 @@ import { EmptyCanvas } from './components/EmptyCanvas';
 import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
-import { TileFrame } from './components/TileFrame';
+import { ENLARGE_MS, TileFrame } from './components/TileFrame';
 import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
@@ -771,6 +772,18 @@ export default function App() {
   // overlay flags with this bar-local one; App owns the composed decision.
   const [topBarMenuOpen, setTopBarMenuOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
+  // The tile opened large over the others. A way of looking, never saved.
+  const [enlargedId, setEnlargedId] = useState<string | null>(null);
+  // While it travels, the native video view (which cannot be scaled) is hidden.
+  const [enlargeMoving, setEnlargeMoving] = useState(false);
+  const enlarge = (id: string | null) => { setEnlargedId(id); setEnlargeMoving(true); };
+  useEffect(() => {
+    if (!enlargeMoving) return;
+    const timer = setTimeout(() => setEnlargeMoving(false), ENLARGE_MS + 50);
+    return () => clearTimeout(timer);
+  }, [enlargeMoving, enlargedId]);
+  const enlargedRef = useRef(enlargedId);
+  enlargedRef.current = enlargedId;
   // Transient "theme synced" toast: holds the track title being announced, or
   // null when hidden. Set by the effect below when accent is track-linked and
   // the title changes; auto-cleared after 2s.
@@ -1512,6 +1525,8 @@ export default function App() {
       else if (e.key === 'Escape') {
         if (openPanelRef.current) closePanel[openPanelRef.current]();
         else if (editMode) setEditMode(false);
+        // Not when the tile used this Esc itself (the visualizer's bare view).
+        else if (enlargedRef.current && !e.defaultPrevented) enlarge(null);
       }
       else if (!editing && matchesShortcut(e, 'help')) {
         // Toggle the shortcut cheat sheet. Opens only when no other modal is
@@ -1614,7 +1629,7 @@ export default function App() {
       if (!voice) return;
       await discordVoice.setMute(!voice.mute);
       showFlash(voice.mute ? 'Discord unmuted' : 'Discord muted');
-    } catch { showFlash('Discord is not connected'); }
+    } catch { showFlash('Could not reach Discord'); }
   };
   const goToProfile = (id: string | null) => {
     const profile = t.profiles.find((p) => p.id === id);
@@ -1689,6 +1704,10 @@ export default function App() {
   const [checkpointNotice, setCheckpointNotice] = useState('');
   useEffect(() => setCheckpointNotice(''), [activeProfile.id, orientation]);
   const historyAvailable = layoutHistory.available(activeProfile.id, orientation);
+
+  const enlarged = editMode || enlargedId === null ? undefined : activeOrientation.tiles.find((x) => x.instanceId === enlargedId);
+  // Edit mode, another profile, or the tile removed: it does not come back later.
+  useEffect(() => { if (enlargedId !== null && !enlarged) setEnlargedId(null); }, [enlargedId, enlarged]);
 
   const visibleTileCount = activeOrientation.tiles.length;
   useEffect(() => {
@@ -1991,6 +2010,11 @@ export default function App() {
         hint: !e.meta.multiInstance && findInstance(activeOrientation.tiles, e.type) ? 'Show' : 'Add',
         run: () => showTile(e.type),
       })),
+      ...activeOrientation.tiles.map((inst): PaletteItem => ({
+        id: `large:${inst.instanceId}`, group: 'Tiles', hint: 'Open large', keywords: 'enlarge expand zoom big full',
+        label: inst.name ?? tileCatalog.find((e) => e.type === inst.type)?.meta.label ?? inst.type,
+        run: () => { setEditMode(false); enlarge(inst.instanceId); },
+      })),
       ...SETTINGS_ROWS.map(([id, pane, label]): PaletteItem => ({
         id: `setting:${id}`, group: 'Settings', label, hint: pane.charAt(0).toUpperCase() + pane.slice(1).replace('-', ' '),
         keywords: `${pane} setting ${(SETTINGS_KEYWORDS[id] ?? []).join(' ')}`,
@@ -2070,7 +2094,7 @@ export default function App() {
             onToggleVideo={() => setTweak('videoEnabled', !t.videoEnabled)}
             onNavigate={(url) => setTweak('videoCurrentUrl', url)}
             onExit={() => setTweak('videoEnabled', false)}
-            overlaysOpen={anyOverlayOpen}
+            overlaysOpen={anyOverlayOpen || enlargeMoving || (enlarged !== undefined && enlarged.type !== 'viz')}
             // Anything that covers the canvas pauses the visualizer — those
             // panels are opaque, so drawing behind them is pure waste. Before
             // 0.7.3 only the gallery counted, and opening Settings left the
@@ -2451,8 +2475,10 @@ export default function App() {
             <TileFrame
               key={instance.instanceId}
               id={instance.instanceId}
-              rect={renderRectFrac(instance.rect, canvas, topInsetPx)}
-              suppressBackdropBlur={overViz}
+              rect={instance === enlarged ? enlargedRectFrac(canvas, topInsetPx) : renderRectFrac(instance.rect, canvas, topInsetPx)}
+              enlarged={instance === enlarged}
+              onToggleEnlarged={() => enlarge(instance === enlarged ? null : instance.instanceId)}
+              suppressBackdropBlur={overViz || instance === enlarged}
               editing={editMode}
               snap={t.editSnap}
               topInsetPx={topInsetPx}
@@ -2474,6 +2500,9 @@ export default function App() {
             </TileFrame>
           );
         })}
+        {enlarged && !isPhone && (
+          <div className="tile-scrim" onClick={() => enlarge(null)} style={{ position: 'absolute', inset: 0, zIndex: 8, background: 'rgba(4,5,8,0.7)' }} />
+        )}
         {/* Gated on hydration so it can't flash before the saved layout loads. */}
         {!isPhone && tweaksHydrated && t.profiles.length > 0 && activeOrientation.tiles.length === 0 && (
           <EmptyCanvas

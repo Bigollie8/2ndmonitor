@@ -16,7 +16,7 @@ import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../s
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
 import { Slider } from './Slider';
-import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { LARGE_W, NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
@@ -64,7 +64,7 @@ export function HFTile({
       ...style,
     }}>
       {!noHead && (
-        <div style={{
+        <div data-tile-header style={{
           display: 'flex', alignItems: 'center', gap: 8,
           padding: `${D.headerPad}px ${D.pad}px`,
           fontSize: 10, color: 'rgba(255,255,255,0.55)',
@@ -801,6 +801,9 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   const idx = currentLineIndex(lyrics.syncedLines, pos + LYRICS_FORWARD_OFFSET_SECS);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
+  // Opened large, the tile is a page of lyrics to read from across the room.
+  const box = useTileBox();
+  const large = box && box.w >= LARGE_W ? Math.round(Math.min(46, box.w / 26, box.h / 12)) : null;
 
   // Auto-scroll the active line to ~1/3 from the top of the viewport.
   useEffect(() => {
@@ -809,7 +812,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
     if (!c || !a) return;
     const target = a.offsetTop - c.clientHeight / 3;
     c.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-  }, [idx, key]);
+  }, [idx, key, large]);
 
   if (view !== 'found') {
     return (
@@ -844,6 +847,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
         flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
+        ...(large && { fontSize: large, lineHeight: 1.4, fontFamily: 'inherit', textAlign: 'center' as const, padding: '6% 8% 30%' }),
         scrollBehavior: 'smooth',
       }}>
         {lyrics.syncedLines.map((line, i) => {
@@ -859,6 +863,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
                 borderLeft: active ? `2px solid ${accent}` : '2px solid transparent',
                 padding: '2px 0 2px 8px',
                 margin: '1px -8px',
+                ...(large && { background: 'transparent', borderLeft: 'none', padding: '0.25em 0', margin: 0, fontWeight: 700, opacity: active ? 1 : 0.55 }),
                 transition: 'color 0.18s, background 0.18s',
               }}
             >
@@ -876,6 +881,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
       flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: 12, lineHeight: 1.7, color: 'rgba(255,255,255,0.7)',
+      ...(large && { fontSize: large * 0.7, lineHeight: 1.5, fontFamily: 'inherit', textAlign: 'center' as const, padding: '4% 8%' }),
     }}>
       {lyrics.plainLines.map((line, i) => (
         <div key={i}>{line || ' '}</div>

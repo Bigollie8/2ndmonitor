@@ -19,6 +19,7 @@ export const SHORTCUTS = [
   { id: 'settings', group: 'Everywhere', combos: ['mod+,'], desc: 'Settings' },
   { id: 'profile', group: 'Everywhere', combos: ['mod+1-9'], desc: 'Switch profile' },
   { id: 'fullscreen', group: 'Everywhere', combos: ['F11'], desc: 'Fullscreen' },
+  { id: 'enlarge', group: 'Everywhere', combos: ['Double-click'], desc: 'On a tile\'s title: open it large. Esc puts it back' },
   { id: 'close', group: 'Everywhere', combos: ['Esc'], desc: 'Close the top panel, or leave edit mode' },
   { id: 'help', group: 'Everywhere', combos: ['?'], desc: 'This overlay' },
   { id: 'nudge', group: 'Editing', combos: ['Arrow keys'], desc: 'Move the selected tile one grid step' },
