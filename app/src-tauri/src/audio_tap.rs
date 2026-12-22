@@ -593,6 +593,7 @@ unsafe extern "C" fn io_proc(
     }
     if count > 0 {
         push_stereo(&planes[..count], &shared.buffer, shared.ring_cap);
+        crate::audio_ring::note_packet();
     }
     kAudioHardwareNoError as i32
 }

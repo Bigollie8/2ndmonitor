@@ -1161,6 +1161,7 @@ fn build_stream(
                     } else {
                         push_frames(data.iter().copied(), channels, &buffer, |s| s);
                     }
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1173,6 +1174,7 @@ fn build_stream(
                     push_frames(data.iter().copied(), channels, &buffer, |s| {
                         s as f32 / i16::MAX as f32
                     });
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1185,12 +1187,56 @@ fn build_stream(
                     push_frames(data.iter().copied(), channels, &buffer, |s| {
                         (s as f32 - u16::MAX as f32 / 2.0) / (u16::MAX as f32 / 2.0)
                     });
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
             )
             .map_err(|e| format!("build_input_stream u16: {e}")),
         other => Err(format!("unsupported sample format: {other:?}")),
+    }
+}
+
+/// How long the mix may deliver nothing before the gap counts as silence. Well
+/// above the packet interval of any normal device (10 ms on WASAPI, up to
+/// ~93 ms for a 4096-frame Core Audio buffer), so continuous audio is never cut.
+const STALL_AFTER: Duration = Duration::from_millis(120);
+
+/// Decides how much silence stands in for a mix capture that went quiet.
+///
+/// WASAPI loopback only delivers packets while something is rendering, so a
+/// player that is killed mid-note leaves the ring full of its last moment and
+/// every tick would analyse that again, forever. This fills the gap with as
+/// much silence as time has passed, until a whole FFT window is silent; after
+/// that the ring can stay as it is.
+struct StallGuard {
+    packets: u64,
+    /// When the ring last grew, by a packet or by our own silence.
+    filled_to: std::time::Instant,
+    silent_frames: usize,
+}
+
+impl StallGuard {
+    fn new(now: std::time::Instant) -> Self {
+        StallGuard { packets: 0, filled_to: now, silent_frames: 0 }
+    }
+
+    /// Frames of silence to append on this tick.
+    fn frames_due(&mut self, packets: u64, now: std::time::Instant, rate: f32) -> usize {
+        if packets != self.packets {
+            self.packets = packets;
+            self.filled_to = now;
+            self.silent_frames = 0;
+            return 0;
+        }
+        let gap = now.duration_since(self.filled_to);
+        if self.silent_frames >= FFT_SIZE || (self.silent_frames == 0 && gap < STALL_AFTER) {
+            return 0;
+        }
+        let frames = ((gap.as_secs_f32() * rate) as usize).clamp(1, FFT_SIZE);
+        self.filled_to = now;
+        self.silent_frames += frames;
+        frames
     }
 }
 
@@ -1239,6 +1285,7 @@ fn process_loop<R: Runtime>(
     // sound (or a hidden→visible flip) resumes within ~100ms.
     let mut idle = false;
     let mut quiet_ticks: u32 = 0;
+    let mut stall = StallGuard::new(std::time::Instant::now());
 
     loop {
         let hz = EMIT_HZ
@@ -1280,8 +1327,8 @@ fn process_loop<R: Runtime>(
         // paused, or not running — append one hop of synthesized silence
         // instead, so the window keeps sliding and the spectrum decays to
         // zero; a frozen ring would replay the last real window forever.
-        // Empty list = mix mode (cpal writes the ring directly): this whole
-        // block then costs one uncontended lock.
+        // Empty list = mix mode (cpal writes the ring directly): only a stalled
+        // capture needs anything appended, see `StallGuard`.
         rings.clone_from(&APP_RINGS.lock());
         if !rings.is_empty() {
             drained.resize_with(rings.len(), || Vec::with_capacity(RING_CAP * 2));
@@ -1298,6 +1345,12 @@ fn process_loop<R: Runtime>(
             // the mixed hop appends to the FFT ring as-is.
             let hop = ((rate / hz.max(1) as f32) as usize).max(1);
             append_hop(&mut buffer.lock(), &mixed, hop);
+        } else {
+            let packets = crate::audio_ring::CAPTURE_PACKETS.load(Ordering::Relaxed);
+            let due = stall.frames_due(packets, std::time::Instant::now(), rate);
+            if due > 0 {
+                crate::audio_ring::push_silence(&mut buffer.lock(), due, RING_CAP);
+            }
         }
 
         // Snapshot the most-recent FFT_SIZE samples without holding the lock
@@ -1589,6 +1642,41 @@ mod tests {
         }
         assert!(!mix_retry_due(false, 1, Duration::from_secs(600)), "no device, stay quiet");
         assert!(!mix_retry_due(true, 0, Duration::from_secs(600)), "nothing has failed");
+    }
+
+    /// Runs the guard for `ticks` ticks of `tick_ms`, a packet landing every
+    /// `packet_ms` until `stops_at_ms`. Returns silence frames added before and
+    /// after the stop.
+    fn run_stall(tick_ms: u64, packet_ms: u64, stops_at_ms: u64, ticks: u64) -> (usize, usize) {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut guard = super::StallGuard::new(start);
+        let (mut before, mut after) = (0, 0);
+        for i in 1..=ticks {
+            let t = i * tick_ms;
+            let packets = t.min(stops_at_ms) / packet_ms;
+            let due = guard.frames_due(packets, start + Duration::from_millis(t), 48_000.0);
+            if t <= stops_at_ms { before += due } else { after += due }
+        }
+        (before, after)
+    }
+
+    #[test]
+    fn a_flowing_capture_never_gets_silence_injected() {
+        // Usual packets at a high emit rate, usual packets at the lowest emit
+        // rate, and the largest Core Audio buffer.
+        assert_eq!(run_stall(8, 10, 5_000, 600).0, 0);
+        assert_eq!(run_stall(200, 10, 5_000, 25).0, 0);
+        assert_eq!(run_stall(16, 93, 5_000, 300).0, 0);
+    }
+
+    #[test]
+    fn a_stalled_capture_drains_one_window_and_then_stops() {
+        for tick in [8, 16, 33, 200] {
+            let (_, after) = run_stall(tick, 10, 1_000, 2_000);
+            assert!(after >= super::FFT_SIZE, "tick {tick}: window still holds old audio");
+            assert!(after < super::FFT_SIZE * 2, "tick {tick}: {after} frames, must stop");
+        }
     }
 
     // -- mix_rings: the per-hop sample-wise sum of the per-app captures ----
