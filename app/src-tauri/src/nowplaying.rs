@@ -494,6 +494,9 @@ mod backend {
         /// A playing app wins over a paused one, and the one already shown
         /// over the other.
         pub fn poll(&mut self) -> Polled {
+            if !crate::audio::PERMISSIONS_EXPLAINED.load(std::sync::atomic::Ordering::Relaxed) {
+                return Polled::default();
+            }
             let mut players = Player::ALL;
             if *SHOWN.lock() == Some(players[1]) {
                 players.swap(0, 1);

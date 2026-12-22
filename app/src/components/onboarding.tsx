@@ -343,7 +343,7 @@ function OnbAudio({ accent, spectrumRef, source, onAllowAudio, integrations, set
   return <div style={{ maxWidth: 640, width: '100%' }}>
     <h2>Check your audio</h2>
     {onAllowAudio ? <>
-      <p>The visualizers react to what this Mac is playing, so macOS will ask whether the app may record its audio. Nothing is recorded, stored or sent anywhere.</p>
+      <p>The visualizers react to what this Mac is playing, so macOS will ask whether the app may record its audio. Nothing is recorded, stored or sent anywhere. If Music or Spotify is open, macOS also asks to let the app see and control what is playing there.</p>
       <button onClick={onAllowAudio} style={{ padding: '8px 16px', marginBottom: 14, fontSize: 13, fontWeight: 600, background: accent, color: '#000', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Allow audio access</button>
     </> : <p>Play some music or a video. Listening to {source}.</p>}
     <meter aria-label="Audio input level" min={0} max={1} value={level} style={{ width: '100%', height: 24, accentColor: accent }} />

@@ -246,6 +246,12 @@ enum CaptureCmd {
 /// process-lifetime static, so it never goes back to `None`).
 static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 
+/// Set by the first `audio_set_source`, which App.tsx holds back until setup has
+/// explained the permission prompts. Now playing waits for it too, so its own
+/// prompt does not land on the welcome screen.
+#[cfg(target_os = "macos")]
+pub static PERMISSIONS_EXPLAINED: AtomicBool = AtomicBool::new(false);
+
 /// Point the visualizer at the system mix or a strict include list of apps.
 /// Returns as soon as the request is queued — the swap itself happens on the
 /// supervisor thread and its outcome (which selected apps actually have live
@@ -253,6 +259,8 @@ static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 /// new/changed commands: never block the main thread from a command.
 #[tauri::command]
 pub async fn audio_set_source(source: Source) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    PERMISSIONS_EXPLAINED.store(true, Ordering::Relaxed);
     let guard = CMD_TX.lock();
     let tx = guard.as_ref().ok_or("audio capture not running")?;
     tx.send(CaptureCmd::SetSource(source))
