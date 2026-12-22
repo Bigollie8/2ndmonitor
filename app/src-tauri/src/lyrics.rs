@@ -37,6 +37,9 @@ pub struct LyricsPayload {
     pub synced_lrc: Option<String>,
     pub plain_lyrics: Option<String>,
     pub instrumental: bool,
+    /// Length of the version these were written for, when LRCLIB says.
+    #[serde(skip)]
+    version_secs: Option<f64>,
 }
 
 impl LyricsPayload {
@@ -47,7 +50,12 @@ impl LyricsPayload {
             synced_lrc: None,
             plain_lyrics: None,
             instrumental: false,
+            version_secs: None,
         }
+    }
+
+    fn holds_lyrics_for(&self, track_key: &str) -> bool {
+        self.status == LyricsStatus::Found && self.track_key == track_key
     }
 }
 
@@ -141,6 +149,21 @@ fn next_msg(rx: &Receiver<Msg>, retry_at: Option<Instant>) -> Option<Msg> {
     Some(msg)
 }
 
+/// Is another lookup worth it now that the same track reports `now_secs` instead
+/// of `before_secs`? The media session often gives the new title with the old or
+/// a zero duration for a moment, so the first lookup may have found nothing
+/// timed, or have taken the timings of another version.
+fn duration_calls_for_recheck(before_secs: f64, now_secs: f64, shown: Option<&LyricsPayload>) -> bool {
+    let differs = |a: f64| (a - now_secs).abs() > DURATION_TOLERANCE_SECS;
+    if now_secs <= 0.0 || !differs(before_secs) {
+        return false;
+    }
+    match shown {
+        Some(p) if p.synced_lrc.is_some() => p.version_secs.map_or(true, differs),
+        _ => true,
+    }
+}
+
 struct Playing {
     track: TrackInfo,
     key: String,
@@ -165,14 +188,15 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
             Msg::Track(track) => {
                 let key = track_key(&track);
                 match playing.as_mut().filter(|p| p.key == key) {
-                    // The media session often reports the new title with the old
-                    // or a zero duration for a moment. If that lookup came back
-                    // without timed lyrics, the right duration deserves one more.
                     Some(p) => {
-                        let settled = (track.duration_secs - p.track.duration_secs).abs() > DURATION_TOLERANCE_SECS;
+                        let recheck = duration_calls_for_recheck(
+                            p.track.duration_secs,
+                            track.duration_secs,
+                            CURRENT.lock().as_ref(),
+                        );
                         p.track = track;
-                        let synced = CURRENT.lock().as_ref().is_some_and(|c| c.synced_lrc.is_some());
-                        if !settled || p.rechecked || synced || p.retry_at.is_some() {
+                        // A pending retry will use the new duration anyway.
+                        if !recheck || p.rechecked || p.retry_at.is_some() {
                             continue;
                         }
                         p.rechecked = true;
@@ -195,7 +219,11 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
             publish(&app, Some(hit.clone()));
             continue;
         }
-        publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Loading)));
+        // While rechecking, what is on screen stays until there is an answer.
+        let keep_shown = CURRENT.lock().as_ref().is_some_and(|c| c.holds_lyrics_for(&p.key));
+        if !keep_shown {
+            publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Loading)));
+        }
         match fetch(&p.track) {
             Ok(found) => {
                 let payload = match found {
@@ -205,6 +233,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
                         synced_lrc: r.synced_lyrics,
                         plain_lyrics: r.plain_lyrics,
                         instrumental: r.instrumental,
+                        version_secs: r.duration,
                     },
                     None => LyricsPayload::empty(&p.key, LyricsStatus::None),
                 };
@@ -219,7 +248,9 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
                 eprintln!("lyrics: fetch failed: {e}");
                 p.retry_at = Some(Instant::now() + retry_delay(p.failures));
                 p.failures += 1;
-                publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Unavailable)));
+                if !keep_shown {
+                    publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Unavailable)));
+                }
             }
         }
     }
@@ -242,7 +273,7 @@ fn fetch(t: &TrackInfo) -> Result<Option<LrcResp>, String> {
             if with_album && t.album.is_empty() {
                 continue;
             }
-            if let Some(hit) = get_json::<LrcResp>(&get_url(t, with_album))? {
+            if let Some(hit) = get_json::<LrcResp>(&get_url(t, with_album))?.and_then(usable) {
                 eprintln!("lyrics:   ✓ /api/get hit (album {with_album}, synced={})", hit.synced_lyrics.is_some());
                 return Ok(Some(hit));
             }
@@ -266,6 +297,13 @@ fn get_url(t: &TrackInfo, with_album: bool) -> String {
     )
 }
 
+/// A record can exist with no words in it; that is a miss, not lyrics.
+fn usable(mut r: LrcResp) -> Option<LrcResp> {
+    r.synced_lyrics = r.synced_lyrics.filter(|s| !s.trim().is_empty());
+    r.plain_lyrics = r.plain_lyrics.filter(|s| !s.trim().is_empty());
+    (r.synced_lyrics.is_some() || r.plain_lyrics.is_some() || r.instrumental).then_some(r)
+}
+
 /// The best search result. Timed lyrics count only when they were written for a
 /// version of the same length, or a live take's timings would scroll against
 /// the studio recording; its words are still fine as plain text. A duration of
@@ -277,14 +315,13 @@ fn pick(results: Vec<LrcResp>, duration_secs: f64) -> Option<LrcResp> {
     };
     results
         .into_iter()
-        .map(|mut r| {
+        .filter_map(|mut r| {
             let distance = off(&r);
             if distance > DURATION_TOLERANCE_SECS {
                 r.synced_lyrics = None;
             }
-            (distance, r)
+            usable(r).map(|r| (distance, r))
         })
-        .filter(|(_, r)| r.synced_lyrics.is_some() || r.plain_lyrics.is_some() || r.instrumental)
         .min_by(|(da, a), (db, b)| {
             (a.synced_lyrics.is_none(), *da)
                 .partial_cmp(&(b.synced_lyrics.is_none(), *db))
@@ -367,6 +404,35 @@ mod tests {
     fn an_unknown_duration_rules_nothing_out() {
         assert!(pick(vec![entry(320.0, Some("any"), None)], 0.0).unwrap().synced_lyrics.is_some());
         assert!(pick(vec![], 0.0).is_none());
+    }
+
+    #[test]
+    fn a_record_without_words_is_a_miss() {
+        assert!(usable(entry(200.0, Some(""), Some(" \n"))).is_none());
+        assert!(usable(entry(200.0, None, None)).is_none());
+        assert!(usable(LrcResp { instrumental: true, ..Default::default() }).is_some());
+        let hit = pick(vec![entry(200.0, Some(""), None), entry(202.0, None, Some("words"))], 200.0);
+        assert_eq!(hit.unwrap().plain_lyrics.as_deref(), Some("words"));
+    }
+
+    #[test]
+    fn a_settled_duration_rechecks_unless_the_timings_already_fit() {
+        let timed = |version_secs| LyricsPayload {
+            synced_lrc: Some("[00:01.00]a".into()),
+            version_secs,
+            ..LyricsPayload::empty("k", LyricsStatus::Found)
+        };
+        // Looked up with no duration, or the previous song's.
+        for before in [0.0, 240.0] {
+            assert!(duration_calls_for_recheck(before, 200.0, Some(&timed(Some(320.0)))));
+            assert!(duration_calls_for_recheck(before, 200.0, Some(&timed(None))));
+            assert!(!duration_calls_for_recheck(before, 200.0, Some(&timed(Some(201.0)))));
+            let none = LyricsPayload::empty("k", LyricsStatus::None);
+            assert!(duration_calls_for_recheck(before, 200.0, Some(&none)));
+        }
+        // Losing the duration, or a rounding change, says nothing new.
+        assert!(!duration_calls_for_recheck(200.0, 0.0, Some(&timed(Some(320.0)))));
+        assert!(!duration_calls_for_recheck(200.0, 201.0, Some(&timed(Some(320.0)))));
     }
 
     #[test]
