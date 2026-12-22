@@ -18,7 +18,7 @@
 
 use base64::Engine;
 use once_cell::sync::Lazy;
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -28,14 +28,21 @@ use std::{
     path::PathBuf,
     sync::Arc,
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 const REDIRECT_PORT: u16 = 14201;
 const REDIRECT_URI: &str = "http://localhost:14201/callback";
 const SCOPES: &str = "identify guilds rpc rpc.notifications.read rpc.voice.read rpc.voice.write";
-const POLL_INTERVAL_SECS: u64 = 60;
+/// The profile and server list rarely change; the tile asks for a fresh copy
+/// when it opens (`discord_status`), so this is only a slow backstop.
+const REST_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// After a failure, or while not connected (which costs no request).
+const REST_RETRY: Duration = Duration::from_secs(60);
+/// A tile opening does not re-fetch data younger than this.
+const REST_FRESH: Duration = Duration::from_secs(5 * 60);
+const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct DiscordUser {
@@ -92,6 +99,87 @@ struct TokenResponse {
 
 static STATE: Lazy<Mutex<DiscordState>> = Lazy::new(|| Mutex::new(DiscordState::default()));
 static CREDS: Lazy<Mutex<StoredCreds>> = Lazy::new(|| Mutex::new(StoredCreds::default()));
+
+/// Lets a command cut a worker's wait short.
+pub struct Wake {
+    asked: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl Wake {
+    const fn new() -> Self {
+        Self { asked: parking_lot::const_mutex(false), cv: Condvar::new() }
+    }
+    pub fn notify(&self) {
+        *self.asked.lock() = true;
+        self.cv.notify_one();
+    }
+    /// Wait up to `timeout`; true if woken. A notify sent while nobody was
+    /// waiting counts.
+    fn wait(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut asked = self.asked.lock();
+        while !*asked {
+            if self.cv.wait_until(&mut asked, deadline).timed_out() {
+                break;
+            }
+        }
+        std::mem::take(&mut *asked)
+    }
+    /// Wait out `interval`, or until woken once `quiet` has passed. True if
+    /// it was cut short.
+    pub fn wait_out(&self, interval: Duration, quiet: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < interval {
+            if self.wait(interval.saturating_sub(start.elapsed())) && start.elapsed() >= quiet {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+static REST_WAKE: Wake = Wake::new();
+/// The RPC worker's; it backs off after failures, so signing in or opening a
+/// tile must be able to bring the next attempt forward.
+pub static RPC_WAKE: Wake = Wake::new();
+
+/// A failed Discord request, with the wait Discord asked for on a 429.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiError {
+    pub message: String,
+    pub retry_after: Option<Duration>,
+}
+
+impl From<String> for ApiError {
+    fn from(message: String) -> Self {
+        Self { message, retry_after: None }
+    }
+}
+
+/// `Retry-After` in seconds (Discord may send a fraction). Always at least a
+/// second, and capped so a bad value cannot park a worker for days.
+fn parse_retry_after(header: Option<&str>) -> Duration {
+    let secs = header.and_then(|h| h.trim().parse::<f64>().ok()).filter(|s| s.is_finite()).unwrap_or(60.0);
+    Duration::from_secs(secs.clamp(1.0, 3600.0).ceil() as u64)
+}
+
+/// GET a Discord endpoint as JSON with the user's token. `label` names it in
+/// error messages.
+pub fn api_get<T: serde::de::DeserializeOwned>(token: &str, url: &str, label: &str) -> Result<T, ApiError> {
+    let resp = ureq::get(url)
+        .set("Authorization", &format!("Bearer {token}"))
+        .timeout(HTTP_TIMEOUT)
+        .call();
+    match resp {
+        Ok(r) => r.into_json().map_err(|e| format!("{label} parse: {e}").into()),
+        Err(ureq::Error::Status(429, r)) => Err(ApiError {
+            message: format!("{label}: Discord asked us to slow down"),
+            retry_after: Some(parse_retry_after(r.header("Retry-After"))),
+        }),
+        Err(e) => Err(format!("{label}: {e}").into()),
+    }
+}
 
 fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -231,6 +319,7 @@ fn exchange_code(client_id: &str, code: &str, verifier: &str) -> Result<TokenRes
 fn refresh_tokens(client_id: &str, refresh_token: &str) -> Result<TokenResponse, (String, bool)> {
     let resp = ureq::post("https://discord.com/api/oauth2/token")
         .set("Content-Type", "application/x-www-form-urlencoded")
+        .timeout(HTTP_TIMEOUT)
         .send_form(&[
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh_token),
@@ -250,26 +339,21 @@ fn refresh_tokens(client_id: &str, refresh_token: &str) -> Result<TokenResponse,
     }
 }
 
-fn fetch_user(token: &str) -> Result<DiscordUser, String> {
-    ureq::get("https://discord.com/api/v10/users/@me")
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|e| format!("/users/@me: {e}"))?
-        .into_json()
-        .map_err(|e| format!("/users/@me parse: {e}"))
+fn fetch_profile(token: &str) -> Result<(DiscordUser, Vec<DiscordGuild>), ApiError> {
+    let user = api_get(token, "https://discord.com/api/v10/users/@me", "/users/@me")?;
+    let guilds = api_get(token, "https://discord.com/api/v10/users/@me/guilds", "/users/@me/guilds")?;
+    Ok((user, guilds))
 }
 
-fn fetch_guilds(token: &str) -> Result<Vec<DiscordGuild>, String> {
-    ureq::get("https://discord.com/api/v10/users/@me/guilds")
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|e| format!("/users/@me/guilds: {e}"))?
-        .into_json()
-        .map_err(|e| format!("/users/@me/guilds parse: {e}"))
-}
+/// Serializes refreshes: the REST and RPC workers both call `ensure_token`,
+/// and a refresh token is spent by its first use, so the loser of a race would
+/// be told its grant is dead and erase good credentials.
+static REFRESH_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
 
 /// Returns the access token, refreshing if expired. Saves to disk on refresh.
-fn ensure_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+/// Can block on the network.
+pub fn ensure_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
+    let _serialized = REFRESH_LOCK.lock();
     let creds = CREDS.lock();
     let access = creds.access_token.clone()?;
     let client_id = creds.client_id.clone()?;
@@ -286,6 +370,11 @@ fn ensure_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     match refresh_tokens(&client_id, &refresh_tok) {
         Ok(t) => {
             let mut c = CREDS.lock();
+            // Signed out or reconnected while we were on the network: what is
+            // stored now wins.
+            if c.refresh_token.as_ref() != Some(&refresh_tok) {
+                return c.access_token.clone();
+            }
             c.access_token = Some(t.access_token.clone());
             c.refresh_token = Some(t.refresh_token);
             c.expires_at = Some(now_secs() + t.expires_in);
@@ -296,12 +385,20 @@ fn ensure_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
             if revoked {
                 // Discord said invalid_grant: the grant is provably dead —
                 // erasing is correct and the Connect flow is the only way on.
-                eprintln!("discord: refresh rejected (invalid_grant) — clearing tokens");
                 let mut c = CREDS.lock();
+                if c.refresh_token.as_ref() != Some(&refresh_tok) {
+                    return c.access_token.clone();
+                }
+                eprintln!("discord: refresh rejected (invalid_grant) — clearing tokens");
                 c.access_token = None;
                 c.refresh_token = None;
                 c.expires_at = None;
                 save_creds(app, &c);
+                drop(c);
+                // The RPC worker may be the caller, so the tile is told here
+                // rather than at the next REST poll.
+                *STATE.lock() = DiscordState::default();
+                emit_state(app);
                 None
             } else {
                 // Transient (offline at login, Discord 5xx): keep the stored
@@ -315,7 +412,13 @@ fn ensure_token<R: Runtime>(app: &AppHandle<R>) -> Option<String> {
     }
 }
 
-fn poll<R: Runtime>(app: &AppHandle<R>) {
+enum PollOutcome {
+    Fetched,
+    /// No usable token, or a request failed.
+    Failed { retry_after: Option<Duration> },
+}
+
+fn poll<R: Runtime>(app: &AppHandle<R>) -> PollOutcome {
     let Some(token) = ensure_token(app) else {
         let mut s = STATE.lock();
         if s.connected {
@@ -323,28 +426,44 @@ fn poll<R: Runtime>(app: &AppHandle<R>) {
             drop(s);
             emit_state(app);
         }
-        return;
+        return PollOutcome::Failed { retry_after: None };
     };
 
-    let user = fetch_user(&token);
-    let guilds = fetch_guilds(&token);
+    let result = fetch_profile(&token);
+    // Signed out, or in as someone else, while the request was running.
+    if CREDS.lock().access_token.as_ref() != Some(&token) {
+        return PollOutcome::Failed { retry_after: None };
+    }
 
     let mut s = STATE.lock();
     s.connected = true;
     s.connecting = false;
-    match (user, guilds) {
-        (Ok(u), Ok(g)) => {
-            s.user = Some(u);
-            s.guilds = g;
+    let outcome = match result {
+        Ok((user, guilds)) => {
+            s.user = Some(user);
+            s.guilds = guilds;
             s.error = None;
             s.has_data = true;
+            PollOutcome::Fetched
         }
-        (Err(e), _) | (_, Err(e)) => {
-            s.error = Some(e);
+        Err(e) => {
+            s.error = Some(e.message);
+            PollOutcome::Failed { retry_after: e.retry_after }
         }
-    }
+    };
     drop(s);
     emit_state(app);
+    outcome
+}
+
+/// How long until the next REST poll, and how long until a tile opening may
+/// bring it forward.
+fn rest_schedule(outcome: &PollOutcome) -> (Duration, Duration) {
+    match outcome {
+        PollOutcome::Fetched => (REST_INTERVAL, REST_FRESH),
+        PollOutcome::Failed { retry_after: None } => (REST_RETRY, Duration::ZERO),
+        PollOutcome::Failed { retry_after: Some(d) } => ((*d).max(REST_RETRY), *d),
+    }
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
@@ -361,8 +480,8 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
 
     let app2 = app.clone();
     thread::spawn(move || loop {
-        poll(&app2);
-        thread::sleep(Duration::from_secs(POLL_INTERVAL_SECS));
+        let (interval, quiet) = rest_schedule(&poll(&app2));
+        REST_WAKE.wait_out(interval, quiet);
     });
 }
 
@@ -430,6 +549,7 @@ pub async fn discord_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
             return Ok(());
         }
     } else {
+        RPC_WAKE.notify();
         // Kick a poll right away so the UI updates before the next tick.
         poll(&app);
     }
@@ -461,8 +581,11 @@ pub async fn discord_disconnect<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
     Ok(())
 }
 
+/// Called when a Discord tile opens, so it also asks the poll thread for fresh
+/// data (which it skips if what we have is recent).
 #[tauri::command]
 pub async fn discord_status() -> DiscordState {
+    REST_WAKE.notify();
     STATE.lock().clone()
 }
 
@@ -472,9 +595,10 @@ pub async fn discord_get_client_id() -> Option<String> {
 }
 
 /// Internal accessors so the RPC module (which lives in a sibling file) can
-/// piggyback on the same OAuth tokens without re-authenticating.
-pub fn current_access_token() -> Option<String> {
-    CREDS.lock().access_token.clone()
+/// piggyback on the same OAuth tokens without re-authenticating. The token
+/// itself comes from `ensure_token`.
+pub fn has_access_token() -> bool {
+    CREDS.lock().access_token.is_some()
 }
 
 pub fn current_client_id() -> Option<String> {
@@ -488,3 +612,42 @@ pub fn current_granted_scopes() -> Option<String> {
 // suppressed unused warnings on non-Windows fields
 #[allow(dead_code)]
 fn _silence(_: Arc<()>, _: Cursor<()>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retry_after_is_read_and_bounded() {
+        assert_eq!(parse_retry_after(Some("12")), Duration::from_secs(12));
+        assert_eq!(parse_retry_after(Some("0.4")), Duration::from_secs(1));
+        assert_eq!(parse_retry_after(Some("1.2")), Duration::from_secs(2));
+        assert_eq!(parse_retry_after(Some("9999999")), Duration::from_secs(3600));
+        assert_eq!(parse_retry_after(Some("NaN")), Duration::from_secs(60));
+        assert_eq!(parse_retry_after(None), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_tile_opening_cannot_cut_a_rate_limit_short() {
+        let limit = Duration::from_secs(300);
+        let limited = PollOutcome::Failed { retry_after: Some(limit) };
+        assert_eq!(rest_schedule(&limited), (limit, limit));
+        let brief = PollOutcome::Failed { retry_after: Some(Duration::from_secs(2)) };
+        assert_eq!(rest_schedule(&brief), (REST_RETRY, Duration::from_secs(2)));
+        // An offline launch must not leave the tile signed out for half an hour.
+        assert_eq!(rest_schedule(&PollOutcome::Failed { retry_after: None }).0, REST_RETRY);
+    }
+
+    #[test]
+    fn a_wake_sent_before_the_wait_is_not_lost_and_is_used_once() {
+        let wake = Wake::new();
+        wake.notify();
+        assert!(wake.wait(Duration::from_secs(5)));
+        assert!(!wake.wait(Duration::from_millis(10)));
+
+        wake.notify();
+        assert!(wake.wait_out(Duration::from_secs(5), Duration::ZERO));
+        wake.notify();
+        assert!(!wake.wait_out(Duration::from_millis(30), Duration::from_secs(5)), "still quiet");
+    }
+}
