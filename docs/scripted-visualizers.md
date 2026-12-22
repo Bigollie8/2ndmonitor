@@ -87,6 +87,12 @@ Add `"art": true` to the manifest to receive the album cover as `track.art`: a s
 
 Runtime errors surface as an overlay on the tile (and in the editor) with a line number, throttled to one per second. The visualizer keeps running — a bad frame doesn't kill the script.
 
+### 3D with the viz kit
+
+For WebGL2 pictures, start from [`docs/viz-kit/`](viz-kit/KIT.md) instead of a blank file. A bundle cannot import anything, so `kit.js` is a set of blocks to paste: context handling (with recovery after a driver reset), cameras, meshes, lighting, particles, bloom, smoothed audio, theme colours, and a governor that lowers quality before the picture stutters. `KIT.md` explains each block, the traps and the speed rules, and `bundles/polyhedra/` is a complete example. Always keep a 2D drawing for computers without WebGL2.
+
+To see and time a bundle in this repository without starting the app, use the capture lab: [`scripts/viz-lab/LAB.md`](../scripts/viz-lab/LAB.md).
+
 ## Sandbox guarantees
 
 - iframe `sandbox="allow-scripts"` (opaque origin — no storage, no cookies, no app bridge)
