@@ -40,15 +40,29 @@ pub async fn docker_list_containers() -> Result<DockerResult, String> {
         .map_err(|e| format!("join error: {e}"))
 }
 
+/// Where the CLI may be, in the order to try. An app started from the Dock
+/// gets `/usr/bin:/bin:/usr/sbin:/sbin` as its PATH, which never holds docker.
+fn candidates() -> Vec<String> {
+    let mut paths = vec!["docker".to_string()];
+    if cfg!(windows) {
+        // Docker Desktop default install.
+        paths.push(r"C:\Program Files\Docker\Docker\resources\bin\docker.exe".into());
+    }
+    if cfg!(target_os = "macos") {
+        paths.push("/usr/local/bin/docker".into());
+        paths.push("/opt/homebrew/bin/docker".into());
+        if let Ok(home) = std::env::var("HOME") {
+            paths.push(format!("{home}/.docker/bin/docker"));
+        }
+        paths.push("/Applications/Docker.app/Contents/Resources/bin/docker".into());
+    }
+    paths
+}
+
 fn list_containers_blocking() -> DockerResult {
-    let candidates = [
-        "docker",
-        // Docker Desktop default install on Windows.
-        r"C:\Program Files\Docker\Docker\resources\bin\docker.exe",
-    ];
-    for cmd in candidates {
+    for cmd in candidates() {
         let result = output_within(
-            hidden_command(cmd).args(["ps", "-a", "--format", "{{json .}}"]),
+            hidden_command(&cmd).args(["ps", "-a", "--format", "{{json .}}"]),
             DOCKER_TIMEOUT,
         );
         match result {
@@ -115,6 +129,16 @@ fn describe_failure(stderr: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::describe_failure;
+
+    /// Reads the file system only; the Docker engine is not contacted.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_installed_cli_is_found_without_the_shell_path() {
+        let installed = std::process::Command::new("/bin/zsh").args(["-lc", "command -v docker"]).output();
+        if installed.is_ok_and(|o| o.status.success()) {
+            assert!(super::candidates().iter().skip(1).any(|p| std::path::Path::new(p).exists()));
+        }
+    }
 
     #[test]
     fn every_wording_of_a_stopped_engine_is_recognised() {
