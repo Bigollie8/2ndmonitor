@@ -236,10 +236,11 @@ function describe(r: ConvergeResult, target: Rect, before: Rect, on: Display, di
 
 // ───────────────────────────── the real window ─────────────────────────────
 
-/** Logical px, as in tauri.conf.json. Lifted while filling, so that a bar
- *  display or a scaled portrait monitor smaller than this can still be covered. */
-const MIN_W = 480;
-const MIN_H = 360;
+/** Logical px, as in tauri.conf.json: narrower, and the top bar pushes the
+ *  window's own close button out of view. Lifted while filling, so that a
+ *  monitor smaller than this can still be covered. */
+const MIN_W = 860;
+const MIN_H = 480;
 
 const api = () => import('@tauri-apps/api/window');
 const current = async () => (await api()).getCurrentWindow();

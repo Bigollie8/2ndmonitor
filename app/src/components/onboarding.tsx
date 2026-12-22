@@ -77,7 +77,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         <div style={{ flex: 1 }} />
         <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
       </div>
-      <div style={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', position: 'relative', zIndex: 2, display: 'flex', alignItems: 'safe center', justifyContent: 'center', padding: 40 }}>
         {step === 0 && <OnbWelcome accent={accent} />}
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
         {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
