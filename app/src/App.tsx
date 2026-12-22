@@ -30,6 +30,7 @@ import {
 } from './state/layout';
 import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
+import { topOverlay, type OverlayKind } from './state/overlays';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
 import { isBundleTile, bundleIdOf } from './tiles/tileRegistry';
@@ -1219,6 +1220,38 @@ export default function App() {
     return () => { cancelled = true; un?.(); };
   }, []);
 
+  // Open state and Esc action for every panel in state/overlays.ts. Read by the
+  // key listener through a ref, so a panel missing from its deps cannot leave
+  // it acting on old state (Esc ignored four panels that way).
+  const openPanel = topOverlay({
+    settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
+    admin: showAdmin, profile: showProfile, market: showMarket,
+    library: showContentLibrary, community: showCommunity,
+  });
+  const openPanelRef = useRef(openPanel);
+  openPanelRef.current = openPanel;
+  const closePanel: Record<OverlayKind, () => void> = {
+    settings: () => setShowSettings(false),
+    onboarding: () => {
+      // Esc counts as "skip setup" — without marking done, the fresh-install
+      // auto-trigger would re-open onboarding on every launch.
+      setTweak('onboardingDone', true);
+      setShowOnboarding(false);
+    },
+    gallery: () => setShowGallery(false),
+    switcher: () => setShowSwitcher(false),
+    shortcuts: () => setShowShortcuts(false),
+    notifications: () => setShowNotifications(false),
+    admin: () => setShowAdmin(false),
+    profile: () => setShowProfile(false),
+    // The store owns its own Esc (it pops one browse level at a time and
+    // closes only at the root — see MarketView's capture-phase handler).
+    market: () => {},
+    library: () => setShowContentLibrary(false),
+    community: () => setShowCommunity(false),
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const cmd = e.metaKey || e.ctrlKey;
@@ -1284,34 +1317,16 @@ export default function App() {
         void toggleFullscreen();
       }
       else if (e.key === 'Escape') {
-        // The store is the topmost surface and owns its own Esc (it pops one
-        // browse level at a time and closes only at the root — see
-        // MarketView's capture-phase handler), so App must not also act.
-        if (showMarket) { /* MarketView owns Esc */ }
-        else if (showProfile) setShowProfile(false);
-        else if (showNotifications) setShowNotifications(false);
-        else if (showAdmin) setShowAdmin(false);
-        else if (showCommunity) setShowCommunity(false);
-        else if (showShortcuts) setShowShortcuts(false);
-        else if (showContentLibrary) setShowContentLibrary(false);
-        else if (showSettings) setShowSettings(false);
-        else if (showGallery) setShowGallery(false);
-        else if (showSwitcher) setShowSwitcher(false);
-        else if (showOnboarding) {
-          // Esc counts as "skip setup" — without marking done, the fresh-install
-          // auto-trigger would re-open onboarding on every launch.
-          setTweak('onboardingDone', true);
-          setShowOnboarding(false);
-        }
+        if (openPanelRef.current) closePanel[openPanelRef.current]();
         else if (editMode) setEditMode(false);
       }
       else if (!editing && !cmd && e.key === '?') {
         // Toggle the shortcut cheat sheet. Opens only when no other modal is
         // up (it would z-fight and confuse the Esc cascade); "?" again closes.
-        if (showShortcuts) {
+        if (openPanelRef.current === 'shortcuts') {
           e.preventDefault();
           setShowShortcuts(false);
-        } else if (!showContentLibrary && !showSettings && !showGallery && !showSwitcher && !showOnboarding) {
+        } else if (!openPanelRef.current) {
           e.preventDefault();
           setShowShortcuts(true);
         }
@@ -1336,7 +1351,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [showSwitcher, editMode, showOnboarding, showGallery, showSettings, showContentLibrary, showShortcuts, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
+  }, [editMode, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
     // Arrow-key nudge (0.8.4). Everything else it needs (live tiles, canvas,
     // top inset) is read through refs, because those are declared further down
     // the component body than this listener is bound.
@@ -1356,16 +1371,14 @@ export default function App() {
    *  the video.
    *
    *  Derived once rather than hand-enumerated at each call site: that list has
-   *  already been wrong twice (0.7.3 added `showSettings`; 0.8.1 found
-   *  `showSwitcher`, `showOnboarding` and `showShortcuts` still missing). Add
-   *  new overlays HERE and every consumer stays correct. Distinct from
-   *  `overlaysOpen` above, which is only the top-bar pin predicate. */
-  const anyOverlayOpen = showGallery || editMode || showContentLibrary
-    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts;
+   *  already been wrong three times. Add new overlays to state/overlays.ts and
+   *  every consumer stays correct. Distinct from `overlaysOpen` above, which
+   *  is only the top-bar pin predicate. */
+  const anyOverlayOpen = editMode || openPanel !== null;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
-    blocked: !tweaksHydrated || anyOverlayOpen || showProfile || showCommunity || showAdmin || showNotifications,
+    blocked: !tweaksHydrated || anyOverlayOpen,
     select: id => setTweak('activeProfileId', id), setScale: scale => setTweak('uiScale', scale),
   });
   const selectProfileManually = (id: string) => { automation.pause(); setTweak('activeProfileId', id); };
@@ -1374,7 +1387,7 @@ export default function App() {
   // when revealed (like the Windows taskbar) — CHROME_TOP_PX stays as-is.
   const topBarPinned = shouldPinTopBar({
     editMode, showSettings,
-    showContentLibrary: showContentLibrary || showMarket || showProfile || showCommunity || showAdmin,
+    showContentLibrary: showContentLibrary || showMarket || showProfile || showCommunity || showAdmin || showNotifications,
     showSwitcher, showOnboarding,
     showShortcuts, menuOpen: topBarMenuOpen,
   });
@@ -1396,7 +1409,7 @@ export default function App() {
   const activeOrientation = activeProfile[orientation];
   const layoutActionsRef = useRef<(direction: 'undo' | 'redo') => void>(() => {});
   layoutActionsRef.current = direction => {
-    if (showSwitcher || showSettings || showContentLibrary || showMarket || showOnboarding || showGallery || showProfile || showCommunity || showAdmin || showNotifications || showShortcuts) return;
+    if (openPanel) return;
     layoutHistory.move(activeProfile.id, orientation, direction);
   };
   const [checkpointNotice, setCheckpointNotice] = useState('');
