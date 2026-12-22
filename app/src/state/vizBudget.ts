@@ -40,7 +40,16 @@ export interface VizBudget extends VizPerfHint { maxPixels: number }
  *  is measured on real hardware the modes use only limits that cannot move by
  *  themselves: pixels, and the best level allowed. The candidates were 6 ms for
  *  Balanced and 3 ms for Battery and easing: see
- *  docs/performance/2026-12-22-companion-baseline.md. */
+ *  docs/performance/2026-12-22-companion-baseline.md.
+ *
+ *  Two things this table does NOT do today:
+ *  - `minLevel` reaches no bundle yet. Bundles only read the hint once the kit
+ *    governor block that understands it is installed in them
+ *    (scripts/viz-perf/govern-host-hint.mjs, built but not applied). Until then
+ *    Battery and easing act through the pixel limit, the pixel ratio and the
+ *    frame cap alone.
+ *  - Sending no budget does not hold a bundle's governor still. Each one still
+ *    moves on its own budget (5 to 9 ms), as it always has. */
 export const VIZ_BUDGETS: Readonly<Record<PerfMode, Readonly<VizBudget>>> = {
   battery:  { maxPixels: 1920 * 1080, budgetMs: 0, minLevel: 2 },
   balanced: { maxPixels: 2560 * 1440, budgetMs: 0, minLevel: 0 },

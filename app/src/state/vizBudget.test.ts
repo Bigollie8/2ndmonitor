@@ -16,6 +16,7 @@ test('a more careful mode never allows more than a less careful one', () => {
   const order = [VIZ_BUDGETS.battery, VIZ_BUDGETS.balanced, VIZ_BUDGETS.high, VIZ_BUDGETS.uncapped];
   for (let i = 1; i < order.length; i++) {
     assert.ok(cap(order[i - 1].maxPixels) <= cap(order[i].maxPixels));
+    // Says nothing while every budget is 0 (see the last test); it is here for when one is set.
     assert.ok(cap(order[i - 1].budgetMs) <= cap(order[i].budgetMs));
     assert.ok(order[i - 1].minLevel >= order[i].minLevel);
   }
