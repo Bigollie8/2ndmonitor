@@ -7,7 +7,7 @@
  *  up is a compile error. Edit mode is not in it: it is a canvas state that
  *  panels open on top of. */
 export const OVERLAY_ORDER = [
-  'settings', 'onboarding', 'gallery', 'switcher', 'shortcuts', 'notifications',
+  'closeChoice', 'settings', 'onboarding', 'gallery', 'switcher', 'shortcuts', 'notifications',
   'admin', 'profile', 'market', 'library', 'community',
 ] as const;
 
