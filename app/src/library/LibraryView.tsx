@@ -40,12 +40,14 @@ const SECTIONS: { id: LibrarySection; label: string }[] = [
  *  served both. Discovery lives in the Store now; this surface only manages. */
 export function LibraryView({
   accent, catalogRemoved, setCatalogRemoved,
-  onRemoveTileInstances, onAddTileInstance, onVisualizerRemoved, onClose, initialSection,
+  onRemoveTileInstances, placedIn, onAddTileInstance, onVisualizerRemoved, onClose, initialSection,
 }: {
   accent: string;
   catalogRemoved: string[];
   setCatalogRemoved: (next: string[]) => void;
   onRemoveTileInstances: (type: TileType) => void;
+  /** How many profiles have this tile placed. */
+  placedIn: (type: TileType) => number;
   onAddTileInstance: (type: TileType) => void;
   onVisualizerRemoved: (key: string) => void;
   onClose: () => void;
@@ -358,6 +360,7 @@ export function LibraryView({
               plan={rowPlanFor(item, data.appVersion)}
               accent={accent}
               glyph={glyphOf(item)}
+              placedIn={item.kind === 'tile' ? placedIn(tileInstanceType(item)!) : 0}
               busy={mutations.busyKeys.has(item.key)}
               disabled={mutations.anyBusy}
               onAction={(a) => handleAction(item, a)}

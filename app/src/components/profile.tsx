@@ -16,7 +16,7 @@ const CARD_PALETTE = [
 ];
 
 export function ProfileSwitcher({
-  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, orientation, onClose,
+  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, onDeleted, orientation, onClose,
 }: {
   availableTiles: string[] | null;
   automationPanel?: React.ReactNode;
@@ -25,6 +25,8 @@ export function ProfileSwitcher({
   activeProfileId: string;
   setActiveProfileId: (id: string) => void;
   setProfiles: (next: Profile[]) => void;
+  /** Called after a delete, so App can offer an undo. */
+  onDeleted: (profile: Profile, index: number, wasActive: boolean) => void;
   /** Which orientation setup export/import targets (0.9.8) — the one the
    *  user is looking at. */
   orientation: 'landscape' | 'portrait';
@@ -38,12 +40,14 @@ export function ProfileSwitcher({
 
   const deleteProfile = (id: string) => {
     if (profiles.length <= 1) return;
-    if (!window.confirm('Delete this profile? Its layout will be lost.')) return;
+    const index = profiles.findIndex((p) => p.id === id);
+    if (index < 0) return;
     const next = profiles.filter((p) => p.id !== id);
     setProfiles(next);
     if (id === activeProfileId) {
       setActiveProfileId(next[0]!.id);
     }
+    onDeleted(profiles[index]!, index, id === activeProfileId);
   };
 
   const createProfile = () => {

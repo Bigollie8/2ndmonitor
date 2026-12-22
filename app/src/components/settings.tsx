@@ -15,7 +15,7 @@ import { redactLocation, REDACTED_TEXT } from '../state/streamer';
 import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
 import { useVizStyles } from './useVizStyles';
-import { defaultBookmarks, type Bookmark } from './browser-player';
+import { type Bookmark } from './browser-player';
 import { isTauri } from '../state/tauri';
 import { IS_MAC } from '../state/platform';
 import {
@@ -155,7 +155,7 @@ interface PaneDef {
 
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
-  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onExportSettings, onImportSettings, onClose,
+  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onClose,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
@@ -174,6 +174,8 @@ export function SettingsWindow({
   onOpenCommunity?: () => void;
   onReplayOnboarding: () => void;
   onResetLayout: () => void;
+  /** Swaps the bookmark list for the defaults (App offers an undo). */
+  onRestoreBookmarks: () => void;
   onExportSettings?: () => void;
   onImportSettings?: () => void;
   onClose: () => void;
@@ -568,6 +570,7 @@ export function SettingsWindow({
               bookmarks={v.videoBookmarks}
               setEnabled={(x) => set('videoEnabled', x)}
               setBookmarks={(next) => set('videoBookmarks', next)}
+              onRestoreDefaults={onRestoreBookmarks}
               accent={accent}
             />
           ),
@@ -1237,11 +1240,12 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
 
 const BOOKMARK_PALETTE = ['#fb7185', '#60a5fa', '#a78bfa', '#facc15', '#7cf5d4', '#fb923c', '#22c55e', '#ec4899'];
 
-function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent }: {
+function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, onRestoreDefaults, accent }: {
   enabled: boolean;
   bookmarks: Bookmark[];
   setEnabled: (v: boolean) => void;
   setBookmarks: (next: Bookmark[]) => void;
+  onRestoreDefaults: () => void;
   accent: string;
 }) {
   const [draftName, setDraftName] = useState('');
@@ -1267,7 +1271,6 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
     setDraftName(''); setDraftUrl(''); setDraftLetters('');
   };
   const remove = (id: string) => setBookmarks(bookmarks.filter((b) => b.id !== id));
-  const restore = () => setBookmarks(defaultBookmarks());
 
   const canEnable = bookmarks.length > 0;
   const canAdd = !!draftName.trim() && !!draftUrl.trim() && /^https?:\/\//i.test(draftUrl.trim());
@@ -1361,7 +1364,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
         </div>
       </div>
       <button
-        onClick={restore}
+        onClick={onRestoreDefaults}
         style={{
           fontSize: 10.5, color: 'rgba(255,255,255,0.45)', background: 'transparent',
           border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',

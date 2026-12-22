@@ -19,7 +19,6 @@ import {
   rectsOverlap,
   addInstance,
   removeInstance,
-  removeTilesOfType,
   updateInstance,
   remapRetiredTileType,
   repairPileTiles,
@@ -63,6 +62,9 @@ import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { PhoneDashboard } from './phone/PhoneDashboard';
 import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
+import { UndoToast, type UndoOffer } from './components/UndoToast';
+import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
+import { withoutRemoval } from './state/removedContent';
 import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
@@ -81,6 +83,7 @@ import {
   bundleIdOf as vizBundleIdOf,
   isBundleMode as isVizBundleMode,
 } from './state/contentRegistry';
+import { TILE_META } from './state/tileMeta';
 import { markSeedSettled } from './state/seedStatus';
 import { catalogKey } from './state/catalog';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
@@ -654,6 +657,12 @@ export default function App() {
   // the next plain open starts at Discover.
   const [marketPresets, setMarketPresets] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // One undo on offer at a time (Hide in the Library, a deleted profile,
+  // restored bookmarks). Its closure must read live state, not the state from
+  // when the offer was made.
+  const [undoOffer, setUndoOffer] = useState<UndoOffer | null>(null);
+  const liveTweaksRef = useRef(t);
+  liveTweaksRef.current = t;
   // Auto-hide top bar (0.6.7 §3). `topBarRevealed` is true while the pointer
   // is holding the bar open — set on reveal-strip or bar pointerenter,
   // cleared on bar pointerleave.
@@ -2069,6 +2078,13 @@ export default function App() {
             activeProfileId={t.activeProfileId}
             setActiveProfileId={selectProfileManually}
             setProfiles={(next) => setProfiles(next)}
+            onDeleted={(profile, index, wasActive) => setUndoOffer({
+              message: `Deleted the profile “${profile.name}”`,
+              undo: () => {
+                setProfiles(reinsertProfile(liveTweaksRef.current.profiles, profile, index));
+                if (wasActive) selectProfileManually(profile.id);
+              },
+            })}
             orientation={orientation}
             onClose={() => setShowSwitcher(false)}
           />
@@ -2156,12 +2172,21 @@ export default function App() {
             accent={accent}
             catalogRemoved={t.catalogRemoved}
             setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
-            onRemoveTileInstances={(type) => setProfiles(t.profiles.map((p) => ({
-              ...p,
-              landscape: { tiles: removeTilesOfType(p.landscape.tiles, type) },
-              portrait: { tiles: removeTilesOfType(p.portrait.tiles, type) },
-              ...(p.phone ? { phone: { tiles: p.phone.tiles.filter((pt) => pt.type !== type) } } : {}),
-            })))}
+            placedIn={(type) => profilesUsing(t.profiles, type)}
+            onRemoveTileInstances={(type) => {
+              const { profiles, removed } = stripTileType(liveTweaksRef.current.profiles, type);
+              if (removed.length) setProfiles(profiles);
+              // A bundle's folder is deleted too, so putting the tiles back
+              // would leave empty frames — only built-ins can be undone here.
+              if (isBundleTile(type)) return;
+              setUndoOffer({
+                message: `${TILE_META[type].label} hidden${removed.length ? ' and removed from your profiles' : ''}`,
+                undo: () => {
+                  setTweak('catalogRemoved', withoutRemoval(liveTweaksRef.current.catalogRemoved, catalogKey('tile', type)));
+                  if (removed.length) setProfiles(reinsertTiles(liveTweaksRef.current.profiles, removed));
+                },
+              });
+            }}
             onAddTileInstance={addTileInstance}
             onVisualizerRemoved={onVisualizerRemoved}
             onClose={() => setShowContentLibrary(false)}
@@ -2281,6 +2306,19 @@ export default function App() {
           // Close Settings and drop into edit mode so the empty canvas lands
           // with the "+ Add tile" picker one click away.
           onResetLayout={() => { resetLayout(); setShowSettings(false); setEditMode(true); }}
+          onRestoreBookmarks={() => {
+            const previous = t.videoBookmarks;
+            const defaults = defaultBookmarks();
+            setTweak('videoBookmarks', defaults);
+            setUndoOffer({
+              message: 'Bookmarks replaced with the defaults',
+              // Keep anything added since; drop only what the restore put in.
+              undo: () => setTweak('videoBookmarks', [
+                ...previous,
+                ...liveTweaksRef.current.videoBookmarks.filter((b) => ![...previous, ...defaults].some((x) => x.id === b.id)),
+              ]),
+            });
+          }}
           onExportSettings={async () => {
             try {
               const { invoke } = await import('@tauri-apps/api/core');
@@ -2309,6 +2347,7 @@ export default function App() {
       {t.perfDebug && <PerfDebugHUD />}
       {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={() => setF11Report(null)} />}
 
+      {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
       <UpdateToast accent={accent} />
     </div>
   );
