@@ -15,7 +15,7 @@
 //! ships with the feature rather than after it, because a public comment
 //! surface without any of it is not something that can responsibly exist.
 
-use crate::auth::{bearer_user, client_ip, rate_ok};
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::db::now;
 use crate::state::AppState;
 use axum::extract::{Query, State};
@@ -120,7 +120,7 @@ pub async fn post(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user = bearer_user(&state, &headers).map_err(|s| (s, "auth required".to_string()))?;
-    if !rate_ok(&state, &client_ip(&headers), "comment") {
+    if !rate_ok(&state, &user_key(user), "comment") {
         return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
     }
     let bundle_id = body.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -234,7 +234,7 @@ pub async fn report(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user = bearer_user(&state, &headers).map_err(|s| (s, "auth required".to_string()))?;
-    if !rate_ok(&state, &client_ip(&headers), "report") {
+    if !rate_ok(&state, &user_key(user), "report") {
         return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
     }
     let kind = body.get("targetKind").and_then(Value::as_str).unwrap_or("");

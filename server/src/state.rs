@@ -1,6 +1,10 @@
 //! Shared state + configuration. Every optional capability is driven by an
 //! env var and degrades gracefully when absent (see README):
 //!   PORT               listen port (default 8787)
+//!   BIND_ADDR          address to listen on (default 127.0.0.1, so nothing
+//!                      outside the machine reaches it except via a proxy)
+//!   TRUSTED_PROXIES    comma-separated addresses or ranges whose
+//!                      X-Forwarded-For is believed (default: loopback)
 //!   SERVER_DATA_DIR    sqlite db + signing key location (default ./data)
 //!   ADMIN_TOKEN        bearer token for /admin — unset ⇒ admin endpoints 403
 //!   ANTHROPIC_API_KEY  enables the AI review pipeline step
@@ -9,13 +13,15 @@
 
 use parking_lot::Mutex;
 use rusqlite::Connection;
-use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 #[derive(Clone)]
 pub struct Config {
     pub port: u16,
+    pub bind_addr: std::net::IpAddr,
+    /// See limits.rs. Wrong in one direction it lets callers dodge every
+    /// limit; in the other, all visitors share a single one.
+    pub trusted_proxies: Vec<crate::limits::Net>,
     pub data_dir: std::path::PathBuf,
     pub admin_token: Option<String>,
     pub anthropic_api_key: Option<String>,
@@ -35,6 +41,19 @@ impl Config {
     pub fn from_env() -> Self {
         Config {
             port: std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8787),
+            // A typo here must stop the server, not silently become a default
+            // that is reachable from somewhere it should not be.
+            bind_addr: std::env::var("BIND_ADDR")
+                .unwrap_or_else(|_| "127.0.0.1".into())
+                .trim()
+                .parse()
+                .expect("BIND_ADDR must be an IP address"),
+            trusted_proxies: std::env::var("TRUSTED_PROXIES")
+                .unwrap_or_else(|_| "127.0.0.0/8,::1".into())
+                .split(',')
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| crate::limits::Net::parse(s).unwrap_or_else(|e| panic!("TRUSTED_PROXIES: {e}")))
+                .collect(),
             data_dir: std::env::var("SERVER_DATA_DIR").unwrap_or_else(|_| "./data".into()).into(),
             admin_token: std::env::var("ADMIN_TOKEN").ok().filter(|s| !s.is_empty()),
             anthropic_api_key: std::env::var("ANTHROPIC_API_KEY").ok().filter(|s| !s.is_empty()),
@@ -58,6 +77,8 @@ impl Config {
     pub fn test() -> Self {
         Config {
             port: 0,
+            bind_addr: std::net::Ipv4Addr::LOCALHOST.into(),
+            trusted_proxies: vec![crate::limits::Net::parse("127.0.0.1").expect("loopback")],
             data_dir: std::env::temp_dir().join("hub-marketplace-test"),
             admin_token: Some("test-admin".into()),
             anthropic_api_key: None,
@@ -76,8 +97,8 @@ pub type ReviewFn = Arc<dyn Fn(&str, &str, Option<&str>) -> Option<String> + Sen
 pub struct AppState {
     pub db: Arc<Mutex<Connection>>,
     pub cfg: Config,
-    /// (ip, route) -> hit timestamps within the window.
-    pub limiter: Arc<Mutex<HashMap<(String, String), Vec<Instant>>>>,
+    /// (caller, route) -> hit timestamps within the window. See limits.rs.
+    pub limiter: Arc<Mutex<crate::limits::Hits>>,
     /// ed25519 signing key seed (32 bytes). Loaded/generated at startup.
     pub signing_seed: [u8; 32],
     /// AI reviewer: (manifest, code, prev_code) -> ai_report JSON. None = skip.

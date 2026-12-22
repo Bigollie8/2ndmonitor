@@ -9,7 +9,7 @@
 //! the same `abc***` shape `index.rs` uses for bundle authors, so there is no
 //! endpoint anywhere that can serialize a raw address.
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::handle::validate as validate_handle;
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -94,6 +94,9 @@ pub async fn claim_handle(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".to_string()))?;
+    if !rate_ok(&state, &user_key(user_id), "handle") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
     let raw = body.get("handle").and_then(Value::as_str).unwrap_or("");
     let handle = validate_handle(raw).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 

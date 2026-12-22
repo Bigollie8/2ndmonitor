@@ -24,6 +24,7 @@ pub mod roles;
 pub mod social;
 pub mod staff;
 pub mod keys;
+pub mod limits;
 pub mod manifest;
 pub mod media;
 pub mod presets;
@@ -109,6 +110,7 @@ pub fn router(state: AppState) -> Router {
                     axum::http::header::AUTHORIZATION,
                 ]),
         )
+        .layer(axum::middleware::from_fn_with_state(state.clone(), limits::middleware))
         .with_state(state)
 }
 

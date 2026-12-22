@@ -19,7 +19,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::AppState;
 
 /// 256 KB per preset — a large Butterchurn JSON is ~50 KB.
@@ -84,6 +84,9 @@ pub async fn put(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user = bearer_user(&state, &headers).map_err(|s| (s, "sign in first".to_string()))?;
+    if !rate_ok(&state, &user_key(user), "preset") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".to_string()));
+    }
     let file = body.get("file").and_then(Value::as_str).unwrap_or("");
     if !valid_file_name(file) {
         return Err((StatusCode::BAD_REQUEST, "invalid preset filename".to_string()));

@@ -12,8 +12,10 @@ async fn main() {
     println!("index signing pubkey: {}", hub_marketplace::keys::pubkey_hex(&seed));
     let state = build_state(cfg.clone(), conn, seed);
 
-    let addr = std::net::SocketAddr::from(([0, 0, 0, 0], cfg.port));
+    let addr = std::net::SocketAddr::from((cfg.bind_addr, cfg.port));
     println!("hub-marketplace listening on http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await.expect("bind");
-    axum::serve(listener, router(state)).await.expect("serve");
+    // Handlers learn who is calling from the connection itself; see limits.rs.
+    let app = router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, app).await.expect("serve");
 }

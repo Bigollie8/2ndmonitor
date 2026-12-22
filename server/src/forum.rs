@@ -18,7 +18,7 @@ use axum::Json;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
-use crate::auth::{bearer_user, client_ip, rate_ok};
+use crate::auth::{bearer_user, client_ip, rate_ok, user_key};
 use crate::AppState;
 
 pub const MAX_TITLE: usize = 120;
@@ -116,6 +116,9 @@ pub async fn create_topic(
         return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
     }
     let user = require_handle(&state, &headers)?;
+    if !rate_ok(&state, &user_key(user), "topics") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
     let title = body.get("title").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let text = body.get("body").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let bundle = body.get("bundleId").and_then(|v| v.as_str()).map(|s| s.to_string());
@@ -199,6 +202,9 @@ pub async fn create_reply(
         return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
     }
     let user = require_handle(&state, &headers)?;
+    if !rate_ok(&state, &user_key(user), "replies") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
     let topic = body.get("topicId").and_then(|v| v.as_i64())
         .ok_or((StatusCode::BAD_REQUEST, "topicId required".to_string()))?;
     let text = body.get("body").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();

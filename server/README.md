@@ -7,7 +7,7 @@ The marketplace backend for Second-Monitor Hub: author accounts, bundle submissi
 ```sh
 cd server
 ADMIN_TOKEN=pick-something cargo run
-# → hub-marketplace listening on http://0.0.0.0:8787
+# → hub-marketplace listening on http://127.0.0.1:8787
 # → index signing pubkey: <hex>   ← paste this into the app's Settings later
 ```
 
@@ -18,6 +18,8 @@ That's a fully working marketplace: registration returns verification links in t
 | Var | Required | Effect when unset |
 |---|---|---|
 | `PORT` | no (8787) | — |
+| `BIND_ADDR` | no (`127.0.0.1`) | Only this machine can connect. Set `0.0.0.0` in a container, or the bridge address (`172.17.0.1`) when the reverse proxy is a container and this is not |
+| `TRUSTED_PROXIES` | behind a proxy that is not on loopback (`127.0.0.0/8,::1`) | Comma-separated addresses or ranges whose `X-Forwarded-For` is believed. **If your proxy is missing from it, all visitors share one rate limit** (the log says so once) |
 | `SERVER_DATA_DIR` | no (`./data`) | Holds `marketplace.db` + `signing.key` |
 | `ADMIN_TOKEN` | for reviewing | Admin endpoints return 403 — nothing can be approved |
 | `ANTHROPIC_API_KEY` | no | AI review skipped; queue is human-only |
@@ -43,6 +45,9 @@ Submission body: `{kind: "preset"|"visualizer"|"tile", manifest: "<json string>"
    [Service]
    ExecStart=/opt/hub-marketplace/hub-marketplace
    Environment=SERVER_DATA_DIR=/var/lib/hub-marketplace
+   # Only when the reverse proxy runs in a container on this machine:
+   Environment=BIND_ADDR=172.17.0.1
+   Environment=TRUSTED_PROXIES=172.16.0.0/12
    Environment=ADMIN_TOKEN=<long random string>
    Environment=ANTHROPIC_API_KEY=<optional>
    Restart=on-failure

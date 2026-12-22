@@ -8,7 +8,7 @@
 //! Ratings are public, unsigned browse data — same trust tier as download
 //! counts.
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::db::now;
 use crate::state::AppState;
 use axum::extract::State;
@@ -47,6 +47,9 @@ pub async fn rate(
     Json(body): Json<RateBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".into()))?;
+    if !rate_ok(&state, &user_key(user_id), "rate") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
     let stars = validate_stars(&body.stars).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     let db = state.db.lock();

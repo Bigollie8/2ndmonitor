@@ -13,6 +13,7 @@
 //! control the marketplace has.
 
 use crate::db::{now, rand_token};
+pub use crate::limits::{client_ip, rate_ok, user_key};
 use crate::state::AppState;
 use argon2::password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::Argon2;
@@ -21,34 +22,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
 
 const SESSION_TTL: i64 = 30 * 24 * 3600;
 const EMAIL_TOKEN_TTL: i64 = 24 * 3600;
-const RATE_WINDOW: Duration = Duration::from_secs(60);
-const RATE_MAX: usize = 10;
-
-pub fn client_ip(headers: &HeaderMap) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.split(',').next().unwrap_or("").trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "unknown".into())
-}
-
-/// True when this (ip, route) is within budget; records the hit.
-pub fn rate_ok(state: &AppState, ip: &str, route: &str) -> bool {
-    let mut map = state.limiter.lock();
-    let hits = map.entry((ip.to_string(), route.to_string())).or_default();
-    let cutoff = Instant::now() - RATE_WINDOW;
-    hits.retain(|t| *t > cutoff);
-    if hits.len() >= RATE_MAX {
-        return false;
-    }
-    hits.push(Instant::now());
-    true
-}
 
 /// Resolve `Authorization: Bearer <token>` to a user id.
 pub fn bearer_user(state: &AppState, headers: &HeaderMap) -> Result<i64, StatusCode> {
@@ -279,6 +255,16 @@ pub async fn login(
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     let email = body.email.trim().to_lowercase();
+    if email.len() > 254 {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+    // Wrong passwords for one account from one place, on top of the limit
+    // above. Per place, not per account alone: that would let anybody lock
+    // somebody else out by guessing badly on purpose.
+    let guesser = format!("{}|{email}", client_ip(&headers));
+    if !crate::limits::within(&state, &guesser, "login-failed") {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
     let (user_id, hash, verified): (i64, String, i64) = state
         .db
         .lock()
@@ -287,14 +273,21 @@ pub async fn login(
             [&email],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
-        .map_err(|_| StatusCode::UNAUTHORIZED)?;
+        .map_err(|_| {
+            // Counted like any other failure, or being cut off after ten
+            // guesses would itself reveal which addresses have an account.
+            crate::limits::record(&state, &guesser, "login-failed");
+            StatusCode::UNAUTHORIZED
+        })?;
     let parsed = PasswordHash::new(&hash).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
     if Argon2::default()
         .verify_password(body.password.as_bytes(), &parsed)
         .is_err()
     {
+        crate::limits::record(&state, &guesser, "login-failed");
         return Err(StatusCode::UNAUTHORIZED);
     }
+    crate::limits::forget(&state, &guesser, "login-failed");
     if verified == 0 {
         return Err(StatusCode::FORBIDDEN);
     }

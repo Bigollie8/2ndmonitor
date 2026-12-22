@@ -2,7 +2,7 @@
 //! the entire review for pure data); visualizers/tiles land in the pending
 //! queue for the AI report + human decision.
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::db::{db_err, now};
 use crate::manifest::{validate, validate_view_spec, Perm};
 use crate::state::AppState;
@@ -10,6 +10,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use base64::Engine;
+use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -153,12 +154,43 @@ fn validate_layout(v: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// How many submissions an account gets, counted from the rows themselves so
+/// a restart does not reset it and a refused attempt does not use one up.
+const SUBMIT_QUOTA: &[(i64, i64, &str)] = &[(3600, 10, "an hour"), (86_400, 50, "a day")];
+
+fn check_quota(db: &rusqlite::Connection, author_id: i64) -> Result<(), (StatusCode, String)> {
+    for (window, max, per) in SUBMIT_QUOTA {
+        // The one that has to age out before there is room again.
+        let blocking: Option<i64> = db
+            .query_row(
+                "SELECT created_at FROM bundles WHERE author_id = ?1 AND created_at > ?2
+                 ORDER BY created_at DESC LIMIT 1 OFFSET ?3",
+                rusqlite::params![author_id, now() - window, max - 1],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| (db_err("checking a submission quota")(e), "try again later".to_string()))?;
+        if let Some(at) = blocking {
+            crate::limits::set_retry_after((at + window - now()).max(1) as u64);
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                format!("you can publish {max} things {per} -- try again later"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub async fn submit(
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<SubmitBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let author_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".into()))?;
+
+    if !rate_ok(&state, &user_key(author_id), "submit") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
 
     // A handle is required to publish. Published work carries attribution on
     // every card and inside the signed index, and "oli***" is not attribution
@@ -173,6 +205,10 @@ pub async fn submit(
     // Staff publish the first-party catalogue, hundreds of bundles from one
     // account. Resolved before any lock is held, like bearer_user.
     let staff = crate::roles::role_of(&state, author_id) >= crate::roles::Role::Moderator;
+
+    if !staff {
+        check_quota(&state.db.lock(), author_id)?;
+    }
 
     let validated = validate(&body.kind, &body.manifest)
         .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
