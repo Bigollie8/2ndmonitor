@@ -35,7 +35,7 @@ const TAG_RE = /^[a-z0-9-]{1,24}$/;
 
 const CATEGORIES = {
   tile: ['media', 'system', 'weather', 'productivity', 'ambient', 'integrations'],
-  visualizer: ['spectrum', 'wave', 'scene', 'engine'],
+  visualizer: ['spectrum', 'wave', 'ambient', 'scene', 'engine', 'meter'],
   preset: ['milkdrop'],
 };
 

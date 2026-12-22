@@ -26,6 +26,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   media: 'Media', system: 'System', weather: 'Weather & sky',
   productivity: 'Productivity', ambient: 'Ambient', integrations: 'Integrations',
   spectrum: 'Spectrum', wave: 'Waveform', scene: 'Scenes', engine: 'Engines',
+  meter: 'Meters',
 };
 
 /** Counts are computed through `filterItems` itself, so a row's number can
