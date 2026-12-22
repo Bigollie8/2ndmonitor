@@ -9,7 +9,8 @@ import { WEATHER_POLL_MS } from './weatherView';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const HISTORY_LEN = 40;
+/** One sample a second: the charts show the last minute. */
+const HISTORY_LEN = 60;
 
 function emptyHistory(): SysmonHistory {
   const zeros = (n: number) => Array.from({ length: HISTORY_LEN }, () => n);
@@ -50,9 +51,9 @@ function startMockSysmon(onSample: (s: SysmonSample) => void): () => void {
       net_sub: '↑0.4 MB/s · Wi-Fi',
       top: [
         { name: 'chrome.exe', cpu: 12.4 },
-        { name: 'Hub.exe', cpu: 1.2 },
-        { name: 'Discord.exe', cpu: 3.1 },
         { name: 'Code.exe', cpu: 4.7 },
+        { name: 'Discord.exe', cpu: 3.1 },
+        { name: 'Hub.exe', cpu: 1.2 },
       ],
       app: { cpu: 1.5 + Math.random() * 2, ram_mb: 130 + Math.random() * 30, gpu: 2 + Math.random() * 4 },
       temps: [

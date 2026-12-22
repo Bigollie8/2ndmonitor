@@ -19,7 +19,7 @@ import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../s
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
 import { Slider } from './Slider';
-import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { busiestMetric, loadColor, numberSteps, sysmonLayout, type SysmonMetric } from '../state/sysmonView';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
@@ -1457,125 +1457,238 @@ export function NotesTile({
 }
 
 // ── Sysmon ───────────────────────────────────────────────────────────────────
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+/** A reading that counts to its next value when it jumps, over about 300 ms.
+ *  Written to the element directly, so the tile renders once per sample. */
+function LiveNumber({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRef(text);
+  useLayoutEffect(() => {
+    const steps = numberSteps(shown.current, text);
+    shown.current = text;
+    if (!steps.length || isAppHidden() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let i = 0;
+    const show = () => {
+      if (ref.current) ref.current.textContent = steps[i]!;
+      if (++i >= steps.length) window.clearInterval(id);
+    };
+    const id = window.setInterval(show, 60);
+    show();
+    return () => {
+      window.clearInterval(id);
+      if (ref.current) ref.current.textContent = text;
+    };
+  }, [text]);
+  return <span ref={ref}>{text}</span>;
+}
+
+interface Metric {
+  id: SysmonMetric;
+  name: string;
+  value: string;
+  sub: string;
+  data: number[];
+  color: string;
+  /** 0..1, or null for the network, which has no ceiling to be near. */
+  load: number | null;
+  /** (0.9.2) Big and beside the value: at the bottom it was easy to miss.
+   *  Absent reading → nothing, never "0°". */
+  temp: TempDisplay | null;
+}
+
+/** The metric's name, and the way to and from its large view. */
+function MetricName({ m, focused, onFocus }: { m: Metric; focused?: boolean; onFocus: (id: SysmonMetric) => void }) {
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onFocus(m.id); }}
+      aria-pressed={!!focused}
+      title={focused ? 'Show everything' : `Show only ${m.name}`}
+      style={{
+        background: 'none', border: 'none', padding: 0, cursor: 'pointer', flexShrink: 0,
+        fontSize: 10, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: MONO,
+      }}
+    >{m.name}{focused ? ' ×' : ''}</button>
+  );
+}
+
+const eased = 'color 400ms, stroke 400ms';
+
+function MetricCell({ m, variant, tight, onFocus }: {
+  m: Metric;
+  /** row: a slice of a short, wide tile. card: a small box. panel: a large
+   *  box with a scale on its chart. */
+  variant: 'row' | 'card' | 'panel';
+  /** Short of room: smaller numbers in a row, no scale on a panel's chart. */
+  tight: boolean;
+  onFocus: (id: SysmonMetric) => void;
+}) {
+  const warn = m.load === null ? null : loadColor(m.load);
+  const row = variant === 'row';
+  return (
+    <div
+      // In edit mode a click only selects the tile.
+      onClick={(e) => { if (!e.currentTarget.closest('[data-tile-editing]')) onFocus(m.id); }}
+      style={{
+        flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', cursor: 'pointer',
+        display: 'flex', flexDirection: 'column', gap: row ? 6 : 4,
+        ...(row
+          ? null
+          : { padding: variant === 'panel' ? '10px 12px' : 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }),
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: row ? 'flex-start' : 'space-between', gap: row ? 6 : 8, minHeight: row ? undefined : 18, whiteSpace: 'nowrap' }}>
+        <MetricName m={m} onFocus={onFocus} />
+        {row && <span style={{ fontSize: tight ? 14 : 18, fontWeight: 700, color: warn ?? '#fff', transition: eased, fontFamily: MONO, lineHeight: 1 }}><LiveNumber text={m.value} /></span>}
+        {!row && m.temp && <span style={{ fontSize: 13, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO }}>{m.temp.text}</span>}
+      </div>
+      {row
+        ? m.temp && <div style={{ fontSize: 15, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>
+        : <div style={{ fontSize: variant === 'panel' ? 28 : 22, fontWeight: 700, color: warn ?? '#fff', transition: eased, fontFamily: MONO, lineHeight: 1.05, flexShrink: 0, ...ellipsis }}><LiveNumber text={m.value} /></div>}
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <MetricChart m={m} color={warn ?? m.color} scale={variant === 'panel' && !tight} />
+      </div>
+      <div style={{ fontSize: 10, color: 'var(--text-muted)', flexShrink: 0, ...ellipsis }}>{m.sub}</div>
+    </div>
+  );
+}
+
+function MetricChart({ m, color, scale }: { m: Metric; color: string; scale: boolean }) {
+  const mark: React.CSSProperties = { position: 'absolute', fontSize: 9, lineHeight: 1, color: 'var(--text-muted)', fontFamily: MONO };
+  return (
+    <div style={{ position: 'absolute', inset: 0 }}>
+      {scale && [0, 50, 100].map((y) => (
+        <div key={y} style={{ position: 'absolute', left: 0, right: 0, top: `${y}%`, height: 1, background: 'rgba(255,255,255,0.06)' }} />
+      ))}
+      <Sparkline data={m.data} color={color} height="100%" />
+      {scale && m.load !== null && <span style={{ ...mark, right: 0, top: 3 }}>100%</span>}
+      {scale && <span style={{ ...mark, left: 0, bottom: 3 }}>1 min ago</span>}
+    </div>
+  );
+}
+
+/** One metric with the whole tile to itself. */
+function MetricFocus({ m, w, h, pinned, onFocus }: {
+  m: Metric; w: number; h: number; pinned: boolean; onFocus: (id: SysmonMetric) => void;
+}) {
+  const color = (m.load === null ? null : loadColor(m.load)) ?? m.color;
+  const size = Math.max(40, Math.min(h, w * 0.48, 180));
+  const r = size / 2 - 5;
+  const length = 2 * Math.PI * r;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', height: '100%' }}>
+      {m.load !== null && (
+        <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+          <svg width={size} height={size} aria-hidden style={{ display: 'block', transform: 'rotate(-90deg)' }}>
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={7} />
+            <circle
+              cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round"
+              strokeDasharray={`${Math.max(0.01, Math.min(1, m.load)) * length} ${length}`} style={{ transition: eased }}
+            />
+          </svg>
+          <div style={{
+            position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: size * 0.25, fontWeight: 700, color: '#fff', fontFamily: MONO, letterSpacing: '-0.04em',
+          }}><LiveNumber text={m.value} /></div>
+        </div>
+      )}
+      <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', gap: 5 }}>
+        <MetricName m={m} focused={pinned} onFocus={onFocus} />
+        {m.load === null && <div style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: MONO, lineHeight: 1, maxWidth: '100%', ...ellipsis }}>{m.value}</div>}
+        {m.temp && <div style={{ fontSize: 17, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>}
+        <div title={m.sub} style={{ fontSize: 10, color: 'var(--text-muted)', maxWidth: '100%', ...ellipsis }}>{m.sub}</div>
+        {w >= 260 && h >= 80 && (
+          <div style={{ flex: 1, alignSelf: 'stretch', minHeight: 0, position: 'relative' }}>
+            <MetricChart m={m} color={color} scale={h >= 150} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The four busiest processes; Rust sends them busiest first. */
+function TopProcesses({ top, accent }: { top: { name: string; cpu: number }[]; accent: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+      <div style={{ fontSize: 10, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Top processes</div>
+      {top.length === 0 && <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>—</div>}
+      {top.slice(0, 4).map((p, i) => (
+        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10.5, fontFamily: MONO, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
+          <span style={ellipsis}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Density; accent: string; accent2: string; tempUnit: TempUnit }) {
   // Subscribes itself so the 1Hz sample stream re-renders only this tile,
   // not the App root that used to own the subscription.
-  const history = useSysmon();
-  // Phone card (src/phone/tileBox.tsx): 2×2 metric grid + process list
-  // instead of five side-by-side columns. Null on the desktop.
-  const box = useTileBox();
-  const narrow = !!box && box.w < NARROW_W;
-  // `temp` (0.9.2): the part's temperature as big bold glanceable text right
-  // under the usage figure — the tester feedback was that the bottom chip
-  // strip was easy to miss entirely. Absent reading → no line, never "0°".
-  const Cell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '0 14px', borderRight: '1px solid rgba(255,255,255,0.05)' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{k}</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>{v}</span>
-      </div>
-      {temp && (
-        <div style={{ fontSize: 15, fontWeight: 700, color: temp.color, fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>
-          {temp.text}
-        </div>
-      )}
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <Sparkline data={data} color={color} height="100%" />
-      </div>
-      <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{sub}</div>
-    </div>
-  );
-  const top = history.latest.top.slice(0, 4);
-  const cpuTemp = tempDisplayFor(history.latest.temps, 'CPU', tempUnit);
-  const gpuTemp = tempDisplayFor(history.latest.temps, 'GPU', tempUnit);
-  // The strip keeps the non-CPU/GPU parts (Board/drives) so nothing is lost.
-  const tempChips = tempsToChips(stripReadings(history.latest.temps), tempUnit);
-  const watts = formatWatts(history.latest.power_watts);
-  if (narrow) {
-    const mono = '"JetBrains Mono", ui-monospace, monospace';
-    const NarrowCell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: mono }}>{k}</span>
-          {temp && <span style={{ fontSize: 13, fontWeight: 700, color: temp.color, fontFamily: mono }}>{temp.text}</span>}
-        </div>
-        <span style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: mono, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v}</span>
-        <div style={{ height: 26 }}><Sparkline data={data} color={color} height="100%" /></div>
-        <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
-      </div>
-    );
-    return (
-      <HFTile title="System · live" density={density}
-              headRight={watts ? <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)', fontFamily: mono }}>⚡ {watts}</span> : undefined}
-              style={{ height: '100%' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0, padding: '8px 10px 10px', overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            <NarrowCell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
-            <NarrowCell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-            <NarrowCell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
-            <NarrowCell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          </div>
-          {top.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minHeight: 0, overflow: 'hidden' }}>
-              {top.map((p, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11.5, fontFamily: mono, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </HFTile>
-    );
-  }
+  const { latest, cpu, ram, gpu, net } = useSysmon();
+  const [bodyRef, { w, h }] = useElementSize();
+  /** The metric the user chose to look at alone. */
+  const [chosen, setChosen] = useState<SysmonMetric | null>(null);
+  const busiest = useRef<SysmonMetric>('cpu');
+  busiest.current = busiestMetric(latest, busiest.current);
+
+  const metrics: Metric[] = [
+    { id: 'cpu', name: 'CPU', value: latest.cpu_pct_text, sub: latest.cpu_sub, data: cpu, color: accent, load: latest.cpu, temp: tempDisplayFor(latest.temps, 'CPU', tempUnit) },
+    { id: 'ram', name: 'RAM', value: latest.ram_text, sub: latest.ram_sub, data: ram, color: accent2, load: latest.ram, temp: null },
+    { id: 'gpu', name: 'GPU', value: latest.gpu_pct_text, sub: latest.gpu_sub, data: gpu, color: '#facc15', load: latest.gpu, temp: tempDisplayFor(latest.temps, 'GPU', tempUnit) },
+    { id: 'net', name: 'NET', value: latest.net_text, sub: latest.net_sub, data: net, color: '#22c55e', load: null, temp: null },
+  ];
+  const onFocus = (id: SysmonMetric) => setChosen((now) => (now === id ? null : id));
+  const layout = chosen ? 'focus' : sysmonLayout(w, h);
+  // The parts without a cell of their own (board, drives), where there is room.
+  const tempChips = tempsToChips(stripReadings(latest.temps), tempUnit);
+  const showChips = tempChips.length > 0 && layout !== 'focus' && h >= (layout === 'grid' ? 290 : 90);
+  const watts = formatWatts(latest.power_watts);
+  const cells = (variant: 'row' | 'card' | 'panel') => metrics.map((m) => <MetricCell key={m.id} m={m} variant={variant} tight={variant === 'row' ? w < 420 : h < 330} onFocus={onFocus} />);
+  const pairs: React.CSSProperties = {
+    flex: 1, minWidth: 0, minHeight: 0, display: 'grid', gap: 8,
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
+  };
+
   return (
-    <HFTile title="System · live" density={density}
-            headRight={<span style={{ fontSize: 10, color: 'var(--text-muted)' }}>1Hz</span>}
-            style={{ height: '100%' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        <div style={{ display: 'flex', flex: 1, padding: '8px 0', minHeight: 0 }}>
-          <Cell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
-          <Cell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-          <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
-          <Cell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          <div style={{ flex: 0.9, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
-            <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>Top processes</div>
-            {top.length === 0 && (
-              <div style={{ fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'var(--text-muted)' }}>—</div>
-            )}
-            {top.map((p, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: i === 1 ? accent : 'rgba(255,255,255,0.7)' }}>
-                <span>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
-              </div>
-            ))}
+    <HFTile
+      title="System · live" density={density}
+      headRight={watts ? (
+        <span
+          title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
+          style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.88)', fontFamily: MONO, whiteSpace: 'nowrap' }}
+        >⚡ {watts}</span>
+      ) : undefined}
+      style={{ height: '100%' }}
+    >
+      <div ref={bodyRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0 }}>
+        {layout === 'focus' && (
+          <MetricFocus m={metrics.find((m) => m.id === (chosen ?? busiest.current))!} w={w} h={h} pinned={!!chosen} onFocus={onFocus} />
+        )}
+        {layout === 'row' && (
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, gap: 12 }}>
+            {cells('row')}
+            {w >= 560 && <div style={{ flex: 1.1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}><TopProcesses top={latest.top} accent={accent} /></div>}
           </div>
-        </div>
-        {(tempChips.length > 0 || watts) && (
-          <div
-            title={tempsTooltip(tempChips)}
-            style={{
-              display: 'flex', alignItems: 'center', flexShrink: 0,
-              padding: '4px 14px 6px', borderTop: '1px solid rgba(255,255,255,0.05)',
-              fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-              whiteSpace: 'nowrap', overflow: 'hidden',
-            }}
-          >
+        )}
+        {layout === 'grid' && <>
+          <div style={{ ...pairs, maxHeight: 340 }}>{cells('card')}</div>
+          {h >= 380 && latest.top.length > 0 && <TopProcesses top={latest.top} accent={accent} />}
+        </>}
+        {layout === 'panels' && (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 14 }}>
+            <div style={pairs}>{cells('panel')}</div>
+            {w >= 620 && <div style={{ width: 190, flexShrink: 0, paddingTop: 10 }}><TopProcesses top={latest.top} accent={accent} /></div>}
+          </div>
+        )}
+        {showChips && (
+          <div title={tempsTooltip(tempChips)} style={{ flexShrink: 0, fontSize: 10, fontFamily: MONO, ...ellipsis }}>
             {tempChips.map((c, i) => (
               <span key={c.label} style={{ color: c.color }}>
                 {i > 0 && <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}>·</span>}
                 {c.text}
               </span>
             ))}
-            {/* Total draw (0.9.2) — right-aligned, bold, and simply absent
-                when no power sensor exists (no fake 0 W). */}
-            {watts && (
-              <span
-                title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
-                style={{ marginLeft: 'auto', fontWeight: 700, fontSize: 11, color: 'rgba(255,255,255,0.88)' }}
-              >
-                ⚡ {watts}
-              </span>
-            )}
           </div>
         )}
       </div>
