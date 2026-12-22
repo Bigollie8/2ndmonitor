@@ -387,3 +387,17 @@ test('surface: data sender refuses to post to an unready frame', () => {
   assert.ok(sender.includes('if (!win || !readyRef.current) return false;'),
     'sender must gate on readyRef, mirroring sendInit and the frame pump');
 });
+
+test('surface: the cost report is read below the token gate, and only for perf debug', () => {
+  const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
+  const gate = tsx.indexOf('if (!readyRef.current) return;');
+  const use = tsx.indexOf('if (perfDebugOn()) recordCostRef.current(msg);');
+  assert.ok(gate > 0 && use > gate);
+  assert.ok(!/msg\.(ms|gpuMs|level|scale)\b/.test(tsx), 'a bundle writes these numbers: nothing here may act on them');
+});
+
+test('surface: a new pixel limit reaches a held picture too', () => {
+  const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
+  assert.ok(tsx.includes('maxPixels: getVizMaxPixels()'));
+  assert.ok(tsx.includes('onVizBudgetChange(nudge)') && tsx.includes('stopBudget();'));
+});

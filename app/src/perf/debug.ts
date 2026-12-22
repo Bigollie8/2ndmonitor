@@ -12,6 +12,7 @@
  *   - App.tsx pipes sysmon GPU samples in                  → `recordGpuSample()`
  *   - App.tsx pipes rAF-measured fps in                    → `recordFps()`
  *   - Window resize listener increments                    → `recordResize()`
+ *   - SandboxVizSurface pipes each `drawn` answer in       → `recordVizCost()`
  *   - PerformanceObserver('longtask') is set up on enable
  *   - ResizeObserver constructor is wrapped on enable so we count callback fires
  *   - A session log (perfLog.ts) samples all of the above every 2 s into a
@@ -28,10 +29,12 @@ import {
   type PerfSample,
   type SessionLog,
   MAX_TOP_DRAWERS,
+  MAX_VIZ_COSTS,
   readUsedJSHeap,
   sortCounts,
   startSessionLog,
 } from './perfLog';
+import { addDrawn, createVizCost, recentCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
 
 let resources: { cpu: number | null; ramMb: number | null; at: number } = { cpu: null, ramMb: null, at: -Infinity };
 export function recordAppResources(cpu: number, ramMb: number): void {
@@ -98,6 +101,8 @@ interface State {
    *  ticks so each sample carries exact "since last sample" deltas without a
    *  second measurement path. Only touched while enabled. */
   totals: Totals;
+  /** Keyed by an object the surface owns. */
+  vizCosts: Map<object, VizCost>;
 }
 
 interface Totals {
@@ -129,6 +134,7 @@ const state: State = {
   spikeCooldownMs: 1000, // don't fire more than once per second
   lastSpikeAt: 0,
   totals: freshTotals(),
+  vizCosts: new Map(),
 };
 
 // ─── Subscribers (HUD live updates) ───────────────────────────────────────────
@@ -283,6 +289,7 @@ export function disable(): void {
   state.lastDrawName = null;
   state.baseline = 0;
   state.totals = freshTotals();
+  state.vizCosts.clear();
   notify();
 }
 
@@ -331,6 +338,10 @@ export function collectSessionSample(): PerfSample {
     if (d > 0) drawDelta.set(name, d);
   }
 
+  const viz = Array.from(state.vizCosts.values(), (c) => takeCost(c, now - lastTickTs))
+    .sort((a, b) => b.fps - a.fps)
+    .slice(0, MAX_VIZ_COSTS);
+
   const freshResources = now - resources.at < 15000;
   const sample: PerfSample = {
     t: Date.now(),
@@ -348,6 +359,7 @@ export function collectSessionSample(): PerfSample {
     roFires: t.roFires - lastTotals.roFires,
     topDrawers: sortCounts(drawDelta, MAX_TOP_DRAWERS),
     memory: readUsedJSHeap(),
+    viz,
   };
 
   lastTotals = {
@@ -387,6 +399,21 @@ export function recordDraw(name: string): void {
   while (state.drawWindow.length && state.drawWindow[0]!.ts < cutoff) {
     state.drawWindow.shift();
   }
+}
+
+/** Called for every `drawn` answer of a sandboxed visualizer. `msg` is not
+ *  trusted; `width` and `height` are the canvas size the host asked for. */
+export function recordVizCost(key: object, name: string, msg: unknown, width: number, height: number): void {
+  if (!state.enabled) return;
+  const now = performance.now();
+  let cost = state.vizCosts.get(key);
+  if (!cost || cost.name !== name) state.vizCosts.set(key, cost = createVizCost(name, now));
+  addDrawn(cost, msg, width, height, now);
+}
+
+/** The surface is gone, or shows something else now. */
+export function dropVizCost(key: object): void {
+  state.vizCosts.delete(key);
 }
 
 /** Called by useRegisterSurface when a surface mounts. Returns an unregister fn. */
@@ -511,6 +538,8 @@ export interface PerfSnapshot {
   enabled: boolean;
   surfaces: string[];
   drawRatesByName: { name: string; perSec: number }[];
+  /** Per mounted visualizer, over the last 5 s. */
+  vizCosts: VizCostSample[];
   longTaskCountLast5s: number;
   longTaskMaxLast5s: number;
   resizesLast5s: number;
@@ -567,6 +596,7 @@ export function getSnapshot(): PerfSnapshot {
     enabled: state.enabled,
     surfaces: Array.from(state.surfaces.keys()),
     drawRatesByName,
+    vizCosts: Array.from(state.vizCosts.values(), (c) => recentCost(c, now)),
     longTaskCountLast5s: longLast5.length,
     longTaskMaxLast5s: longTaskMax,
     resizesLast5s,

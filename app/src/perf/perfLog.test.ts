@@ -9,6 +9,7 @@ import {
   MAX_TOP_DRAWERS,
   csvEscape,
   encodeDrawers,
+  encodeVizCosts,
   formatSpan,
   readUsedJSHeap,
   sortCounts,
@@ -240,6 +241,7 @@ test('toCSV emits a header row plus one flattened row per sample', () => {
     memory: 123456,
     cpu: 7.123,
     ramMb: 256.789,
+    viz: [{ name: 'a', fps: 29.96, ms: 1.234, maxMs: 4, gpuMs: null, level: 1, scale: 0.85, width: 1920, height: 1080 }],
   });
   const csv = toCSV([s]);
   const lines = csv.split('\n');
@@ -247,6 +249,7 @@ test('toCSV emits a header row plus one flattened row per sample', () => {
   assert.equal(lines[1], [
     String(s.t), '2026-09-06T12:00:00.000Z', '12.35', '20', '60', 'balanced', 'milkdrop',
     '2', 'viz|gallery', '0', '83.3', '0', '0', 'a:3;b:1', '123456', '7.12', '256.79',
+    'a fps=30 ms=1.23 max=4 level=1 scale=0.85 px=1920x1080',
   ].join(','));
   assert.equal(lines[2], '', 'file ends with a trailing newline');
   assert.equal(lines.length, 3);
@@ -262,7 +265,15 @@ test('toCSV leaves null gpu/memory cells empty and escapes commas in mode names'
   // gpu and gpuMax come right after the iso column.
   assert.equal(cells[2], '');
   assert.equal(cells[3], '');
-  assert.equal(cells[cells.length - 1], '', 'memory cell empty');
+  // The quoted comma shifts everything after it by one.
+  assert.equal(cells[CSV_COLUMNS.indexOf('memoryBytes') + 1], '', 'memory cell empty');
+  assert.equal(cells[cells.length - 1], '', 'no viz figures, as in an older export');
+});
+
+test('encodeVizCosts separates surfaces and keeps its separators out of names', () => {
+  const c = { name: 'x;y=z', fps: 0, ms: null, maxMs: null, gpuMs: null, level: null, scale: null, width: 0, height: 0 };
+  assert.equal(encodeVizCosts([c, { ...c, name: 'b' }]), 'x_y_z fps=0;b fps=0');
+  assert.equal(encodeVizCosts(undefined), '');
 });
 
 test('toCSV of no samples is just the header', () => {

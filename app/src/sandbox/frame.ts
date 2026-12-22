@@ -5,6 +5,7 @@ import type {
 } from './manifest';
 import { MSG_FRAME } from './manifest';
 import type { Playback } from '../state/tauri';
+import type { VizPerfHint } from '../state/vizBudget';
 
 export interface FrameInput {
   spectrum: Float32Array;
@@ -29,6 +30,25 @@ export interface FrameInput {
   playback: VizPlayback | null;
   /** See FrameMessage.reducedMotion. */
   reducedMotion?: boolean;
+  /** See FrameMessage.perf. Left out of the message while both are zero. */
+  perf?: VizPerfHint;
+}
+
+/** The pixel limit never takes a canvas below a quarter of the tile's own size:
+ *  past that there is no picture left to save. It can only matter when the
+ *  limit is under a sixteenth of the tile's pixels. */
+export const MIN_LIMITED_RATIO = 0.25;
+
+/** The largest ratio up to `ratio` whose canvas has at most `maxPixels`. Both
+ *  sides are rounded to whole pixels, each by up to a half, so this solves
+ *  (w*r + 0.5) * (h*r + 0.5) = maxPixels instead of taking the plain square
+ *  root, which could land a row over. */
+function limitRatio(css: VizSize, ratio: number, maxPixels: number): number {
+  const { width: w, height: h } = css;
+  if (!(maxPixels > 0) || Math.round(w * ratio) * Math.round(h * ratio) <= maxPixels) return ratio;
+  const b = (w + h) / 2;
+  const fits = (Math.sqrt(b * b + 4 * w * h * Math.max(0, maxPixels - 0.25)) - b) / (2 * w * h);
+  return Math.min(ratio, Math.max(MIN_LIMITED_RATIO, fits));
 }
 
 /** Turn the surface's CSS size and the performance mode's pixel ratio into what
@@ -39,12 +59,18 @@ export interface FrameInput {
  *  draws fixed line widths and glows in them, so sending more pixels would thin
  *  their picture out: they stay at 1x at most. Below 1x the smaller canvas is
  *  simply stretched, which every canvas visualizer survives, so the setting can
- *  still make any of them cheaper. DOM surfaces have no canvas to scale. */
-export function frameResolution(css: VizSize, ratio: number, opts: { hidpi: boolean; dom: boolean }): { size: VizSize; dpr: number } {
+ *  still make any of them cheaper. DOM surfaces have no canvas to scale.
+ *
+ *  `maxPixels` (0 = none) is the most pixels the canvas may have. The ratio is
+ *  relative to Windows scaling, so on its own it lets a 4K screen at 100% have
+ *  a 4K canvas; this limit does not care how the size came about. */
+export function frameResolution(css: VizSize, ratio: number, opts: { hidpi: boolean; dom: boolean; maxPixels?: number }): { size: VizSize; dpr: number } {
   if (opts.dom || !(ratio > 0)) return { size: css, dpr: 1 };
-  if (opts.hidpi) return { size: css, dpr: ratio };
-  if (ratio >= 1) return { size: css, dpr: 1 };
-  return { size: { width: Math.round(css.width * ratio), height: Math.round(css.height * ratio) }, dpr: 1 };
+  const maxPixels = opts.maxPixels ?? 0;
+  if (opts.hidpi) return { size: css, dpr: limitRatio(css, ratio, maxPixels) };
+  const r = limitRatio(css, Math.min(1, ratio), maxPixels);
+  if (r >= 1) return { size: css, dpr: 1 };
+  return { size: { width: Math.round(css.width * r), height: Math.round(css.height * r) }, dpr: 1 };
 }
 
 /** Seconds since the previous frame, capped at 250ms. A tab that was hidden or
@@ -71,7 +97,7 @@ export function toVizPlayback(pb: Playback | null | undefined, nowMs: number): V
 }
 
 export function buildFrameMessage(input: FrameInput): FrameMessage {
-  return {
+  const msg: FrameMessage = {
     type: MSG_FRAME,
     spectrum: input.spectrum,
     waveform: input.waveform,
@@ -89,4 +115,7 @@ export function buildFrameMessage(input: FrameInput): FrameMessage {
     playback: input.playback ?? null,
     reducedMotion: input.reducedMotion === true,
   };
+  const perf = input.perf;
+  if (perf && (perf.budgetMs > 0 || perf.minLevel > 0)) msg.perf = perf;
+  return msg;
 }

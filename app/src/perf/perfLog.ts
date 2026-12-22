@@ -17,13 +17,16 @@
  *   - DEFAULT_INTERVAL_MS = 2000, DEFAULT_CAPACITY = 3600 → 2 hours retained.
  *   - A sample is ~14 scalar/short-string fields (~200 B shaped object) plus a
  *     surfaces array (typically 0–6 short names, ~150 B) and a topDrawers list
- *     (≤ MAX_TOP_DRAWERS small objects, ~250 B) → ~600 B typical, well under
- *     1 KB worst case. 3600 × 1 KB ≈ 3.5 MB absolute ceiling; ~2 MB typical.
+ *     (≤ MAX_TOP_DRAWERS small objects, ~250 B) and a viz cost list
+ *     (≤ MAX_VIZ_COSTS, ~120 B each, typically one) → ~700 B typical, ~2 KB
+ *     worst case. 3600 × 2 KB ≈ 7 MB absolute ceiling; ~2.5 MB typical.
  *   - Once full, the oldest sample is overwritten; nothing is ever appended
  *     beyond capacity. On perfDebug disable the whole buffer is dropped.
  */
 
 // ─── Sample shape ────────────────────────────────────────────────────────────
+
+import type { VizCostSample } from './vizCost';
 
 export interface DrawCount {
   name: string;
@@ -59,12 +62,17 @@ export interface PerfSample {
   topDrawers: DrawCount[];
   /** `performance.memory.usedJSHeapSize` in bytes, or null if unavailable. */
   memory: number | null;
+  /** What each mounted visualizer cost since the previous sample; the busiest
+   *  ones, capped. Absent in older exports. */
+  viz?: VizCostSample[];
 }
 
 export const DEFAULT_INTERVAL_MS = 2000;
 export const DEFAULT_CAPACITY = 3600; // 2 h at 2 s
 /** Cap on per-sample topDrawers so a pathological viz set can't inflate a sample. */
 export const MAX_TOP_DRAWERS = 8;
+/** The same for visualizer costs. A gallery page can have many previews. */
+export const MAX_VIZ_COSTS = 8;
 
 // ─── Ring buffer ─────────────────────────────────────────────────────────────
 
@@ -248,7 +256,7 @@ export interface PerfLogJSON {
 export const CSV_COLUMNS = [
   't', 'iso', 'gpu', 'gpuMax', 'fps', 'perfMode', 'vizMode',
   'surfaceCount', 'surfaces', 'longTasks', 'longTaskMs',
-  'resizeFires', 'roFires', 'topDrawers', 'memoryBytes', 'cpu', 'ramMb',
+  'resizeFires', 'roFires', 'topDrawers', 'memoryBytes', 'cpu', 'ramMb', 'viz',
 ] as const;
 
 /** RFC 4180-style quoting: wrap when the value holds a comma, quote, CR or
@@ -265,6 +273,16 @@ export function encodeDrawers(list: readonly DrawCount[]): string {
   return list
     .map((d) => `${d.name.replace(/[:;]/g, '_')}:${d.count}`)
     .join(';');
+}
+
+/** `name fps=30 ms=1.2 max=3.4 gpu=4.5 level=1 scale=0.85 px=1920x1080`, one per
+ *  visualizer, joined with `;`. A figure the bundle did not give is left out. */
+export function encodeVizCosts(list: readonly VizCostSample[] | undefined): string {
+  const part = (key: string, v: number | null, digits: number) => (v == null ? '' : ` ${key}=${round(v, digits)}`);
+  return (list ?? []).map((c) => c.name.replace(/[;=]/g, '_')
+    + part('fps', c.fps, 1) + part('ms', c.ms, 2) + part('max', c.maxMs, 2) + part('gpu', c.gpuMs, 2)
+    + part('level', c.level, 2) + part('scale', c.scale, 2)
+    + (c.width ? ` px=${c.width}x${c.height}` : '')).join(';');
 }
 
 export function toCSV(samples: readonly PerfSample[]): string {
@@ -288,6 +306,7 @@ export function toCSV(samples: readonly PerfSample[]): string {
       s.memory == null ? '' : s.memory,
       s.cpu == null ? '' : round(s.cpu, 2),
       s.ramMb == null ? '' : round(s.ramMb, 2),
+      encodeVizCosts(s.viz),
     ].map(csvEscape).join(','));
   }
   return lines.join('\n') + '\n';

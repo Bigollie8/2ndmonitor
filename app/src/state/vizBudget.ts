@@ -11,6 +11,8 @@
  *    reads it as `viz.perf` and lets it tighten its own quality governor. A
  *    bundle that ignores it still works. */
 
+import type { PerfMode } from '../components/settings';
+
 export interface VizPerfHint {
   /** GPU milliseconds one frame of the visualizer should stay under.
    *  0 means the visualizer's own budget applies. */
@@ -21,6 +23,28 @@ export interface VizPerfHint {
 }
 
 export const NO_VIZ_PERF_HINT: VizPerfHint = Object.freeze({ budgetMs: 0, minLevel: 0 });
+
+/** Both limits together. 0 pixels means no limit. */
+export interface VizBudget extends VizPerfHint { maxPixels: number }
+
+/** What each performance mode allows. PROVISIONAL: these are starting values,
+ *  chosen before anything was measured. Tune them here and nowhere else; easing
+ *  off for a game or the battery takes the `battery` row (EASE in powerMode.ts).
+ *
+ *  `custom` has no limit because the person set their own numbers.
+ *
+ *  Balanced gives no cost hint yet, on purpose. A hint below a bundle's own
+ *  budget makes its governor lower quality sooner on a slow graphics card, which
+ *  changes the picture on monitors where Balanced otherwise behaves as before.
+ *  Whether that trade is worth making (6 ms was the candidate) is a decision
+ *  for after the first baseline: see docs/performance/2026-12-22-companion-baseline.md. */
+export const VIZ_BUDGETS: Readonly<Record<PerfMode, Readonly<VizBudget>>> = {
+  battery:  { maxPixels: 1920 * 1080, budgetMs: 3, minLevel: 2 },
+  balanced: { maxPixels: 2560 * 1440, budgetMs: 0, minLevel: 0 },
+  high:     { maxPixels: 3840 * 2160, budgetMs: 0, minLevel: 0 },
+  uncapped: { maxPixels: 0,           budgetMs: 0, minLevel: 0 },
+  custom:   { maxPixels: 0,           budgetMs: 0, minLevel: 0 },
+};
 
 let maxPixels = 0;
 let hint: VizPerfHint = NO_VIZ_PERF_HINT;
@@ -52,6 +76,23 @@ export function setVizPerfHint(next: VizPerfHint | null) {
   if (budgetMs === hint.budgetMs && minLevel === hint.minLevel) return;
   hint = budgetMs === 0 && minLevel === 0 ? NO_VIZ_PERF_HINT : Object.freeze({ budgetMs, minLevel });
   changed();
+}
+
+export function getVizBudget(): VizBudget {
+  return { maxPixels, ...hint };
+}
+
+export function setVizBudget(next: VizBudget) {
+  setVizMaxPixels(next.maxPixels);
+  setVizPerfHint(next);
+}
+
+/** Whether a tile opened large hides this visualizer, so drawing it is waste.
+ *  The visualizer that is itself open large is the one being watched. So is one
+ *  showing a style picked out in the command palette (`trying`): that has to
+ *  move to be judged. */
+export function hiddenByEnlarged(vizId: string, enlargedId: string | undefined, trying = false): boolean {
+  return enlargedId !== undefined && enlargedId !== vizId && !trying;
 }
 
 /** Called when either limit changes. Returns the unsubscribe function. */

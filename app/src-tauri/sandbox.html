@@ -102,6 +102,14 @@ var lastSync = null;
 // { type: 'art' } and shown to frame callbacks as f.track.art (null without one).
 var lastArt = null;
 var binCache = {};
+// Advice from the host on what a frame may cost, or null. Read as viz.perf.
+var perfHint = null;
+// What the bundle says about itself (viz.stats = { gpuMs, level, scale }). Its
+// numbers go back with every 'drawn', for the host's perf log only.
+var stats = null;
+var STAT_NAMES = ['gpuMs', 'level', 'scale'];
+// Kept before bundle code can replace it.
+var __now = performance.now.bind(performance);
 
 // Broker RPC: requests go up as {type:'rpc', rpcId, rpc, ...}; the host
 // consults the installed manifest's permissions and answers with
@@ -124,6 +132,10 @@ function rpc(payload) {
 var viz = Object.freeze({
   canvas: canvas,
   root: root,
+  // Accessors, because the object is frozen: perf is read-only, stats is not.
+  get perf() { return perfHint; },
+  get stats() { return stats; },
+  set stats(value) { stats = value; },
   bins: function (n) {
     var count = __clampBinCount(n);
     if (!binCache[count]) binCache[count] = new Float32Array(count);
@@ -220,12 +232,24 @@ function paint() {
   var msg = pendingFrame;
   pendingFrame = null;
   if (!msg) return;
-  drawFrame(msg);
-  parent.postMessage({ type: 'drawn', seq: msg.seq }, '*');
+  var done = { type: 'drawn', seq: msg.seq, ms: drawFrame(msg) };
+  if (stats && typeof stats === 'object') addStats(done);
+  parent.postMessage(done, '*');
 }
+// A bundle's getter may throw; the answer must still go out.
+function addStats(done) {
+  try {
+    for (var i = 0; i < STAT_NAMES.length; i++) {
+      var value = stats[STAT_NAMES[i]];
+      if (typeof value === 'number' && isFinite(value)) done[STAT_NAMES[i]] = value;
+    }
+  } catch (e) { /* its loss */ }
+}
+// Returns the milliseconds the bundle's own code took.
 function drawFrame(msg) {
   applySize(msg.size, msg.dpr);
-  if (!frameCbs.length) return;
+  perfHint = msg.perf || null;
+  if (!frameCbs.length) return 0;
   // Lazily grab a 2D context unless user code already took webgl/webgl2.
   if (!ctx2d && !userGotContext) {
     try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
@@ -255,11 +279,14 @@ function drawFrame(msg) {
     sync: lastSync,
     reducedMotion: msg.reducedMotion === true,
   };
+  var start = __now();
   for (var i = 0; i < frameCbs.length; i++) {
     try { frameCbs[i](payload); } catch (e) { reportError(e); }
   }
+  var ms = __now() - start;
   // Once per init: the host may be waiting to fade this frame in.
   if (!painted) { painted = true; parent.postMessage({ type: 'painted' }, '*'); }
+  return ms;
 }
 
 window.addEventListener('message', function (ev) {
@@ -291,6 +318,8 @@ window.addEventListener('message', function (ev) {
     dataCbs = [];
     settingsCache = msg.settings || {};
     lastArt = null; // the host sends it again after every init
+    perfHint = null;
+    stats = null;
     applySize(msg.size, msg.dpr);
     // Surface selection (I11): the host sends msg.surface (Task 3). Absent
     // means 'canvas', so every existing bundle is unaffected. Clearing root

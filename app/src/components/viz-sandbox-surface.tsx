@@ -7,6 +7,8 @@ import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
 import { prefersReducedMotion } from '../state/motion';
+import { getVizMaxPixels, getVizPerfHint, onVizBudgetChange } from '../state/vizBudget';
+import { dropVizCost, isEnabled as perfDebugOn, recordVizCost } from '../perf/debug';
 import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
@@ -176,14 +178,17 @@ export function SandboxVizSurface({
         && !(e instanceof Event)) return;
       sizeRef.current = { width, height };
       // A held or paused picture would just be stretched to the new shape.
-      gate.redraw();
-      wakePumpRef.current();
+      nudge();
     };
+    const nudge = () => { gate.redraw(); wakePumpRef.current(); };
     measure();
     const observer = new ResizeObserver(() => measure());
     observer.observe(host);
     window.addEventListener('resize', measure);
-    return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+    // Every frame carries its size, so a running picture picks up a new pixel
+    // limit by itself. A held or paused one has no next frame.
+    const stopBudget = onVizBudgetChange(nudge);
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure); stopBudget(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, []);
   const [wantsStereo, setWantsStereo] = useState(false);
@@ -268,10 +273,23 @@ export function SandboxVizSurface({
   const resolution = () => frameResolution(
     sizeRef.current,
     followSound ? getVizDpr() : Math.min(1, getVizDpr()),
-    { hidpi: hidpiRef.current, dom: surfaceRef.current === 'dom' },
+    { hidpi: hidpiRef.current, dom: surfaceRef.current === 'dom', maxPixels: getVizMaxPixels() },
   );
   const resolutionRef = useRef(resolution);
   resolutionRef.current = resolution;
+  /** Identifies this surface in the perf log: the same visualizer can be on the
+   *  dashboard and in a preview card at once. */
+  const costKey = useRef({}).current;
+  useEffect(() => () => dropVizCost(costKey), [costKey, bundleId]);
+  /** Perf debug only. The size is what we asked for, not what the frame says. */
+  const recordCost = (msg: unknown) => {
+    const dom = surfaceRef.current === 'dom';
+    const { size, dpr } = resolutionRef.current();
+    recordVizCost(costKey, `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`, msg,
+      dom ? 0 : Math.round(size.width * dpr), dom ? 0 : Math.round(size.height * dpr));
+  };
+  const recordCostRef = useRef(recordCost);
+  recordCostRef.current = recordCost;
 
   // Replacing the iframe (its key carries the epoch) is how a lost WebGL
   // context is recovered: the new frame pings `ready` and is inited as usual.
@@ -563,6 +581,7 @@ export function SandboxVizSurface({
       } else if (msg?.type === 'drawn') {
         ledger.drawn(msg.seq);
         onDrawnRef.current?.();
+        if (perfDebugOn()) recordCostRef.current(msg);
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
       } else if (msg?.type === 'context-lost') {
@@ -630,6 +649,7 @@ export function SandboxVizSurface({
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist, album: trackRef.current.album } : null,
         playback: toVizPlayback(playbackRef.current, now),
         reducedMotion: prefersReducedMotion() || calm,
+        perf: getVizPerfHint(),
       });
       msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');

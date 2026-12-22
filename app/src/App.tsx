@@ -95,6 +95,7 @@ import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm, setV
 import { isNudgeKey } from './state/nudgeKeys';
 import { neighboursOf } from './state/snapping';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps, easeViz } from './components/viz';
+import { VIZ_BUDGETS, hiddenByEnlarged, setVizBudget } from './state/vizBudget';
 import { EASE, type GameMode, type PowerView } from './state/powerMode';
 import { usePower } from './state/usePower';
 import { useSpectrumDemand } from './state/spectrumDemand';
@@ -1310,21 +1311,25 @@ export default function App() {
       case 'uncapped':
         setVizDprCap(Infinity); // getVizDpr clamps to the display's own ratio
         setVizMaxFps(0);
+        setVizBudget(VIZ_BUDGETS.uncapped);
         audioHz = 60;
         break;
       case 'high':
         setVizDprCap(1.5);
         setVizMaxFps(120);
+        setVizBudget(VIZ_BUDGETS.high);
         audioHz = 60;
         break;
       case 'balanced':
         setVizDprCap(1.0);
         setVizMaxFps(60);
+        setVizBudget(VIZ_BUDGETS.balanced);
         audioHz = 30;
         break;
       case 'battery':
         setVizDprCap(1.0);
         setVizMaxFps(30);
+        setVizBudget(VIZ_BUDGETS.battery);
         audioHz = 15;
         break;
       case 'custom':
@@ -1334,6 +1339,7 @@ export default function App() {
         // for nothing.
         setVizDprCap(Math.max(0.5, t.perfCustomDpr));
         setVizMaxFps(Math.max(0, Math.round(t.perfCustomFps)));
+        setVizBudget(VIZ_BUDGETS.custom);
         audioHz = Math.max(5, Math.min(60, Math.round(t.perfCustomAudioHz)));
         break;
     }
@@ -2125,10 +2131,13 @@ export default function App() {
             // mode, and a live (potentially 4K WebGL) draw loop competing
             // with pointer handling was the reported jank — freeze the viz
             // for the whole editing session.
+            // A tile opened large covers most of the canvas and dims the rest,
+            // so it counts as a cover too, unless it is this visualizer.
             // Silence is not a reason to pause here: the visualizer follows
             // the audio itself (VizProps.followSound), so sound from an app
             // without a media session still moves it.
-            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || canvasCovered || visualsPausedUntil !== null}
+            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || canvasCovered || visualsPausedUntil !== null
+              || hiddenByEnlarged(instance.instanceId, isPhone ? undefined : enlarged?.instanceId, vizPreview !== null)}
             onConfigure={() => setShowGallery(true)}
             notice={vizNotice}
             onNoticeAnswer={answerVizNotice}
