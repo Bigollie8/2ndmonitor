@@ -83,3 +83,12 @@ button {
 
 /* Lyrics tile: a new song's lines ease in (components/tiles.tsx). */
 @keyframes lyrics-in { from { opacity: 0 } to { opacity: 1 } }
+
+/* Tiles glide to their places after Tidy (App turns this on for a moment).
+   The frames set their own inline transition, hence !important. */
+[data-tiles-settling] [data-tile-id] {
+  transition: left 220ms ease, top 220ms ease, width 220ms ease, height 220ms ease !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-tiles-settling] [data-tile-id] { transition: none !important; }
+}

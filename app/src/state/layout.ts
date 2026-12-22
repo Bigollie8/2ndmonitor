@@ -390,9 +390,9 @@ export function snapFrac(v: number): number {
  * payloads are preserved. An impossible minimum-size fit is reported, never
  * silently turned into overlapping tiles. */
 export function arrangeTiles(tiles: TileInstance[], canvas: { w: number; h: number },
-  orientation: Orientation): TileInstance[] {
+  orientation: Orientation, topInsetPx: number = CHROME_TOP_PX): TileInstance[] {
   if (!tiles.length) return tiles;
-  const rawTop = CHROME_TOP_PX / canvas.h;
+  const rawTop = topInsetPx / canvas.h;
   const rawBottom = 1 - CHROME_BOTTOM_PX / canvas.h;
   let best: Rect[] | null = null;
   let bestCost = Infinity;
@@ -424,9 +424,9 @@ export function arrangeTiles(tiles: TileInstance[], canvas: { w: number; h: numb
     if (best) break;
   }
   if (!best || !Number.isFinite(canvas.w) || !Number.isFinite(canvas.h) || canvas.w <= 0 || canvas.h <= 0) {
-    throw new Error('Not enough room to auto-fit these tiles. Enlarge the window or remove a tile.');
+    throw new Error('Not enough room for all these tiles. Enlarge the window or remove a tile.');
   }
-  return tiles.map((tile, i) => ({ ...tile, rect: clampRectFrac(best![i]!, canvas) }));
+  return tiles.map((tile, i) => ({ ...tile, rect: clampRectFrac(best![i]!, canvas, topInsetPx) }));
 }
 
 /** Display-time clamp against the fixed-pixel chrome bars (0.9.4).

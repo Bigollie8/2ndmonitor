@@ -122,6 +122,8 @@ import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
 import { ModalPanel } from './components/ModalPanel';
 import { BrandMark, Icon } from './components/Icon';
+import { TidyPreview, type TidyMode } from './components/TidyPreview';
+import { placeNewTile } from './state/tidy';
 import { appliedUiScale, effectiveUiScale, noteUiScale, unzoomedWindow } from './state/uiScale';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
@@ -1585,6 +1587,10 @@ export default function App() {
     layoutHistory.move(activeProfile.id, orientation, direction);
   };
   const [checkpointNotice, setCheckpointNotice] = useState('');
+  // The arrangement being previewed in edit mode, if any.
+  const [tidyMode, setTidyMode] = useState<TidyMode | null>(null);
+  useEffect(() => { if (!editMode) setTidyMode(null); }, [editMode]);
+  useEffect(() => setTidyMode(null), [activeProfile.id, orientation]);
   useEffect(() => setCheckpointNotice(''), [activeProfile.id, orientation]);
   const historyAvailable = layoutHistory.available(activeProfile.id, orientation);
 
@@ -1654,6 +1660,23 @@ export default function App() {
 
   // Viewport fitting belongs to renderRectFrac. Keep preferred geometry intact
   // when moving to a smaller screen; returning restores the saved arrangement.
+  /** Point out a tile that was just added, and offer a way out if it had to
+   *  land on top of others. */
+  const showNewTile = (instanceId: string, fits: boolean) => {
+    setSelectedInstanceId(instanceId);
+    setSpotlightId(instanceId);
+    if (fits) return;
+    offerUndo({
+      message: 'There was no free space, so the new tile is on top of others',
+      label: 'Make room',
+      undo: () => {
+        if (openPanelRef.current) closePanel[openPanelRef.current]();
+        setShowMarket(false);
+        setEditMode(true);
+        setTidyMode('tidy');
+      },
+    });
+  };
   const addTileByType = (type: TileType) => {
     if (findInstance(activeOrientation.tiles, type)) return;
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
@@ -1663,12 +1686,12 @@ export default function App() {
     // Same empty-slot placement as addTileInstance (0.9.8) — this path used
     // the raw default rect and could bury the new tile inside an existing
     // one. occupiedRects excludes the viz backdrop on purpose.
-    const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
+    const { rect, fits } = placeNewTile(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
+    const instanceId = newId();
     updateActiveOrientation({
-      tiles: addInstance(activeOrientation.tiles, {
-        instanceId: newId(), type, rect,
-      }),
+      tiles: addInstance(activeOrientation.tiles, { instanceId, type, rect }),
     });
+    showNewTile(instanceId, fits);
   };
   // Places a new instance of `type` on the active orientation, in the first
   // empty snap-aligned slot near its default rect — the same placement logic
@@ -1682,10 +1705,11 @@ export default function App() {
     if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId, type })); return instanceId; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
     const preferred = isBundleTile(type) ? DEFAULT_BUNDLE_TILE_RECT[orientation] : defaults[type];
-    const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
+    const { rect, fits } = placeNewTile(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
     updateActiveOrientation({
       tiles: addInstance(activeOrientation.tiles, { instanceId, type, rect }),
     });
+    showNewTile(instanceId, fits);
     return instanceId;
   };
   // "Use now" / "Add to dashboard" from the Store and the Library. The decision
@@ -1696,10 +1720,11 @@ export default function App() {
   });
   const [spotlightId, setSpotlightId] = useState<string | null>(null);
   useEffect(() => {
-    if (spotlightId === null) return;
+    // It starts counting once nothing covers the tile.
+    if (spotlightId === null || openPanel !== null) return;
     const timer = setTimeout(() => setSpotlightId(null), 2500);
     return () => clearTimeout(timer);
-  }, [spotlightId]);
+  }, [spotlightId, openPanel]);
   // A shared layout always becomes a new profile, never a change to one. Only
   // the arrangement is taken: colours and the visualizer are shared by every
   // profile, so applying the author's would restyle dashboards they never saw.
@@ -2325,7 +2350,7 @@ export default function App() {
             onCopyOther={() => updateActiveOrientation({
               tiles: arrangeTiles(
                 activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => ({ ...structuredClone(tile), instanceId: newId() })),
-                canvas, orientation,
+                canvas, orientation, topInsetPx,
               ),
             })}
             onUndo={() => layoutActionsRef.current('undo')}
@@ -2349,12 +2374,7 @@ export default function App() {
       {editMode && !isPhone && (
           <EditModeOverlay
             historyControls={<span className="feature-controls" style={{ display: 'contents' }}>
-              <button disabled={!activeOrientation.tiles.length} title="Arrange tiles into a non-overlapping grid (undoable)" onClick={() => {
-                try {
-                  updateActiveOrientation({ tiles: arrangeTiles(activeOrientation.tiles, canvas, orientation) });
-                  setCheckpointNotice('Tiles auto-fitted');
-                } catch (error) { setCheckpointNotice(String(error instanceof Error ? error.message : error)); }
-              }}>Auto-fit</button>
+              <button disabled={!activeOrientation.tiles.length} aria-pressed={tidyMode !== null} title="Even out the gaps and edges. Shows a preview first" onClick={() => setTidyMode(tidyMode ? null : 'tidy')}>Tidy</button>
               <button disabled={!historyAvailable.undo} onClick={() => layoutActionsRef.current('undo')} title={`Undo (${shortcutLabel('mod+Z')})`}>Undo</button>
               <button disabled={!historyAvailable.redo} onClick={() => layoutActionsRef.current('redo')} title={`Redo (${shortcutLabel('mod+Shift+Z')})`}>Redo</button>
               <button onClick={() => { updateActiveProfile({ layoutCheckpoints: { ...activeProfile.layoutCheckpoints, [orientation]: structuredClone(activeOrientation) } }); setCheckpointNotice('Checkpoint saved'); }} title="Keep this arrangement for recovery after a restart">Save checkpoint</button>
@@ -2387,6 +2407,20 @@ export default function App() {
             topInsetPx={topInsetPx}
           />
         )}
+      {editMode && !isPhone && tidyMode && (
+        <TidyPreview
+          accent={accent} tiles={activeOrientation.tiles} canvas={canvas} orientation={orientation} topInsetPx={topInsetPx}
+          mode={tidyMode} setMode={setTidyMode} onCancel={() => setTidyMode(null)}
+          labelFor={(tile) => tile.name ?? tileCatalog.find((e) => e.type === tile.type)?.meta.label ?? tile.type}
+          onApply={(tiles) => {
+            const root = document.querySelector('[data-canvas-root]');
+            root?.setAttribute('data-tiles-settling', '');
+            setTimeout(() => root?.removeAttribute('data-tiles-settling'), 300);
+            updateActiveOrientation({ tiles });
+            setTidyMode(null);
+          }}
+        />
+      )}
       </div>
         {showSwitcher && (
           <ErrorBoundary surface="Profiles" onClose={() => setShowSwitcher(false)}>
