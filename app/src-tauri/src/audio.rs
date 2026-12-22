@@ -55,7 +55,9 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Runtime};
 
-use crate::audio_source::{match_sessions, Source};
+#[cfg(target_os = "macos")]
+use crate::audio_source::match_sessions;
+use crate::audio_source::Source;
 use crate::audio_spectrum::{Analyzer, FFT_SIZE};
 
 const SPECTRUM_BANDS: usize = 64;
@@ -405,6 +407,88 @@ struct AppCapture {
     /// a failed `supported` for exactly one rebuild attempt). Bounds retries
     /// on an unsupported OS to one per session transition, never per tick.
     seen_pid: Option<u32>,
+    /// Whether the app has been playing from a process we do not capture.
+    elsewhere: Elsewhere,
+}
+
+/// Ticks in a row that another process of a captured app must be the one playing
+/// before the capture moves to it. A session stops being active in every pause,
+/// so acting at once would rebuild captures over and over.
+#[cfg(any(test, not(target_os = "macos")))]
+const MOVE_TICKS: u8 = 3;
+
+/// Which process `audio_source::should_move` has been naming for a slot, and for
+/// how many ticks in a row. A different answer starts the count again.
+#[cfg(any(test, not(target_os = "macos")))]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Elsewhere {
+    pid: Option<u32>,
+    ticks: u8,
+}
+
+/// Everything the watcher knows about one per-app slot on one tick.
+#[cfg(any(test, not(target_os = "macos")))]
+#[derive(Clone, Copy)]
+struct SlotView {
+    attached: bool,
+    /// The capture still feeds its ring. Only means something when attached,
+    /// like `process_alive`.
+    pump_alive: bool,
+    process_alive: bool,
+    /// The pid to attach to if this slot is built now.
+    best_pid: Option<u32>,
+    /// `best_pid` as of the last tick or build.
+    seen_pid: Option<u32>,
+    /// Per-app capture is believed to work here.
+    supported: bool,
+    /// This tick's `should_move` answer.
+    move_to: Option<u32>,
+    elsewhere: Elsewhere,
+}
+
+#[cfg(any(test, not(target_os = "macos")))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum SlotAction {
+    /// Leave the slot as it is, capturing or silent.
+    Keep,
+    /// Drop whatever capture it has and start one on this pid.
+    Attach(u32),
+    /// Drop its dead capture; there is nothing to attach to until the app has
+    /// a session again.
+    Silence,
+}
+
+/// What to do with one slot. A running capture is replaced only if it stopped,
+/// its process exited, or the app has been playing from another process for
+/// [`MOVE_TICKS`] ticks. Sessions coming and going are not a reason: loopback
+/// follows the whole process tree, and a browser opens and closes sessions all
+/// the time.
+#[cfg(any(test, not(target_os = "macos")))]
+fn decide_slot(v: SlotView) -> (SlotAction, Elsewhere) {
+    let reset = Elsewhere::default();
+    if !v.attached {
+        // A session that appeared or moved counts whatever `supported` says, or
+        // a failed activation could never be tried again: nothing else re-arms
+        // the flag. The same session still being there does not count.
+        let changed = v.best_pid != v.seen_pid;
+        return match v.best_pid {
+            Some(pid) if v.supported || changed => (SlotAction::Attach(pid), reset),
+            _ => (SlotAction::Keep, reset),
+        };
+    }
+    if !v.pump_alive || !v.process_alive {
+        return match v.best_pid {
+            Some(pid) => (SlotAction::Attach(pid), reset),
+            None => (SlotAction::Silence, reset),
+        };
+    }
+    let Some(target) = v.move_to else { return (SlotAction::Keep, reset) };
+    let ticks = if v.elsewhere.pid == Some(target) { v.elsewhere.ticks.saturating_add(1) } else { 1 };
+    if ticks >= MOVE_TICKS {
+        (SlotAction::Attach(target), reset)
+    } else {
+        (SlotAction::Keep, Elsewhere { pid: Some(target), ticks })
+    }
 }
 
 /// One selected app's slot in macOS apps mode. Carries no capture of its own:
@@ -679,7 +763,7 @@ fn supervisor<R: Runtime>(
                 // nothing to do with the Windows build lacking process
                 // loopback. The sticky bit only suppresses *automatic*
                 // re-attempts (a watcher tick), never a user asking again —
-                // which is also why the watcher calls `sup.apply` directly
+                // which is also why the watcher works on `sup` directly
                 // instead of posting to this channel: a tick routed through
                 // here would re-arm the flag every two seconds and retry
                 // activation forever on a machine that cannot do it.
@@ -693,6 +777,11 @@ fn supervisor<R: Runtime>(
             }
             #[cfg(target_os = "macos")]
             Err(mpsc::RecvTimeoutError::Timeout) if !asked_for => {}
+            // Nobody can see a spectrum, so nothing needs reattaching: whatever
+            // changed meanwhile is picked up on the first tick after the window
+            // is back. macOS keeps ticking because `TapWatch` counts ticks.
+            #[cfg(not(target_os = "macos"))]
+            Err(mpsc::RecvTimeoutError::Timeout) if !crate::window_visible() => {}
             Err(mpsc::RecvTimeoutError::Timeout) => sup.tick(),
             // Every sender lives in a process-lifetime static, so this only
             // happens at shutdown. Stop rather than spin.
@@ -703,11 +792,10 @@ fn supervisor<R: Runtime>(
 
 impl<R: Runtime> Supervisor<R> {
     /// Tear down whatever is live and build what `requested` calls for.
-    /// Deliberately NOT incremental: attaching one app rebuilds all of them.
-    /// A rebuild costs a sub-second gap in the spectrum at most once per
-    /// watcher tick, and one build path means one teardown ordering to get
-    /// right. It never falls back: a selected app that can't be captured
-    /// stays selected and silent.
+    /// Rebuilds everything, which is right for a source the user just changed.
+    /// The watcher uses it too, except for per-app captures on Windows, where
+    /// `rebuild_slots` replaces only the ones that need it. It never falls
+    /// back: a selected app that can't be captured stays selected and silent.
     fn apply(&mut self, requested: Source) {
         self.requested = requested;
         self.reason = None;
@@ -749,8 +837,15 @@ impl<R: Runtime> Supervisor<R> {
                 }
             }
             Source::Apps { exes } => {
-                let sessions = session_pairs();
-                let pids = match_sessions(&exes, &sessions);
+                #[cfg(not(target_os = "macos"))]
+                let pids: Vec<Option<u32>> = {
+                    let sessions = crate::mixer::session_pids().unwrap_or_default();
+                    exes.iter()
+                        .map(|exe| crate::audio_source::pick_pid(exe, None, &sessions))
+                        .collect()
+                };
+                #[cfg(target_os = "macos")]
+                let pids = match_sessions(&exes, &session_pairs());
                 // Snapshot the sticky flag for this whole build: one exe's
                 // failed activation must never skip its sibling slots in the
                 // same build. The bit set inside governs *future automatic*
@@ -850,7 +945,7 @@ impl<R: Runtime> Supervisor<R> {
                 // rebuilds. This is a fact, not an error.
                 _ => None,
             };
-            caps.push(AppCapture { exe, ring, cap, seen_pid: pid });
+            caps.push(AppCapture { exe, ring, cap, seen_pid: pid, elsewhere: Elsewhere::default() });
         }
         let rings = caps.iter().map(|c| c.ring.clone()).collect();
         // Pin the FFT rate: process loopback always delivers at
@@ -969,16 +1064,31 @@ impl<R: Runtime> Supervisor<R> {
 
     /// One watcher pass, every `WATCH_INTERVAL`, on the supervisor thread.
     /// Attach / rebuild ONLY — it never changes which source family is live
-    /// (no fallback, ever), and it calls `apply` directly rather than posting
-    /// a `SetSource`, which would re-arm the sticky `supported` flag on every
+    /// (no fallback, ever), and it rebuilds directly rather than posting a
+    /// `SetSource`, which would re-arm the sticky `supported` flag on every
     /// quiet tick and retry a hopeless activation forever. Re-arming here
     /// happens only on real evidence of change (a dead capture, a session
-    /// appearing or moving) — see the `stale` handling below.
+    /// appearing or moving) — see the `stale` handling below. On Windows an
+    /// apps-mode pass touches only the slots that need it.
     fn tick(&mut self) {
         #[cfg(target_os = "macos")]
         self.check_tap();
         let stale = if matches!(self.live, Live::Apps(_)) {
-            self.apps_stale()
+            #[cfg(target_os = "macos")]
+            {
+                self.apps_stale()
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let slots = self.stale_slots();
+                if !slots.is_empty() {
+                    // Evidence of change re-arms per-app activation, for the
+                    // reasons given below.
+                    self.supported = true;
+                    self.rebuild_slots(slots);
+                }
+                false // dealt with, nothing left for `apply`
+            }
         } else {
             // Mix mode (or nothing open): follow the default endpoint and
             // rebuild a dead stream. `Live::None` never counts as died, so a
@@ -1093,42 +1203,107 @@ impl<R: Runtime> Supervisor<R> {
         matches!(&self.live, Live::Mix(cap) if !cap.is_alive())
     }
 
-    /// Apps-mode staleness. Rebuild when reality drifted from what we built: a
-    /// capture died (an endpoint change kills per-app captures too), a session
-    /// moved to a new pid (app restarted), or a silent slot's app now has a
-    /// session. One session snapshot for all slots. Anything else must produce
-    /// no churn and no event.
+    /// The apps-mode slots to rebuild, each with the pid to attach to (`None`
+    /// when its app has no session any more). `decide_slot` holds the rules;
+    /// this gathers what it needs, from one session walk for all slots. Usually
+    /// empty, and then there must be no churn and no event.
     #[cfg(not(target_os = "macos"))]
-    fn apps_stale(&mut self) -> bool {
-        let sessions = session_pairs();
-        let Live::Apps(caps) = &mut self.live else { return false };
-        let exes: Vec<String> = caps.iter().map(|c| c.exe.clone()).collect();
-        let pids = match_sessions(&exes, &sessions);
+    fn stale_slots(&mut self) -> Vec<(usize, Option<u32>)> {
+        use crate::audio_source::{pick_pid, should_move, SessionPid};
+        let sessions = crate::mixer::session_pids().unwrap_or_default();
         let supported = self.supported;
-        let mut stale = false;
-        for (c, now_pid) in caps.iter_mut().zip(pids) {
-            // Session-transition EVIDENCE, computed before (and independent
-            // of) the `supported` gate — a new or moved session must count
-            // exactly once even after a failed activation, or
-            // `supported = false` becomes circular: no rebuild, so no re-arm,
-            // so no rebuild.
-            let changed = now_pid != c.seen_pid;
-            stale |= match &c.cap {
-                Some((pid, cap)) => !cap.is_alive() || now_pid != Some(*pid),
-                // A silent slot warrants a build when a session is there and
-                // either activation is believed to work, or the session is NEW
-                // evidence (appeared / moved) — the transition that re-arms a
-                // failed `supported` below.
-                None => now_pid.is_some() && (supported || changed),
+        let Live::Apps(caps) = &mut self.live else { return Vec::new() };
+        let mut stale: Vec<(usize, Option<u32>)> = Vec::new();
+        for (i, c) in caps.iter_mut().enumerate() {
+            let captured: Option<u32> = c.cap.as_ref().map(|(pid, _)| *pid);
+            let pump_alive = c.cap.as_ref().is_some_and(|(_, cap)| cap.is_alive());
+            let process_alive = captured.is_some_and(crate::audio_loopback::process_alive);
+            let best_pid = match captured {
+                // Its sessions can outlive it for a moment; never go back to it.
+                Some(gone) if !process_alive => {
+                    let others: Vec<SessionPid> =
+                        sessions.iter().filter(|s| s.pid != gone).cloned().collect();
+                    pick_pid(&c.exe, None, &others)
+                }
+                Some(pid) if pump_alive => pick_pid(&c.exe, Some(pid), &sessions),
+                // Building from scratch anyway, so take the process that plays.
+                _ => pick_pid(&c.exe, None, &sessions),
             };
+            let (action, elsewhere) = decide_slot(SlotView {
+                attached: captured.is_some(),
+                pump_alive,
+                process_alive,
+                best_pid,
+                seen_pid: c.seen_pid,
+                supported,
+                move_to: captured.and_then(|pid| should_move(pid, &c.exe, &sessions)),
+                elsewhere: c.elsewhere,
+            });
+            if let (Some(pid), true) = (captured, action != SlotAction::Keep) {
+                let why = if !process_alive {
+                    "exited"
+                } else if !pump_alive {
+                    "is no longer captured"
+                } else {
+                    "is quiet while another of its processes plays"
+                };
+                eprintln!("audio: {} (pid {pid}) {why}, reattaching", c.exe);
+            }
+            match action {
+                SlotAction::Keep => {}
+                SlotAction::Attach(pid) => stale.push((i, Some(pid))),
+                SlotAction::Silence => stale.push((i, None)),
+            }
+            c.elsewhere = elsewhere;
             // Track even when nothing rebuilds, so "the same session still
             // sitting there" never reads as evidence twice: on an unsupported
-            // OS a continuously-running app yields `changed == false` on every
-            // later tick, bounding retries to one per genuine session
-            // transition.
-            c.seen_pid = now_pid;
+            // OS a continuously-running app yields no change on every later
+            // tick, bounding retries to one per genuine session transition.
+            c.seen_pid = best_pid;
         }
         stale
+    }
+
+    /// Replace the capture of the given slots and leave every other slot alone:
+    /// its pump thread, its ring and what is in it. The rings stay published in
+    /// `APP_RINGS` throughout, because a slot keeps its ring for life.
+    #[cfg(not(target_os = "macos"))]
+    fn rebuild_slots(&mut self, slots: Vec<(usize, Option<u32>)>) {
+        self.reason = None;
+        let mut failure: Option<String> = None;
+        if let Live::Apps(caps) = &mut self.live {
+            for (i, pid) in slots {
+                let Some(c) = caps.get_mut(i) else { continue };
+                // Drop the old capture first, holding no ring lock: this joins a
+                // pump thread that takes it, and Windows will not hand out a
+                // second loopback client for a target while the first lives.
+                c.cap = None;
+                c.ring.lock().clear();
+                if let Some(pid) = pid {
+                    match crate::audio_loopback::start(pid, false, c.ring.clone(), RING_CAP) {
+                        Ok(cap) => {
+                            eprintln!("audio: process loopback on {} (pid {pid})", c.exe);
+                            c.cap = Some((pid, cap));
+                        }
+                        Err(e) => {
+                            eprintln!("audio: process capture for {} failed: {e}", c.exe);
+                            // First failure wins, as in `build_apps`. The rest of
+                            // the slots are still tried.
+                            if failure.is_none() {
+                                failure = Some(e);
+                            }
+                        }
+                    }
+                }
+                c.seen_pid = pid;
+            }
+        }
+        if failure.is_some() {
+            // No more automatic attempts until something changes again.
+            self.supported = false;
+            self.reason = failure;
+        }
+        self.emit();
     }
 
     /// Same question on macOS, asked of one tap covering every slot. Two
@@ -1232,18 +1407,6 @@ impl<R: Runtime> Supervisor<R> {
         *LAST_STATE.lock() = Some(state.clone());
         let _ = self.app.emit("audio:source", state);
     }
-}
-
-/// (exe, pid) pairs for every session that has an executable, lowercased —
-/// the shape `match_sessions` consumes. One COM snapshot per call (a few ms,
-/// paid at most once per watcher tick / apply).
-#[cfg(not(target_os = "macos"))]
-fn session_pairs() -> Vec<(String, u32)> {
-    crate::mixer::sessions_snapshot()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|s| s.exe.map(|e| (e.to_lowercase(), s.pid)))
-        .collect()
 }
 
 /// The macOS inventory `match_sessions` reduces: (lowercased bundle id, pid)
@@ -1800,7 +1963,10 @@ fn append_hop(buf: &mut AudioRing, mixed: &[f32], silence_frames: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{analysis_hz, mix_rings, sample_to_byte, AudioRing, TapAction, TapSigns, TapWatch};
+    use super::{
+        analysis_hz, decide_slot, mix_rings, sample_to_byte, AudioRing, Elsewhere, SlotAction,
+        SlotView, TapAction, TapSigns, TapWatch, MOVE_TICKS,
+    };
 
     #[test]
     fn analysis_runs_only_for_whoever_is_looking() {
@@ -1964,6 +2130,103 @@ mod tests {
         }
         assert!(!mix_retry_due(false, 1, Duration::from_secs(600)), "no device, stay quiet");
         assert!(!mix_retry_due(true, 0, Duration::from_secs(600)), "nothing has failed");
+    }
+
+    // -- decide_slot: which per-app captures the Windows watcher replaces ----
+
+    /// A healthy capture of pid 100.
+    fn attached() -> SlotView {
+        SlotView {
+            attached: true,
+            pump_alive: true,
+            process_alive: true,
+            best_pid: Some(100),
+            seen_pid: Some(100),
+            supported: true,
+            move_to: None,
+            elsewhere: Elsewhere::default(),
+        }
+    }
+
+    fn unattached(best_pid: Option<u32>, seen_pid: Option<u32>, supported: bool) -> SlotView {
+        SlotView {
+            attached: false,
+            pump_alive: false,
+            process_alive: false,
+            best_pid,
+            seen_pid,
+            supported,
+            ..attached()
+        }
+    }
+
+    #[test]
+    fn session_churn_does_not_touch_a_healthy_capture() {
+        let mut seen_pid = Some(100);
+        for best_pid in [Some(100), Some(7), None, Some(300), Some(100), None] {
+            for supported in [true, false] {
+                let v = SlotView { best_pid, seen_pid, supported, ..attached() };
+                assert_eq!(decide_slot(v).0, SlotAction::Keep, "{best_pid:?}");
+            }
+            seen_pid = best_pid;
+        }
+    }
+
+    #[test]
+    fn a_dead_capture_is_rebuilt_or_left_silent() {
+        let dead_pump = SlotView { pump_alive: false, ..attached() };
+        assert_eq!(decide_slot(dead_pump).0, SlotAction::Attach(100));
+        let exited = SlotView { process_alive: false, best_pid: Some(200), ..attached() };
+        assert_eq!(decide_slot(exited).0, SlotAction::Attach(200));
+        let closed = SlotView { process_alive: false, best_pid: None, ..attached() };
+        assert_eq!(decide_slot(closed).0, SlotAction::Silence);
+        // Once silent, there is nothing more to do until a session appears.
+        assert_eq!(decide_slot(unattached(None, None, true)).0, SlotAction::Keep);
+        assert_eq!(decide_slot(unattached(Some(300), None, true)).0, SlotAction::Attach(300));
+    }
+
+    #[test]
+    fn a_failed_activation_is_retried_once_per_transition() {
+        // The session is still the one that failed.
+        for _ in 0..5 {
+            assert_eq!(decide_slot(unattached(Some(100), Some(100), false)).0, SlotAction::Keep);
+        }
+        // It went away, came back, and then stayed.
+        assert_eq!(decide_slot(unattached(None, Some(100), false)).0, SlotAction::Keep);
+        assert_eq!(decide_slot(unattached(Some(100), None, false)).0, SlotAction::Attach(100));
+        assert_eq!(decide_slot(unattached(Some(100), Some(100), false)).0, SlotAction::Keep);
+    }
+
+    #[test]
+    fn one_stale_slot_leaves_its_siblings_alone() {
+        let slots = [attached(), SlotView { pump_alive: false, ..attached() }, attached()];
+        let actions: Vec<_> = slots.iter().map(|v| decide_slot(*v).0).collect();
+        assert_eq!(actions, [SlotAction::Keep, SlotAction::Attach(100), SlotAction::Keep]);
+    }
+
+    #[test]
+    fn a_capture_moves_only_after_the_same_answer_several_times() {
+        /// Feeds one `should_move` answer per tick; returns what was decided.
+        fn run(answers: &[Option<u32>]) -> Vec<SlotAction> {
+            let mut elsewhere = Elsewhere::default();
+            let mut out = Vec::new();
+            for move_to in answers {
+                let (action, next) =
+                    decide_slot(SlotView { move_to: *move_to, elsewhere, ..attached() });
+                elsewhere = next;
+                out.push(action);
+            }
+            out
+        }
+        use SlotAction::{Attach, Keep};
+        assert_eq!(MOVE_TICKS, 3);
+        assert_eq!(run(&[Some(200); 3]), [Keep, Keep, Attach(200)]);
+        // A pause in between, or another process, starts the count again.
+        assert_eq!(run(&[Some(200), Some(200), None, Some(200), Some(200)]), [Keep; 5]);
+        assert_eq!(
+            run(&[Some(200), Some(200), Some(300), Some(300), Some(300)]),
+            [Keep, Keep, Keep, Keep, Attach(300)]
+        );
     }
 
     /// Runs the guard for `ticks` ticks of `tick_ms`, a packet landing every

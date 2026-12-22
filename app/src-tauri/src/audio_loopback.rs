@@ -114,6 +114,38 @@ pub fn start(
     Err("process loopback is Windows-only".into())
 }
 
+/// Is `pid` still running? What decides whether an attached capture is kept: it
+/// covers the whole process tree, so the process going away is a reason to
+/// rebuild it and a session coming or going is not. A process we may not open
+/// counts as running.
+///
+/// Reads the exit code rather than waiting on the handle: a wait needs
+/// SYNCHRONIZE access, and without it fails for a process that is alive.
+#[cfg(target_os = "windows")]
+pub fn process_alive(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    unsafe {
+        let handle = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(h) => h,
+            // Invalid parameter is how Windows says there is no such pid.
+            Err(e) => return e.code() != ERROR_INVALID_PARAMETER.to_hresult(),
+        };
+        let mut code: u32 = 0;
+        let read = GetExitCodeProcess(handle, &mut code);
+        let _ = CloseHandle(handle);
+        read.is_err() || code == STILL_ACTIVE.0 as u32
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn process_alive(_pid: u32) -> bool {
+    true
+}
+
 // ─── Ring-buffer writes ─────────────────────────────────────────────────────
 // The same interleaved contract as `push_frames` in audio.rs: the ring holds
 // L/R pairs ([l0, r0, l1, r1, ...]), `ring_cap` counts FRAMES, and mono is
@@ -498,6 +530,16 @@ mod tests {
 
     fn ring() -> Arc<Mutex<AudioRing>> {
         Arc::new(Mutex::new(AudioRing::new()))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn process_alive_tells_a_running_process_from_an_exited_one() {
+        assert!(process_alive(std::process::id()));
+        let mut child = std::process::Command::new("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        child.wait().unwrap();
+        // `child` still holds a handle, so the pid cannot have been reused.
+        assert!(!process_alive(child.id()));
     }
 
     // The 0.9.3 stereo bug: this backend averaged every frame to mono before

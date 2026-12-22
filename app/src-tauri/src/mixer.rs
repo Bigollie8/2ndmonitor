@@ -257,10 +257,10 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<MixerCmd>) -> Result<(), 
     }
 }
 
-/// One-shot session snapshot for callers outside the mixer's own COM worker
-/// (the audio supervisor and the source picker). Initializes COM on the
-/// calling thread, enumerates, and tears down. Costs a few ms; called at most
-/// once every 2 s by the reattach watcher.
+/// One-shot session snapshot for the source picker, which is outside the
+/// mixer's own COM worker. Initializes COM on the calling thread, enumerates,
+/// and tears down. Costs a few ms; the audio supervisor, which looks every 2 s,
+/// uses the cheaper [`session_pids`].
 #[cfg(target_os = "windows")]
 pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> {
     use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
@@ -294,6 +294,34 @@ pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> {
 /// that quietly answers "no apps" if anything ever reached it.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> { Ok(vec![]) }
+
+/// What the audio supervisor's watcher decides on: every non-expired session on
+/// the default render endpoint as (exe, pid, playing). Only walks the session
+/// list, without the volumes, devices, names and icons `sessions_snapshot` also
+/// reads. Same COM-apartment handling as `sessions_snapshot` — see the
+/// `RPC_E_CHANGED_MODE` note there.
+#[cfg(target_os = "windows")]
+pub fn session_pids() -> Result<Vec<crate::audio_source::SessionPid>, String> {
+    use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
+    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+    unsafe {
+        let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+        if hr.is_err() && hr != RPC_E_CHANGED_MODE {
+            return Err(format!("CoInitializeEx: {}", hr.message()));
+        }
+        let result = (|| {
+            let en = winimpl::create_enumerator().map_err(|e| e.to_string())?;
+            winimpl::session_pids(&en).map_err(|e| e.to_string())
+        })();
+        if hr.is_ok() {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+pub fn session_pids() -> Result<Vec<crate::audio_source::SessionPid>, String> { Ok(vec![]) }
 
 /// The current default output, to keep a lyrics delay per headphone or speaker
 /// without the mixer running.
@@ -430,6 +458,44 @@ mod winimpl {
     pub unsafe fn default_endpoint_id(en: &IMMDeviceEnumerator) -> windows::core::Result<String> {
         let d = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
         Ok(pwstr_id(d.GetId()?))
+    }
+
+    /// See `mixer::session_pids`. The image path is looked up once per pid: a
+    /// browser holds several sessions in one process.
+    pub unsafe fn session_pids(
+        en: &IMMDeviceEnumerator,
+    ) -> windows::core::Result<Vec<crate::audio_source::SessionPid>> {
+        use crate::audio_source::SessionPid;
+        use std::collections::HashMap;
+        let default_device = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let sm: IAudioSessionManager2 = default_device.Activate(CLSCTX_INPROC_SERVER, None)?;
+        let enu: IAudioSessionEnumerator = sm.GetSessionEnumerator()?;
+        let count = enu.GetCount()?;
+        let mut exe_by_pid: HashMap<u32, Option<String>> = HashMap::new();
+        let mut out: Vec<SessionPid> = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let ctrl: IAudioSessionControl = enu.GetSession(i)?;
+            let Ok(state) = ctrl.GetState() else { continue };
+            if state == AudioSessionStateExpired {
+                continue;
+            }
+            let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else { continue };
+            let Ok(pid) = ctrl2.GetProcessId() else { continue };
+            if pid == 0 {
+                continue; // system sounds
+            }
+            let exe = exe_by_pid
+                .entry(pid)
+                .or_insert_with(|| {
+                    process_image_path(pid)
+                        .and_then(|p| basename_of(&p))
+                        .map(|name| name.to_lowercase())
+                })
+                .clone();
+            let Some(exe) = exe else { continue };
+            out.push(SessionPid { exe, pid, active: state == AudioSessionStateActive });
+        }
+        Ok(out)
     }
 
     pub unsafe fn capture(en: &IMMDeviceEnumerator) -> windows::core::Result<MixerSnapshot> {

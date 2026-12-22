@@ -153,16 +153,118 @@ fn audio_sources_list_blocking() -> Result<Vec<SourceOption>, String> {
 /// (lowercased exe, pid) pairs, the pid backing each selected exe — `None`
 /// when the app has no audio session right now (it contributes silence).
 /// First match wins when an app has several sessions, same as the 0.6.4
-/// `find_pid_for_exe` behavior.
+/// `find_pid_for_exe` behavior. macOS only since the Windows supervisor moved to
+/// [`pick_pid`], which needs to know which sessions are playing.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn match_sessions(exes: &[String], sessions: &[(String, u32)]) -> Vec<Option<u32>> {
     exes.iter()
         .map(|want| sessions.iter().find(|(e, _)| e == want).map(|(_, pid)| *pid))
         .collect()
 }
 
+/// One non-expired audio session on the default endpoint, reduced to what the
+/// Windows supervisor decides on: the lowercased exe basename, the pid, and
+/// whether the session is playing right now. An app can have several.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionPid {
+    pub exe: String,
+    pub pid: u32,
+    pub active: bool,
+}
+
+/// Which pid a Windows per-app capture should attach to, or `None` when the app
+/// has no audio session. In order of preference:
+///
+/// 1. `current`, the pid already captured, while it still holds a session.
+/// 2. A pid that is playing.
+/// 3. The lowest pid with any session, which is the same from tick to tick.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn pick_pid(exe: &str, current: Option<u32>, sessions: &[SessionPid]) -> Option<u32> {
+    let mine = || sessions.iter().filter(|s| s.exe == exe);
+    if let Some(c) = current {
+        if mine().any(|s| s.pid == c) {
+            return Some(c);
+        }
+    }
+    if let Some(active) = mine().filter(|s| s.active).map(|s| s.pid).min() {
+        return Some(active);
+    }
+    mine().map(|s| s.pid).min()
+}
+
+/// Another process of the same app that is playing while the captured one is
+/// not: two copies of a player, or a helper process holding an idle session.
+/// Process loopback covers the captured pid and its children only, so a sibling
+/// like that is not heard. `None` means stay put. One answer is not enough to
+/// act on, because a session's active flag drops in every pause; the caller
+/// waits for the same answer several ticks in a row.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn should_move(captured_pid: u32, exe: &str, sessions: &[SessionPid]) -> Option<u32> {
+    let playing = || sessions.iter().filter(|s| s.active && s.exe == exe);
+    if playing().any(|s| s.pid == captured_pid) {
+        return None;
+    }
+    playing().map(|s| s.pid).min()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sp(exe: &str, pid: u32, active: bool) -> SessionPid {
+        SessionPid { exe: exe.into(), pid, active }
+    }
+
+    #[test]
+    fn pick_pid_keeps_the_captured_pid_while_it_still_has_a_session() {
+        let s = [sp("firefox.exe", 900, true), sp("firefox.exe", 4000, false)];
+        assert_eq!(pick_pid("firefox.exe", Some(4000), &s), Some(4000));
+    }
+
+    #[test]
+    fn pick_pid_prefers_an_active_session_when_unattached() {
+        let s = [sp("firefox.exe", 900, false), sp("firefox.exe", 4000, true)];
+        assert_eq!(pick_pid("firefox.exe", None, &s), Some(4000));
+    }
+
+    #[test]
+    fn pick_pid_falls_back_to_the_lowest_pid_then_none() {
+        let s = [sp("firefox.exe", 4000, false), sp("firefox.exe", 900, false)];
+        assert_eq!(pick_pid("firefox.exe", None, &s), Some(900));
+        assert_eq!(pick_pid("spotify.exe", None, &s), None);
+        // The captured pid vanished entirely: pick afresh, never return it.
+        assert_eq!(pick_pid("firefox.exe", Some(77), &s), Some(900));
+    }
+
+    #[test]
+    fn should_move_only_to_a_playing_process_of_the_same_app() {
+        // (captured 100 is playing, sibling 200 is playing) -> answer
+        for (captured, sibling, want) in [
+            (true, false, None),
+            (false, true, Some(200)),
+            (false, false, None),
+            (true, true, None),
+        ] {
+            let s = [sp("player.exe", 100, captured), sp("player.exe", 200, sibling)];
+            assert_eq!(should_move(100, "player.exe", &s), want, "{captured} {sibling}");
+        }
+        let other = [sp("player.exe", 100, false), sp("game.exe", 200, true)];
+        assert_eq!(should_move(100, "player.exe", &other), None);
+    }
+
+    #[test]
+    fn should_move_sees_every_session_of_the_captured_pid() {
+        // One idle session next to a playing one in the same process.
+        let s = [
+            sp("player.exe", 100, false),
+            sp("player.exe", 100, true),
+            sp("player.exe", 200, true),
+        ];
+        assert_eq!(should_move(100, "player.exe", &s), None);
+        // Captured pid holds no session at all any more.
+        assert_eq!(should_move(300, "player.exe", &s), Some(100));
+    }
 
     #[test]
     fn source_key_sorts_the_set() {
