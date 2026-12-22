@@ -4,6 +4,7 @@ import { useWaveformRef } from '../state/waveform';
 import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
+import { prefersReducedMotion } from '../state/motion';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
@@ -536,6 +537,7 @@ export function SandboxVizSurface({
         theme: themeRef.current,
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
         playback: toVizPlayback(playbackRef.current, now),
+        reducedMotion: prefersReducedMotion(),
       });
       win.postMessage(msg, '*');
       return true;

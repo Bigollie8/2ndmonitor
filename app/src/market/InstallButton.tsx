@@ -47,7 +47,7 @@ export function InstallButton({
                   going": it slows as it goes and never reaches the end. */}
               <style>{`
                 @keyframes market-fill { from { transform: scaleX(0) } to { transform: scaleX(0.92) } }
-                @media (prefers-reduced-motion: reduce) { .market-fill { animation: none !important; transform: scaleX(0.5); } }
+                html[data-motion='reduced'] .market-fill { transform: scaleX(0.5); }
               `}</style>
               <span className="market-fill" style={{
                 position: 'absolute', inset: 0, background: `${accent}2e`, transformOrigin: 'left',

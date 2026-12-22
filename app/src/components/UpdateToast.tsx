@@ -99,7 +99,7 @@ export function UpdateToast({ accent }: { accent: string }) {
       {phase === 'downloading' && (
         <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}
           style={{ height: 4, borderRadius: 2, overflow: 'hidden', background: 'rgba(255,255,255,0.1)' }}>
-          <div style={{ height: '100%', width: `${percent ?? 0}%`, background: accent, transition: 'width 0.2s linear' }} />
+          <div style={{ height: '100%', width: `${percent ?? 0}%`, background: accent, transition: 'width var(--dur-base) linear' }} />
         </div>
       )}
       {notes.length > 0 && (

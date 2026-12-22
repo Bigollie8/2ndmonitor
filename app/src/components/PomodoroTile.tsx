@@ -189,7 +189,7 @@ export function PomodoroTile({
               style={{
                 width: 6, height: 6, borderRadius: 3,
                 background: i < state.cycleIndex ? PHASE_COLORS.focus : 'rgba(255,255,255,0.15)',
-                transition: 'background .2s',
+                transition: 'background var(--dur-base)',
               }}
             />
           ))}

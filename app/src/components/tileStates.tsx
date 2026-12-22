@@ -31,14 +31,13 @@ export function TileSkeleton({ rows = 3 }: { rows?: number; accent?: string }) {
       gap: 10,
       padding: '14px 16px',
     }} aria-hidden>
-      <style>{`@keyframes tile-skel-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.45 } }`}</style>
       {Array.from({ length: rows }).map((_, i) => (
         <div key={i} style={{
           height: 10,
           borderRadius: 5,
           width: SKELETON_WIDTHS[i % SKELETON_WIDTHS.length],
           background: i % 2 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.05)',
-          animation: 'tile-skel-pulse 1.6s ease-in-out infinite',
+          animation: 'pulse-soft calc(var(--dur-ambient) * 1.4) ease-in-out infinite',
           animationDelay: `${i * 0.15}s`,
         }} />
       ))}

@@ -36,7 +36,7 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, accen
       const fraction = playbackFraction(playback, now);
       const ease = shownRef.current !== null && isSeek(shownRef.current, fraction, duration);
       shownRef.current = fraction;
-      const transition = ease ? 'transform 180ms ease' : 'none';
+      const transition = ease ? 'transform var(--dur-fast) var(--ease-standard)' : 'none';
       if (fillRef.current) {
         fillRef.current.style.transition = transition;
         fillRef.current.style.transform = `scaleX(${fraction})`;

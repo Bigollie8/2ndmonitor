@@ -327,6 +327,7 @@ window.addEventListener('message', function (ev) {
       track: msg.track,
       playback: msg.playback || null,
       sync: lastSync,
+      reducedMotion: msg.reducedMotion === true,
     };
     for (var i = 0; i < frameCbs.length; i++) {
       try { frameCbs[i](payload); } catch (e) { reportError(e); }

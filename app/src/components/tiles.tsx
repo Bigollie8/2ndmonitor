@@ -15,6 +15,7 @@ import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
+import { prefersReducedMotion } from '../state/motion';
 import { Slider } from './Slider';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
@@ -86,7 +87,7 @@ export function HFTile({
               style={{
                 background: 'none', border: 'none', padding: 0, cursor: 'pointer',
                 color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 1,
-                opacity: hovered ? 1 : 0, transition: 'opacity 150ms',
+                opacity: hovered ? 1 : 0, transition: 'opacity var(--dur-fast)',
               }}
             >⚙</button>
           )}
@@ -325,7 +326,7 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
             textTransform: 'uppercase',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             cursor: 'pointer',
-            transition: 'background 0.12s, border-color 0.12s, color 0.12s',
+            transition: 'background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast)',
             outlineOffset: -2, // the tabs touch the tile edge, which clips
           }}>{t.label}</button>
         );
@@ -791,7 +792,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
 // GSMTC lags real audio by ~300-800ms; same forward offset as the viz overlay.
 const LYRICS_FORWARD_OFFSET_SECS = 0.4;
 /** A new song's lyrics ease in over the skeleton (keyframes in styles.css). */
-const LYRICS_FADE = 'lyrics-in 250ms ease-out';
+const LYRICS_FADE = 'lyrics-in var(--dur-base) var(--ease-out)';
 
 function SpotifyLyricsView({ accent, track, playback }: { accent: string; track: Track | null; playback?: Playback | null }) {
   const lyrics = useLyrics();
@@ -808,7 +809,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
     const a = activeRef.current;
     if (!c || !a) return;
     const target = a.offsetTop - c.clientHeight / 3;
-    c.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+    c.scrollTo({ top: Math.max(0, target), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }, [idx, key]);
 
   if (view !== 'found') {
@@ -859,7 +860,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
                 borderLeft: active ? `2px solid ${accent}` : '2px solid transparent',
                 padding: '2px 0 2px 8px',
                 margin: '1px -8px',
-                transition: 'color 0.18s, background 0.18s',
+                transition: 'color var(--dur-fast), background var(--dur-fast)',
               }}
             >
               {line.text || ' ' /* non-breaking space for empty pause lines */}
@@ -1027,7 +1028,7 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
           opacity: 0.85,
           filter: `drop-shadow(0 0 4px ${accent}55)`,
           transform: 'scaleY(0.05)',
-          transition: 'background 0.4s, opacity 0.4s',
+          transition: 'background var(--dur-slow), opacity var(--dur-slow)',
         }} />
       ))}
     </div>

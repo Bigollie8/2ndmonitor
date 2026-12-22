@@ -376,7 +376,7 @@ function ProfileCard({
       borderRadius: 12, overflow: 'hidden',
       background: active ? `${profile.color}10` : 'rgba(255,255,255,0.02)',
       border: active ? `2px solid ${profile.color}` : '2px solid rgba(255,255,255,0.06)',
-      transition: 'transform .15s, border-color .15s',
+      transition: 'transform var(--dur-fast) var(--ease-out), border-color var(--dur-fast)',
       transform: active ? 'translateY(-2px)' : 'none',
       boxShadow: active ? `0 12px 40px -8px ${profile.color}66` : 'none',
       display: 'flex', flexDirection: 'column',

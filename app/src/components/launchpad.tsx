@@ -46,7 +46,7 @@ export function Launchpad({ bookmarks, onPick }: LaunchpadProps) {
               display: 'flex', flexDirection: 'column',
               alignItems: 'center', justifyContent: 'center', gap: 6,
               boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
-              transition: 'transform 120ms ease, box-shadow 120ms ease',
+              transition: 'transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out)',
             }}
             onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; }}

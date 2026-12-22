@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TileType, BuiltinTileType, Layout, TileInstance, OrientationLayout, Orientation, Rect } from './state/layout';
 import {
   DEFAULT_LANDSCAPE_LAYOUT,
@@ -81,6 +81,7 @@ import { setLyricsPolicy } from './state/lyrics';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
+import { applyMotionSetting, resolveMotionSetting } from './state/motion';
 import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
@@ -228,6 +229,9 @@ interface TweakState extends Record<string, unknown> {
    *  by construction. Scaling DOWN is the lower-resolution-monitor request:
    *  more content fits, chrome included. */
   uiScale: number;
+  /** Interface animation: follow the system, always, or reduced. A string
+   *  because it round-trips saved JSON; see state/motion.ts. */
+  motion: string;
   perfDebug: boolean;
   /** When true, the small live/fps/levels readout overlays the viz. Off by
    *  default — only useful for diagnosing why a viz isn't reacting. */
@@ -347,6 +351,7 @@ const TWEAK_DEFAULTS: TweakState = {
   eqEnabled: false,
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   uiScale: 1,
+  motion: 'system',
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
@@ -916,6 +921,9 @@ export default function App() {
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
   }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+
+  // Layout effect: decided before the first paint, so nothing animates once at launch.
+  useLayoutEffect(() => { applyMotionSetting(resolveMotionSetting(t.motion)); }, [t.motion]);
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -2907,7 +2915,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         borderBottom: '1px solid var(--hairline, rgba(255,255,255,0.05))',
         display: 'flex', alignItems: 'center', padding: '0 18px', gap: compact ? 8 : 16, zIndex: 10,
         transform: hidden ? 'translateY(-100%)' : 'translateY(0)',
-        transition: 'transform 150ms ease',
+        transition: 'transform var(--dur-fast) var(--ease-standard)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -3153,7 +3161,7 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
       borderRadius: 5, border: `1px solid ${accent}44`,
       boxShadow: `0 4px 18px rgba(0,0,0,0.4), 0 0 12px ${accent}22`,
       letterSpacing: '.05em', whiteSpace: 'nowrap',
-      opacity: visible ? 1 : 0, transition: 'opacity 260ms ease',
+      opacity: visible ? 1 : 0, transition: 'opacity var(--dur-base) var(--ease-standard)',
     }}>
       ◐ Theme synced to “{title}”
     </div>

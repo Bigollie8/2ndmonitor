@@ -433,7 +433,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
 
       <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6, zIndex: 2,
-        opacity: hovered || focusWithin || pickerOpen ? 1 : 0, transition: 'opacity 160ms ease',
+        opacity: hovered || focusWithin || pickerOpen ? 1 : 0, transition: 'opacity var(--dur-fast) var(--ease-standard)',
         pointerEvents: hovered || focusWithin || pickerOpen ? 'auto' : 'none',
       }}>
         {(() => {

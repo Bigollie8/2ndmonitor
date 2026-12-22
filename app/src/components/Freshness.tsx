@@ -88,5 +88,5 @@ export function StaleBody({ source, style, children }: {
   source: TileSource; style: React.CSSProperties; children?: React.ReactNode;
 }) {
   const note = useStaleNote(source);
-  return <div style={{ ...style, opacity: note ? 0.6 : 1, transition: 'opacity 400ms' }}>{children}</div>;
+  return <div style={{ ...style, opacity: note ? 0.6 : 1, transition: 'opacity var(--dur-slow)' }}>{children}</div>;
 }

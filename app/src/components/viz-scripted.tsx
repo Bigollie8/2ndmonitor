@@ -151,7 +151,7 @@ function ScriptedSurface(props: VizProps) {
 
       <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6,
-        opacity: hovered || focusWithin || pickerOpen || editorOpen ? 1 : 0, transition: 'opacity 160ms ease',
+        opacity: hovered || focusWithin || pickerOpen || editorOpen ? 1 : 0, transition: 'opacity var(--dur-fast) var(--ease-standard)',
         pointerEvents: hovered || focusWithin || pickerOpen || editorOpen ? 'auto' : 'none',
       }}>
         <button style={chip} title="Pick visualizer" onClick={() => setPickerOpen((o) => !o)}>

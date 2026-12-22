@@ -239,7 +239,7 @@ export function TileFrame({
         outlineOffset: 2,
         borderRadius: 14,
         boxShadow: (editing && selected) || highlight ? `0 0 0 1px ${accent}55, 0 0 40px -8px ${accent}aa` : 'none',
-        transition: 'outline-color .12s, box-shadow .12s',
+        transition: 'outline-color var(--dur-fast), box-shadow var(--dur-fast)',
         userSelect: editing ? 'none' : 'auto',
         cursor: editing ? 'grab' : 'auto',
       }}

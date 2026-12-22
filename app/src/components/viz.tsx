@@ -808,7 +808,7 @@ export function LyricsOverlay({
         position: 'absolute', top: 32, left: 0, right: 0,
         textAlign: 'center', pointerEvents: 'none',
         zIndex: 2,
-        animation: 'lyricsFade 400ms ease-out',
+        animation: 'lyrics-line-in var(--dur-slow) var(--ease-out)',
       }}
     >
       <div style={{
@@ -820,12 +820,6 @@ export function LyricsOverlay({
         letterSpacing: '-0.01em',
         maxWidth: '80%',
       }}>{line}</div>
-      <style>{`
-        @keyframes lyricsFade {
-          from { opacity: 0; transform: translateY(-6px); }
-          to   { opacity: 1; transform: translateY(0);    }
-        }
-      `}</style>
     </div>
   );
 }

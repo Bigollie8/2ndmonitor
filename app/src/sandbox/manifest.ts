@@ -326,6 +326,9 @@ export interface FrameMessage {
   theme: VizTheme;
   track: VizTrackInfo | null;
   playback: VizPlayback | null;
+  /** The user asked for less motion (the system switch, or Settings). Bundles
+   *  should drop flashes, shakes and fast travel; ignoring it is allowed. */
+  reducedMotion?: boolean;
 }
 
 /** Re-posted on a short interval until the host answers with `init`, so the

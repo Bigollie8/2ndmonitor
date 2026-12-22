@@ -260,7 +260,7 @@ function GalleryCard({
       // only changes colour; the accent ring is the overlay at the end of
       // this card, drawn INSIDE the clip on the same arc as the content.
       border: `1px solid ${active ? accent : 'rgba(255,255,255,0.06)'}`,
-      transition: 'border-color .15s, transform .15s',
+      transition: 'border-color var(--dur-fast), transform var(--dur-fast) var(--ease-out)',
       cursor: 'pointer',
     }}
     onMouseEnter={(e) => {
@@ -343,7 +343,7 @@ function GalleryCard({
               background: accent, color: '#000',
               border: 'none', borderRadius: 5, cursor: 'pointer',
               opacity: hovered || applyFocused ? 1 : 0,
-              transition: 'opacity .12s',
+              transition: 'opacity var(--dur-fast)',
             }}>Apply</button>
         )}
       </div>

@@ -24,6 +24,8 @@ const visibilityListeners = new Set<() => void>();
 export function setWindowHidden(hidden: boolean): void {
   if (windowHidden === hidden) return;
   windowHidden = hidden;
+  // Pauses CSS loops (styles.css); the page is not told about a tray hide.
+  if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-app-hidden', hidden);
   for (const listener of visibilityListeners) listener();
 }
 

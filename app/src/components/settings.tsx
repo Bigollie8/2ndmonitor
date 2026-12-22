@@ -14,6 +14,7 @@ import { isPlaceholderLocation, type GeocodeResult } from '../state/weatherLocat
 import { redactLocation, REDACTED_TEXT } from '../state/streamer';
 import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
+import { resolveMotionSetting, type MotionSetting } from '../state/motion';
 import { useVizStyles } from './useVizStyles';
 import { type Bookmark } from './browser-player';
 import { isTauri, useDiscord, useSpotify } from '../state/tauri';
@@ -93,6 +94,8 @@ export interface SettingsValues {
    *  because it round-trips persisted JSON; resolved on read. */
   surfaceTheme: string;
   uiScale: number;
+  /** Interface animation. See state/motion.ts. */
+  motion: string;
   /** Auto-hide top bar — slides away until the mouse hits the top edge. */
   autoHideTopBar: boolean;
   /** Streamer mode — hides maps and location details in every tile. */
@@ -381,6 +384,19 @@ export function SettingsWindow({
               format={(x) => `${Math.round(x * 100)}%`}
               accent={accent}
               onChange={(x) => set('uiScale', x)}
+            />
+          ),
+        },
+        {
+          id: 'appearance-motion', label: 'Motion',
+          hint: 'Animations across the app. Reduced keeps short fades and stops everything that slides, grows or loops. System follows your computer’s own animation setting',
+          control: (
+            <Segmented<MotionSetting>
+              value={resolveMotionSetting(v.motion)}
+              options={['system', 'full', 'reduced']}
+              labels={{ system: 'System', full: 'Full', reduced: 'Reduced' }}
+              onChange={(x) => set('motion', x)}
+              accent={accent}
             />
           ),
         },
@@ -968,7 +984,7 @@ function Toggle({ checked, onChange, accent, disabled, label }: {
         cursor: disabled ? 'not-allowed' : 'pointer', padding: 0,
         background: checked ? accent : 'var(--control-bg, rgba(255,255,255,0.12))',
         border: '1px solid var(--control-border, rgba(255,255,255,0.1))',
-        transition: 'background .15s', opacity: disabled ? 0.5 : 1,
+        transition: 'background var(--dur-fast)', opacity: disabled ? 0.5 : 1,
         flexShrink: 0,
       }}
     >
@@ -976,7 +992,7 @@ function Toggle({ checked, onChange, accent, disabled, label }: {
         position: 'absolute', top: 2, left: checked ? 16 : 2,
         width: 14, height: 14, borderRadius: 'var(--control-radius-round, 50%)',
         background: checked ? '#0b0c10' : '#fff',
-        transition: 'left .15s',
+        transition: 'left var(--dur-fast) var(--ease-standard)',
       }} />
     </button>
   );

@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../state/motion';
 import { useRef, useState, useEffect, type ReactNode } from 'react';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -47,7 +48,7 @@ export function CardCarousel({ title, count, accent, children }: {
     if (!el) return;
     // Most of a screenful, not all of it: leaving one card visible keeps
     // your place instead of teleporting.
-    el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' });
+    el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   };
 
   const arrow = (dir: 1 | -1, hidden: boolean) => (

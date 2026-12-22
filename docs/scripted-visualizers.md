@@ -62,6 +62,7 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 | `theme` | `{ accent, accent2 }` | current accent colors, hex strings |
 | `track` | `{ title, artist } \| null` | now-playing metadata |
 | `playback` | `{ playing, position, duration } \| null` | live playback state, position/duration in seconds |
+| `reducedMotion` | `boolean` | the user asked for less motion or less flashing: skip strobes, shakes and fast travel |
 
 `track` and `playback` are both `null` when nothing is playing.
 
