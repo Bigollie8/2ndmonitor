@@ -87,7 +87,8 @@ test('events are delivered and subscriptions are re-sent after reconnect', async
   let connectFn = pc.connect;
   const b = new Bridge({
     url: 'x', key, connect: (u) => connectFn(u), onEvent: (e, p) => got.push([e, p]),
-    setTimer: (fn) => { queueMicrotask(fn); return 0; }, clearTimer: () => {},
+    // Only the reconnect delay fires; the longer ping and timeout timers don't.
+    setTimer: (fn, ms) => { if (ms <= 5000) queueMicrotask(fn); return 0; }, clearTimer: () => {},
   });
   b.listen('audio:spectrum');
   b.start();
@@ -104,6 +105,109 @@ test('events are delivered and subscriptions are re-sent after reconnect', async
   assert.ok(next.authed);
   assert.ok(next.received.some((m) => m.t === 'listen' && m.event === 'audio:spectrum'));
   pc = next;
+  b.stop();
+});
+
+/** Timers and a clock the test moves by hand. */
+function fakeClock() {
+  let now = 0, next = 1;
+  const timers = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimer: (fn: () => void, ms: number) => { timers.set(next, { at: now + ms, fn }); return next++; },
+    clearTimer: (t: unknown) => { timers.delete(t as number); },
+    advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = due[1].at;
+        due[1].fn();
+      }
+      now = end;
+    },
+  };
+}
+
+async function readyBridge() {
+  const clock = fakeClock();
+  const pc = new FakePc();
+  const states: string[] = [];
+  const conn = { count: 0, use: pc.connect };
+  const b = new Bridge({
+    url: 'x', key, connect: (u) => { conn.count++; return conn.use(u); }, onState: (s) => states.push(s), ...clock,
+  });
+  b.start();
+  await tick(); await tick();
+  assert.equal(states.at(-1), 'ready');
+  // A dead link: close() never reports back.
+  pc.sock.close = () => {};
+  const pings = () => pc.received.filter((m) => m.t === 'ping').length;
+  return { clock, pc, b, states, conn, pings };
+}
+
+test('a link that goes silent is dropped and reopened', async () => {
+  const { clock, b, states, conn, pings } = await readyBridge();
+  const p = b.invoke('slow', {});
+  const lost = assert.rejects(p, /Lost connection/);
+  const next = new FakePc();
+  conn.use = next.connect;
+  clock.advance(20_000);
+  assert.equal(pings(), 2);
+  assert.equal(states.at(-1), 'ready');
+  clock.advance(10_000);
+  assert.equal(states.at(-1), 'offline');
+  await lost;
+  clock.advance(500);
+  await tick(); await tick();
+  assert.equal(states.at(-1), 'ready');
+  assert.equal(conn.count, 2);
+  b.stop();
+});
+
+test('any frame from the PC keeps the link', async () => {
+  const { clock, pc, b, states } = await readyBridge();
+  for (let i = 0; i < 6; i++) {
+    clock.advance(10_000);
+    pc.push({ t: 'pong' });
+  }
+  assert.equal(states.at(-1), 'ready');
+  b.stop();
+});
+
+test('picking the phone up checks the link within seconds', async () => {
+  const dead = await readyBridge();
+  dead.b.wake();
+  assert.equal(dead.pings(), 1);
+  dead.clock.advance(3000);
+  assert.equal(dead.states.at(-1), 'offline');
+  // Waking again while waiting to retry reconnects at once.
+  dead.b.wake();
+  assert.equal(dead.conn.count, 2);
+  dead.b.stop();
+
+  const live = await readyBridge();
+  live.b.wake();
+  live.pc.push({ t: 'pong' });
+  live.clock.advance(3000);
+  assert.equal(live.states.at(-1), 'ready');
+  live.b.stop();
+});
+
+test('a socket that never answers does not hang the connection', async () => {
+  const clock = fakeClock();
+  const states: string[] = [];
+  let count = 0;
+  const b = new Bridge({
+    url: 'x', key, onState: (s) => states.push(s), ...clock,
+    connect: () => { count++; return { onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} }; },
+  });
+  b.start();
+  clock.advance(15_000);
+  assert.equal(states.at(-1), 'offline');
+  clock.advance(500);
+  assert.equal(count, 2);
   b.stop();
 });
 

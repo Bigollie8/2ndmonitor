@@ -71,7 +71,11 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
     onState: setPhoneLinkState,
     onEvent: dispatch,
     isUnpaired: async () => {
-      const r = await fetch(`/api/device?device=${encodeURIComponent(cfg.deviceId)}`, { cache: 'no-store' });
+      // Bounded: reconnecting waits for this answer.
+      const ctl = new AbortController();
+      const limit = setTimeout(() => ctl.abort(), 5000);
+      const r = await fetch(`/api/device?device=${encodeURIComponent(cfg.deviceId)}`, { cache: 'no-store', signal: ctl.signal })
+        .finally(() => clearTimeout(limit));
       if (!r.ok) return false;
       const j = (await r.json()) as { paired?: boolean };
       return j.paired === false;
@@ -154,6 +158,7 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
   });
   (window as unknown as { isTauri: boolean }).isTauri = true;
   bridge.start();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) bridge.wake(); });
 }
 
 installPhoneShim();

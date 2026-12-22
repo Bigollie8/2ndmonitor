@@ -39,6 +39,9 @@ const MAX_FRAME: usize = 4 << 20;
 /// Requests one phone may have running, and running or waiting, at once.
 const MAX_RUNNING: usize = 32;
 const MAX_WAITING: usize = 256;
+/// The phone pings every 10 seconds (bridge.ts). Nothing for this long means
+/// the link is gone, even if the OS has not noticed yet.
+const SILENCE: Duration = Duration::from_secs(35);
 
 /// The page the phone loads. Same policy shape as the desktop's
 /// tauri.conf.json CSP, minus Tauri's IPC origins, with the sandbox frame now
@@ -133,22 +136,28 @@ fn open_json(key: &crypto::Key, frame: &str) -> Option<Value> {
 /// arrives out of order, or the session is ended from this side. The last one
 /// wins over frames already waiting: a phone that ignores the close, or a
 /// writer stuck on a dead link, gets nothing more executed.
+///
+/// `silence` applies from the phone's first ping: a page that was loaded
+/// before pings existed can stay open across a PC update.
 async fn read_loop<S, E>(
     mut stream: S,
     key: &crypto::Key,
     mut last_in: u64,
     mut cancelled: watch::Receiver<bool>,
+    silence: Duration,
     tx: &mpsc::Sender<Out>,
     mut on_msg: impl FnMut(Value),
 ) where
     S: Stream<Item = Result<Message, E>> + Unpin,
 {
+    let mut pings = false;
     loop {
         let frame = tokio::select! {
             biased;
             _ = cancelled.wait_for(|c| *c) => return,
             _ = tx.closed() => return, // the writer gave up
             frame = stream.next() => frame,
+            _ = tokio::time::sleep(silence), if pings => return,
         };
         let text = match frame {
             Some(Ok(Message::Text(t))) => t,
@@ -161,6 +170,7 @@ async fn read_loop<S, E>(
             return;
         }
         last_in = n;
+        pings |= msg.get("t").and_then(Value::as_str) == Some("ping");
         on_msg(msg);
     }
 }
@@ -224,7 +234,7 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
 
     let running = Arc::new(Semaphore::new(MAX_RUNNING));
     let waiting = Arc::new(Semaphore::new(MAX_WAITING));
-    read_loop(&mut stream, &key, last_in, cancelled, &tx, |msg| {
+    read_loop(&mut stream, &key, last_in, cancelled, SILENCE, &tx, |msg| {
         match msg.get("t").and_then(Value::as_str) {
             Some("invoke") => {
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
@@ -380,7 +390,11 @@ mod tests {
 
     // A phone's side of the wire: sealed frames with increasing `n`, fed by hand.
     fn frame(key: &crypto::Key, n: u64) -> Result<Message, ()> {
-        let body = json!({ "t": "invoke", "cmd": "media_toggle", "n": n }).to_string();
+        typed(key, "invoke", n)
+    }
+
+    fn typed(key: &crypto::Key, t: &str, n: u64) -> Result<Message, ()> {
+        let body = json!({ "t": t, "cmd": "media_toggle", "n": n }).to_string();
         Ok(Message::Text(crypto::seal(key, body.as_bytes()).into()))
     }
 
@@ -393,13 +407,17 @@ mod tests {
     }
 
     fn session(key: crypto::Key) -> Session {
+        session_with(key, SILENCE)
+    }
+
+    fn session_with(key: crypto::Key, silence: Duration) -> Session {
         let (phone, mut frames) = mpsc::unbounded_channel();
         let (cancel, cancelled) = watch::channel(false);
         let (tx, writer) = mpsc::channel(1);
         let (done, handled) = mpsc::unbounded_channel();
         let ended = tokio::spawn(async move {
             let stream = futures_util::stream::poll_fn(move |cx| frames.poll_recv(cx));
-            read_loop(stream, &key, 0, cancelled, &tx, |m| {
+            read_loop(stream, &key, 0, cancelled, silence, &tx, |m| {
                 let _ = done.send(m["n"].as_u64().unwrap());
             })
             .await;
@@ -424,6 +442,25 @@ mod tests {
         let _ = s.phone.send(frame(&key, 2));
         ends(s.ended).await;
         assert_eq!(s.handled.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn a_phone_that_stops_pinging_is_dropped() {
+        let key = crypto::random_key();
+        let s = session_with(key, Duration::from_millis(50));
+        s.phone.send(typed(&key, "ping", 1)).unwrap();
+        ends(s.ended).await;
+    }
+
+    #[tokio::test]
+    async fn a_page_from_before_pings_is_not_dropped_for_silence() {
+        let key = crypto::random_key();
+        let mut s = session_with(key, Duration::from_millis(20));
+        s.phone.send(frame(&key, 1)).unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        s.phone.send(frame(&key, 2)).unwrap();
+        assert_eq!(s.handled.recv().await, Some(1));
+        assert_eq!(s.handled.recv().await, Some(2));
     }
 
     #[tokio::test]
