@@ -14,3 +14,15 @@ export const IS_MAC: boolean =
   typeof __IS_MAC__ !== 'undefined'
     ? __IS_MAC__
     : (globalThis as { process?: { platform?: string } }).process?.platform === 'darwin';
+
+/** A shortcut as this platform's users know it: `mod+Shift+Z` reads
+ *  `Ctrl+Shift+Z` on Windows and `⇧⌘Z` on a Mac (modifiers in Apple's order). */
+export function shortcutLabel(combo: string, mac: boolean = IS_MAC): string {
+  const mods = combo.split('+');
+  const key = mods.pop()!;
+  if (!mac) return [...mods.map((m) => (m === 'mod' ? 'Ctrl' : m)), key].join('+');
+  const symbols = [['Alt', '⌥'], ['Shift', '⇧'], ['mod', '⌘']]
+    .filter(([name]) => mods.includes(name!)).map(([, symbol]) => symbol).join('');
+  // Words ("Drag", "Arrow keys") need a gap after the symbol; single keys do not.
+  return symbols && key.length > 3 ? `${symbols} ${key}` : symbols + key;
+}

@@ -17,7 +17,7 @@ import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../sta
 import { useVizStyles } from './useVizStyles';
 import { defaultBookmarks, type Bookmark } from './browser-player';
 import { isTauri } from '../state/tauri';
-import { IS_MAC } from '../state/platform';
+import { IS_MAC, shortcutLabel } from '../state/platform';
 import {
   LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
 } from '../state/marketplaceConfig';
@@ -674,7 +674,7 @@ export function SettingsWindow({
         }}>
           <div style={{ width: 8, height: 8, borderRadius: 2, background: accent }} />
           <span style={{ fontSize: 13, fontWeight: 600 }}>Settings</span>
-          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: MONO }}>⌘,</span>
+          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: MONO }}>{shortcutLabel('mod+,')}</span>
           <div style={{ flex: 1 }} />
           <input
             type="text" value={query}

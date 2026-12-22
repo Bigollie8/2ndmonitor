@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TileType, BuiltinTileType, Layout, TileInstance, OrientationLayout, Orientation, Rect } from './state/layout';
 import {
   DEFAULT_LANDSCAPE_LAYOUT,
@@ -71,7 +71,8 @@ import { setWindowHidden } from './state/framePace';
 import { VizHero, setVizDprCap, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
-import { IS_MAC } from './state/platform';
+import { IS_MAC, shortcutLabel } from './state/platform';
+import { SHORTCUTS, matchesShortcut } from './state/shortcuts';
 import { setBrowserPlayerZoom } from './state/browserWebview';
 import { F11DiagnosticCard } from './components/F11DiagnosticCard';
 import { useVizStyles } from './components/useVizStyles';
@@ -263,6 +264,8 @@ interface TweakState extends Record<string, unknown> {
   editSnap: boolean;
   editGuides: boolean;
   editGrid: boolean;
+  /** The edit-mode shortcut hint has been dismissed. */
+  editHintSeen: boolean;
 }
 
 /** How long the viz surface will wait for boot seeding before giving up and
@@ -331,6 +334,7 @@ const TWEAK_DEFAULTS: TweakState = {
   editSnap: true,
   editGuides: true,
   editGrid: true,
+  editHintSeen: false,
 };
 
 
@@ -1300,20 +1304,21 @@ export default function App() {
         }
         return;
       }
-      if (editMode && !editing && cmd && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+      const redo = matchesShortcut(e, 'redo');
+      if (editMode && !editing && (redo || matchesShortcut(e, 'undo'))) {
         e.preventDefault();
-        layoutActionsRef.current(e.key.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo');
+        layoutActionsRef.current(redo ? 'redo' : 'undo');
         return;
       }
-      if (cmd && e.key === 'e') { e.preventDefault(); setEditMode((m) => !m); }
-      else if (cmd && e.key === ',') { e.preventDefault(); setShowSettings((s) => !s); }
-      else if (cmd && (e.key === '1' || e.key === '2' || e.key === '3')) {
+      if (matchesShortcut(e, 'edit')) { e.preventDefault(); setEditMode((m) => !m); }
+      else if (matchesShortcut(e, 'settings')) { e.preventDefault(); setShowSettings((s) => !s); }
+      else if (matchesShortcut(e, 'profile')) {
         e.preventDefault();
         const idx = parseInt(e.key, 10) - 1;
         const p = t.profiles[idx];
         if (p) selectProfileManually(p.id);
       }
-      else if (e.key === 'F11') {
+      else if (matchesShortcut(e, 'fullscreen')) {
         // True window fullscreen — the Windows taskbar disappears on this
         // monitor while active. Deliberately NOT persisted: the app always
         // starts windowed. Guarded dynamic import, same pattern as the other
@@ -1326,7 +1331,7 @@ export default function App() {
         if (openPanelRef.current) closePanel[openPanelRef.current]();
         else if (editMode) setEditMode(false);
       }
-      else if (!editing && !cmd && e.key === '?') {
+      else if (!editing && matchesShortcut(e, 'help')) {
         // Toggle the shortcut cheat sheet. Opens only when no other modal is
         // up (it would z-fight and confuse the Esc cascade); "?" again closes.
         if (openPanelRef.current === 'shortcuts') {
@@ -1337,7 +1342,7 @@ export default function App() {
           setShowShortcuts(true);
         }
       }
-      else if (!editing && !cmd && (e.key === 'v' || e.key === 'V')) {
+      else if (!editing && matchesShortcut(e, 'viz')) {
         // Guard on vizStylesLoaded — same root cause as the Critical fixed in
         // Task 9. Before visualizers_list resolves, a `bundle:` t.vizMode has
         // no match in `ids`, so indexOf is -1 and (−1+1)%len lands on index 0
@@ -2040,8 +2045,8 @@ export default function App() {
                   setCheckpointNotice('Tiles auto-fitted');
                 } catch (error) { setCheckpointNotice(String(error instanceof Error ? error.message : error)); }
               }}>Auto-fit</button>
-              <button disabled={!historyAvailable.undo} onClick={() => layoutActionsRef.current('undo')} title="Undo (Ctrl/⌘ Z)">Undo</button>
-              <button disabled={!historyAvailable.redo} onClick={() => layoutActionsRef.current('redo')} title="Redo (Ctrl/⌘ Shift Z)">Redo</button>
+              <button disabled={!historyAvailable.undo} onClick={() => layoutActionsRef.current('undo')} title={`Undo (${shortcutLabel('mod+Z')})`}>Undo</button>
+              <button disabled={!historyAvailable.redo} onClick={() => layoutActionsRef.current('redo')} title={`Redo (${shortcutLabel('mod+Shift+Z')})`}>Redo</button>
               <button onClick={() => { updateActiveProfile({ layoutCheckpoints: { ...activeProfile.layoutCheckpoints, [orientation]: structuredClone(activeOrientation) } }); setCheckpointNotice('Checkpoint saved'); }} title="Keep this arrangement for recovery after a restart">Save checkpoint</button>
               <button disabled={!activeProfile.layoutCheckpoints?.[orientation]} onClick={() => {
                 const saved = activeProfile.layoutCheckpoints?.[orientation];
@@ -2066,6 +2071,7 @@ export default function App() {
             setShowGuides={(v) => setTweak('editGuides', v)}
             showGrid={t.editGrid}
             setShowGrid={(v) => setTweak('editGrid', v)}
+            onDismissHint={t.editHintSeen ? undefined : () => setTweak('editHintSeen', true)}
             profileName={activeProfile.name}
             catalogRemoved={t.catalogRemoved}
             topInsetPx={topInsetPx}
@@ -2482,7 +2488,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.35)',
           fontWeight: 500, letterSpacing: '.03em',
-        }}>⌘E</span>
+        }}>{shortcutLabel('mod+E')}</span>
       </button>
       <button
         onClick={() => setStreamerMode(!streamerMode)}
@@ -2521,13 +2527,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"
         style={{ ...ghostButton, padding: '5px 9px' }}
-      >⌘</button>
+      >❖</button>
       <button
         onClick={onProfile}
         title="Your profile — marketplace account, creators you follow, favourites"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
       >☺</button>
-      <button onClick={onSettings} title="Settings (⌘,)" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
+      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
@@ -2673,16 +2679,6 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
   );
 }
 
-const SHORTCUT_ROWS: ReadonlyArray<readonly [string, string]> = [
-  ['V', 'Cycle visualizer style'],
-  ['⌘E', 'Edit layout'],
-  ['⌘,', 'Settings'],
-  ['⌘1/2/3', 'Switch profile'],
-  ['F11', 'Fullscreen'],
-  ['Esc', 'Close overlays'],
-  ['?', 'This overlay'],
-];
-
 /** Centered keyboard-shortcut cheat sheet. Opened by "?" or the ⋯ menu;
  *  closed by Esc (front of App's cascade), "?" again, or backdrop click. */
 function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => void }) {
@@ -2698,7 +2694,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 420, maxWidth: 'calc(100vw - 48px)',
+          width: 420, maxWidth: 'calc(100vw - 48px)', maxHeight: 'calc(100vh - 48px)', overflowY: 'auto',
           background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.08)',
           borderRadius: 12, padding: '18px 20px 10px',
           boxShadow: '0 24px 80px rgba(0,0,0,0.6)',
@@ -2714,20 +2710,25 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
             borderRadius: 4, padding: '1px 7px',
           }}>?</span>
         </div>
-        {SHORTCUT_ROWS.map(([keys, desc], i) => (
-          <div key={keys} style={{
-            display: 'flex', alignItems: 'center', gap: 14, padding: '9px 0',
+        {(['Everywhere', 'Editing'] as const).map((group) => (
+          <Fragment key={group}>
+          <div style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'rgba(255,255,255,0.4)', padding: '10px 0 4px' }}>{group}</div>
+          {SHORTCUTS.filter((s) => s.group === group).map(({ id, combos, desc }, i) => (
+          <div key={id} style={{
+            display: 'flex', alignItems: 'center', gap: 14, padding: '7px 0',
             borderTop: i === 0 ? 'none' : '1px solid rgba(255,255,255,0.05)',
           }}>
             <span style={{
-              minWidth: 64, textAlign: 'center',
+              minWidth: 128, textAlign: 'center',
               fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               color: 'rgba(255,255,255,0.85)',
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
               borderRadius: 5, padding: '3px 8px',
-            }}>{keys}</span>
+            }}>{shortcutLabel(combos[0])}</span>
             <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)' }}>{desc}</span>
           </div>
+          ))}
+          </Fragment>
         ))}
       </div>
     </div>
@@ -2841,7 +2842,7 @@ function BottomStatus({
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
       <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
-      <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
+      <span>{shortcutLabel('mod+E')} edit · V cycle viz · {shortcutLabel('mod+1-9')} profile</span>
     </div>
   );
 }

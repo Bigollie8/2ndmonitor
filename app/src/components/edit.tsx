@@ -14,6 +14,8 @@ import {
   updateInstance,
 } from '../state/layout';
 import { TILE_META } from '../state/tileMeta';
+import { shortcutLabel } from '../state/platform';
+import { SHORTCUTS } from '../state/shortcuts';
 import { usePanelDrag } from './panelDrag';
 import { isBundleTile, bundleIdOf, BUNDLE_TILE_ICON } from '../tiles/tileRegistry';
 import { useTileCatalog } from '../tiles/useTileCatalog';
@@ -25,6 +27,7 @@ export function EditModeOverlay({
   snap, setSnap,
   showGuides, setShowGuides,
   showGrid, setShowGrid,
+  onDismissHint,
   profileName,
   catalogRemoved,
   topInsetPx,
@@ -54,6 +57,8 @@ export function EditModeOverlay({
   setShowGuides: (enabled: boolean) => void;
   showGrid: boolean;
   setShowGrid: (enabled: boolean) => void;
+  /** Set until the shortcut hint has been dismissed once. */
+  onDismissHint?: () => void;
   profileName: string;
   /** The catalog removal list — see state/removedContent.ts. */
   catalogRemoved: string[];
@@ -145,7 +150,35 @@ export function EditModeOverlay({
           />
         )}
         <LayersPanel accent={accent} selectedInstanceId={selectedInstanceId} setSelectedInstanceId={setSelectedInstanceId} tiles={tiles} canvas={canvas} labelFor={labelFor} />
+        {onDismissHint && <EditHint accent={accent} onDismiss={onDismissHint} />}
       </div>
+    </div>
+  );
+}
+
+/** The editing shortcuts, shown over the canvas until dismissed once. */
+function EditHint({ accent, onDismiss }: { accent: string; onDismiss: () => void }) {
+  return (
+    <div style={{
+      position: 'absolute', bottom: 48, left: '50%', transform: 'translateX(-50%)', width: 400, maxWidth: '95vw',
+      padding: '12px 14px', borderRadius: 10,
+      background: 'var(--surface-overlay, rgba(20,22,28,0.96))', backdropFilter: 'blur(20px)',
+      border: '1px solid rgba(255,255,255,0.08)',
+      boxShadow: '0 12px 40px rgba(0,0,0,0.5)', zIndex: 55,
+    }}>
+      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
+        <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', flex: 1 }}>Drag a tile to move it, or its handles to resize</span>
+        <button onClick={onDismiss} style={{
+          padding: '5px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6,
+          background: `${accent}20`, color: accent, border: `1px solid ${accent}55`, cursor: 'pointer',
+        }}>Got it</button>
+      </div>
+      {SHORTCUTS.filter((s) => s.group === 'Editing').map(({ id, combos, desc }) => (
+        <div key={id} style={{ display: 'flex', gap: 12, padding: '3px 0', fontSize: 11 }}>
+          <span style={{ width: 130, color: 'rgba(255,255,255,0.85)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{shortcutLabel(combos[0])}</span>
+          <span style={{ color: 'rgba(255,255,255,0.55)' }}>{desc}</span>
+        </div>
+      ))}
     </div>
   );
 }
