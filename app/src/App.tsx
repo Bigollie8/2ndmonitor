@@ -50,10 +50,10 @@ import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
 import { useTweaks } from './state/useTweaks';
 import { planImport, type ImportPlan } from './state/settingsImport';
-import { createBackup } from './state/settingsBackups';
+import { createBackup, createBackupQuietly } from './state/settingsBackups';
 import { mergeSetupTiles } from './state/profileIO';
 import { ImportDialog, UndoNotice } from './components/SettingsDialogs';
-import { SettingsRecovery } from './components/SettingsBackups';
+import { BackupsDialog, SettingsRecovery } from './components/SettingsBackups';
 import type { AudioSource } from './state/audioSource';
 import { describeAudioSource, effectiveSensitivity, migrateAudioSource, migrateSensitivity } from './state/audioSource';
 import { resolveHour12, type ClockFormatSetting } from './state/dateTime';
@@ -609,6 +609,7 @@ export default function App() {
   const [showGallery, setShowGallery] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  const [showBackups, setShowBackups] = useState(false);
   /** Everything as it was before the last import or restore, while its Undo is on offer. */
   const [settingsUndo, setSettingsUndo] = useState<{ label: string; before: TweakState; at: number } | null>(null);
   const [showContentLibrary, setShowContentLibrary] = useState(false);
@@ -1451,6 +1452,22 @@ export default function App() {
     setImportPlan(null);
     setSettingsUndo({ label: plan.kind === 'settings' ? 'Settings imported.' : plan.kind === 'profile' ? 'Profile added.' : 'Tiles added.', before: t, at: Date.now() });
   };
+  // Settings → Backups. Both reject, with nothing changed, when the current
+  // settings could not be copied first.
+  const restoreAll = async (values: Record<string, unknown>) => {
+    await createBackup('restore');
+    tweaksStorage.restore(values);
+    setShowBackups(false);
+    setSettingsUndo({ label: 'Backup restored.', before: t, at: Date.now() });
+  };
+  const restoreProfile = async (profile: Profile) => {
+    await createBackup('restore');
+    setProfiles(t.profiles.some((p) => p.id === profile.id)
+      ? t.profiles.map((p) => (p.id === profile.id ? profile : p))
+      : [...t.profiles, profile]);
+    setShowBackups(false);
+    setSettingsUndo({ label: `Profile “${profile.name}” restored.`, before: t, at: Date.now() });
+  };
   const removeTileByType = (type: TileType) => {
     const inst = findInstance(activeOrientation.tiles, type);
     if (!inst) return;
@@ -1520,6 +1537,7 @@ export default function App() {
   // 28 overlapping tiles (only the core eight have a designed layout); starting
   // from nothing and adding via the edit-mode picker is the intended flow.
   const resetLayout = () => {
+    createBackupQuietly('reset');
     updateActiveOrientation({ tiles: [] });
   };
 
@@ -2300,6 +2318,7 @@ export default function App() {
               console.warn('settings export/import failed:', err);
             }
           }}
+          onOpenBackups={() => setShowBackups(true)}
           onClose={() => setShowSettings(false)}
         />
       )}
@@ -2308,6 +2327,12 @@ export default function App() {
         <SettingsRecovery
           problem={tweaksStorage.problem} accent={accent} current={TWEAK_DEFAULTS} migrate={migrateTweaks}
           onRetry={tweaksStorage.retry} onRestore={tweaksStorage.restore}
+        />
+      )}
+      {showBackups && (
+        <BackupsDialog
+          accent={accent} current={t} migrate={migrateTweaks}
+          onRestoreAll={restoreAll} onRestoreProfile={restoreProfile} onClose={() => setShowBackups(false)}
         />
       )}
       {importPlan && (

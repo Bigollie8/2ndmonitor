@@ -155,7 +155,7 @@ interface PaneDef {
 
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
-  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onExportSettings, onImportSettings, onClose,
+  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onExportSettings, onImportSettings, onOpenBackups, onClose,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
@@ -175,6 +175,7 @@ export function SettingsWindow({
   onResetLayout: () => void;
   onExportSettings?: () => void;
   onImportSettings?: () => void;
+  onOpenBackups?: () => void;
   onClose: () => void;
 }) {
   const [activePane, setActivePane] = useState('visualizer');
@@ -611,6 +612,11 @@ export function SettingsWindow({
           hint: 'Load settings from an exported JSON file. Only what the file contains is changed, and you see a summary first',
           control: <SettingsButton label="Import…" onClick={() => onImportSettings?.()} />,
         },
+        {
+          id: 'advanced-backups', label: 'Backups',
+          hint: 'Automatic copies of your profiles, to-dos and preferences. Look inside one, or bring back everything or a single profile',
+          control: <SettingsButton label="Open…" onClick={() => onOpenBackups?.()} />,
+        },
       ],
     },
     {
@@ -775,7 +781,7 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
 const PC_ONLY_ROWS = new Set([
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
-  'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'phone-companion',
+  'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
 export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[] {

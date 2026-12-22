@@ -8,6 +8,8 @@ import {
   buildSetupExport, parseSetupExport, mergeSetupTiles, setupExportFileName,
 } from '../state/profileIO';
 import { TILE_META } from '../state/tileMeta';
+import { createBackupQuietly } from '../state/settingsBackups';
+import { isPhone } from '../phone/env';
 import type { BuiltinTileType } from '../state/layout';
 
 const CARD_PALETTE = [
@@ -38,7 +40,10 @@ export function ProfileSwitcher({
 
   const deleteProfile = (id: string) => {
     if (profiles.length <= 1) return;
-    if (!window.confirm('Delete this profile? Its layout will be lost.')) return;
+    if (!window.confirm(isPhone
+      ? 'Delete this profile? Its layout will be lost.'
+      : 'Delete this profile? A backup is made first, so you can bring it back from Settings → Advanced → Backups.')) return;
+    createBackupQuietly('delete');
     const next = profiles.filter((p) => p.id !== id);
     setProfiles(next);
     if (id === activeProfileId) {

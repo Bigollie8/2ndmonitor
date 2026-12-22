@@ -197,7 +197,14 @@ export function SettingsRecovery({ problem, accent, current, migrate, onRetry, o
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 18 }}>
           {damaged && latest && (
             <SafetyButton label="Restore last good copy" accent={accent} disabled={busy} onClick={() => {
-              void recover(async () => usable(await readBackup(latest.id), current, migrate));
+              // Newest first; fall back to an older copy if one turns out unusable.
+              void recover(async () => {
+                let failure: unknown;
+                for (const b of backups) {
+                  try { return usable(await readBackup(b.id), current, migrate); } catch (err) { failure ??= err; }
+                }
+                throw failure;
+              });
             }} />
           )}
           {damaged && !isPhone && (
