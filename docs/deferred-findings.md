@@ -52,6 +52,8 @@ So adding `connect-src https:` to `SANDBOX_CSP` — a plausible "let bundles fet
 
 ### 2b. The browser tile's URL is an unvalidated bookmark string
 
+**RESOLVED 2026-12-22**: the browser tile is created in Rust (`webtiles.rs`), which refuses anything but http(s), at the start and on every later navigation.
+
 `app/src/components/browser-player.tsx:9` accepts a bookmark with no scheme check, unlike `webtiles.rs:26-30`, which validates http(s) before mounting. Nothing exploitable is served there today and the ACL now blocks app commands from that webview, but the foot-gun shape is live.
 
 ### 3. `EMBEDDER_ORIGIN` is hardcoded

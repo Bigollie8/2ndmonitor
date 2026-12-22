@@ -176,8 +176,9 @@ const RELAYED: &[(&str, Class)] = &[
 /// Commands that never run for a phone, with the reason it is told.
 const PC_ONLY: &[(&str, &str)] = &[
     // Native child webviews and window chrome belong to the PC's window.
-    ("position_tile", "Browser tiles only run on the PC"),
-    ("close_tile", "Browser tiles only run on the PC"),
+    ("browser_tile_open", "Browser tiles only run on the PC"),
+    ("browser_tile_go", "Browser tiles only run on the PC"),
+    ("browser_tile_sign_out", "Browser tiles only run on the PC"),
     ("set_close_to_tray", WINDOW),
     ("set_glass", WINDOW),
     // These open native file dialogs on the PC.
@@ -357,7 +358,7 @@ mod tests {
         for c in [
             "secret_get", "secret_set", "secret_delete", "marketplace_login", "spotify_disconnect",
             "marketplace_moderate", "marketplace_create_invite",
-            "position_tile", "close_tile", "set_glass", "set_close_to_tray", "set_lyrics_policy",
+            "browser_tile_open", "browser_tile_go", "browser_tile_sign_out", "set_glass", "set_close_to_tray", "set_lyrics_policy",
             "tweaks_export", "tweaks_import", "tweaks_backup_create", "tweaks_backups_list",
             "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "log_frontend_error",
             "ha_states", "ha_entities", "ha_call_service", "phone_revoke", "phone_relay_reply", "phone_set_grants",

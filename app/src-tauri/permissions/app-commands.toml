@@ -68,12 +68,11 @@ tile, which loads arbitrary remote pages) get no app-command access at all;
 they neither need nor ever had a legitimate use for one.
 """
 commands.allow = [
-  # webtiles — child-webview placement. No frontend caller today
-  # (src/state/browserWebview.ts drives the JS `Webview` API and the
-  # `core:webview:*` plugin permissions instead), kept allowed so this change
-  # is a security fix and not also a silent feature removal.
-  "position_tile",
-  "close_tile",
+  # webtiles — creating and steering the browser tile (src/state/browserWebview.ts,
+  # which places, hides and closes it through `core:webview:*`).
+  "browser_tile_open",
+  "browser_tile_go",
+  "browser_tile_sign_out",
 
   # nowplaying — replay, cover fetch and SMTC transport controls (src/state/tauri.ts).
   "nowplaying_current",

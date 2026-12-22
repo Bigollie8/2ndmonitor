@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { Webview } from '@tauri-apps/api/webview';
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { Webview, getCurrentWebview } from '@tauri-apps/api/webview';
+import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './tauri';
 import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
 
 interface UseBrowserWebviewArgs {
   /** True iff a webview should currently exist (videoEnabled && currentUrl !== null). */
   enabled: boolean;
-  /** URL to load. URL changes destroy + recreate the webview (no JS eval available
-   *  in Tauri 2.1 — see plan Task 3 amendment). */
+  /** URL to load. URL changes destroy + recreate the webview. */
   url: string | null;
   /** Viewport-pixel rect from the placeholder div. The hook reads it at create time
    *  via a ref so changes in rect VALUE don't thrash the create effect. The Task 4
@@ -30,11 +29,20 @@ interface UseBrowserWebviewArgs {
   measure?: () => DOMRect | null;
 }
 
+/** Where the tile is now, wherever the page's own links have led. */
+export interface BrowserPage {
+  host: string;
+  secure: boolean;
+}
+
 export interface UseBrowserWebviewResult {
+  /** Null until the first page starts loading. */
+  page: BrowserPage | null;
   /** Last create error, if any. UI uses this to show "Browser unavailable". */
   error: string | null;
 }
 
+/** `LABEL` in webtiles.rs. */
 const WEBVIEW_LABEL = 'browser-tile';
 // Serialize across effect cleanup, URL changes and component remounts.
 let lifecycle: Promise<unknown> = Promise.resolve();
@@ -105,9 +113,7 @@ function logCloseError(e: unknown) {
  *    any existing webview. The next render will recreate if conditions are met.
  *  - Bounds VALUE changes do NOT trigger this effect — only null↔non-null
  *    transitions do (via `boundsAvailable`). Reposition is handled in Task 4.
- *
- *  The destroy + recreate strategy substitutes for the eval-based navigate that
- *  Tauri 2.1's JS Webview does not support. */
+ */
 export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebviewResult {
   const { enabled, url, bounds, hidden, measure } = args;
   const measureRef = useRef(measure);
@@ -116,6 +122,7 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
   const boundsRef = useRef<DOMRect | null>(bounds);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState<BrowserPage | null>(null);
 
   // Keep boundsRef pointing at the latest measurement. The create effect reads
   // it but doesn't take `bounds` as a dep (which would thrash on every
@@ -129,13 +136,14 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
   const boundsAvailable = bounds !== null;
 
   useEffect(() => {
-    // Browser-dev mode (vite without Tauri host) — getCurrentWebviewWindow()
-    // throws. Bail before that to keep dev iteration clean.
+    // Browser-dev mode (vite without Tauri host) has no webviews.
     if (!isTauri) return;
 
     let cancelled = false;
 
     let owned: Webview | null = null;
+    let unlisten: (() => void) | null = null;
+    setPage(null);
     if (!enabled || !url || !boundsAvailable) return;
 
     void enqueue(async () => {
@@ -144,28 +152,23 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
         const initial = boundsRef.current;
         if (!initial) return;  // race: bounds went null between dep eval and async tick
 
-        const win = getCurrentWebviewWindow();
-        const wv = new Webview(win, WEBVIEW_LABEL, {
+        // Before the page can load, or its first address would be missed. Sent
+        // to this webview only.
+        unlisten = await getCurrentWebview().listen<BrowserPage>('browser-tile:page', (e) => {
+          if (!cancelled) setPage(e.payload);
+        });
+        // Created in Rust, which watches its navigation and keeps its sign-ins
+        // apart from the app's own storage (webtiles.rs).
+        await invoke('browser_tile_open', {
           url,
           x: toLogical(initial.left),
           y: toLogical(initial.top),
           width: toLogical(initial.width),
           height: toLogical(initial.height),
         });
-
+        const wv = await Webview.getByLabel(WEBVIEW_LABEL);
+        if (!wv) throw new Error('The browser did not start');
         owned = wv;
-
-        // wv.once() returns Promise<UnlistenFn> that resolves on REGISTRATION,
-        // not on event fire. Wrap in an explicit Promise so the outer await
-        // actually waits for the native handle to be ready before declaring
-        // setReady — Task 4's reposition effect needs this guarantee.
-        const unlisten: (() => void)[] = [];
-        try {
-          await new Promise<void>((resolve, reject) => {
-            void wv.once('tauri://created', () => resolve()).then(fn => unlisten.push(fn), reject);
-            void wv.once('tauri://error', event => reject(event.payload)).then(fn => unlisten.push(fn), reject);
-          });
-        } finally { unlisten.forEach(fn => fn()); }
 
         // Cleanup is queued behind this operation, and closes even a late create.
         if (cancelled) return;
@@ -188,6 +191,7 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
       if (liveWebview === wv) liveWebview = null;
       setReady(false);
       void enqueue(async () => {
+        unlisten?.();
         if (owned) await owned.close().catch(logCloseError);
         owned = null;
       });
@@ -248,5 +252,5 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
     return () => cancelAnimationFrame(raf);
   }, [bounds, ready, zoomVersion]);
 
-  return { error };
+  return { error, page };
 }

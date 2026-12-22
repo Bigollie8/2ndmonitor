@@ -628,6 +628,11 @@ export function SettingsWindow({
           ),
         },
         {
+          id: 'system-browser-signout', label: 'Streaming browser sign-ins',
+          hint: 'Signs you out of every site opened in the visualizer tile and deletes what those sites stored. Your app settings stay',
+          control: <BrowserSignOut />,
+        },
+        {
           id: 'system-licences', label: 'Open-source licences', stacked: true,
           hint: 'The libraries, fonts and MilkDrop presets this app includes, who made them, and their licences',
           control: <LicenceNotices />,
@@ -870,7 +875,7 @@ const PC_ONLY_ROWS = new Set([
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all', 'privacy-lyrics-saved',
-  'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
+  'system-bookmarks', 'system-browser-signout', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
 export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[] {
@@ -1220,6 +1225,22 @@ function SettingsButton({ label, onClick, accent }: { label: string; onClick: ()
       }}
     >{label}</button>
   );
+}
+
+function BrowserSignOut() {
+  const [label, setLabel] = useState('Sign out of all sites');
+  const signOut = async () => {
+    if (!isTauri) return;
+    setLabel('Signing out…');
+    try {
+      await (await import('@tauri-apps/api/core')).invoke('browser_tile_sign_out');
+      setLabel('Signed out');
+    } catch (err) {
+      console.warn('browser_tile_sign_out failed', err);
+      setLabel('Failed. Try again');
+    }
+  };
+  return <SettingsButton label={label} onClick={() => void signOut()} />;
 }
 
 function ClearSavedLyrics() {

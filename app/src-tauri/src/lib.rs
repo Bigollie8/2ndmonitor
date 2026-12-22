@@ -142,8 +142,9 @@ pub fn run() {
         // See sandbox.rs for why srcdoc could not work in a packaged build.
         .register_uri_scheme_protocol(sandbox::SCHEME, sandbox::handle)
         .invoke_handler(tauri::generate_handler![
-            webtiles::position_tile,
-            webtiles::close_tile,
+            webtiles::browser_tile_open,
+            webtiles::browser_tile_go,
+            webtiles::browser_tile_sign_out,
             nowplaying::nowplaying_current,
             nowplaying::nowplaying_art,
             nowplaying::media_toggle,
