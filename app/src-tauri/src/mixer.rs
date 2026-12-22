@@ -694,11 +694,12 @@ mod winimpl {
     // Sync. A `None` value means a previous extraction failed — we cache the
     // miss too so we don't re-attempt once-per-emit forever.
     use std::collections::HashMap;
-    use std::sync::Mutex as StdMutex;
-    static ICON_CACHE: StdMutex<Option<HashMap<String, Option<String>>>> = StdMutex::new(None);
+    // parking_lot, so a panic during extraction does not poison the cache.
+    use parking_lot::{const_mutex, Mutex};
+    static ICON_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = const_mutex(None);
     // Per-exe cache for the version-info FileDescription. Same pattern as
     // ICON_CACHE: cache misses too so we don't re-query every emit.
-    static NAME_CACHE: StdMutex<Option<HashMap<String, Option<String>>>> = StdMutex::new(None);
+    static NAME_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = const_mutex(None);
     /// Cap for both per-exe caches (0.9.5 leak audit): they grew one entry —
     /// including a base64 PNG for icons — per distinct exe ever seen, with no
     /// eviction. 128 distinct audio apps is far past any real session; when
@@ -707,7 +708,7 @@ mod winimpl {
     pub(super) const EXE_CACHE_CAP: usize = 128;
 
     pub fn cached_friendly_name(exe_path: &str) -> Option<String> {
-        let mut guard = NAME_CACHE.lock().ok()?;
+        let mut guard = NAME_CACHE.lock();
         let map = guard.get_or_insert_with(HashMap::new);
         if let Some(v) = map.get(exe_path) {
             return v.clone();
@@ -785,7 +786,7 @@ mod winimpl {
     }
 
     pub fn cached_icon_data_url(exe_path: &str) -> Option<String> {
-        let mut guard = ICON_CACHE.lock().ok()?;
+        let mut guard = ICON_CACHE.lock();
         let map = guard.get_or_insert_with(HashMap::new);
         if let Some(v) = map.get(exe_path) {
             return v.clone();

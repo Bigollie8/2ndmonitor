@@ -40,8 +40,9 @@ fn backoff(failures: u32) -> Option<Duration> {
 
 fn handled<T>(f: impl FnOnce() -> T) -> Result<T, ()> {
     HANDLED.with(|h| h.set(true));
-    // Every shared lock is a parking_lot one, which a panic releases without
-    // poisoning; workers rebuild their own state each time they start.
+    // Shared locks are parking_lot ones, which a panic releases without
+    // poisoning. Weather's refetch flag needs a std one for its Condvar and
+    // recovers from poisoning itself. Workers rebuild the rest as they start.
     let result = catch_unwind(AssertUnwindSafe(f)).map_err(drop);
     HANDLED.with(|h| h.set(false));
     result
