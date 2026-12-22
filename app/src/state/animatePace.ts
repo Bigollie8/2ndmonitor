@@ -38,16 +38,26 @@ export function lowerFpsCap(a: number, b = 0): number {
 /** A frame was drawn now: set the deadline of the next one.
  *
  *  Deadlines are absolute, so a display above the cap skips ticks evenly, and
- *  they never fall behind the frame just drawn: a stall is made up by one frame
- *  at most, and any `n` frames in a row span at least `n - 2` intervals.
+ *  they never fall behind the frame just drawn: at one cap, any `n` frames in a
+ *  row span at least `n - 2` intervals.
  *
  *  Unlike paceFrame, being more than an interval late does not start the cadence
  *  over. On a display that runs at the cap a refused tick makes the next one an
  *  interval late, give or take the wobble. That lateness is what carries the
- *  following ticks clear of their deadlines; dropping it refuses them again. */
+ *  following ticks clear of their deadlines; dropping it refuses them again.
+ *
+ *  The price is evenness. A frame drawn an interval or more past its deadline is
+ *  followed by one made-up frame on the very next tick, however soon that is
+ *  (7 ms on a 144 Hz display), and then the cadence goes on from there. Every
+ *  stall of over two intervals does this, and one of over one interval does if a
+ *  frame was nearly due when it began. paceFrame waited at least an interval
+ *  instead. So with frequent hitches this draws more frames, less evenly spaced,
+ *  and a bundle slower than the cap is sent more of them. The `TRADE-OFF` tests
+ *  in vizGate.test.ts hold the amounts; they are simulated ticks, not a display. */
 function advance(now: number, state: PaceStateOf): void {
   const next = Math.max(now, state.nextDue + state.interval);
-  // Only an owed frame is drawn before its deadline. It is this interval's frame.
+  // Only an owed frame is drawn before its deadline. It is this interval's frame:
+  // the next one waits, so an owed redraw adds no draw to the cadence after it.
   state.nextDue = Math.min(next, now + state.interval);
 }
 
@@ -83,6 +93,7 @@ export function animateFrame(now: number, state: PaceStateOf,
   const cap = Math.min(maxFps > 0 ? maxFps : Infinity, idleCap ?? Infinity);
   const interval = Number.isFinite(cap) ? 1000 / cap : 0;
   // A new cap counts from the last frame: neither an extra frame now nor a wait.
+  // Entering an idle stage is a new cap too, so it does not draw at once.
   if (interval !== state.interval && !resumed && !audioReturned) {
     state.nextDue = Math.max(now, state.nextDue + interval - state.interval);
   }
