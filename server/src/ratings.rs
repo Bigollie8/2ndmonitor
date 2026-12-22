@@ -69,6 +69,19 @@ pub async fn rate(
         return Err((StatusCode::BAD_REQUEST, "bundle does not exist or is not approved".into()));
     }
 
+    // The id belongs to whoever published it first (see submit.rs), so one
+    // version of theirs is enough to say it is their own work.
+    let own: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bundles WHERE id = ?1 AND author_id = ?2)",
+            rusqlite::params![body.id, user_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if own {
+        return Err((StatusCode::FORBIDDEN, "you cannot rate your own work".into()));
+    }
+
     db.execute(
         "INSERT OR REPLACE INTO ratings (bundle_id, user_id, stars, rated_at) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![body.id, user_id, stars, now()],
@@ -83,8 +96,11 @@ pub async fn ratings(State(state): State<AppState>) -> Result<Json<Value>, Statu
     let mut stmt = db
         .prepare(
             "SELECT r.bundle_id, AVG(r.stars), COUNT(*)
-             FROM ratings r
-             WHERE EXISTS (SELECT 1 FROM bundles b WHERE b.id = r.bundle_id AND b.status = 'approved')
+             FROM ratings r JOIN users u ON u.id = r.user_id
+             WHERE u.suspended = 0
+               -- Refused on the way in now; this is for the ones already here.
+               AND NOT EXISTS (SELECT 1 FROM bundles o WHERE o.id = r.bundle_id AND o.author_id = r.user_id)
+               AND EXISTS (SELECT 1 FROM bundles b WHERE b.id = r.bundle_id AND b.status = 'approved')
              GROUP BY r.bundle_id",
         )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

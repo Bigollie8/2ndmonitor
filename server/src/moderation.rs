@@ -61,14 +61,16 @@ fn inverse(action: &str, args: &Value, prior: &Value) -> Option<(String, Value)>
         "unhide-reply" => Some(("hide-reply".into(), json!({ "id": id }))),
         "hide-shout" => Some(("unhide-shout".into(), json!({ "id": id }))),
         "unhide-shout" => Some(("hide-shout".into(), json!({ "id": id }))),
-        "hide-review" => Some((
-            "unhide-review".into(),
-            json!({ "bundleId": args.get("bundleId"), "handle": handle }),
-        )),
-        "unhide-review" => Some((
-            "hide-review".into(),
-            json!({ "bundleId": args.get("bundleId"), "handle": handle }),
-        )),
+        "hide-review" | "unhide-review" => {
+            let other = if action == "hide-review" { "unhide-review" } else { "hide-review" };
+            // Named whichever way the original named it.
+            let which = if id.is_string() {
+                json!({ "id": id })
+            } else {
+                json!({ "bundleId": args.get("bundleId"), "handle": handle })
+            };
+            Some((other.into(), which))
+        }
         // Exactly the versions this action moved, which only the audit row
         // knows: undoing a takedown must not also restore a version that was
         // already down for its own reasons.
@@ -193,14 +195,26 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             touched(n, "comment")?;
         }
         "hide-review" | "unhide-review" => {
-            let bundle = body.get("bundleId").and_then(Value::as_str).unwrap_or("");
             let hidden = i64::from(action == "hide-review");
-            let n = db
-                .execute(
+            // By the review's own id, which is what a report carries and the
+            // only way to reach one whose author never claimed a handle. Or
+            // by bundle and handle, as before.
+            let by_id = body.get("id").and_then(Value::as_str).and_then(crate::reviews::parse_review_id);
+            let n = match by_id {
+                Some((bundle, user)) => db.execute(
+                    "UPDATE reviews SET hidden = ?1 WHERE bundle_id = ?2 AND user_id = ?3",
+                    rusqlite::params![hidden, bundle, user],
+                ),
+                None => db.execute(
                     "UPDATE reviews SET hidden = ?1
                      WHERE bundle_id = ?2 AND user_id = (SELECT id FROM users WHERE handle = ?3)",
-                    rusqlite::params![hidden, bundle, want_handle()],
-                )
+                    rusqlite::params![
+                        hidden,
+                        body.get("bundleId").and_then(Value::as_str).unwrap_or(""),
+                        want_handle()
+                    ],
+                ),
+            }
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             touched(n, "review")?;
         }

@@ -22,9 +22,7 @@ const HIDE_ACTIONS: Record<string, string | undefined> = {
   reply: 'hide-reply',
   topic: 'hide-topic',
   shout: 'hide-shout',
-  // No 'review' entry on purpose: hide-review is keyed by (bundleId, handle)
-  // rather than an id, so a button here would send the wrong arguments and
-  // fail -- which is the exact class of bug this map exists to remove.
+  review: 'hide-review',
 };
 
 /** The staff panel: people, and the queue of things reported about them.
@@ -600,7 +598,8 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                         onClick={() => void act(
                           `${r.targetKind} hidden`,
                           HIDE_ACTIONS[r.targetKind]!,
-                          { id: Number(r.targetId) },
+                          // A review's id is "bundle:user"; the rest are numbers.
+                          { id: r.targetKind === 'review' ? r.targetId : Number(r.targetId) },
                         )}
                         style={smallBtn(false)}
                       >Hide {r.targetKind}</button>
