@@ -1642,7 +1642,12 @@ var SIM_IO = [
   'vec2 rd(sampler2D t, ivec2 p){ vec4 c = texelFetch(t, p, 0); return vec2(un(c.rg), un(c.ba)); }',
   'vec4 wr(vec2 v){ return vec4(pk(v.x), pk(v.y)); }',
   '#endif'].join('\n');
-var FS_SIM = [H, '@@', SIM_IO,
+// One pass is one tick of 1/120 s. The long pass (`long`) covers uTick.z ticks for slow
+// frames: the same equation, speed still stored per tick, every fade raised to that power.
+function simSrc(long) {
+  var C = long ? 'uTick.x' : '0.21', KV = long ? 'uTick.y' : '0.9968', R = long ? ' * uTick.z' : '', KH = long ? 'uTick.w' : '0.9985';
+  var PAD = long ? 'uHold.x' : '0.10', EDGE = long ? 'uHold.y' : '0.90';
+  return [H, '@@', SIM_IO + (long ? '\nuniform vec4 uTick; uniform vec2 uHold;' : ''),
   'uniform sampler2D uTex; uniform ivec2 uSize; uniform vec2 uRect; uniform vec4 uDrop[24]; uniform int uN; uniform vec4 uPads[7];',
   'out vec4 o;',
   'void main(){',
@@ -1650,15 +1655,17 @@ var FS_SIM = [H, '@@', SIM_IO,
   '  #define S(x, y) rd(uTex, clamp(p + ivec2(x, y), ivec2(0), m)).r',
   '  vec2 c = rd(uTex, p);',
   '  float L = (4.0 * (S(1, 0) + S(-1, 0) + S(0, 1) + S(0, -1)) + S(1, 1) + S(-1, 1) + S(1, -1) + S(-1, -1) - 20.0 * c.x) / 6.0;',
-  '  float v = (c.y + 0.21 * L) * 0.9968, h = (c.x + v) * 0.9985;',
+  '  float v = (c.y + ' + C + ' * L) * ' + KV + ', h = (c.x + v' + R + ') * ' + KH + ';',
   '  vec2 w = ((gl_FragCoord.xy / vec2(uSize)) * 2.0 - 1.0) * uRect;',
   '  for (int i = 0; i < uN; i++){ vec2 d = w - uDrop[i].xy; float q = dot(d, d) / (uDrop[i].z * uDrop[i].z); if (q < 9.0) h += uDrop[i].w * (1.0 - q * 0.5) * exp(-q); }',
   // Pads hold the water still under them, so rings bounce softly off their rims.
-  '  for (int i = 0; i < 7; i++){ float d = length(w - uPads[i].xy) - uPads[i].z * 0.96; float k = 1.0 - 0.10 * smoothstep(0.02, -0.04, d); h *= k; v *= k; }',
+  '  for (int i = 0; i < 7; i++){ float d = length(w - uPads[i].xy) - uPads[i].z * 0.96; float k = 1.0 - ' + PAD + ' * smoothstep(0.02, -0.04, d); h *= k; v *= k; }',
   // The pond goes on past the frame: soak waves up at the edge of the simulation.
-  '  vec2 e = min(gl_FragCoord.xy, vec2(uSize) - gl_FragCoord.xy); float s = mix(0.90, 1.0, smoothstep(0.0, 16.0, min(e.x, e.y))); h *= s; v *= s;',
+  '  vec2 e = min(gl_FragCoord.xy, vec2(uSize) - gl_FragCoord.xy); float s = mix(' + EDGE + ', 1.0, smoothstep(0.0, 16.0, min(e.x, e.y))); h *= s; v *= s;',
   '  o = wr(vec2(h, v));',
   '}'].join('\n');
+}
+var FS_SIM = simSrc(false);
 // Slope (rg), height (b) and curvature (a) of the simulated plus the standing waves.
 var FS_SLOPE = [H, '@@', SIM_IO,
   'uniform sampler2D uTex; uniform ivec2 uSize; uniform vec2 uRect; uniform vec4 uWave[6]; uniform vec2 uAmp[6];',
@@ -1910,7 +1917,8 @@ cam.up[1] = 0.35; cam.up[2] = -0.94;
 var POST = { exposure: 1.12, bloom: 0.55, threshold: 0.95, knee: 0.5, radius: 1.1, vignette: 0.55, grain: 0.028, aberration: 0, saturation: 1.06, time: 0 };
 var G = null, glFailed = false, builtGen = -1;
 var Q_MSAA = [4, 4, 2, 0, 0], Q_UNDER = [0.9, 0.85, 0.8, 0.8, 0.75];
-var CELL = 0.0115, STEP = 1 / 120;
+// LONG: ticks one long pass may cover. The scheme is stable below 1.89.
+var CELL = 0.0115, STEP = 1 / 120, LONG = 1.7;
 var RX = 1, RZ = 1, simDebt = 0;
 var uf0 = new Float32Array(NF * 4), uf1 = new Float32Array(NF * 4), uf2 = new Float32Array(NF * 4);
 // Pattern per fish: cover of patch 1, cover of patch 2 (higher = less), fin tint.
@@ -1955,7 +1963,9 @@ function buildGL() {
   freeTarget(raw); gl.deleteProgram(p1.prog); gl.deleteProgram(p2.prog); gl.deleteProgram(p3.prog);
 
   g.under = rtNew({ hdr: true, depth: true, samples: 4 });
-  g.pSim = pr(GLSL_FULLSCREEN_VS, FS_SIM, 'waves'); g.pSlope = pr(GLSL_FULLSCREEN_VS, FS_SLOPE, 'slope');
+  g.pSim = pr(GLSL_FULLSCREEN_VS, FS_SIM, 'waves');
+  try { g.pSimLong = pr(GLSL_FULLSCREEN_VS, simSrc(true), 'long waves'); } catch (e) { g.pSimLong = null; }   // then every frame uses single ticks
+  g.pSlope = pr(GLSL_FULLSCREEN_VS, FS_SLOPE, 'slope');
   g.pFloor = pr(GLSL_RAY_VS, FS_FLOOR, 'floor'); g.pKoi = pr(VS_KOI, FS_KOI, 'koi'); g.pKoiM = pr(VS_KOI, FS_MASK, 'koi shadow');
   g.pWater = pr(GLSL_RAY_VS, FS_WATER, 'water');
   g.pPad = pr(VS_PAD, FS_PAD, 'pad'); g.pPadM = pr(VS_PAD, FS_MASK, 'pad shadow');
@@ -2071,14 +2081,20 @@ function drawGL(f, dt) {
   fitWater(); layDuckweed(); fillUniforms();
   gl.bindBuffer(gl.ARRAY_BUFFER, G.padBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, padInst);
 
-  // 1. Waves: fixed 120 Hz steps, whatever the frame rate.
+  // 1. Waves: 120 Hz ticks. From 25 ms a frame up, fewer and longer passes cover the same
+  // time, so a slow frame asks little more of a busy card: 3 passes at 30 fps, 4 at 20.
   gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.colorMask(true, true, true, true);
   simDebt = Math.min(simDebt + dt, STEP * 9);
-  gl.useProgram(G.pSim.prog); u = G.pSim.u;
+  var long = dt >= 0.025 ? G.pSimLong : null, left = Math.ceil(simDebt / (STEP * LONG)), sim = long || G.pSim, r;
+  gl.useProgram(sim.prog); u = sim.u;
   gl.uniform1i(u.uTex, 0); gl.uniform2i(u.uSize, G.sw, G.sh); gl.uniform2f(u.uRect, RX, RZ); gl.uniform4fv(u.uPads, uPads); gl.uniform4fv(u.uDrop, drops);
   gl.uniform1i(u.uN, nDrop);
-  while (simDebt >= STEP) {
-    simDebt -= STEP;
+  if (long) {
+    r = simDebt / STEP / left; simDebt = 0;
+    gl.uniform4f(u.uTick, 0.21 * r, Math.pow(0.9968, r), r, Math.pow(0.9985, r)); gl.uniform2f(u.uHold, 1 - Math.pow(0.90, r), Math.pow(0.90, r));
+  }
+  while (long ? left-- > 0 : simDebt >= STEP) {
+    if (!long) simDebt -= STEP;
     into(G.sim[1 - G.cur]); glBindTex(0, G.sim[G.cur].tex); glDrawFullscreen();
     G.cur = 1 - G.cur;
     if (nDrop) { nDrop = 0; gl.uniform1i(u.uN, 0); }

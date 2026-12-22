@@ -23,7 +23,7 @@ Colours come from the album cover: the first accent is the key light from the up
 ## Notes
 
 - Needs WebGL2. Without it, 460 points on the same springs hold a knot in Canvas 2D.
-- The physics runs on the graphics card and the spring is solved exactly, and a long frame is played in steps of at most 1/60 s, so points fly and return the same way from 15 to 144 frames a second (measured: on average within 0.7% of the sculpture's half height after a kick). A pause longer than a quarter of a second counts as a quarter. Its constants are the original's (spring 0.018, drag 0.86 per 1/60 s).
+- The physics runs on the graphics card and the spring is solved exactly, and a long frame is taken as one exact step of its own length, so the cost of a frame does not grow when frames get slower and points fly and return nearly the same way from 15 to 144 frames a second (calculated, not measured on a graphics card: at 30 frames a second, on average within 0.6% of the sculpture's half height of the flight at 60). A pause longer than a quarter of a second counts as a quarter. Its constants are the original's (spring 0.018, drag 0.86 per 1/60 s).
 - Fewer points on small tiles; resolution and point count drop if the graphics card falls behind.
 - Blocks between `KIT:` markers in `main.js` are pasted from `docs/viz-kit/kit.js`.
 

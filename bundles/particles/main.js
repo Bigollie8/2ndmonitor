@@ -6,7 +6,7 @@
 // them back. What is new is that the homes now form something: a lotus on
 // water, a torus knot, a chain, a sheet of silk, a braid, a ringed world. The
 // physics runs on the graphics card (transform feedback), the spring is solved
-// exactly and long frames are played in short steps, so it flies the same way
+// exactly and the pushes are averaged over the frame, so it flies the same way
 // at 15 and 144 fps.
 //
 // The constants of the original are kept: spring 0.018 and drag 0.86 per 1/60 s
@@ -1365,8 +1365,7 @@ var SIM_VS = [
   '  }',
   '  vec3 p = aA.xyz, v = aB.xyz;',
   '  if (uInit > 0.5 || (dust && distance(p, home) > 1.2) || !(dot(p, p) < 400.0) || !(dot(v, v) < 1e4)) { p = home; v = vec3(0.0); }',
-  // A long frame is played in steps of at most 1/60 s, so a slow machine gets the
-  // same flight as a fast one. The two things that change quickly, the bass
+  // A stalled frame is played in two steps, see simSteps. The two things that change quickly, the bass
   // spike and the snare ripple, are wound back to where they were at each step.
   // The kick is one shove, on the first step only.
   '  float dt = uDt / float(uSteps), light = g.y * g.y; light *= light * g.y;',
@@ -1519,8 +1518,11 @@ var BG_FS = [
 // ══════════════════════════════════ drawing ═════════════════════════════════
 
 var MAX_N = 90000;
-// Steps of at most 1/60 s in a frame. The slack keeps timer noise from doubling them.
+// The 2D fallback's steps: at most 1/60 s each. The slack keeps timer noise from doubling them.
 function stepsFor(dt) { return Math.max(1, Math.ceil(dt * 60 - 0.05)); }
+// The GPU plays a frame in one step down to 20 fps, two after that: the spring is exact at
+// any step and the pushes are averaged, so more steps cost work without changing the flight.
+function simSteps(dt) { return dt > 0.0525 ? 2 : 1; }
 // The bass push at the end of a frame, averaged over one step of h seconds: the
 // spike fades by 0.92 per 1/60 s, and long steps must not catch only its tail.
 // Exactly spike * 34 at 60 fps.
@@ -1572,11 +1574,11 @@ function movePoints(dt) {
   glBindTex(0, audTex.spec);
   gl.uniform1i(u.uSpec, 0);
   gl.uniform1f(u.uDt, dt);
-  gl.uniform1i(u.uSteps, stepsFor(dt));
+  gl.uniform1i(u.uSteps, simSteps(dt));
   gl.uniform4fv(u.uFit, fit);
   gl.uniform4fv(u.uWind, wind);
   gl.uniform4f(u.uForm, S.flow, S.open, S.t, Math.min(1, bass));
-  gl.uniform4f(u.uHit, bassPush(dt / stepsFor(dt)), S.push * 2.6, envMid.v, S.still);
+  gl.uniform4f(u.uHit, bassPush(dt / simSteps(dt)), S.push * 2.6, envMid.v, S.still);
   gl.uniform4f(u.uMorph, S.from, S.to, S.morph, Math.min(1, bass));
   gl.uniform4fv(u.uRipple, S.ripple);
   gl.uniform1f(u.uInit, G.init); G.init = 0;

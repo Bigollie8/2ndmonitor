@@ -1465,7 +1465,9 @@ function drawGL(f, dt) {
   gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
   sizeGL();
   audTexUpdate(f);
-  steps = dt > 0.034 ? Math.min(4, Math.ceil(dt / 0.034)) : 1; h = Math.min(dt, 0.136) / steps;
+  // One step whatever the frame rate, two only after a stall: a slow frame often means
+  // the card is busy, so it must not ask for more passes. Every term is bounded at this h.
+  steps = dt > 0.068 ? 2 : 1; h = Math.min(dt, 0.136) / steps;
   for (i = 0; i < steps; i++) simStep2(h);
 
   var g = G, p = g.p, lit = 0.80 + envLevel.v * 0.75 + inkGlow * 0.12;
