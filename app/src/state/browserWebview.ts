@@ -25,6 +25,9 @@ interface UseBrowserWebviewArgs {
    *  cannot cover anything, the page keeps its session, and audio keeps
    *  playing behind the panel. */
   hidden: boolean;
+  /** Reads the placeholder's rect right now. Used when an overlay closes: a tile
+   *  moved in edit mode keeps its size, so nothing else reports the new place. */
+  measure?: () => DOMRect | null;
 }
 
 export interface UseBrowserWebviewResult {
@@ -72,6 +75,19 @@ function toLogical(cssPx: number): number {
   return Math.round(cssPx * currentZoom);
 }
 
+function placeWebview(wv: Webview, rect: DOMRect): Promise<unknown> {
+  return Promise.all([
+    wv.setPosition(new LogicalPosition(toLogical(rect.left), toLogical(rect.top))),
+    wv.setSize(new LogicalSize(toLogical(rect.width), toLogical(rect.height))),
+  ]).catch((e: unknown) => {
+    // A failed reposition is recoverable on the next bounds change, and
+    // "not found" only means the webview closed meanwhile. Unlike close(),
+    // where a failure can leave a zombie webview.
+    const msg = String(e);
+    if (!msg.includes('not found')) console.warn('[browserWebview] reposition failed:', msg);
+  });
+}
+
 /** Logs `close()` failures unless they're the benign "already closed" path. */
 function logCloseError(e: unknown) {
   const msg = String(e);
@@ -93,7 +109,9 @@ function logCloseError(e: unknown) {
  *  The destroy + recreate strategy substitutes for the eval-based navigate that
  *  Tauri 2.1's JS Webview does not support. */
 export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebviewResult {
-  const { enabled, url, bounds, hidden } = args;
+  const { enabled, url, bounds, hidden, measure } = args;
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
   const webviewRef = useRef<Webview | null>(null);
   const boundsRef = useRef<DOMRect | null>(bounds);
   const [ready, setReady] = useState(false);
@@ -188,12 +206,20 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
     if (!ready) return;
     const wv = webviewRef.current;
     if (!wv) return;
-    (hidden ? wv.hide() : wv.show()).catch((e: unknown) => {
+    let cancelled = false;
+    // Move first, then show, so the page never flashes at the tile's old spot.
+    const reveal = async () => {
+      const rect = measureRef.current?.();
+      if (rect) await placeWebview(wv, rect);
+      if (!cancelled) await wv.show();
+    };
+    (hidden ? wv.hide() : reveal()).catch((e: unknown) => {
       const msg = String(e);
       if (!msg.includes('not found')) {
         console.error(`[browserWebview] ${hidden ? 'hide' : 'show'} failed (missing capability?):`, msg);
       }
     });
+    return () => { cancelled = true; };
   }, [hidden, ready]);
 
   // A live interface-scale change must re-run the reposition below even when
@@ -215,26 +241,9 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
     const wv = webviewRef.current;
     if (!wv) return;
     const raf = requestAnimationFrame(() => {
-      const x = toLogical(bounds.left);
-      const y = toLogical(bounds.top);
-      const w = toLogical(bounds.width);
-      const h = toLogical(bounds.height);
       // wv was captured at effect-run time and may have been closed before
-      // this rAF fires (e.g., enabled flipped to false). setPosition/setSize
-      // will reject with "not found" in that case — handled below.
-      // Fire-and-forget: a failed reposition is recoverable on the next bounds
-      // change. setPosition / setSize errors during teardown are expected
-      // (webview may have just closed) so silent swallow is appropriate here —
-      // unlike close() where a failure can leave a zombie webview.
-      Promise.all([
-        wv.setPosition(new LogicalPosition(x, y)),
-        wv.setSize(new LogicalSize(w, h)),
-      ]).catch((e: unknown) => {
-        const msg = String(e);
-        if (!msg.includes('not found')) {
-          console.warn('[browserWebview] reposition failed:', msg);
-        }
-      });
+      // this rAF fires (e.g., enabled flipped to false); placeWebview expects it.
+      void placeWebview(wv, bounds);
     });
     return () => cancelAnimationFrame(raf);
   }, [bounds, ready, zoomVersion]);

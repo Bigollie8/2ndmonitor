@@ -56,7 +56,9 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 | `onset` | `{ kick, snare, hat }` | transient envelopes that decay ~150 ms, 0..1 |
 | `level` | `number` | overall loudness, 0..1 |
 | `dt` | `number` | seconds since previous frame (capped at 0.25) |
-| `size` | `{ width, height }` | canvas size in pixels (canvas is auto-resized) |
+| `size` | `{ width, height }` | canvas size in pixels (canvas is auto-resized); CSS pixels with `hidpi`, see below |
+| `dpr` | `number` | canvas pixels per unit of `size`; always 1 without `hidpi` |
+| `pixelSize` | `{ width, height }` | the canvas's real pixel size |
 | `theme` | `{ accent, accent2 }` | current accent colors, hex strings |
 | `track` | `{ title, artist } \| null` | now-playing metadata |
 | `playback` | `{ playing, position, duration } \| null` | live playback state, position/duration in seconds |
@@ -64,6 +66,10 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 `track` and `playback` are both `null` when nothing is playing.
 
 API v1 is frozen — future fields will be added, never changed or removed.
+
+### Sharp drawing on scaled displays
+
+Add `"hidpi": true` to the manifest to draw at the display's real resolution when the performance mode allows it. `size` is then in CSS pixels and the 2D context is already scaled, so most code needs no change. Two things do: multiply `shadowBlur` by `dpr`, and use `pixelSize` for WebGL viewports and `getImageData`/`putImageData`.
 
 ### Errors
 

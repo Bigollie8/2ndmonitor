@@ -206,7 +206,7 @@ export function SettingsWindow({
         },
         {
           id: 'viz-artbg', label: 'Album-art backdrop',
-          hint: 'Blur the current album art behind the visualizer',
+          hint: 'Tint the visualizer with a soft blur of the current album art',
           control: <Toggle checked={v.vizArtBg} onChange={(c) => set('vizArtBg', c)} accent={accent} />,
         },
         {
@@ -501,7 +501,7 @@ export function SettingsWindow({
           },
           {
             id: 'performance-custom-dpr', label: 'Render resolution',
-            hint: 'Pixel-density cap for visualizer canvases — lower is cheaper on the GPU, never above your display’s native ratio',
+            hint: 'Lower is cheaper on the GPU. Above 1× sharpens MilkDrop, Bars and other visualizers that support it, on displays scaled above 100%',
             control: (
               <SliderControl
                 value={v.perfCustomDpr} min={0.5} max={2} step={0.25}
@@ -768,10 +768,10 @@ export function SettingsWindow({
 }
 
 const PERF_MODE_HINTS: Record<PerfMode, string> = {
-  uncapped: 'Native DPR · uncapped fps · 60 Hz audio · always animating',
-  high:     'DPR cap 1.5× · 120 fps · 60 Hz audio · pauses when nothing plays',
-  balanced: 'DPR cap 1× · 60 fps · 30 Hz audio · pauses when nothing plays',
-  battery:  'DPR cap 1× · 30 fps · 15 Hz audio · pauses when nothing plays',
+  uncapped: 'Native DPR · uncapped fps · 60 Hz audio · keeps animating in silence',
+  high:     'DPR cap 1.5× · 120 fps · 60 Hz audio · holds still in silence',
+  balanced: 'DPR cap 1× · 60 fps · 30 Hz audio · holds still in silence',
+  battery:  'DPR cap 1× · 30 fps · 15 Hz audio · holds still in silence',
   custom:   'Tune each knob yourself — the presets above set these same three',
 };
 

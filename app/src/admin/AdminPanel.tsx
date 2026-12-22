@@ -184,7 +184,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
           width: 'min(960px, 94vw)', height: 'min(680px, 88vh)',
           display: 'flex', flexDirection: 'column', borderRadius: 14,
           background: 'rgba(16,17,22,0.98)', border: '1px solid rgba(255,255,255,0.1)',
-          backdropFilter: 'blur(18px)', overflow: 'hidden',
+          overflow: 'hidden',
         }}
       >{children}</div>
     </div>

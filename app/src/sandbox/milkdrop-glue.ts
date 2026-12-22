@@ -35,6 +35,11 @@ export const MILKDROP_GLUE = String.raw`
   var lastW = Math.max(2, canvas.width);
   var lastH = Math.max(2, canvas.height);
 
+  // The canvas is already sized in real pixels, so the ratio is always 1. Left
+  // out, butterchurn multiplies its internal textures by devicePixelRatio on
+  // top of that; it also keeps the old ratio unless every resize repeats it.
+  var RATIO = { pixelRatio: 1 };
+
   // Window-level singleton: the sandbox iframe (and its <canvas id="c">) is
   // NOT remounted across a re-init — 'init' fires again on hot-reload and on
   // any 'ready' ping that races the first before readyRef settles, and both
@@ -49,10 +54,10 @@ export const MILKDROP_GLUE = String.raw`
   // enough on its own.
   var visualizer = window.__mdViz;
   if (!visualizer) {
-    visualizer = BC.createVisualizer(null, canvas, { width: lastW, height: lastH });
+    visualizer = BC.createVisualizer(null, canvas, { width: lastW, height: lastH, pixelRatio: 1 });
     window.__mdViz = visualizer;
   } else {
-    visualizer.setRendererSize(lastW, lastH);
+    visualizer.setRendererSize(lastW, lastH, RATIO);
   }
 
   viz.on('data', function (msg) {
@@ -71,7 +76,7 @@ export const MILKDROP_GLUE = String.raw`
     if (canvas.width !== lastW || canvas.height !== lastH) {
       lastW = Math.max(2, canvas.width);
       lastH = Math.max(2, canvas.height);
-      visualizer.setRendererSize(lastW, lastH);
+      visualizer.setRendererSize(lastW, lastH, RATIO);
     }
     if (f.waveform) {
       var src = f.waveform.length > 1024 ? f.waveform.subarray(0, 1024) : f.waveform;

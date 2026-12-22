@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Runtime,
+    AppHandle, Manager, Runtime,
 };
 
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
@@ -30,22 +30,19 @@ fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
             let _ = win.show();
             let _ = win.unminimize();
             let _ = win.set_focus();
-            crate::WINDOW_VISIBLE.store(true, std::sync::atomic::Ordering::Relaxed);
-            let _ = win.emit("hub://window-visibility", true);
+            crate::set_window_visible(app, true);
             return;
         }
         match win.is_visible() {
             Ok(true) => {
                 let _ = win.hide();
-                crate::WINDOW_VISIBLE.store(false, std::sync::atomic::Ordering::Relaxed);
-                let _ = win.emit("hub://window-visibility", false);
+                crate::set_window_visible(app, false);
             }
             _ => {
                 let _ = win.show();
                 let _ = win.unminimize();
                 let _ = win.set_focus();
-                crate::WINDOW_VISIBLE.store(true, std::sync::atomic::Ordering::Relaxed);
-            let _ = win.emit("hub://window-visibility", true);
+                crate::set_window_visible(app, true);
             }
         }
     }

@@ -52,7 +52,7 @@ export function CommunityView({ accent, onClose, onOpenCreator }: {
           width: 'min(1040px, 94vw)', height: 'min(700px, 88vh)',
           display: 'flex', flexDirection: 'column', borderRadius: 14,
           background: 'rgba(16,17,22,0.97)', border: '1px solid rgba(255,255,255,0.1)',
-          backdropFilter: 'blur(18px)', overflow: 'hidden',
+          overflow: 'hidden',
         }}
       >
         <div style={{

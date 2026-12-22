@@ -72,8 +72,9 @@ import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
-import { VizHero, setVizDprCap, setVizMaxFps, getVizMaxFps } from './components/viz';
+import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
+import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
 import { IS_MAC } from './state/platform';
 import { setBrowserPlayerZoom } from './state/browserWebview';
@@ -755,18 +756,21 @@ export default function App() {
     if (t.perfDebug) perfDebug.enable();
     else perfDebug.disable();
   }, [t.perfDebug]);
+  useDisplayRateSampler(t.perfDebug);
 
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
+  // Like the other pushes below it waits for the saved settings, or every launch
+  // would first send the defaults.
   useEffect(() => {
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('set_close_to_tray', { enabled: t.closeToTray });
       } catch { /* browser dev — no tauri */ }
     })();
-  }, [t.closeToTray]);
+  }, [tweaksHydrated, t.closeToTray]);
 
   // Liquid glass: stamp the surface tokens on :root immediately (cheap — this
   // is what makes the strength slider feel live) and mirror the acrylic state
@@ -801,9 +805,10 @@ export default function App() {
     const glassSurfaces = computeSurfaces(t.glassEnabled, t.glassStrength);
     applySurfaces(glassSurfaces);
     applySurfaceTheme(resolveSurfaceTheme(t.surfaceTheme), glassSurfaces !== null);
+    if (!tweaksHydrated) return;
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
-  }, [t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+  }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -1068,14 +1073,14 @@ export default function App() {
   // real outcome (fell back to mix, unsupported, etc.) comes back on the
   // `audio:source` event, not from this call, so failures are swallowed.
   useEffect(() => {
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('audio_set_source', { source: t.vizAudioSource });
       } catch { /* browser dev — no tauri, or capture not running yet */ }
     })();
-  }, [t.vizAudioSource]);
+  }, [tweaksHydrated, t.vizAudioSource]);
 
   // Boot seeding (Critical 1 of the whole-branch review — see spec §5).
   // `seed_sync` installs every seed bundle shipped in resources that isn't
@@ -1175,9 +1180,10 @@ export default function App() {
 
   useEffect(() => {
     let audioHz = 30;
+    setVizHoldWhenQuiet(t.perfMode !== 'uncapped');
     switch (t.perfMode) {
       case 'uncapped':
-        setVizDprCap(window.devicePixelRatio || 1);
+        setVizDprCap(Infinity); // getVizDpr clamps to the display's own ratio
         setVizMaxFps(0);
         audioHz = 60;
         break;
@@ -1198,9 +1204,10 @@ export default function App() {
         break;
       case 'custom':
         // The same three knobs the presets set, taken from the user's sliders
-        // (0.9.1). DPR is a CAP — clamp to the real ratio so a saved 2.0 on a
-        // 1.0-DPR monitor doesn't render at double resolution for nothing.
-        setVizDprCap(Math.max(0.5, Math.min(t.perfCustomDpr, window.devicePixelRatio || 1)));
+        // (0.9.1). DPR is a CAP — getVizDpr clamps it to the real ratio, so a
+        // saved 2.0 on a 1.0-DPR monitor doesn't render at double resolution
+        // for nothing.
+        setVizDprCap(Math.max(0.5, t.perfCustomDpr));
         setVizMaxFps(Math.max(0, Math.round(t.perfCustomFps)));
         audioHz = Math.max(5, Math.min(60, Math.round(t.perfCustomAudioHz)));
         break;
@@ -1220,11 +1227,11 @@ export default function App() {
     // Whenever the saved location changes (including initial load from disk),
     // tell Rust so the next emit is for the right city. The weather poller is
     // PC-wide, so a phone shows the PC's location rather than moving it.
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
       pushLocationToRust(t.weatherLocation),
     );
-  }, [t.weatherLocation]);
+  }, [tweaksHydrated, t.weatherLocation]);
 
   // Phone companion (desktop side): run the commands paired phones relay
   // through this webview. See src/phone/relay.ts.
@@ -1380,11 +1387,12 @@ export default function App() {
    *  new overlays HERE and every consumer stays correct. Distinct from
    *  `overlaysOpen` above, which is only the top-bar pin predicate. */
   const anyOverlayOpen = showGallery || editMode || showContentLibrary
-    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts;
+    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts
+    || showProfile || showCommunity || showAdmin || showNotifications;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
-    blocked: !tweaksHydrated || anyOverlayOpen || showProfile || showCommunity || showAdmin || showNotifications,
+    blocked: !tweaksHydrated || anyOverlayOpen,
     select: id => setTweak('activeProfileId', id), setScale: scale => setTweak('uiScale', scale),
   });
   const selectProfileManually = (id: string) => { automation.pause(); setTweak('activeProfileId', id); };
@@ -1406,10 +1414,12 @@ export default function App() {
    *  earlier in the component body than either value is declared (0.8.4). */
   const nudgeCtxRef = useRef({ canvas, topInsetPx });
   nudgeCtxRef.current = { canvas, topInsetPx };
+  // Stands in until the saved profiles load (or starters are seeded). Empty on
+  // purpose: whatever it holds is mounted for a moment on every launch.
   const fallbackProfile = useMemo<Profile>(() => ({
     id: '_fallback', name: 'Default', color: '#a78bfa',
-    landscape: { tiles: ALL_TILE_TYPES.map((type) => ({ instanceId: newId(), type, rect: DEFAULT_LANDSCAPE_LAYOUT[type] })) },
-    portrait:  { tiles: ALL_TILE_TYPES.map((type) => ({ instanceId: newId(), type, rect: DEFAULT_PORTRAIT_LAYOUT[type] })) },
+    landscape: { tiles: [] },
+    portrait: { tiles: [] },
   }), []);
   const activeProfile: Profile = t.profiles.find((p) => p.id === t.activeProfileId) ?? t.profiles[0] ?? fallbackProfile;
   const activeOrientation = activeProfile[orientation];
@@ -1667,9 +1677,11 @@ export default function App() {
             // editMode (0.9.12): drag/resize gestures only exist in edit
             // mode, and a live (potentially 4K WebGL) draw loop competing
             // with pointer handling was the reported jank — freeze the viz
-            // for the whole editing session. useAnimateGate keeps scheduling
-            // rAF while paused, so leaving edit mode resumes instantly.
-            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen || (t.perfMode !== 'uncapped' && livePlayback?.playing !== true)}
+            // for the whole editing session.
+            // Silence is not a reason to pause here: the visualizer follows
+            // the audio itself (VizProps.followSound), so sound from an app
+            // without a media session still moves it.
+            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen}
             onConfigure={() => setShowGallery(true)}
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
@@ -2053,6 +2065,7 @@ export default function App() {
           tileCount={visibleTileCount}
           audioSource={t.vizAudioSource}
           streamer={t.streamerMode}
+          spectrumRef={spectrumRef}
         />}
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
@@ -2804,21 +2817,18 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
   );
 }
 
-/** Measures actual rAF frame interval as a rolling average and returns FPS.
- *  Updates state once per second so we don't trash React with 60Hz re-renders.
- *  Also pushes the rolling rate into perf-debug for spike snapshots. */
-function useFrameRate(): number {
-  const [fps, setFps] = useState(60);
+/** Feeds the page's frame rate into perf-debug for spike snapshots. Only while
+ *  the HUD is on: this loop keeps the renderer busy on every vsync. */
+function useDisplayRateSampler(enabled: boolean): void {
   useEffect(() => {
+    if (!enabled) return;
     let raf = 0;
     let frames = 0;
     let last = performance.now();
     const tick = (now: number) => {
       frames++;
       if (now - last >= 1000) {
-        const rate = Math.round((frames * 1000) / (now - last));
-        setFps(rate);
-        perfDebug.recordFps(rate);
+        perfDebug.recordFps(Math.round((frames * 1000) / (now - last)));
         frames = 0;
         last = now;
       }
@@ -2826,12 +2836,26 @@ function useFrameRate(): number {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
+  }, [enabled]);
+}
+
+/** Pictures the visualizer drew in the last second; 0 while it holds still. */
+function useVizFps(): number {
+  const [fps, setFps] = useState(0);
+  useEffect(() => {
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      setFps(takeVizFps(now - last));
+      last = now;
+    }, 1000);
+    return () => window.clearInterval(id);
   }, []);
   return fps;
 }
 
 function BottomStatus({
-  accent, onSwitcher, profileName, tileCount, audioSource, streamer,
+  accent, onSwitcher, profileName, tileCount, audioSource, streamer, spectrumRef,
 }: {
   accent: string;
   onSwitcher: () => void;
@@ -2840,12 +2864,13 @@ function BottomStatus({
   audioSource: AudioSource;
   /** Streamer-mode indicator chip (0.7.1 §2). */
   streamer: boolean;
+  spectrumRef: { current: { live: boolean } };
 }) {
-  // The 1Hz sysmon subscription and rAF frame counter live HERE, not in App:
+  // The 1Hz sysmon subscription and draw counter live HERE, not in App:
   // this bar is the only chrome that displays them, and keeping them out of
   // the root means the ~36 tile subtrees no longer reconcile every second.
   const sysmon = useSysmon();
-  const fps = useFrameRate();
+  const fps = useVizFps();
   // `audioSource` (the tweak) is the requested source and updates the moment
   // the user picks one — no round trip needed. `status.live_exes` is the
   // only thing that has to come from Rust: which of the requested app(s), if
@@ -2881,13 +2906,14 @@ function BottomStatus({
   const cpuText = app ? `${app.cpu.toFixed(1)}%` : '—';
   const ramText = app ? (app.ram_mb >= 1024 ? `${(app.ram_mb / 1024).toFixed(2)} GB` : `${Math.round(app.ram_mb)} MB`) : '—';
   const gpuText = app && app.gpu != null ? `${app.gpu.toFixed(0)}%` : '—';
-  // Effective viz draw rate = min(rAF rate, configured cap). When uncapped, just rAF.
+  // What the visualizer really drew. Nothing at all is the normal resting state
+  // (silence, a panel open, no visualizer tile), not a failure to keep up.
   const cap = getVizMaxFps();
-  const effectiveFps = cap > 0 ? Math.min(fps, cap) : fps;
-  const fpsText = cap > 0 ? `${effectiveFps} fps · cap ${cap}` : `${fps} fps`;
+  const fpsText = fps === 0 ? 'viz idle' : cap > 0 ? `${fps} fps · cap ${cap}` : `${fps} fps`;
   // Color based on whether the cap is being met or we're falling behind.
   const target = cap > 0 ? cap : 60;
-  const fpsColor = effectiveFps >= target * 0.92 ? '#22c55e' : effectiveFps >= target * 0.5 ? '#facc15' : '#fb7185';
+  // In silence a low rate is intended, so it is not coloured as falling behind.
+  const fpsColor = fps === 0 || !spectrumRef.current.live ? 'inherit' : fps >= target * 0.92 ? '#22c55e' : fps >= target * 0.5 ? '#facc15' : '#fb7185';
   return (
     <div style={{
       position: 'absolute', bottom: 0, left: 0, right: 0, height: 32,
@@ -2906,7 +2932,7 @@ function BottomStatus({
       <span title="App CPU usage">CPU {cpuText}</span>
       <span title="App resident memory">RAM {ramText}</span>
       <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
-      <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
+      <span title="Visualizer frame rate" style={{ color: fpsColor }}>{fpsText}</span>
       <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>

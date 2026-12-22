@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { animateFrame, createAnimatePace } from './animatePace';
+import { animateFrame, createAnimatePace, oweFrames, startIntro, INTRO_MS } from './animatePace';
 test('repeated pause/resume accepts immediately without catch-up bursts', () => {
   const state = createAnimatePace(0);
   for (const start of [0, 100, 200, 130_000]) {
@@ -29,4 +29,49 @@ test('visibility resumes immediately; previews never downstage', () => {
   assert.equal(animateFrame(2, state, false, undefined, 60), true);
   animateFrame(200000, state, false, undefined, 60);
   assert.equal(state.interval, 1000 / 60);
+});
+
+/** A surface already on screen, with the frames owed on its first tick drawn. */
+const playing = () => {
+  const state = createAnimatePace(0);
+  for (const t of [0, 20, 40]) assert.equal(animateFrame(t, state, false, true, 60, true), true);
+  return state;
+};
+test('capped modes hold still in silence and draw on the first live frame', () => {
+  const state = playing();
+  assert.equal(animateFrame(100, state, false, false, 60, true), false);
+  assert.equal(state.parked, true, 'nothing to do until audio or an unpause');
+  assert.equal(animateFrame(60_000, state, false, true, 60, true), true);
+  assert.equal(state.parked, false);
+});
+test('a rate-limited tick is not parked', () => {
+  const state = playing();
+  assert.equal(animateFrame(41, state, false, true, 60, true), false);
+  assert.equal(state.parked, false);
+});
+test('a new style mounted in silence plays its intro, then holds', () => {
+  const state = createAnimatePace(0);
+  startIntro(state);
+  let drawn = 0, t = 0;
+  for (; t < INTRO_MS + 1000; t += 16) if (animateFrame(t, state, false, false, 60, true)) drawn++;
+  assert.ok(drawn > 200, `drew ${drawn}`);
+  assert.equal(state.parked, true);
+});
+test('an intro started behind a panel is still owed when the panel closes', () => {
+  const state = createAnimatePace(0);
+  startIntro(state);
+  for (let t = 0; t < 20_000; t += 16) animateFrame(t, state, true, false, 60, true);
+  assert.equal(state.parked, true);
+  animateFrame(20_000, state, false, false, 60, true);
+  assert.equal(animateFrame(21_000, state, false, false, 60, true), true);
+  assert.equal(state.parked, false);
+});
+test('owed frames are drawn while paused or silent, never while hidden', () => {
+  const state = createAnimatePace(0);
+  oweFrames(state, 2);
+  assert.equal(animateFrame(0, state, true, false, 60, true, true), false);
+  assert.equal(animateFrame(1, state, true, false, 60, true), true);
+  assert.equal(animateFrame(2, state, true, false, 60, true), true);
+  assert.equal(animateFrame(3, state, true, false, 60, true), false);
+  assert.equal(state.parked, true);
 });

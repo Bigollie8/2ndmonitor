@@ -36,6 +36,8 @@ viz.on('frame', (f) => {
   if (w <= 0 || h <= 0) return;
   const accent = f.theme.accent;
   const accent2 = f.theme.accent2;
+  // Canvas shadows ignore the context's scale; older apps send no dpr.
+  const dpr = f.dpr || 1;
   const bins = viz.bins(N);
 
   ctx.clearRect(0, 0, w, h);
@@ -65,7 +67,7 @@ viz.on('frame', (f) => {
     grad.addColorStop(1, accent2);
     ctx.fillStyle = grad;
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 6;
+    ctx.shadowBlur = 6 * dpr;
     ctx.fillRect(x, topY, barW, barH);
     ctx.shadowBlur = 0;
 
@@ -75,7 +77,7 @@ viz.on('frame', (f) => {
     ctx.fillStyle = accent;
     ctx.globalAlpha = 0.85;
     ctx.shadowColor = accent;
-    ctx.shadowBlur = 8;
+    ctx.shadowBlur = 8 * dpr;
     ctx.fillRect(x, peakY - 1, barW, 2);
     ctx.shadowBlur = 0;
     ctx.globalAlpha = 1;

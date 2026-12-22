@@ -69,9 +69,9 @@ The token closes the exploit, but the underlying fail-open (sub-frame requests u
 
 `seed.rs`. It is now on the boot path, where a fresh install extracts ~15 zips before the IPC returns. The frontend satisfies "never blocks the window"; the backend does not. `#[tauri::command(async)]` would make the guarantee true end to end. Consistent with a repo-wide pattern — `marketplace_fetch_index` does a blocking HTTP GET on the main thread too.
 
-### 8. Minimize does not pause the visualizer
+### 8. Minimize does not pause the visualizer (fixed on Windows)
 
-A minimized window still reports `is_visible() == true`, so no `hub://window-visibility` event fires and everything keeps rendering. Unhandled on `main` as well as here. Needs a `WindowEvent::Resized`/minimize check.
+`lib.rs` now watches resize and focus events on the main window and drives the same `hub://window-visibility` signal the tray uses. Still open on macOS: tao has no minimize handler there, so the audio analysis and system sampler may keep running while the window sits in the Dock.
 
 ### 9. `needsSetup` is narrower than it looks
 

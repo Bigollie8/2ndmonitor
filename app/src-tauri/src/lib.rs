@@ -57,10 +57,32 @@ mod command_thread_tests;
 
 /// Mirrors the `hub://window-visibility` signal for BACKEND consumers
 /// (0.9.6): audio's analysis loop idles while the window is hidden to the
-/// tray, since nothing can display a spectrum. Set at every site that
-/// emits the event; read in audio::process_loop.
-pub static WINDOW_VISIBLE: std::sync::atomic::AtomicBool =
+/// tray or minimized, since nothing can display a spectrum. Written only by
+/// [`set_window_visible`], so the flag and the event cannot drift apart.
+static WINDOW_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
+
+/// Record whether the main window can be seen, and tell the frontend when that
+/// changed. Edge-triggered: repeated calls with the same value emit nothing.
+/// Only the signal changes here. The webviews stay as they are, so a browser
+/// tile keeps playing audio while the window is minimized.
+pub fn set_window_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible: bool) {
+    use tauri::Emitter;
+    if WINDOW_VISIBLE.swap(visible, std::sync::atomic::Ordering::Relaxed) != visible {
+        let _ = app.emit("hub://window-visibility", visible);
+    }
+}
+
+/// What a resize or focus event says about the main window. Win32 calls a
+/// minimized window "visible", so both answers are needed. A window that just
+/// took focus is on screen whatever the getters say: macOS focuses a window
+/// while it is still being restored from the Dock and sends no later event,
+/// which would otherwise leave the app asleep. Windows does send one (a resize
+/// on both minimize and restore), and there a minimized window can hold focus,
+/// so the shortcut is not used.
+fn window_on_screen(is_visible: bool, is_minimized: bool, gained_focus: bool, macos: bool) -> bool {
+    (macos && gained_focus) || (is_visible && !is_minimized)
+}
 
 /// Whether anything can display live data right now: the desktop window, or
 /// a paired phone with an open session (phone/). Background loops that idle
@@ -78,13 +100,12 @@ pub fn run() {
         // launch is intercepted before any other plugin does work. The
         // callback re-surfaces the existing window instead of opening a new one.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            use tauri::{Emitter, Manager};
+            use tauri::Manager;
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();
                 let _ = win.unminimize();
                 let _ = win.set_focus();
-                WINDOW_VISIBLE.store(true, std::sync::atomic::Ordering::Relaxed);
-                let _ = win.emit("hub://window-visibility", true);
+                set_window_visible(app, true);
             }
         }))
         // DECORATIONS excluded from saved state (0.9.6): the plugin restores
@@ -294,18 +315,51 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && tray::close_to_tray_enabled() {
-                    use tauri::Emitter;
+            use tauri::{Manager, WindowEvent};
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } if tray::close_to_tray_enabled() => {
                     api.prevent_close();
                     let _ = window.hide();
-                    WINDOW_VISIBLE.store(false, std::sync::atomic::Ordering::Relaxed);
-                    let _ = window.emit("hub://window-visibility", false);
+                    set_window_visible(window.app_handle(), false);
                 }
+                // Minimize and restore, from the title bar, the taskbar or
+                // Win+D. tao has no minimize event; it reports a resize.
+                WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                    let visible = window_on_screen(
+                        window.is_visible().unwrap_or(true),
+                        window.is_minimized().unwrap_or(false),
+                        matches!(event, WindowEvent::Focused(true)),
+                        cfg!(target_os = "macos"),
+                    );
+                    set_window_visible(window.app_handle(), visible);
+                }
+                _ => {}
             }
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod window_visibility_tests {
+    use super::window_on_screen;
+
+    #[test]
+    fn minimized_or_hidden_is_off_screen() {
+        assert!(window_on_screen(true, false, false, false));
+        assert!(!window_on_screen(true, true, false, false), "Win32 calls minimized visible");
+        assert!(!window_on_screen(false, false, false, false), "hidden to the tray");
+        assert!(!window_on_screen(false, true, false, false), "minimized, then hidden to the tray");
+    }
+
+    #[test]
+    fn focus_wakes_a_restoring_mac_window_only() {
+        assert!(window_on_screen(true, true, true, true));
+        assert!(!window_on_screen(true, true, true, false), "a minimized window can hold focus on Windows");
+    }
 }
 
 #[cfg(test)]

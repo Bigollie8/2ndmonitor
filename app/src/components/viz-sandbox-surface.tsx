@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
+import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
 import { useWaveformRef } from '../state/waveform';
 import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
+import { startFrameLoop } from '../state/frameLoop';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
-import { buildFrameMessage, clampDt, toVizPlayback } from '../sandbox/frame';
+import { restartDelay } from '../state/contextLoss';
+import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from '../sandbox/frame';
 import { makeBrokerHandler, permissionsOf, type RpcRequest } from '../sandbox/broker';
 
 const settingsKey = (id: string) => `scripted.settings.${id}`;
@@ -80,7 +82,7 @@ export type ScriptError = { message: string; line: number | null } | null;
  *  surface's concern. */
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
-  paused, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
+  paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
   localSource, onData, dataSenderRef,
 }: VizProps & {
   bundleId: string | null;
@@ -113,7 +115,7 @@ export function SandboxVizSurface({
   /** First-party code to run instead of an installed bundle. When set, the
    *  surface skips visualizers_read and manifest validation entirely and grants
    *  NO broker permissions. MUST be a module-scope constant (stable identity). */
-  localSource?: { code: string; surface?: 'canvas' | 'dom' };
+  localSource?: { code: string; surface?: 'canvas' | 'dom'; hidpi?: boolean };
   /** Payloads the frame sends via viz.post. Only honoured after the frame has
    *  proven itself (readyRef) — same gate as every other message. */
   onData?: (payload: unknown) => void;
@@ -123,21 +125,40 @@ export function SandboxVizSurface({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // Label the perf-debug draw-rate bucket with the concrete bundle (or the
+  // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
+  // installed bundle styles otherwise collapse into a single indistinguishable
+  // bucket in the perf HUD.
+  // The gate rides the spectrum ref: full rate while real audio flows; in
+  // silence it holds or stages down (state/animatePace.ts, state/idlePace.ts).
+  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef, followSound);
   const sizeRef = useRef({ width: 0, height: 0 });
+  /** Restarts the frame pump after it parked (paused, silent, not ready). */
+  const wakePumpRef = useRef<() => void>(() => {});
   // Layout size changes far less often than audio frames. Keep geometry
   // reads out of the frame pump, including while resizing or changing zoom.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const measure = () => {
+    const measure = (e?: unknown) => {
       const rect = host.getBoundingClientRect();
-      sizeRef.current = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      // App fires a window resize when the render resolution changes, so that
+      // one counts even at the same size.
+      if (width === sizeRef.current.width && height === sizeRef.current.height
+        && !(e instanceof Event)) return;
+      sizeRef.current = { width, height };
+      // A held or paused picture would just be stretched to the new shape.
+      gate.redraw();
+      wakePumpRef.current();
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure());
     observer.observe(host);
     window.addEventListener('resize', measure);
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, []);
   const [wantsStereo, setWantsStereo] = useState(false);
   const waveRef = useWaveformRef({ stereo: wantsStereo });
@@ -145,19 +166,12 @@ export function SandboxVizSurface({
   // manifest declares "sync": true is mounted and unpaused; reposted to the
   // frame on track change and after every (re-)init.
   const [wantsSync, setWantsSync] = useState(false);
-  const { grid: syncGrid, version: syncVersion } = useVizSync(wantsSync && !paused);
+  const { grid: syncGrid, version: syncVersion } = useVizSync(
+    wantsSync && !paused && (playback === undefined || playback?.playing === true));
   const syncGridRef = useRef(syncGrid);
   syncGridRef.current = syncGrid;
   const wantsSyncRef = useRef(wantsSync);
   wantsSyncRef.current = wantsSync;
-  // Label the perf-debug draw-rate bucket with the concrete bundle (or the
-  // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
-  // installed bundle styles otherwise collapse into a single indistinguishable
-  // bucket in the perf HUD.
-  // The idle stage (state/idlePace.ts) rides the spectrum ref: full rate
-  // while real audio flows, staged down during sustained silence.
-  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef);
-
   const [scriptError, setScriptErrorState] = useState<ScriptError>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
@@ -210,6 +224,34 @@ export function SandboxVizSurface({
   // validation short-circuits before codeRef is populated, so sendInit never
   // fires for it; this ref cannot carry an unvalidated value into `init`.
   const surfaceRef = useRef<'canvas' | 'dom'>('canvas');
+  const hidpiRef = useRef(false);
+  /** Size and pixel ratio for the next message. Only the dashboard's own
+   *  visualizer goes above 1x; preview cards have no use for the pixels. */
+  const resolution = () => frameResolution(
+    sizeRef.current,
+    followSound ? getVizDpr() : Math.min(1, getVizDpr()),
+    { hidpi: hidpiRef.current, dom: surfaceRef.current === 'dom' },
+  );
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
+
+  // Replacing the iframe (its key carries the epoch) is how a lost WebGL
+  // context is recovered: the new frame pings `ready` and is inited as usual.
+  const [frameEpoch, setFrameEpoch] = useState(0);
+  const [contextDead, setContextDead] = useState(false);
+  const lossesRef = useRef<number[]>([]);
+  const restartTimerRef = useRef(0);
+  const restartFrame = useCallback(() => {
+    window.clearTimeout(restartTimerRef.current);
+    setContextDead(false);
+    setFrameEpoch((n) => n + 1);
+  }, []);
+  // A different bundle gets a new frame anyway, and a clean record.
+  useEffect(() => {
+    lossesRef.current = [];
+    setContextDead(false);
+    return () => window.clearTimeout(restartTimerRef.current);
+  }, [bundleId]);
   const themeRef = useRef({ accent, accent2 });
   themeRef.current = { accent, accent2 };
   const trackRef = useRef(track ?? null);
@@ -242,12 +284,14 @@ export function SandboxVizSurface({
     codeRef.current = '';
     brokerRef.current = null;
     surfaceRef.current = 'canvas';
+    hidpiRef.current = false;
     const local = localSourceRef.current;
     if (local) {
       // First-party code shipped inside the app bundle: nothing to read over
       // IPC, nothing to validate, and — deliberately — nothing brokered.
       brokerRef.current = null;
       surfaceRef.current = local.surface ?? 'canvas';
+      hidpiRef.current = local.hidpi === true;
       setWantsSync(false);
       codeRef.current = local.code;
       sendInit();
@@ -267,6 +311,7 @@ export function SandboxVizSurface({
             manifestErr = v.error;
           } else {
             surfaceRef.current = v.manifest.surface ?? 'canvas';
+            hidpiRef.current = v.manifest.hidpi === true;
             // Stereo waveform is opt-in per manifest (0.8.7): only bundles
             // declaring "stereo": true turn the second emit on, so the ~8 KB
             // per-frame stereo IPC is paid only while a stereo meter is up.
@@ -312,7 +357,7 @@ export function SandboxVizSurface({
       type: 'init',
       code: codeRef.current,
       settings,
-      size: sizeRef.current,
+      ...resolutionRef.current(),
       theme: themeRef.current,
       surface: surfaceRef.current,
     };
@@ -323,6 +368,10 @@ export function SandboxVizSurface({
     if (wantsSyncRef.current && syncGridRef.current) {
       win.postMessage({ type: 'sync', grid: syncGridRef.current }, '*');
     }
+    // A new frame document is black until its first draw, and with no sound (or
+    // behind a panel) no other draw is coming.
+    gate.intro();
+    wakePumpRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bundleId]);
 
@@ -342,9 +391,14 @@ export function SandboxVizSurface({
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current) return false;
       win.postMessage({ type: 'data', payload }, '*');
+      // First-party payloads change the picture (a MilkDrop preset): show it
+      // even when nothing is playing.
+      gate.intro();
+      wakePumpRef.current();
       return true;
     };
     return () => { dataSenderRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, [dataSenderRef]);
 
   // Sandbox → host messages.
@@ -428,6 +482,11 @@ export function SandboxVizSurface({
         void handler({ rpc: msg.rpc, url: msg.url, command: msg.command, args: msg.args }).then(reply);
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
+      } else if (msg?.type === 'context-lost') {
+        window.clearTimeout(restartTimerRef.current);
+        const delay = restartDelay(lossesRef.current, performance.now());
+        if (delay === null) setContextDead(true);
+        else restartTimerRef.current = window.setTimeout(restartFrame, delay);
       } else if (msg?.type === 'settings:set' && bundleId) {
         try {
           const cur = JSON.parse(localStorage.getItem(settingsKey(bundleId)) ?? '{}');
@@ -441,23 +500,23 @@ export function SandboxVizSurface({
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bundleId, sendInit]);
+  }, [bundleId, sendInit, restartFrame]);
 
   // Frame pump.
   useEffect(() => {
     const reader = makeSpectrumReader(64, spectrumRef, sensitivity, smoothing, autoGain);
-    let raf = 0;
     let last = performance.now();
     const paceState: PaceState = { nextDue: 0 };
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
+    // Returns false to park the loop. Woken by sendInit, a pause change, a
+    // resize, returning audio, a cap change or the window coming back.
+    const tick = (): boolean => {
       const win = iframeRef.current?.contentWindow;
-      if (!win || !readyRef.current || !hostRef.current) return;
-      if (!gate.shouldDraw()) return;
+      if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
+      if (!gate.shouldDraw()) return !gate.parked();
       const now = performance.now();
       // Per-instance reduced budget (e.g. card previews), on top of — not
       // instead of — the global cap `gate.shouldDraw()` already applied.
-      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return;
+      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return true;
       const dtMs = now - last;
       last = now;
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
@@ -472,25 +531,35 @@ export function SandboxVizSurface({
         onset: reader.onset,
         level: spectrumRef?.current.level ?? 0,
         dtMs,
-        size: sizeRef.current,
+        ...resolutionRef.current(),
         theme: themeRef.current,
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
         playback: toVizPlayback(playbackRef.current, now),
       });
       win.postMessage(msg, '*');
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const loop = startFrameLoop(tick);
+    wakePumpRef.current = loop.wake;
+    return () => { loop.stop(); wakePumpRef.current = () => {}; };
     // bundleId is a dep so `gate` (whose perf-debug label is derived from it)
     // is re-captured by this closure on every bundle switch, not just at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
 
+  useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
+  // Recolour a held picture when the theme changes under it.
+  useEffect(() => {
+    gate.redraw();
+    wakePumpRef.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
+  }, [accent, accent2]);
+
   return (
     <div ref={hostRef} style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>
       {bundleId && (
         <iframe
-          key={bundleId}
+          key={`${bundleId}:${frameEpoch}`}
           ref={attachIframe}
           // `src`, NOT `srcDoc`: a srcdoc frame inherits the embedder's CSP
           // policy container and the two policies intersect, so in a packaged
@@ -505,6 +574,25 @@ export function SandboxVizSurface({
           title="scripted visualizer"
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', border: 0, background: '#000' }}
         />
+      )}
+
+      {contextDead && !suppressErrorBanner && (
+        <div role="alert" style={{
+          position: 'absolute', inset: 0, zIndex: 3, display: 'grid', placeItems: 'center', background: '#06070a',
+        }}>
+          <div style={{ textAlign: 'center', padding: 20 }}>
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginBottom: 12 }}>
+              The graphics driver keeps dropping this visualizer.
+            </div>
+            <button
+              onClick={() => { lossesRef.current = []; restartFrame(); }}
+              style={{
+                padding: '8px 14px', fontSize: 12, cursor: 'pointer', borderRadius: 'var(--control-radius, 8px)',
+                background: 'rgba(255,255,255,0.06)', color: accent, border: `1px solid ${accent}55`,
+              }}
+            >Restart visualizer</button>
+          </div>
+        </div>
       )}
 
       {scriptError && !suppressErrorBanner && (
