@@ -37,9 +37,8 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
   return (
     <HFTile title="Docker" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 4,
-        overflow: 'hidden',
       }}>
         <TileBody
           poll={poll}

@@ -84,9 +84,8 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
     <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}
       onSettings={token ? () => setSetupOpen((v) => !v) : undefined}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 12,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         <TileBody poll={poll} errorLine="Can't reach the air quality service.">
         {/* Wildfire smoke is universal — always rendered when we have a PM2.5

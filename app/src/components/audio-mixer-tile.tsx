@@ -59,7 +59,7 @@ export function AudioMixerTile({
       title="Audio mixer"
       density={density}
       headRight={<DevicePicker devices={devices} accent={accent} />}
-      style={{ height: '100%' }}
+      bodyPadding="none" style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         <MasterRow master={master} accent={accent} accent2={accent2} spectrumRef={spectrumRef} />
@@ -110,7 +110,7 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
   const flat = bands.every((b) => b === 0);
   return (
     <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px var(--tile-pad)' }}>
         <button
           onClick={() => setOpen((v) => !v)}
           style={{
@@ -152,7 +152,7 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
         )}
       </div>
       {open && !status.installed && (
-        <div style={{ padding: '2px 12px 10px', fontSize: 11, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)' }}>
+        <div style={{ padding: '2px var(--tile-pad) 10px', fontSize: 11, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)' }}>
           Shapes what your speakers actually play — needs the free{' '}
           <button
             onClick={() => void appActions.openUrl('https://sourceforge.net/projects/equalizerapo/')}
@@ -162,12 +162,12 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
         </div>
       )}
       {status.installed && error && (
-        <div role="alert" style={{ padding: '2px 12px 8px', fontSize: 11, lineHeight: 1.5, color: '#fb7185' }}>
+        <div role="alert" style={{ padding: '2px var(--tile-pad) 8px', fontSize: 11, lineHeight: 1.5, color: '#fb7185' }}>
           The equalizer could not be updated: {error}
         </div>
       )}
       {open && status.installed && (
-        <div style={{ display: 'flex', gap: 4, padding: '2px 12px 8px', opacity: enabled ? 1 : 0.45 }}>
+        <div style={{ display: 'flex', gap: 4, padding: '2px var(--tile-pad) 8px', opacity: enabled ? 1 : 0.45 }}>
           {EQ_HZ_LABELS.map((label, i) => (
             <EqBandColumn
               key={label}
@@ -330,7 +330,7 @@ function MasterRow({
   return (
     <div style={{
       display: 'flex', alignItems: 'center', gap: 10,
-      padding: '12px 14px', flexShrink: 0,
+      padding: '12px var(--tile-pad)', flexShrink: 0,
     }}>
       <MuteButton name="master volume" muted={master?.mute ?? false} disabled={!master} accent={accent}
                   onToggle={() => master && mixerControls.setMasterMute(!master.mute)} />

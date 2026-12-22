@@ -100,7 +100,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
   );
 
   return (
-    <HFTile title="Aircraft overhead" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
+    <HFTile title="Aircraft overhead" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

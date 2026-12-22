@@ -21,7 +21,7 @@ import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
 export function HFTile({
-  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings,
+  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, bodyPadding = 'normal',
 }: {
   title?: React.ReactNode;
   badge?: React.ReactNode;
@@ -38,16 +38,30 @@ export function HFTile({
   source?: TileSource;
   /** Reopens the tile's setup. Adds a gear to the header, shown on hover. */
   onSettings?: () => void;
+  /** 'none' for maps, pictures and tiles with full-width bars. Those pad their
+   *  own text with var(--tile-pad). */
+  bodyPadding?: 'normal' | 'none';
 }) {
   const D = getDensity(density);
   const [hovered, setHovered] = useState(false);
   const bodyStyle: React.CSSProperties = { flex: 1, minHeight: 0, position: 'relative' };
+  const body = bodyPadding === 'none' ? children : (
+    <div style={{ position: 'absolute', inset: 0, padding: 'var(--tile-pad)' }}>
+      <div style={{
+        position: 'relative', width: '100%', height: '100%',
+        ...(D.zoom === 1 ? null : { zoom: D.zoom }),
+        '--tile-state-pad': '0px',
+      } as React.CSSProperties}>{children}</div>
+    </div>
+  );
   return (
     <div
       onClick={onClick}
       onMouseEnter={onSettings && (() => setHovered(true))}
       onMouseLeave={onSettings && (() => setHovered(false))}
       style={{
+      '--tile-pad': `${D.pad}px`,
+      '--tile-zoom': D.zoom,
       background: 'var(--surface-tile, rgba(22,24,30,0.78))',
       backdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
       WebkitBackdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
@@ -62,12 +76,12 @@ export function HFTile({
       // state cues (selection, needs-attention, live meters).
       boxShadow: 'var(--tile-shadow, 0 8px 24px -8px rgba(0,0,0,0.4))',
       ...style,
-    }}>
+    } as React.CSSProperties}>
       {!noHead && (
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8,
           padding: `${D.headerPad}px ${D.pad}px`,
-          fontSize: 10, color: 'rgba(255,255,255,0.55)',
+          fontSize: D.fontTitle, color: 'rgba(255,255,255,0.55)',
           letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600,
           flexShrink: 0,
         }}>
@@ -93,8 +107,8 @@ export function HFTile({
         </div>
       )}
       {source
-        ? <StaleBody source={source} style={bodyStyle}>{children}</StaleBody>
-        : <div style={bodyStyle}>{children}</div>}
+        ? <StaleBody source={source} style={bodyStyle}>{body}</StaleBody>
+        : <div style={bodyStyle}>{body}</div>}
     </div>
   );
 }
@@ -149,6 +163,7 @@ export function SpotifyTile({ density, accent, accent2, track, playback, sourceA
       title="Now playing"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -195,6 +210,7 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
       title="Player"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -220,6 +236,7 @@ export function MusicLyricsTile({ density, accent, liveTrack, playback, sourceAp
       title="Lyrics"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -242,6 +259,7 @@ export function MusicQueueTile({ density, accent, playback, sourceAppId }: {
       title="Up next"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -414,7 +432,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
   return (
     <div ref={bodyRef} style={fill}>
       {sideways && (
-        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px 14px 0' }}>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px var(--tile-pad) 0' }}>
           {body.w >= 320 && (
             <div style={{
               width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0,
@@ -449,7 +467,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
         </div>
       </div>
       {/* Track info */}
-      <div style={{ padding: '0 14px', flexShrink: 0, textAlign: 'center' }}>
+      <div style={{ padding: '0 var(--tile-pad)', flexShrink: 0, textAlign: 'center' }}>
         <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
         {track.album && (
@@ -458,7 +476,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
       </div>
       </>}
       {/* Progress + time */}
-      <div style={{ padding: '10px 14px 6px', flexShrink: 0 }}>
+      <div style={{ padding: '10px var(--tile-pad) 6px', flexShrink: 0 }}>
         <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="stacked" />
       </div>
       {/* Controls */}
@@ -841,7 +859,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   if (lyrics.syncedLines.length > 0) {
     return (
       <div ref={containerRef} key={key} style={{
-        flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
+        flex: 1, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
         scrollBehavior: 'smooth',
@@ -873,7 +891,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   // Plain-text fallback
   return (
     <div key={key} style={{
-      flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
+      flex: 1, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: 12, lineHeight: 1.7, color: 'rgba(255,255,255,0.7)',
     }}>
@@ -925,7 +943,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
     <div
       title={hint ?? undefined}
       style={{
-        padding: '2px 14px 8px',
+        padding: '2px var(--tile-pad) 8px',
         flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
@@ -1133,10 +1151,10 @@ export function NotesTile({
       style={{ height: '100%' }}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 10, fontSize: 11,
+        position: 'absolute', inset: 0, fontSize: 11,
         color: 'rgba(255,255,255,0.85)', lineHeight: 1.5,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        display: 'flex', flexDirection: 'column', gap: 2, overflow: 'hidden',
+        display: 'flex', flexDirection: 'column', gap: 2,
       }}>
         {reminder && (
           <div style={{

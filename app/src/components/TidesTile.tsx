@@ -89,9 +89,8 @@ function TidesTileImpl({ density, accent, editing, location, config, setConfig, 
       onSettings={parsed.stationId ? () => setSetupOpen((v) => !v) : undefined}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {!showSetup && !parsed.stationId && (
           <TileNeedsSetup

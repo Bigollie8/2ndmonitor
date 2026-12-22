@@ -14,7 +14,8 @@ const fill: React.CSSProperties = {
   alignItems: 'center',
   justifyContent: 'center',
   gap: 10,
-  padding: 14,
+  // 0 inside a tile body that HFTile already pads.
+  padding: 'var(--tile-state-pad, 14px)',
   textAlign: 'center',
   pointerEvents: 'none',
 };
@@ -29,7 +30,6 @@ export function TileSkeleton({ rows = 3 }: { rows?: number; accent?: string }) {
       alignItems: 'stretch',
       justifyContent: 'center',
       gap: 10,
-      padding: '14px 16px',
     }} aria-hidden>
       <style>{`@keyframes tile-skel-pulse { 0%, 100% { opacity: 1 } 50% { opacity: 0.45 } }`}</style>
       {Array.from({ length: rows }).map((_, i) => (

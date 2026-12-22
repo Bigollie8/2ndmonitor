@@ -74,9 +74,8 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
   return (
     <HFTile title="Active windows" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {/* Current foreground */}
         <div style={{

@@ -52,7 +52,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
           {weather ? <span title={view?.staleText ?? undefined}>{redactLocation(weather.location, streamer)}</span> : ''}
         </span>
       }
-      style={{ height: '100%' }}
+      bodyPadding="none" style={{ height: '100%' }}
       source={{ id: poll.healthId }}
     >
       <div style={{

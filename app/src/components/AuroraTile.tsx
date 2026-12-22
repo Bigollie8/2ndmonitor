@@ -91,7 +91,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
     <HFTile title="Aurora & moon" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         display: 'flex', flexDirection: 'column',
-        width: '100%', height: '100%', gap: 6, padding: '4px 10px 8px', boxSizing: 'border-box',
+        width: '100%', height: '100%', gap: 6,
       }}>
         <div style={{ flex: 1, minHeight: 0, position: 'relative', overflow: 'hidden', display: 'flex', flexDirection: 'column', gap: 6 }}>
           <TileBody poll={poll} errorLine="Aurora data is unavailable right now.">

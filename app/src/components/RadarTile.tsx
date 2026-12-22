@@ -166,7 +166,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
   );
 
   return (
-    <HFTile title="Weather radar" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile title="Weather radar" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}

@@ -349,7 +349,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-density', label: 'Tile density',
-          hint: 'Padding and type scale inside tiles',
+          hint: 'Space and text size inside tiles. Maps, the mixer and the player only change their margins.',
           control: (
             <Segmented<Density>
               value={v.density}

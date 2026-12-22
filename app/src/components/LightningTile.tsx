@@ -117,7 +117,7 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
   );
 
   return (
-    <HFTile title="Lightning · live" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Lightning · live" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

@@ -28,7 +28,7 @@ export function CityPrompt({ accent, streamer, onPick }: {
   }, [query]);
   return (
     <div style={{
-      height: '100%', overflowY: 'auto', padding: 12, display: 'flex', flexDirection: 'column',
+      height: '100%', overflowY: 'auto', padding: 'var(--tile-state-pad, 12px)', display: 'flex', flexDirection: 'column',
       alignItems: 'center', gap: 8, fontSize: 11.5, color: 'rgba(255,255,255,0.65)', textAlign: 'center',
     }}>
       <div style={{ marginTop: results.length ? 0 : 'auto' }}>

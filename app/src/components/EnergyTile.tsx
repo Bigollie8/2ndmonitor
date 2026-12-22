@@ -77,9 +77,8 @@ function EnergyTileImpl({ density, accent, accent2, editing, config, setConfig }
       onSettings={haReady && configured ? () => setSetupOpen((v) => !v) : undefined}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {loaded && !haReady && isPhone && (
           <TileNeedsSetup line="Connect Home Assistant on the PC first, in its Smart home tile." />

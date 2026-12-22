@@ -80,9 +80,8 @@ function LawsOfPowerTileImpl({ instanceId, density, accent, editing, config, set
   return (
     <HFTile title="48 Laws of Power" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: '12px 14px',
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 6,
-        overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
           <span style={{ fontSize: 11, fontWeight: 700, color: accent, fontFamily: MONO }}>
