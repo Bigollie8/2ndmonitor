@@ -2,7 +2,7 @@
   "id": "ascii",
   "name": "ASCII terminal",
   "author": "official",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "hidpi": true,
   "api": 1,
   "permissions": []
