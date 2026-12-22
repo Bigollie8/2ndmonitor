@@ -4,8 +4,8 @@ import { CHROME_TOP_PX, moveRectFrac, resizeRectFrac, snapFrac } from '../state/
 
 type Mode =
   | { kind: 'idle' }
-  | { kind: 'move'; startX: number; startY: number; orig: Rect }
-  | { kind: 'resize'; startX: number; startY: number; orig: Rect; edge: ResizeEdge };
+  | { kind: 'move'; pointerId: number; startX: number; startY: number; orig: Rect | null }
+  | { kind: 'resize'; pointerId: number; startX: number; startY: number; orig: Rect | null; edge: ResizeEdge };
 
 function pointerToFraction(e: PointerEvent | React.PointerEvent): { x: number; y: number } {
   const root = document.querySelector<HTMLElement>('[data-canvas-root]');
@@ -52,6 +52,8 @@ export function TileFrame({
   snapRef.current = snapEnabled;
   const topInsetRef = useRef(topInsetPx);
   topInsetRef.current = topInsetPx;
+  const rectRef = useRef(rect);
+  rectRef.current = rect;
   const [, force] = useState(0);
 
   const elRef = useRef<HTMLDivElement>(null);
@@ -75,7 +77,15 @@ export function TileFrame({
     if (!editing) return;
     const onMove = (e: PointerEvent) => {
       const m = modeRef.current;
-      if (m.kind === 'idle') return;
+      if (m.kind === 'idle' || e.pointerId !== m.pointerId) return;
+      if (!m.orig) {
+        // First move of the gesture. The rect is read here, not at pointerdown,
+        // because the press itself can commit a number still being typed for
+        // this tile. Capturing here too leaves a plain click on its own target.
+        m.orig = rectRef.current;
+        try { elRef.current?.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
+      }
+      const orig = m.orig;
       const p = pointerToFraction(e);
       const canvasPx = getCanvasPx();
       const free = !snapRef.current || e.altKey;
@@ -83,18 +93,20 @@ export function TileFrame({
       if (m.kind === 'move') {
         const dx = p.x - m.startX;
         const dy = p.y - m.startY;
-        next = { ...m.orig, x: m.orig.x + dx, y: m.orig.y + dy };
+        next = { ...orig, x: orig.x + dx, y: orig.y + dy };
         if (!free) { next.x = snapFrac(next.x); next.y = snapFrac(next.y); }
         // Clamped after snapping, so a tile can still sit flush with an edge.
         next = moveRectFrac(next, canvasPx, topInsetRef.current);
       } else {
-        next = resizeRectFrac(m.orig, m.edge, p.x - m.startX, p.y - m.startY, canvasPx,
+        next = resizeRectFrac(orig, m.edge, p.x - m.startX, p.y - m.startY, canvasPx,
           { snap: !free, topInsetPx: topInsetRef.current });
       }
       liveRectRef.current = next;
       applyRectToDom(next);
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      const m = modeRef.current;
+      if (m.kind === 'idle' || e.pointerId !== m.pointerId) return;
       const live = liveRectRef.current;
       modeRef.current = { kind: 'idle' };
       liveRectRef.current = null;
@@ -103,19 +115,54 @@ export function TileFrame({
       if (live) onChangeRef.current(live);
       force((n) => n + 1);
     };
+    /** Abandon the gesture and put the tile back. The DOM is written directly
+     *  because React still believes the committed rect is what it shows. */
+    const cancel = () => {
+      if (modeRef.current.kind === 'idle') return;
+      modeRef.current = { kind: 'idle' };
+      if (!liveRectRef.current) return;
+      liveRectRef.current = null;
+      applyRectToDom(rectRef.current);
+      force((n) => n + 1);
+    };
+    // Also fires after every normal pointerup, but onUp has gone idle by then.
+    const onLost = (e: PointerEvent) => {
+      const m = modeRef.current;
+      if (m.kind !== 'idle' && e.pointerId === m.pointerId) cancel();
+    };
+    // Esc drops the drag, not edit mode: capture phase, ahead of App's handler.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || modeRef.current.kind === 'idle') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      cancel();
+    };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onLost);
+    window.addEventListener('lostpointercapture', onLost);
+    window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      modeRef.current = { kind: 'idle' };
+      window.removeEventListener('pointercancel', onLost);
+      window.removeEventListener('lostpointercapture', onLost);
+      window.removeEventListener('keydown', onKey, true);
+      cancel();
     };
   }, [editing]);
 
+  /** Leave a focused edit-panel field first, so what was typed there commits to
+   *  the tile it was typed for, and the arrow keys nudge again. */
+  const blurField = () => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  };
+
   const startMove = (e: React.PointerEvent) => {
+    blurField();
     onSelect();
     const p = pointerToFraction(e);
-    modeRef.current = { kind: 'move', startX: p.x, startY: p.y, orig: rect };
+    modeRef.current = { kind: 'move', pointerId: e.pointerId, startX: p.x, startY: p.y, orig: null };
     force((n) => n + 1);
     e.preventDefault();
   };
@@ -132,18 +179,22 @@ export function TileFrame({
     '[role="checkbox"], [role="switch"], [role="menuitem"], ' +
     '[data-no-drag]';
   const startMoveOnFrame = (e: React.PointerEvent) => {
-    if (!editing) return;
+    // Primary button only: a right- or middle-press is not a drag.
+    if (!editing || e.button !== 0) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest(INTERACTIVE_SELECTOR)) {
+      if (!elRef.current?.contains(document.activeElement)) blurField();
       onSelect();
       return;
     }
     startMove(e);
   };
   const startResize = (edge: ResizeEdge) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    blurField();
     onSelect();
     const p = pointerToFraction(e);
-    modeRef.current = { kind: 'resize', startX: p.x, startY: p.y, orig: rect, edge };
+    modeRef.current = { kind: 'resize', pointerId: e.pointerId, startX: p.x, startY: p.y, orig: null, edge };
     force((n) => n + 1);
     e.preventDefault();
     e.stopPropagation();
@@ -153,6 +204,7 @@ export function TileFrame({
     <div
       ref={elRef}
       data-tile-id={id}
+      data-tile-editing={editing ? '' : undefined}
       onPointerDown={startMoveOnFrame}
       style={{
         position: 'absolute',
