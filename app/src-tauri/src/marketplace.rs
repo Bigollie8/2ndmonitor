@@ -2142,6 +2142,66 @@ fn marketplace_install_blocking<R: Runtime>(
     install_bundle_zip(app, kind, id, version, &zip_bytes, "marketplace", Some(approved))
 }
 
+/// The server's own ceiling for a layout payload is 64 KiB (submit.rs).
+const LAYOUT_CAP: usize = 64 * 1024;
+
+/// Reads the arrangement out of a layout bundle.
+///
+/// Its own reader rather than a wider `entries_of`: that allowlist guards what
+/// gets written to disk for code-bearing kinds, and a layout is never written.
+/// Exactly `manifest.json` and `layout.json`, each read through a cap so a
+/// small zip cannot expand without limit. The frontend validates the tiles
+/// (`isPublishedLayout`) before touching them.
+fn layout_of(zip: &[u8]) -> Result<serde_json::Value, String> {
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(zip)).map_err(|e| format!("bad zip: {e}"))?;
+    let mut layout = None;
+    for i in 0..archive.len() {
+        let f = archive.by_index(i).map_err(|e| format!("zip entry: {e}"))?;
+        let name = f.name().to_string();
+        if name != "manifest.json" && name != "layout.json" {
+            return Err(format!("unexpected file in layout: {name}"));
+        }
+        let mut buf = Vec::new();
+        f.take(LAYOUT_CAP as u64 + 1).read_to_end(&mut buf).map_err(|e| format!("read {name}: {e}"))?;
+        if buf.len() > LAYOUT_CAP {
+            return Err(format!("{name} is too large"));
+        }
+        if name == "layout.json" {
+            layout = Some(serde_json::from_slice(&buf).map_err(|e| format!("layout not JSON: {e}"))?);
+        }
+    }
+    layout.ok_or_else(|| "layout.json is missing".to_string())
+}
+
+/// Downloads a shared layout and returns it, checked against the signed index
+/// like any bundle. Nothing is installed: a layout becomes a profile, which
+/// lives in the app's own settings.
+#[tauri::command]
+pub async fn marketplace_fetch_layout(
+    url: String,
+    id: String,
+    version: String,
+    sha256: String,
+) -> Result<serde_json::Value, String> {
+    if !is_safe_id(&id) {
+        return Err("invalid bundle id".into());
+    }
+    if !crate::seed::is_safe_version(&version) {
+        return Err("invalid bundle version".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let base = url.trim_end_matches('/');
+        let zip = get_capped(&format!("{base}/bundle/{id}/{version}"), ZIP_CAP)?;
+        if hex::encode(Sha256::digest(&zip)) != sha256 {
+            return Err("layout hash does not match the signed index — refusing to use it".into());
+        }
+        layout_of(&zip)
+    })
+    .await
+    .map_err(|e| format!("fetch task failed: {e}"))?
+}
+
 #[tauri::command]
 pub async fn marketplace_uninstall<R: Runtime>(app: AppHandle<R>, id: String, kind: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || marketplace_uninstall_blocking(app, id, kind))
@@ -2348,7 +2408,7 @@ pub async fn marketplace_fetch_preview<R: Runtime>(app: AppHandle<R>, url: Strin
     if !is_safe_id(&id) {
         return Err("invalid bundle id".into());
     }
-    if kind != "tile" && kind != "visualizer" && kind != "preset" {
+    if !matches!(kind.as_str(), "tile" | "visualizer" | "preset" | "layout") {
         return Err("invalid kind".into());
     }
     if !crate::seed::is_safe_version(&version) {
@@ -2713,6 +2773,32 @@ mod tests {
         let seed_bytes = vec![0xDE, 0xAD, 0xBE, 0xEF];
         let got = resolve_zip_bytes(Err("timed out".into()), || Some(seed_bytes.clone()));
         assert_eq!(got, Ok(seed_bytes));
+    }
+
+    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut buf = Vec::new();
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
+        for (name, bytes) in files {
+            w.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(bytes).unwrap();
+        }
+        w.finish().unwrap();
+        buf
+    }
+
+    #[test]
+    fn layout_of_reads_a_layout_and_nothing_else() {
+        let good = zip_of(&[("manifest.json", b"{}"), ("layout.json", br#"{"v":1}"#)]);
+        assert_eq!(layout_of(&good).unwrap(), serde_json::json!({ "v": 1 }));
+        // The installer still refuses it: layouts must not reach the disk path.
+        assert!(entries_of(&good).unwrap_err().contains("layout.json"));
+
+        assert!(layout_of(&zip_of(&[("manifest.json", b"{}")])).unwrap_err().contains("missing"));
+        assert!(layout_of(&zip_of(&[("layout.json", b"{}"), ("main.js", b"")])).unwrap_err().contains("unexpected file"));
+        // Highly compressible: tiny on the wire, over the cap once read.
+        let bomb = vec![b' '; LAYOUT_CAP * 8];
+        assert!(layout_of(&zip_of(&[("layout.json", &bomb)])).unwrap_err().contains("too large"));
     }
 
     #[test]

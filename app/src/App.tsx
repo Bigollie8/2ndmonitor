@@ -84,6 +84,8 @@ import {
 import { markSeedSettled } from './state/seedStatus';
 import { catalogKey, type CatalogItem } from './state/catalog';
 import { usePlanFor } from './state/useItem';
+import { applyLayout, uniqueLayoutName } from './state/layoutInstall';
+import type { PublishedLayout } from './state/layoutPublish';
 import type { LibrarySection } from './state/libraryRows';
 import { useContentUpdateCount } from './state/useContentUpdateCount';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
@@ -142,6 +144,7 @@ const DateTimeTile = lazy(() => import('./components/DateTimeTile').then((m) => 
 const DeclarativeTile = lazy(() => import('./components/DeclarativeTile').then((m) => ({ default: m.DeclarativeTile })));
 const MissingTileCard = lazy(() => import('./components/MissingTileCard').then((m) => ({ default: m.MissingTileCard })));
 const MarketView = lazy(() => import('./market/MarketView').then((m) => ({ default: m.MarketView })));
+const PublishLayout = lazy(() => import('./library/PublishLayout').then((m) => ({ default: m.PublishLayout })));
 const ProfileView = lazy(() => import('./profile/ProfileView').then((m) => ({ default: m.ProfileView })));
 const CommunityView = lazy(() => import('./community/CommunityView').then((m) => ({ default: m.CommunityView })));
 const AdminPanel = lazy(() => import('./admin/AdminPanel').then((m) => ({ default: m.AdminPanel })));
@@ -603,6 +606,7 @@ export default function App() {
   const [editMode, setEditMode] = useState(false);
 
   const [showSwitcher, setShowSwitcher] = useState(false);
+  const [showPublish, setShowPublish] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -1376,7 +1380,7 @@ export default function App() {
    *  new overlays HERE and every consumer stays correct. Distinct from
    *  `overlaysOpen` above, which is only the top-bar pin predicate. */
   const anyOverlayOpen = showGallery || editMode || showContentLibrary
-    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts;
+    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts || showPublish;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
@@ -1491,6 +1495,22 @@ export default function App() {
     const timer = setTimeout(() => setSpotlightId(null), 2500);
     return () => clearTimeout(timer);
   }, [spotlightId]);
+  // A shared layout always becomes a new profile, never a change to one. Only
+  // the arrangement is taken: colours and the visualizer are shared by every
+  // profile, so applying the author's would restyle dashboards they never saw.
+  const addLayoutProfile = (name: string, layout: PublishedLayout) => {
+    const applied = applyLayout(layout, newId);
+    const accentHex = applied.theme?.accent ?? '';
+    const created: Profile = {
+      id: newId(),
+      name: uniqueLayoutName(name, t.profiles.map((p) => p.name)),
+      color: /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : '#a78bfa',
+      landscape: { tiles: applied.landscape },
+      portrait: { tiles: applied.portrait },
+    };
+    setProfiles([...t.profiles, created]);
+    selectProfileManually(created.id);
+  };
   const performUse = (item: CatalogItem): boolean => {
     const plan = planUse(item);
     if (!plan) return false;
@@ -2098,8 +2118,22 @@ export default function App() {
             setActiveProfileId={selectProfileManually}
             setProfiles={(next) => setProfiles(next)}
             orientation={orientation}
+            onPublish={() => { setShowSwitcher(false); setShowPublish(true); }}
             onClose={() => setShowSwitcher(false)}
           />
+        )}
+        {showPublish && (
+          <Suspense fallback={null}>
+            <PublishLayout
+              accent={accent}
+              layoutName={activeProfile.name}
+              source={{
+                landscape: activeProfile.landscape.tiles, portrait: activeProfile.portrait.tiles,
+                accent, accent2, density: t.density, glass: t.glassEnabled, vizMode: t.vizMode,
+              }}
+              onClose={() => setShowPublish(false)}
+            />
+          </Suspense>
         )}
         {showOnboarding && (
           <Onboarding
@@ -2212,6 +2246,8 @@ export default function App() {
               initialFacets={marketPresets ? { tags: [], kind: 'preset' } : undefined}
               onClose={() => { setShowMarket(false); setMarketPresets(false); }}
               onOpenLibrary={(section) => { setShowMarket(false); setMarketPresets(false); setLibrarySection(section); setShowContentLibrary(true); }}
+              profileNames={t.profiles.map((p) => p.name)}
+              onAddLayout={(name, layout) => { addLayoutProfile(name, layout); setShowMarket(false); setMarketPresets(false); }}
               useLabelFor={(item) => planUse(item)?.label ?? null}
               onUse={(item) => { if (performUse(item)) { setShowMarket(false); setMarketPresets(false); } }}
               onOpenProfile={() => { setShowMarket(false); setMarketPresets(false); setShowProfile(true); }}

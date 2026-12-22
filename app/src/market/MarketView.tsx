@@ -33,6 +33,9 @@ import { permissionDelta, planUpdates, type UpdateEntry } from '../state/permiss
 import type { LibrarySection } from '../state/libraryRows';
 import { authorIndexOf } from '../state/authorIndex';
 import { planMultiInstall, type InstallPlan } from '../state/installPlan';
+import { InstallLayoutDialog } from './InstallLayoutDialog';
+import { isPublishedLayout, type PublishedLayout } from '../state/layoutPublish';
+import { resolveLayout, type LayoutResolution } from '../state/layoutInstall';
 import { fetchFeedIds } from '../state/social';
 import { feedShelf } from '../state/socialFeed';
 
@@ -55,7 +58,7 @@ const SETTLE_MS = 5000;
  *  (state/storeLayout.ts, state/catalogFilter.ts, state/gridWindow.ts); what
  *  is here is composition and effects. */
 export function MarketView({
-  accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary, useLabelFor, onUse,
+  accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary, useLabelFor, onUse, profileNames, onAddLayout,
   onOpenProfile, onOpenCommunity, initialCreator, onCreatorConsumed, initialFacets,
 }: {
   accent: string;
@@ -70,6 +73,9 @@ export function MarketView({
   useLabelFor: (item: CatalogItem) => string | null;
   /** Does it, closing the store on the way. */
   onUse: (item: CatalogItem) => void;
+  profileNames: string[];
+  /** Makes a new profile from a shared layout and switches to it. */
+  onAddLayout: (name: string, layout: PublishedLayout) => void;
   /** Opens the profile popout. The store closes itself first (App owns
    *  both), so the popout never has to fight this view's capture-phase Esc
    *  handler. */
@@ -325,9 +331,31 @@ export function MarketView({
     }
   }, [catalogRemoved, setCatalogRemoved, data, flash]);
 
+  // A layout is fetched and shown before anything is decided: what it needs is
+  // only known once it has been read.
+  const [layoutPlan, setLayoutPlan] = useState<{
+    item: CatalogItem; layout: PublishedLayout; resolution: LayoutResolution;
+  } | null>(null);
+  const openLayout = useCallback(async (item: CatalogItem, bundle: IndexBundle) => {
+    setBusyKey(item.key);
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const raw = await invoke<unknown>('marketplace_fetch_layout', {
+        url: cfgUrl(), id: bundle.id, version: bundle.version, sha256: bundle.sha256,
+      });
+      if (!isPublishedLayout(raw)) throw new Error('This layout was made by a version this app cannot read.');
+      setLayoutPlan({ item, layout: raw, resolution: resolveLayout(raw, data.items) });
+    } catch (e) {
+      flash(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusyKey(null);
+    }
+  }, [data.items, flash]);
+
   const handleInstall = useCallback((item: CatalogItem) => {
     const bundle = data.indexByKey.get(item.key);
     if (!bundle) { flash('Not available from the marketplace right now.'); return; }
+    if (item.kind === 'layout') { void openLayout(item, bundle); return; }
     if (item.updateAvailable) {
       const delta = permissionDelta(item.installedPermissions, bundle.permissions);
       if (delta.added.length > 0) setAskingFor([{ item, bundle, delta }]);
@@ -339,7 +367,7 @@ export function MarketView({
     // bundle that happens to declare nothing.
     if (bundle.permissions.length > 0) setConfirming({ item, bundle });
     else void runInstall(item, bundle);
-  }, [data.indexByKey, runInstall, flash]);
+  }, [data.indexByKey, runInstall, openLayout, flash]);
 
   // One at a time, for the reason runMultiInstall gives below. The quiet ones
   // go straight in; the rest are put to the user in one question at the end.
@@ -358,7 +386,7 @@ export function MarketView({
   const [multiBusy, setMultiBusy] = useState(false);
   const [multiProgress, setMultiProgress] = useState('');
 
-  const runMultiInstall = useCallback(async (plan: InstallPlan) => {
+  const installEach = useCallback(async (plan: InstallPlan) => {
     setMultiBusy(true);
     const done: string[] = [];
     const failed: string[] = [];
@@ -389,15 +417,28 @@ export function MarketView({
     } finally {
       setMultiBusy(false);
       setMultiProgress('');
-      setMultiPlan(null);
     }
+    return { done, failed };
+  }, [data, catalogRemoved, setCatalogRemoved]);
+
+  const runMultiInstall = useCallback(async (plan: InstallPlan) => {
+    const { done, failed } = await installEach(plan);
+    setMultiPlan(null);
     // Report what actually happened rather than a blanket success: a bulk
     // action that half-worked and said "Installed" is worse than one that
     // says "Installed 3 of 5 — Radar and Pollen failed."
     flash(failed.length === 0
       ? `Installed ${done.length}`
       : `Installed ${done.length} of ${done.length + failed.length} — ${failed.join(', ')} failed`);
-  }, [data, catalogRemoved, setCatalogRemoved, flash]);
+  }, [installEach, flash]);
+
+  const runAddLayout = useCallback(async (plan: NonNullable<typeof layoutPlan>) => {
+    // Whatever failed keeps its place and shows as missing, with a way to
+    // install it, so the arrangement is worth having either way.
+    await installEach(planMultiInstall(plan.resolution.installable, data.appVersion));
+    setLayoutPlan(null);
+    onAddLayout(plan.item.name, plan.layout);
+  }, [installEach, data.appVersion, onAddLayout]);
 
   const handleRate = useCallback(async (item: CatalogItem, stars: number) => {
     const bundleId = item.id;
@@ -754,6 +795,21 @@ export function MarketView({
           background: 'rgba(20,22,28,0.96)', color: 'rgba(255,255,255,0.85)',
           border: '1px solid rgba(255,255,255,0.12)',
         }}>{notice}</div>
+      )}
+
+      {layoutPlan && (
+        <InstallLayoutDialog
+          layoutName={layoutPlan.item.name}
+          layout={layoutPlan.layout}
+          resolution={layoutPlan.resolution}
+          appVersion={data.appVersion}
+          accent={accent}
+          busy={multiBusy}
+          progress={multiProgress}
+          existingNames={profileNames}
+          onCancel={() => setLayoutPlan(null)}
+          onConfirm={() => void runAddLayout(layoutPlan)}
+        />
       )}
 
       {multiPlan && (

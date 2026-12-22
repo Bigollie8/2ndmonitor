@@ -4,6 +4,7 @@ import { toPublishedLayout, layoutDependencies, type PublishSource } from '../st
 import { wireframePngBase64 } from '../state/layoutPreviewPng';
 import { wireframeDataUri } from '../state/layoutWireframe';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { useMarketplaceAuth } from '../state/marketplaceAuth';
 import { Dialog } from '../market/Dialog';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -17,15 +18,13 @@ const CATEGORIES = ['work', 'home', 'media', 'monitoring', 'ambient', 'minimal']
  *  install. Both are computed from the same pure functions the publish call
  *  uses, so what you see is what ships. */
 export function PublishLayout({
-  accent, signedIn, layoutName, source, onClose, onPublished,
+  accent, layoutName, source, onClose,
 }: {
   accent: string;
-  signedIn: boolean;
   /** The layout's local name, used as the default title. */
   layoutName: string;
   source: PublishSource;
   onClose: () => void;
-  onPublished: (id: string) => void;
 }) {
   const published = useMemo(() => toPublishedLayout(source), [source]);
   const deps = useMemo(() => layoutDependencies(published), [published]);
@@ -39,6 +38,9 @@ export function PublishLayout({
   const [category, setCategory] = useState<string>('work');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const { state: auth } = useMarketplaceAuth();
+  const signedIn = auth.status === 'signed-in';
 
   const tileCount = published.landscape.length + published.portrait.length;
 
@@ -61,7 +63,7 @@ export function PublishLayout({
         layout: JSON.stringify(published),
         preview,
       });
-      onPublished(id);
+      setDone(true);
     } catch (e) {
       // A publish failure must be visible: the user filled in a form and
       // pressed a button, unlike the read paths that fail silently.
@@ -145,7 +147,12 @@ export function PublishLayout({
 
       {!signedIn && (
         <div style={{ fontSize: 11, color: '#fbbf24', marginTop: 12 }}>
-          Sign in and claim a handle under Settings → Marketplace before publishing.
+          Sign in from your profile (the ☺ button on the top bar) before publishing.
+        </div>
+      )}
+      {done && (
+        <div role="status" style={{ fontSize: 11, color: '#7cf5d4', marginTop: 12 }}>
+          Published. It appears in the market, under Layouts.
         </div>
       )}
       {error && (
@@ -161,15 +168,15 @@ export function PublishLayout({
             background: 'transparent', color: 'rgba(255,255,255,0.65)',
             border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
           }}
-        >Cancel</button>
+        >{done ? 'Close' : 'Cancel'}</button>
         <button
           onClick={() => void publish()}
-          disabled={busy || !signedIn || !id || !name.trim()}
+          disabled={busy || done || !signedIn || !id || !name.trim()}
           style={{
             padding: '5px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
             background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
             cursor: busy || !signedIn ? 'not-allowed' : 'pointer',
-            opacity: busy || !signedIn || !id || !name.trim() ? 0.5 : 1,
+            opacity: busy || done || !signedIn || !id || !name.trim() ? 0.5 : 1,
           }}
         >{busy ? 'Publishing…' : 'Publish'}</button>
       </div>

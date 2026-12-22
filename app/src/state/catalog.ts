@@ -38,7 +38,7 @@ export interface RatingAgg {
 export interface IndexBundle {
   id: string;
   version: string;
-  kind: 'preset' | 'visualizer' | 'tile';
+  kind: 'preset' | 'visualizer' | 'tile' | 'layout';
   name: string;
   author: string;
   permissions: string[];

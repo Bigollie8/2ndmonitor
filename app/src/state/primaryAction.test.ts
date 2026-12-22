@@ -34,6 +34,11 @@ test('while the dashboard catches up the button waits instead of pointing elsewh
   assert.deepEqual(kinds(item(), { settling: true, useLabel: 'Use now' }), ['use', 'library']);
 });
 
+test('a layout is added as a profile rather than installed', () => {
+  const l = item({ kind: 'layout', installed: false, installedVersion: null });
+  assert.equal(detailActionsFor(l, { appVersion: '1.0.0', busy: false, settling: false, useLabel: null })[0].label, 'Add as a new profile');
+});
+
 test('not installed: install, or the reason it cannot be', () => {
   const i = { installed: false, installedVersion: null };
   assert.deepEqual(kinds(item(i)), ['install']);

@@ -23,7 +23,10 @@ export function detailActionsFor(item: CatalogItem, args: {
   useLabel: string | null;
 }): DetailAction[] {
   const { appVersion, busy, settling, useLabel } = args;
+  // A layout is never "installed": it becomes a new profile, any number of times.
+  const isLayout = item.kind === 'layout';
   if (busy) {
+    if (isLayout) return [{ kind: 'working', label: 'Loading' }];
     return [{ kind: 'working', label: item.installed ? 'Updating' : 'Installing' }];
   }
   // Checked before install is offered: letting someone press Install and then
@@ -31,7 +34,7 @@ export function detailActionsFor(item: CatalogItem, args: {
   const compatible = isCompatible(item.minAppVersion, appVersion);
   if (!item.installed) {
     return compatible
-      ? [{ kind: 'install', label: 'Install' }]
+      ? [{ kind: 'install', label: isLayout ? 'Add as a new profile' : 'Install' }]
       : [{ kind: 'blocked', label: `Requires ${item.minAppVersion}` }];
   }
   const out: DetailAction[] = [];
