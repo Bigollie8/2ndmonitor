@@ -87,7 +87,7 @@ import {
 } from './state/contentRegistry';
 import { TILE_META } from './state/tileMeta';
 import { markSeedSettled } from './state/seedStatus';
-import { catalogKey } from './state/catalog';
+import { catalogKey, type CatalogKind } from './state/catalog';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
   SpotifyTile, MusicPlayerTile, MusicQueueTile, MusicLyricsTile, NotesTile,
@@ -662,12 +662,11 @@ export default function App() {
       .catch(() => { if (!cancelled) setIsStaff(false); });
     return () => { cancelled = true; };
   }, []);
-  // Set when the Store was opened by a "browse presets" action rather than
-  // plainly — the MilkDrop picker's button. That is a BROWSE action, so it
-  // opens the Store filtered to presets; it only ever lived in the old
-  // catalog modal because that modal was also the browser. Reset on close so
-  // the next plain open starts at Discover.
-  const [marketPresets, setMarketPresets] = useState(false);
+  // Set when the Store was opened from something of one kind — the MilkDrop
+  // picker, the visualizer gallery, a filtered Library — so it opens filtered
+  // to that kind. Reset on close so the next plain open starts at Discover.
+  const [marketKind, setMarketKind] = useState<CatalogKind | null>(null);
+  const openMarket = (kind: CatalogKind | null = null) => { setMarketKind(kind); setShowMarket(true); };
   const [showShortcuts, setShowShortcuts] = useState(false);
   // One undo on offer at a time (Hide in the Library, a deleted profile,
   // restored bookmarks). Its closure must read live state, not the state from
@@ -1674,7 +1673,7 @@ export default function App() {
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
             onOpenLibrary={(rail) => {
-              if (rail === 'preset:all') { setMarketPresets(true); setShowMarket(true); }
+              if (rail === 'preset:all') openMarket('preset');
               else setShowContentLibrary(true);
             }}
           />
@@ -1988,6 +1987,8 @@ export default function App() {
           onOnboarding={() => setShowOnboarding(true)}
           onSettings={() => setShowSettings(true)}
           onProfile={() => setShowProfile(true)}
+          onMarket={() => openMarket()}
+          compact={canvas.w < 1100}
           onCommunity={() => setShowCommunity(true)}
           onAdmin={isStaff ? () => setShowAdmin(true) : undefined}
           onNotifications={() => setShowNotifications(true)}
@@ -2214,6 +2215,7 @@ export default function App() {
               smoothing={t.vizSmoothing}
               onPick={(m) => setTweak('vizMode', m)}
               onClose={() => setShowGallery(false)}
+              onGetMore={() => { setShowGallery(false); openMarket('visualizer'); }}
               catalogRemoved={t.catalogRemoved}
             />
           </Suspense>
@@ -2242,13 +2244,14 @@ export default function App() {
             onVisualizerRemoved={onVisualizerRemoved}
             onClose={() => setShowContentLibrary(false)}
             initialQuery={librarySearch}
+            onGetMore={(kind) => { setShowContentLibrary(false); openMarket(kind); }}
           />
         )}
         {showMarket && (
           // Guarded (0.8.5): these overlays are lazy behind `fallback={null}`,
           // so before this a throw inside one unmounted the whole React tree
           // and the app simply went black with no message.
-          <ErrorBoundary surface="Marketplace" onClose={() => { setShowMarket(false); setMarketPresets(false); }}>
+          <ErrorBoundary surface="Marketplace" onClose={() => { setShowMarket(false); setMarketKind(null); }}>
           <Suspense fallback={null}>
             <MarketView
               accent={accent}
@@ -2256,11 +2259,11 @@ export default function App() {
               spectrumRef={spectrumRef}
               catalogRemoved={t.catalogRemoved}
               setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
-              initialFacets={marketPresets ? { tags: [], kind: 'preset' } : undefined}
-              onClose={() => { setShowMarket(false); setMarketPresets(false); }}
-              onOpenLibrary={() => { setShowMarket(false); setMarketPresets(false); setShowContentLibrary(true); }}
-              onOpenProfile={() => { setShowMarket(false); setMarketPresets(false); setShowProfile(true); }}
-              onOpenCommunity={() => { setShowMarket(false); setMarketPresets(false); setShowCommunity(true); }}
+              initialFacets={marketKind ? { tags: [], kind: marketKind } : undefined}
+              onClose={() => { setShowMarket(false); setMarketKind(null); }}
+              onOpenLibrary={() => { setShowMarket(false); setMarketKind(null); setShowContentLibrary(true); }}
+              onOpenProfile={() => { setShowMarket(false); setMarketKind(null); setShowProfile(true); }}
+              onOpenCommunity={() => { setShowMarket(false); setMarketKind(null); setShowCommunity(true); }}
               initialCreator={marketCreator}
               onCreatorConsumed={() => setMarketCreator(null)}
             />
@@ -2421,7 +2424,7 @@ export default function App() {
           accent={accent}
           existingUser={t.onboardingDone}
           onOpen={(target) => {
-            if (target === 'marketplace') { setShowMarket(true); return; }
+            if (target === 'marketplace') { openMarket(); return; }
             setSettingsPane(target.settings);
             setShowSettings(true);
           }}
@@ -2431,7 +2434,7 @@ export default function App() {
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
@@ -2449,6 +2452,10 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   /** Your marketplace identity. In the top bar rather than behind Settings:
    *  it is a place you go, not a preference you configure. */
   onProfile: () => void;
+  /** The store. The only bar button with words, because it is the one people
+   *  go looking for; narrow windows keep just the glyph. */
+  onMarket: () => void;
+  compact: boolean;
   /** The community home — same reasoning. */
   onCommunity: () => void;
   /** The staff panel. Undefined for everyone who is not staff, so the
@@ -2553,7 +2560,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         position: 'absolute', top: 0, left: 0, right: 0, height: 56,
         background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
         borderBottom: '1px solid var(--hairline, rgba(255,255,255,0.05))',
-        display: 'flex', alignItems: 'center', padding: '0 18px', gap: 16, zIndex: 10,
+        display: 'flex', alignItems: 'center', padding: '0 18px', gap: compact ? 8 : 16, zIndex: 10,
         transform: hidden ? 'translateY(-100%)' : 'translateY(0)',
         transition: 'transform 150ms ease',
       }}
@@ -2630,6 +2637,11 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           style={{ ...ghostButton, padding: '5px 9px' }}
         >⚔</button>
       )}
+      <button
+        onClick={onMarket}
+        title="Marketplace — new tiles, visualizers and presets"
+        style={{ ...ghostButton, padding: compact ? '5px 9px' : '5px 10px', whiteSpace: 'nowrap' }}
+      >⇄{compact ? '' : ' Marketplace'}</button>
       <button
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"

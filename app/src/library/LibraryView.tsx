@@ -40,7 +40,7 @@ const SECTIONS: { id: LibrarySection; label: string }[] = [
  *  served both. Discovery lives in the Store now; this surface only manages. */
 export function LibraryView({
   accent, catalogRemoved, setCatalogRemoved,
-  onRemoveTileInstances, placedIn, onAddTileInstance, onVisualizerRemoved, onClose, initialSection, initialQuery = '',
+  onRemoveTileInstances, placedIn, onAddTileInstance, onVisualizerRemoved, onClose, initialSection, initialQuery = '', onGetMore,
 }: {
   accent: string;
   catalogRemoved: string[];
@@ -53,6 +53,8 @@ export function LibraryView({
   onClose: () => void;
   initialSection?: LibrarySection;
   initialQuery?: string;
+  /** Opens the marketplace, on one kind when the list is filtered to it. */
+  onGetMore: (kind: 'visualizer' | 'tile' | 'preset' | null) => void;
 }) {
   const data = useCatalogData({ catalogRemoved });
   const mutations = useContentMutations({
@@ -190,6 +192,13 @@ export function LibraryView({
         }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>Library</span>
           <div style={{ flex: 1 }} />
+          <button
+            onClick={() => onGetMore(kind === 'all' ? null : kind)}
+            style={{
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, cursor: 'pointer',
+              background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
+            }}
+          >Get more in the marketplace →</button>
           <button
             onClick={onClose}
             aria-label="Close the library"

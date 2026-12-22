@@ -26,8 +26,8 @@ export function MissingTileCard({ bundleId, density, accent, onOpenLibrary }: Mi
     <HFTile title={bundleId} accent={accent} density={density} style={{ height: '100%' }}>
       <TileNeedsSetup
         accent={accent}
-        line={`"${bundleId}" isn't installed. Get it from the content library to bring this tile back.`}
-        buttonLabel="Open content library →"
+        line={`"${bundleId}" isn't installed. Get it from the Library to bring this tile back.`}
+        buttonLabel="Open the library →"
         onSetup={onOpenLibrary}
       />
     </HFTile>

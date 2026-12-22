@@ -414,20 +414,20 @@ export function SettingsWindow({
       id: 'tiles', icon: '⊞', title: 'Tiles',
       rows: [
         {
-          id: 'content-library', label: 'Content library',
-          hint: 'Add and remove tiles and visualizers for the active profile from one place — search, categories, and explicit per-item controls.',
-          control: <SettingsButton label="Open content library →" onClick={() => onOpenContentLibrary?.()} accent={accent} />,
-        },
-        {
-          id: 'market', label: 'Market',
-          hint: 'Browse the marketplace full-screen — shelves, filters, sorting, and a detail page per bundle. Installing and removing what you already have stays in the content library.',
-          control: <SettingsButton label="Open market →" onClick={() => onOpenMarket?.()} accent={accent} />,
+          id: 'content-library', label: 'Library',
+          hint: 'Everything you have: add tiles to this profile, update, hide or restore them.',
+          control: <SettingsButton label="Open the library →" onClick={() => onOpenContentLibrary?.()} accent={accent} />,
         },
       ],
     },
     {
       id: 'marketplace', icon: '⇄', title: 'Marketplace',
       rows: [
+        {
+          id: 'market', label: 'Marketplace',
+          hint: 'Find new tiles, visualizers and presets. What you already have is in the Library.',
+          control: <SettingsButton label="Open the marketplace →" onClick={() => onOpenMarket?.()} accent={accent} />,
+        },
         {
           id: 'marketplace-community', label: 'Community',
           hint: 'Creators, the forum and the shoutbox.',
@@ -1194,7 +1194,7 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
         />
       </div>
       {error && <div style={{ color: '#fb7185', fontSize: 11 }}>{error}</div>}
-      {saved && !error && <div style={{ color: accent, fontSize: 11 }}>Saved — reopen the content library to reload.</div>}
+      {saved && !error && <div style={{ color: accent, fontSize: 11 }}>Saved — reopen the library to reload.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <SettingsButton label="Save" onClick={save} accent={accent} />
         {!isDefaultServer() && <SettingsButton label="Use official server" onClick={reset} />}

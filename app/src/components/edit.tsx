@@ -314,7 +314,7 @@ function PropertiesPanel({
         <button
           onClick={onRemove}
           disabled={!onRemove}
-          title={onRemove ? 'Remove this tile (add it back from the content library)' : 'This tile cannot be removed here'}
+          title={onRemove ? 'Remove this tile (add it back from the Library)' : 'This tile cannot be removed here'}
           style={{
             flex: 1, padding: '7px', fontSize: 10.5, fontWeight: 600,
             background: 'rgba(239,68,68,0.1)', color: onRemove ? '#fca5a5' : 'rgba(239,68,68,0.4)',

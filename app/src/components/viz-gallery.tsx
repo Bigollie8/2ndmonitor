@@ -22,7 +22,7 @@ const VIZ_GALLERY_SECTIONS: { key: string; title: string; blurb: string }[] = [
 ];
 
 export function VizGallery({
-  accent, accent2, spectrumRef, currentMode, onPick, onClose,
+  accent, accent2, spectrumRef, currentMode, onPick, onClose, onGetMore,
   sensitivity = 1, smoothing = 0, autoGain = false, catalogRemoved,
 }: {
   accent: string; accent2: string;
@@ -30,6 +30,8 @@ export function VizGallery({
   currentMode: VizMode;
   onPick: (mode: VizMode) => void;
   onClose: () => void;
+  /** Opens the marketplace on visualizers. */
+  onGetMore: () => void;
   sensitivity?: number;
   autoGain?: boolean;
   smoothing?: number;
@@ -108,6 +110,11 @@ export function VizGallery({
               borderRadius: 5, cursor: 'pointer', fontWeight: 500,
             }}>{s === 'compact' ? '4 col' : s === 'regular' ? '3 col' : '2 col'}</button>
           ))}
+          <button onClick={onGetMore} style={{
+            padding: '6px 12px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap',
+            background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
+            borderRadius: 6, cursor: 'pointer',
+          }}>Get more →</button>
           <button onClick={onClose} style={{
             padding: '6px 12px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.1)',

@@ -319,13 +319,13 @@ function VizEmptyState({ accent }: { accent: string }) {
         No visualizers installed
       </div>
       <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', maxWidth: 420, lineHeight: 1.5 }}>
-        Every visualizer has been removed. Open the content library and install
+        Every visualizer has been removed. Open the Library and install
         one — or use Restore defaults to bring the originals back.
       </div>
       <div style={{
         marginTop: 4, fontSize: 10, letterSpacing: '.06em', color: accent,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      }}>⚙ CONFIGURE → CONTENT LIBRARY</div>
+      }}>⚙ OPEN THE LIBRARY</div>
     </div>
   );
 }
