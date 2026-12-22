@@ -72,6 +72,7 @@ import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, setTileConfig
 import { UpdateToast } from './components/UpdateToast';
 import { WhatsNewCard } from './components/WhatsNewCard';
 import { CloseChoiceDialog } from './components/CloseChoiceDialog';
+import { StreamerContext } from './components/Redacted';
 import { AlertLayer } from './components/AlertLayer';
 import { useReminders } from './state/useReminders';
 import { UndoToast, type UndoOffer } from './components/UndoToast';
@@ -292,9 +293,9 @@ interface TweakState extends Record<string, unknown> {
    *  the mouse hits the top edge. Pinned open while any bar-anchored overlay
    *  is up — see state/topBar.ts. Off by default. */
   autoHideTopBar: boolean;
-  /** Streamer mode (0.7.1 §2): hides maps and location text so a screenshare
-   *  can't reveal where you are. Pure presentation — data, settings, and
-   *  polling are untouched. Off by default. */
+  /** Streamer mode (0.7.1 §2): hides maps, location text and the private text
+   *  listed in state/streamer.ts, so a screenshare can't reveal them. Pure
+   *  presentation — data, settings, and polling are untouched. Off by default. */
   streamerMode: boolean;
   /** Platform-wide clock format (0.7.2 §3). 'system' follows the OS locale —
    *  today's behavior, so existing installs see no change. */
@@ -2190,6 +2191,7 @@ export default function App() {
   };
 
   return (
+    <StreamerContext.Provider value={t.streamerMode}>
     <div style={{ width: '100vw', height: '100vh', background: 'transparent', overflow: 'hidden' }}>
       {/* ^ was '#000' — always covered by the opaque canvas below when glass
           is off, so 'transparent' is pixel-identical; with glass on it must
@@ -2778,6 +2780,7 @@ export default function App() {
         />
       )}
     </div>
+    </StreamerContext.Provider>
   );
 }
 
@@ -2965,7 +2968,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       </button>
       <button
         onClick={() => setStreamerMode(!streamerMode)}
-        title="Streamer mode — hide location data"
+        title="Streamer mode: hide location, messages, window titles and notes"
         aria-label="Streamer mode"
         aria-pressed={streamerMode}
         style={{

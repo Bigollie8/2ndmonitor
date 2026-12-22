@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
+import { useStreamerHides } from './Redacted';
+import { TileEmpty } from './tileStates';
 import type { Density } from '../types';
 
 const STORAGE_PREFIX = '2mh.scratch.';
@@ -16,6 +18,7 @@ export interface ScratchpadTileProps {
  *  scratchpads on a profile keep distinct content. Auto-saves on every keystroke
  *  with no debounce — text is small and localStorage writes are synchronous. */
 export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTileProps) {
+  const hideText = useStreamerHides('scratchpad');
   const key = STORAGE_PREFIX + instanceId;
   const [text, setText] = useState<string>(() => {
     try { return localStorage.getItem(key) ?? ''; }
@@ -38,7 +41,7 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
 
   return (
     <HFTile title="Scratchpad" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
-      <textarea
+      {hideText ? <TileEmpty icon="✎" line="Notes are hidden in streamer mode." /> : <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="Quick notes — saved per tile, persists across reloads."
@@ -53,7 +56,7 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
           fontSize: 12, lineHeight: 1.5,
           boxSizing: 'border-box',
         }}
-      />
+      />}
     </HFTile>
   );
 }

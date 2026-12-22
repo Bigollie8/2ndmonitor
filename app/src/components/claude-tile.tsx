@@ -1,4 +1,5 @@
 import { HFTile } from './tiles';
+import { Redacted, useStreamerHides } from './Redacted';
 import type { Density } from '../types';
 import { type ClaudeSession, type ClaudeStatus, useClaudeSessions } from '../state/tauri';
 
@@ -48,7 +49,13 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
   );
 }
 
+/** Said instead of the detail line in streamer mode. */
+const PLAIN_STATUS: Record<ClaudeStatus, string> = {
+  awaiting_user: 'Waiting for you', permission: 'Permission needed', running_tool: 'Running a tool', working: 'Working', idle: 'Idle',
+};
+
 function SessionRow({ session, accent }: { session: ClaudeSession; accent: string }) {
+  const hideText = useStreamerHides('claude');
   const sty = statusStyle(session.status, accent);
   return (
     <div style={{
@@ -67,15 +74,15 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
       }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.project}</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hideText ? <Redacted width={90} /> : session.project}</span>
           <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
         </div>
         <div style={{ fontSize: 10.5, color: sty.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {session.status_detail}
+          {hideText ? PLAIN_STATUS[session.status] : session.status_detail}
         </div>
         {session.last_user_msg && (
           <div style={{ fontSize: 10, color: 'var(--text-muted)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            "{session.last_user_msg}"
+            {hideText ? <Redacted width={160} /> : <>"{session.last_user_msg}"</>}
           </div>
         )}
       </div>

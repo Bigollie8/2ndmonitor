@@ -6,6 +6,7 @@ import { PlaybackProgress } from './playback-progress';
 import { getVizMaxFps } from './viz';
 import React, { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
+import { Redacted, useStreamerHides } from './Redacted';
 import type { Density, Track } from '../types';
 import type { Todo } from '../types';
 import { setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
@@ -1043,6 +1044,7 @@ export function NotesTile({
   todos: Todo[];
   setTodos: (next: Todo[]) => void;
 }) {
+  const hideText = useStreamerHides('notes');
   const [draft, setDraft] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** Row whose due-time editor is open (0.9.8). */
@@ -1196,13 +1198,13 @@ export function NotesTile({
                 {todo.done ? '✓' : ''}
               </button>
               <span
-                title={todo.text}
+                title={hideText ? undefined : todo.text}
                 style={{
                   flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                   textDecoration: todo.done ? 'line-through' : 'none',
                   color: todo.done ? 'var(--text-muted)' : 'rgba(255,255,255,0.85)',
                 }}
-              >{todo.text}</span>
+              >{hideText ? <Redacted /> : todo.text}</span>
               {(() => {
                 const urgency = todoUrgency(todo, now);
                 if (todo.dueAt == null || todo.done) return null;
@@ -1291,7 +1293,7 @@ export function NotesTile({
         {undo && (
           <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 4px 0', flexShrink: 0, color: 'rgba(255,255,255,0.6)' }}>
             <span style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-              {undo.removed.length === 1 ? `Deleted “${undo.removed[0]!.text}”` : `Cleared ${undo.removed.length} completed`}
+              {undo.removed.length === 1 ? (hideText ? 'Deleted 1 todo' : `Deleted “${undo.removed[0]!.text}”`) : `Cleared ${undo.removed.length} completed`}
             </span>
             <button
               onClick={() => { setTodos(restoreTodos(todos, undo.removed)); setUndo(null); }}
@@ -1314,13 +1316,15 @@ export function NotesTile({
           <span style={{ color: accent, width: 13, textAlign: 'center', flexShrink: 0 }}>+</span>
           <input
             type="text"
-            value={draft}
+            value={hideText ? '' : draft}
+            readOnly={hideText}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (hideText) return;
               if (e.key === 'Enter') { e.preventDefault(); addTodo(); }
               else if (e.key === 'Escape') { e.preventDefault(); setDraft(''); }
             }}
-            placeholder="Add a todo…"
+            placeholder={hideText ? 'Turn off streamer mode to add a todo' : 'Add a todo…'}
             style={{
               flex: 1, background: 'transparent', border: 'none', outline: 'none',
               color: '#fff', fontFamily: 'inherit', fontSize: 11,

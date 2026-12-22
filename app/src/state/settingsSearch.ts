@@ -24,7 +24,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'appearance-glass-strength': ['transparent', 'transparency', 'opacity', 'blur'],
   'appearance-autohide-topbar': ['title bar', 'menu', 'header', 'autohide'],
   'appearance-fullscreen': ['full screen', 'f11', 'borderless', 'maximize', 'taskbar'],
-  'appearance-streamer': ['privacy', 'private', 'hide location', 'obs', 'stream', 'twitch', 'share'],
+  'appearance-streamer': ['privacy', 'private', 'hide location', 'hide messages', 'notifications', 'obs', 'stream', 'twitch', 'share'],
   'content-library': ['widgets', 'install', 'uninstall', 'manage', 'installed', 'hidden'],
   'market': ['marketplace', 'store', 'shop', 'download', 'bundles', 'get more', 'widgets'],
   'marketplace-community': ['chat', 'people', 'social'],

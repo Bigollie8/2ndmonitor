@@ -98,7 +98,7 @@ export interface SettingsValues {
   uiScale: number;
   /** Auto-hide top bar — slides away until the mouse hits the top edge. */
   autoHideTopBar: boolean;
-  /** Streamer mode — hides maps and location details in every tile. */
+  /** Streamer mode — hides location and private text; see state/streamer.ts. */
   streamerMode: boolean;
   /** Platform-wide clock format — every clock in the app (0.7.2 §3). */
   clockFormat: ClockFormatSetting;
@@ -416,7 +416,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-streamer', label: 'Streamer mode',
-          hint: "Hides maps and location details so screenshares can't reveal where you are",
+          hint: 'For screen shares. Hides maps and your location, Discord message previews, window titles, todos, scratchpads and Claude Code project names and messages. Everything else stays visible, including Discord names and servers',
           control: <Toggle checked={v.streamerMode} onChange={(c) => set('streamerMode', c)} accent={accent} />,
         },
       ],
