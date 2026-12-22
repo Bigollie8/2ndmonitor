@@ -189,6 +189,7 @@ function Row({
         <button
           onClick={onRemove}
           title={`Remove ${symbol}`}
+          aria-label={`Remove ${symbol}`}
           style={{
             background: 'transparent', border: 'none', cursor: 'pointer',
             color: 'rgba(255,255,255,0.5)', fontSize: 13, padding: '0 2px', lineHeight: 1,

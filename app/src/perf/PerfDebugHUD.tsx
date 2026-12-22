@@ -99,6 +99,8 @@ export function PerfDebugHUD() {
         <div style={{ flex: 1 }} />
         <button
           onClick={() => setCollapsed((v) => !v)}
+          aria-label="Perf debug details"
+          aria-expanded={!collapsed}
           style={hudBtn}
         >{collapsed ? '▸' : '▾'}</button>
       </div>

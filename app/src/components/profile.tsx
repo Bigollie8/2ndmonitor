@@ -421,6 +421,7 @@ function ProfileCard({
           <button
             onClick={onExport}
             title="Export profile to a JSON file (map positions are stripped)"
+            aria-label={`Export ${profile.name}`}
             style={{
               fontSize: 13, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
@@ -431,6 +432,7 @@ function ProfileCard({
             onClick={onDelete}
             disabled={!canDelete}
             title={canDelete ? 'Delete profile' : 'Cannot delete the only profile'}
+            aria-label={`Delete ${profile.name}`}
             style={{
               fontSize: 14, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',

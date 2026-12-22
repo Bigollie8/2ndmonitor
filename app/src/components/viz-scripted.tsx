@@ -157,8 +157,8 @@ function ScriptedSurface(props: VizProps) {
         <button style={chip} title="Pick visualizer" onClick={() => setPickerOpen((o) => !o)}>
           {active ? `${active.name} ▾` : 'Pick ▾'}
         </button>
-        {active && <button style={chip} title="Edit code" onClick={() => setEditorOpen(true)}>✎</button>}
-        {active && <button style={chip} title="Reload" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}>↻</button>}
+        {active && <button style={chip} title="Edit code" aria-label="Edit code" onClick={() => setEditorOpen(true)}>✎</button>}
+        {active && <button style={chip} title="Reload" aria-label="Reload visualizer" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}>↻</button>}
       </div>
 
       {pickerOpen && (

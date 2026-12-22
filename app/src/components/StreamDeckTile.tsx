@@ -205,6 +205,7 @@ function PlaceholderCell({
     <button
       onClick={onClick}
       title="Add button"
+      aria-label="Add button"
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: 'rgba(255,255,255,0.02)',
@@ -223,6 +224,7 @@ function SizeButton({ onClick, title, children }: { onClick: () => void; title: 
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
       style={{
         padding: '3px 6px', fontSize: 10, fontWeight: 600, borderRadius: 4,
         background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',

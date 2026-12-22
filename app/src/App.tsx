@@ -2457,6 +2457,8 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       <button
         onClick={() => setStreamerMode(!streamerMode)}
         title="Streamer mode — hide location data"
+        aria-label="Streamer mode"
+        aria-pressed={streamerMode}
         style={{
           ...ghostButton, padding: '5px 9px',
           background: streamerMode ? accent : 'transparent',
@@ -2467,6 +2469,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       <button
         onClick={onNotifications}
         title="Notifications"
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         style={{ ...ghostButton, padding: '5px 9px', position: 'relative' }}
       >
         ✦
@@ -2484,24 +2487,29 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         <button
           onClick={onAdmin}
           title="Staff — users and reports"
+          aria-label="Staff"
           style={{ ...ghostButton, padding: '5px 9px' }}
         >⚔</button>
       )}
       <button
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"
+        aria-label="Community"
         style={{ ...ghostButton, padding: '5px 9px' }}
       >⌘</button>
       <button
         onClick={onProfile}
         title="Your profile — marketplace account, creators you follow, favourites"
+        aria-label="Your profile"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
       >☺</button>
-      <button onClick={onSettings} title="Settings (⌘,)" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
+      <button onClick={onSettings} title="Settings (⌘,)" aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
           title="More"
+          aria-label="More options"
+          aria-expanded={menuOpen}
           style={{
             ...ghostButton, padding: '5px 9px',
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
@@ -2598,15 +2606,17 @@ function WindowControls() {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 6 }}>
       <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)', marginRight: 6 }} />
-      <button title="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}>─</button>
+      <button title="Minimize" aria-label="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}>─</button>
       <button
         title={maximized ? 'Restore' : 'Maximize'}
+        aria-label={maximized ? 'Restore' : 'Maximize'}
         onClick={act('toggleMaximize')}
         style={{ ...base, fontSize: 11 }}
         {...hover('rgba(255,255,255,0.08)', '#fff')}
       >{maximized ? '❐' : '☐'}</button>
       <button
         title="Close"
+        aria-label="Close window"
         onClick={act('close')}
         style={base}
         {...hover('rgba(239,68,68,0.85)', '#fff')}

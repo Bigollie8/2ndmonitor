@@ -136,6 +136,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
       }}>{location.label}</span>
       <button
         onClick={() => setPlaying((p) => !p)}
+        aria-label={playing ? 'Pause radar loop' : 'Play radar loop'}
         title={playing ? 'Pause' : `Play the last ${radarCfg.windowMin === 30 ? '30 minutes' : radarCfg.windowMin === 60 ? 'hour' : '2 hours'}`}
         style={{
           padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,

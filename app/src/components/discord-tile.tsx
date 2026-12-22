@@ -627,6 +627,8 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
         )}
         <button
           onClick={() => setShowHelp((v) => !v)}
+          aria-label="Setup help"
+          aria-expanded={showHelp}
           style={{
             padding: '7px 12px', fontSize: 11, fontWeight: 600,
             background: 'rgba(255,255,255,0.04)',

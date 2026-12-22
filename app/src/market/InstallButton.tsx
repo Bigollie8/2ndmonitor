@@ -43,7 +43,7 @@ export function InstallButton({
       >Requires {item.minAppVersion}</button>
     );
   }
-  if (busy) return <button disabled style={{ ...base, cursor: 'wait', opacity: 0.6 }}>…</button>;
+  if (busy) return <button disabled aria-label="Installing" style={{ ...base, cursor: 'wait', opacity: 0.6 }}>…</button>;
   return (
     <button
       onClick={onInstall}

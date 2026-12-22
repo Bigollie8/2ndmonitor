@@ -434,6 +434,8 @@ export function VizOverlay({
           <button
             onClick={videoAvailable ? onToggleVideo : undefined}
             disabled={!videoAvailable}
+            aria-label="Play video instead of visualizer"
+            aria-pressed={videoEnabled}
             title={
               videoAvailable
                 ? (videoEnabled ? 'Switch back to visualizer' : 'Play video instead of visualizer')
@@ -447,7 +449,7 @@ export function VizOverlay({
               cursor: videoAvailable ? 'pointer' : 'not-allowed',
             }}
           >📺</button>
-          <button onClick={onToggleImmersive} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}>{immersive ? '⛶' : '⛶'}</button>
+          <button onClick={onToggleImmersive} aria-label={immersive ? 'Show overlay' : 'Immersive mode'} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}>{immersive ? '⛶' : '⛶'}</button>
         </div>
       </div>
       <div style={{
@@ -468,13 +470,14 @@ export function VizOverlay({
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
-            <button title="Previous" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
+            <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
             <button
               title={playback?.playing ? 'Pause' : 'Play'}
+              aria-label={playback?.playing ? 'Pause' : 'Play'}
               onClick={() => mediaControls.togglePlayPause()}
               style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999, fontSize: 16 }}
             >{playIcon}</button>
-            <button title="Next" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
+            <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
             <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{positionLabel}</span>
@@ -713,6 +716,7 @@ export function VizHero({
         <button
           onClick={() => setImmersive(false)}
           title="Show controls (Esc)"
+          aria-label="Show controls"
           style={{
             position: 'absolute', top: 12, right: 12, zIndex: 4,
             width: 32, height: 32, borderRadius: 6,

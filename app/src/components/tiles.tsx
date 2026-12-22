@@ -327,13 +327,14 @@ function MediaTransportRow({ playback, compact }: { playback?: Playback | null; 
       padding: compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      <button title="Previous" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
+      <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
       <button
         title={playback?.playing ? 'Pause' : 'Play'}
+        aria-label={playback?.playing ? 'Pause' : 'Play'}
         onClick={() => mediaControls.togglePlayPause()}
         style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
       >{playback?.playing ? '⏸' : '⏵'}</button>
-      <button title="Next" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
     </div>
   );
 }
@@ -686,6 +687,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
         <button
           onClick={(e) => { e.stopPropagation(); onQueue(); }}
           title="Add to queue"
+          aria-label={`Add ${track.title} to queue`}
           style={{
             flexShrink: 0, width: 20, height: 20, borderRadius: 4, cursor: 'pointer',
             background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,

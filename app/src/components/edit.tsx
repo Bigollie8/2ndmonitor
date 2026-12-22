@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { TileType, TileInstance, Rect } from '../state/layout';
 import {
   DEFAULT_LANDSCAPE_LAYOUT,
@@ -188,7 +188,7 @@ function EditToolbar({
 
 function ToolBtn({ icon, label, active, onClick, accent }: { icon: string; label: string; active: boolean; onClick: () => void; accent: string }) {
   return (
-    <button onClick={onClick} title={label} style={{
+    <button onClick={onClick} title={label} aria-label={label} style={{
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       width: 32, height: 32, borderRadius: 6, fontSize: 14,
       background: active ? `${accent}20` : 'transparent',
@@ -201,7 +201,7 @@ function ToolBtn({ icon, label, active, onClick, accent }: { icon: string; label
 
 function ToolToggle({ label, active, onClick, accent }: { label: string; active: boolean; onClick: () => void; accent: string }) {
   return (
-    <button onClick={onClick} style={{
+    <button onClick={onClick} aria-pressed={active} style={{
       padding: '6px 10px', fontSize: 10.5, fontWeight: 500, borderRadius: 6,
       background: active ? `${accent}20` : 'transparent',
       color: active ? accent : 'rgba(255,255,255,0.5)',
@@ -371,23 +371,6 @@ function PropNum({ v, onChange }: { v: number; onChange: (n: number) => void }) 
         width: '100%',
       }}
     />
-  );
-}
-
-function EmToggle({ on, accent }: { on: boolean; accent: string }) {
-  const [checked, setChecked] = useState(on);
-  return (
-    <button onClick={() => setChecked(!checked)} style={{
-      width: 28, height: 16, borderRadius: 8,
-      background: checked ? accent : 'rgba(255,255,255,0.1)',
-      border: 'none', position: 'relative', cursor: 'pointer',
-    }}>
-      <div style={{
-        position: 'absolute', top: 2, left: checked ? 14 : 2,
-        width: 12, height: 12, borderRadius: 6, background: '#fff',
-        transition: 'left .15s',
-      }} />
-    </button>
   );
 }
 

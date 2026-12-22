@@ -300,6 +300,7 @@ function GalleryCard({
         }}>{String(index).padStart(2, '0')}</div>
         <button onClick={(e) => { e.stopPropagation(); onFocus(); }}
           title="Open fullscreen preview"
+          aria-label={`Preview ${style.label} full screen`}
           style={{
             position: 'absolute', top: 12, right: 12,
             width: 26, height: 26, borderRadius: 6,

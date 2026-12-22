@@ -431,6 +431,8 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
           return (
             <button
               style={{ ...chip, color: tinted ? accent : 'rgba(255,255,255,0.85)' }}
+              aria-label="Tint with accent colors"
+              aria-pressed={tinted}
               title={tinted
                 ? 'Tinted with your accent colors — click for the canonical Tron palette'
                 : 'Canonical Tron palette — click to tint with your accent colors'}
@@ -442,17 +444,19 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
             >◐</button>
           );
         })()}
-        <button style={chip} title="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
-        <button style={chip} title="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
-        <button style={chip} title="Next preset" onClick={() => advance('next', 1.0)}>›</button>
+        <button style={chip} title="Previous preset" aria-label="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
+        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
+        <button style={chip} title="Next preset" aria-label="Next preset" onClick={() => advance('next', 1.0)}>›</button>
         <button
           style={{ ...chip, color: autoAdvance ? accent : 'rgba(255,255,255,0.85)' }}
+          aria-label="Auto-advance presets"
+          aria-pressed={autoAdvance}
           title={autoAdvance
             ? 'Auto-advance on — follows the music (new song, energy shifts) — click to hold current preset'
             : 'Auto-advance off — click to follow the music (new song, energy shifts)'}
           onClick={toggleAuto}
         >{autoAdvance ? '▶' : '⏸'}</button>
-        <button style={chip} title="Preset picker" onClick={() => setPickerOpen((o) => !o)}>☰</button>
+        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}>☰</button>
       </div>
 
       {toast && (

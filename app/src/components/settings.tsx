@@ -690,7 +690,7 @@ export function SettingsWindow({
             }}
           />
           <button
-            onClick={onClose} title="Close (Esc)"
+            onClick={onClose} title="Close (Esc)" aria-label="Close settings"
             style={{
               width: 24, height: 24, borderRadius: 6, border: 'none',
               background: 'transparent', color: 'rgba(255,255,255,0.5)',
@@ -1317,6 +1317,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
             <button
               onClick={() => remove(b.id)}
               title={`Remove ${b.name}`}
+              aria-label={`Remove ${b.name}`}
               style={{
                 background: 'transparent', border: 'none', cursor: 'pointer',
                 color: 'rgba(255,255,255,0.45)', fontSize: 13, padding: '0 4px', lineHeight: 1,

@@ -211,7 +211,7 @@ function EntityEditor({
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>
           <span style={{ flex: 1, color: 'rgba(255,255,255,0.7)' }}>{id}</span>
-          <button onClick={() => remove(id)} style={{
+          <button onClick={() => remove(id)} aria-label={`Remove ${id}`} style={{
             background: 'transparent', border: 'none', cursor: 'pointer',
             color: 'rgba(255,255,255,0.5)', fontSize: 13, lineHeight: 1, padding: '0 4px',
           }}>×</button>
