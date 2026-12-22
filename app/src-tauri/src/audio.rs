@@ -496,15 +496,20 @@ enum TapAction {
 /// that is simply quiet. Both need another app to be playing at the time: the
 /// IO cycle stops by itself in quiet periods. Rebuilding is the last resort and
 /// happens once per stall, because creating a tap can show the permission
-/// prompt again.
+/// prompt again. Silence is only suspicious until sound has been heard once
+/// since the app started: after that access is on, and an app that holds an
+/// output open without playing is the likelier reason.
 #[cfg(any(test, target_os = "macos"))]
 #[derive(Default)]
 struct TapWatch {
     stalled: u32,
     restarts: u32,
     rebuilt: bool,
+    /// Ticks in a row with a callback.
+    flowing: u32,
     silent: u32,
     suspect: bool,
+    ever_heard: bool,
 }
 
 #[cfg(any(test, target_os = "macos"))]
@@ -514,17 +519,25 @@ impl TapWatch {
     const MAX_RESTARTS: u32 = 2;
     /// Ticks of nothing but zeros before access is suspected.
     const SILENT_TICKS: u32 = 5;
+    /// Ticks of steady callbacks that end a stall. A short burst must not
+    /// allow another rebuild.
+    const RECOVERED_TICKS: u32 = 5;
 
     fn observe(&mut self, signs: TapSigns) -> TapAction {
         if signs.heard {
+            self.ever_heard = true;
             self.silent = 0;
             if std::mem::take(&mut self.suspect) {
                 return TapAction::ClearSuspicion;
             }
         }
         if signs.progressed {
-            (self.stalled, self.restarts, self.rebuilt) = (0, 0, false);
-            if !signs.heard {
+            (self.stalled, self.restarts) = (0, 0);
+            self.flowing += 1;
+            if self.flowing >= Self::RECOVERED_TICKS {
+                self.rebuilt = false;
+            }
+            if !self.ever_heard {
                 self.silent = if signs.playing { self.silent + 1 } else { 0 };
                 if self.silent == Self::SILENT_TICKS && !self.suspect {
                     self.suspect = true;
@@ -533,6 +546,7 @@ impl TapWatch {
             }
             return TapAction::None;
         }
+        self.flowing = 0;
         if !signs.playing {
             self.stalled = 0;
             return TapAction::None;
@@ -553,9 +567,16 @@ impl TapWatch {
         }
     }
 
-    /// Carry on with a new tap: only the once-per-stall limit survives.
+    /// The tap could not be restarted. True when a rebuild is still allowed,
+    /// which this uses up.
+    fn restart_failed(&mut self) -> bool {
+        !std::mem::replace(&mut self.rebuilt, true)
+    }
+
+    /// Carry on with a new tap: only the once-per-stall limit and having heard
+    /// sound survive.
     fn for_new_tap(&self) -> Self {
-        Self { rebuilt: self.rebuilt, ..Default::default() }
+        Self { rebuilt: self.rebuilt, ever_heard: self.ever_heard, ..Default::default() }
     }
 }
 
@@ -632,7 +653,7 @@ fn supervisor<R: Runtime>(
                 #[cfg(target_os = "macos")]
                 {
                     asked_for = true;
-                    sup.watch = TapWatch::default();
+                    sup.watch.rebuilt = false;
                 }
                 sup.apply(s);
             }
@@ -1005,7 +1026,9 @@ impl<R: Runtime> Supervisor<R> {
                 eprintln!("audio: the tap stalled while an app is playing, restarting it");
                 if let Err(e) = tap.restart() {
                     eprintln!("audio: {e}");
-                    tap.mark_dead();
+                    if self.watch.restart_failed() {
+                        tap.mark_dead();
+                    }
                 }
             }
             TapAction::Rebuild => tap.mark_dead(),
@@ -1863,10 +1886,41 @@ mod tests {
         }
         use TapAction::{Rebuild, Restart};
         assert_eq!(actions, [Restart, Restart, Rebuild, Restart, Restart]);
-        // Working again re-arms it for the next stall.
+        // A burst of callbacks earns new restarts, but not another rebuild.
+        let stall = |w: &mut TapWatch| -> Vec<_> {
+            (0..20).map(|_| w.observe(signs(false, true, true))).filter(|a| *a != TapAction::None).collect()
+        };
+        for _ in 0..4 {
+            w.observe(signs(true, true, true));
+        }
+        assert_eq!(stall(&mut w), [Restart, Restart]);
+        // Working steadily again re-arms it for the next stall.
+        for _ in 0..5 {
+            w.observe(signs(true, true, true));
+        }
+        assert_eq!(stall(&mut w), [Restart, Restart, Rebuild]);
+    }
+
+    #[test]
+    fn a_failed_restart_uses_up_the_rebuild() {
+        let mut w = TapWatch::default();
+        assert!(w.restart_failed());
+        w = w.for_new_tap();
+        assert!(!w.restart_failed());
+        for _ in 0..50 {
+            assert_ne!(w.observe(signs(false, true, true)), TapAction::Rebuild);
+        }
+    }
+
+    #[test]
+    fn silence_is_not_suspicious_once_sound_has_been_heard() {
+        let mut w = TapWatch::default();
         w.observe(signs(true, true, true));
-        let next: Vec<_> = (0..3).map(|_| w.observe(signs(false, true, true))).collect();
-        assert_eq!(next, [TapAction::None, TapAction::None, Restart]);
+        // The output device changes while an app holds a silent stream open.
+        w = w.for_new_tap();
+        for _ in 0..100 {
+            assert_eq!(w.observe(signs(true, false, true)), TapAction::None);
+        }
     }
 
     #[test]
