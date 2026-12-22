@@ -109,6 +109,49 @@ mod rules {
         ) || matches!(class, "Progman" | "WorkerW" | "Shell_TrayWnd" | "Windows.UI.Core.CoreWindow")
     }
 
+    /// What one look at a window showed. The handles are only compared.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct Seen {
+        pub id: isize,
+        pub monitor: isize,
+        /// On screen and filling its monitor, whoever it belongs to.
+        pub fills: bool,
+        /// One of the hub's own windows.
+        pub ours: bool,
+        pub app: String,
+        pub class: String,
+    }
+
+    impl Seen {
+        fn is_game(&self) -> bool {
+            self.fills && !self.ours && !is_shell(&self.app, &self.class)
+        }
+
+        /// The Alt+Tab switcher, Start, the desktop: having the focus says
+        /// nothing about what is on screen. A File Explorer window does.
+        fn is_passing(&self) -> bool {
+            is_shell(&self.app, &self.class) && self.class != "CabinetWClass"
+        }
+    }
+
+    /// Which window is the game: the one in front, or else the one reported
+    /// last time (`last`, as it is now). Answering a message or pausing a song
+    /// on the other monitor takes the focus, not the game off the screen.
+    pub fn pick_game(front: Option<Seen>, last: Option<Seen>) -> Option<Seen> {
+        let covered_monitor = match front {
+            Some(f) if f.is_game() => return Some(f),
+            Some(f) if !f.is_passing() => Some(f.monitor),
+            // Nothing has the focus while it moves from one window to another.
+            _ => None,
+        };
+        last.filter(|l| l.is_game() && Some(l.monitor) != covered_monitor)
+    }
+
+    /// `floating`: the hub's own F11 mode stays above other windows.
+    pub fn covers_hub(game_monitor: isize, hub_monitor: Option<isize>, floating: bool) -> bool {
+        !floating && hub_monitor == Some(game_monitor)
+    }
+
     pub fn app_name(path: &str) -> String {
         let file = path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase();
         file.strip_suffix(".exe").map(str::to_string).unwrap_or(file)
@@ -117,7 +160,7 @@ mod rules {
 
 #[cfg(windows)]
 mod winimpl {
-    use super::rules::{app_name, fills_monitor, is_shell, Edges, Held};
+    use super::rules::{app_name, covers_hub, fills_monitor, pick_game, Edges, Held, Seen};
     use super::{FullscreenApp, PowerFacts, AWAY, FACTS};
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -125,6 +168,7 @@ mod winimpl {
     use tauri::{AppHandle, Emitter, Manager};
     use windows::core::PWSTR;
     use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
@@ -240,67 +284,75 @@ mod winimpl {
         }
     }
 
-    /// Remembers the last fullscreen window. Answering a message or pausing a
-    /// song on the other monitor takes the focus, not the game off the screen.
+    /// Remembers the game reported last; `rules::pick_game` says why.
     #[derive(Default)]
     struct Tracker {
         last: isize,
-        name_of: isize,
-        name: String,
+        last_app: String,
     }
 
     impl Tracker {
         fn look(&mut self, hub: HWND, quns: QUERY_USER_NOTIFICATION_STATE) -> Option<FullscreenApp> {
             // SAFETY: window queries tolerate stale or null handles and fail.
             unsafe {
-                let front = GetForegroundWindow();
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(front, Some(&mut pid));
-                let mut found = None;
-                if pid != std::process::id() {
-                    found = self.judge(front, quns == QUNS_RUNNING_D3D_FULL_SCREEN).map(|m| (front, m));
-                }
-                if found.is_none() {
-                    // Still there, unless what has the focus is in front of it.
-                    let last = HWND(self.last as *mut c_void);
-                    let front_monitor = MonitorFromWindow(front, MONITOR_DEFAULTTONEAREST);
-                    found = self.judge(last, false).filter(|m| *m != front_monitor).map(|m| (last, m));
-                }
-                let Some((hwnd, monitor)) = found else {
-                    self.last = 0;
+                let front = self.see(GetForegroundWindow(), quns == QUNS_RUNNING_D3D_FULL_SCREEN);
+                let last = self.see(HWND(self.last as *mut c_void), false);
+                let Some(game) = pick_game(front, last) else {
+                    *self = Self::default();
                     return None;
                 };
-                self.last = hwnd.0 as isize;
-                // The hub's own F11 mode floats above other windows.
+                self.last = game.id;
+                self.last_app.clone_from(&game.app);
                 let floating = GetWindowLongW(hub, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-                let covers_hub = !hub.is_invalid() && !floating
-                    && MonitorFromWindow(hub, MONITOR_DEFAULTTONEAREST) == monitor;
-                Some(FullscreenApp { app: self.name.clone(), covers_hub })
+                let hub_monitor = (!hub.is_invalid())
+                    .then(|| MonitorFromWindow(hub, MONITOR_DEFAULTTONEAREST).0 as isize);
+                Some(FullscreenApp { app: game.app, covers_hub: covers_hub(game.monitor, hub_monitor, floating) })
             }
         }
 
-        /// The monitor this window fills, if it does. Leaves its name in `self.name`.
-        unsafe fn judge(&mut self, hwnd: HWND, exclusive: bool) -> Option<HMONITOR> {
-            if hwnd.is_invalid() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        /// `None` when there is no such window. `exclusive`: Windows itself says
+        /// this one has the screen.
+        unsafe fn see(&self, hwnd: HWND, exclusive: bool) -> Option<Seen> {
+            let mut pid = 0u32;
+            if hwnd.is_invalid() || GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0 {
                 return None;
             }
+            let id = hwnd.0 as isize;
             let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let mut rect = RECT::default();
-            if !GetMonitorInfoW(monitor, &mut info).as_bool() || GetWindowRect(hwnd, &mut rect).is_err() {
-                return None;
-            }
-            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-            let framed = style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0;
-            if !exclusive && !fills_monitor(edges(rect), edges(info.rcMonitor), IsZoomed(hwnd).as_bool(), framed) {
-                return None;
-            }
-            if self.name_of != hwnd.0 as isize {
-                self.name = process_path(hwnd).map(|p| app_name(&p)).unwrap_or_default();
-                self.name_of = hwnd.0 as isize;
-            }
-            (!is_shell(&self.name, &class_name(hwnd))).then_some(monitor)
+            let app = if id == self.last {
+                self.last_app.clone()
+            } else {
+                process_path(pid).map(|p| app_name(&p)).unwrap_or_default()
+            };
+            Some(Seen {
+                id,
+                monitor: monitor.0 as isize,
+                fills: on_screen(hwnd) && (exclusive || fills(hwnd, monitor)),
+                ours: pid == std::process::id(),
+                app,
+                class: class_name(hwnd),
+            })
         }
+    }
+
+    /// Not hidden, minimized or on another virtual desktop.
+    unsafe fn on_screen(hwnd: HWND) -> bool {
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut c_void, std::mem::size_of::<u32>() as u32,
+        );
+        cloaked == 0 && IsWindowVisible(hwnd).as_bool() && !IsIconic(hwnd).as_bool()
+    }
+
+    unsafe fn fills(hwnd: HWND, monitor: HMONITOR) -> bool {
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut rect = RECT::default();
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() || GetWindowRect(hwnd, &mut rect).is_err() {
+            return false;
+        }
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let framed = style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0;
+        fills_monitor(edges(rect), edges(info.rcMonitor), IsZoomed(hwnd).as_bool(), framed)
     }
 
     fn edges(r: RECT) -> Edges {
@@ -315,9 +367,7 @@ mod winimpl {
 
     /// Asks for the least access, which also works for elevated and
     /// anti-cheat protected games.
-    unsafe fn process_path(hwnd: HWND) -> Option<String> {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    unsafe fn process_path(pid: u32) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
@@ -409,5 +459,81 @@ mod tests {
         assert!(is_shell("explorer", "anything"));
         assert!(is_shell("", "WorkerW"));
         assert!(!is_shell("eldenring", "UnrealWindow"));
+    }
+
+    const GAME_MONITOR: isize = 1;
+    const OTHER_MONITOR: isize = 2;
+
+    fn window(id: isize, monitor: isize, app: &str, class: &str) -> Seen {
+        Seen { id, monitor, fills: false, ours: false, app: app.into(), class: class.into() }
+    }
+
+    fn game() -> Seen {
+        Seen { fills: true, ..window(10, GAME_MONITOR, "eldenring", "UnrealWindow") }
+    }
+
+    /// Whether the game is still reported after each look, given what was in
+    /// front each time. The game itself stays on screen throughout.
+    fn reported(fronts: Vec<Option<Seen>>) -> Vec<bool> {
+        let mut last = None;
+        fronts
+            .into_iter()
+            .map(|front| {
+                last = pick_game(front, last.take().map(|_: Seen| game()));
+                last.as_ref().is_some_and(|g| g.id == game().id)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_game_survives_alt_tab_to_the_other_monitor() {
+        let switcher = Seen { fills: true, ..window(20, GAME_MONITOR, "explorer", "XamlExplorerHostIslandWindow") };
+        let desktop = Seen { fills: true, ..window(21, GAME_MONITOR, "explorer", "Progman") };
+        let chat = window(30, OTHER_MONITOR, "discord", "Chrome_WidgetWin_1");
+        let hub = Seen { ours: true, fills: true, ..window(40, OTHER_MONITOR, "second-monitor-hub", "Tauri") };
+        for passing in [Some(switcher), Some(desktop), None] {
+            assert_eq!(
+                reported(vec![Some(game()), passing, Some(chat.clone()), Some(hub.clone())]),
+                [true; 4],
+            );
+        }
+    }
+
+    #[test]
+    fn a_real_window_over_the_game_ends_it() {
+        let chat = window(30, GAME_MONITOR, "discord", "Chrome_WidgetWin_1");
+        let files = window(31, GAME_MONITOR, "explorer", "CabinetWClass");
+        let hub = Seen { ours: true, ..window(40, GAME_MONITOR, "second-monitor-hub", "Tauri") };
+        for over in [chat, files, hub] {
+            let elsewhere = window(50, OTHER_MONITOR, "notepad", "Notepad");
+            assert_eq!(reported(vec![Some(game()), Some(over), Some(elsewhere)]), [true, false, false]);
+        }
+    }
+
+    #[test]
+    fn a_game_that_left_the_screen_is_not_kept() {
+        let chat = window(30, OTHER_MONITOR, "discord", "Chrome_WidgetWin_1");
+        let minimized = Seen { fills: false, ..game() };
+        assert_eq!(pick_game(Some(chat.clone()), Some(minimized.clone())), None);
+        assert_eq!(pick_game(None, Some(minimized)), None);
+        assert_eq!(pick_game(Some(chat), None), None, "closed");
+    }
+
+    #[test]
+    fn the_hub_and_the_shell_are_never_the_game() {
+        let hub = Seen { ours: true, fills: true, ..window(40, OTHER_MONITOR, "second-monitor-hub", "Tauri") };
+        let desktop = Seen { fills: true, ..window(21, GAME_MONITOR, "explorer", "WorkerW") };
+        assert_eq!(pick_game(Some(hub), None), None);
+        assert_eq!(pick_game(Some(desktop), None), None);
+        let next = Seen { id: 11, app: "hades".into(), ..game() };
+        assert_eq!(pick_game(Some(next.clone()), Some(game())), Some(next), "the one in front wins");
+    }
+
+    #[test]
+    fn a_game_covers_the_hub_only_on_its_monitor() {
+        assert!(covers_hub(GAME_MONITOR, Some(GAME_MONITOR), false));
+        assert!(!covers_hub(GAME_MONITOR, Some(GAME_MONITOR), true), "the hub floats above it");
+        assert!(!covers_hub(GAME_MONITOR, Some(OTHER_MONITOR), false));
+        assert!(!covers_hub(GAME_MONITOR, None, false));
     }
 }

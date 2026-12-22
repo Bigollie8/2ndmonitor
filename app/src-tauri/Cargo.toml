@@ -98,7 +98,9 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Gdi",
     # eq.rs: locating the Equalizer APO install dir via HKLM.
     "Win32_System_Registry",
-    # power.rs: battery and display state, and whether the PC is locked.
+    # power.rs: battery and display state, whether the PC is locked, and whether
+    # a window is on another virtual desktop.
+    "Win32_Graphics_Dwm",
     "Win32_System_Power",
     "Win32_System_RemoteDesktop",
 ] }
