@@ -151,8 +151,8 @@ export interface Playback {
   syncedAt: number;
 }
 
-// Five accent palettes the GSMTC hash maps into. Mirrors the demo TRACKS list
-// so the visual rhythm of the tile design carries over to real tracks.
+// Five accent palettes the GSMTC hash maps into. Used as
+// the cover and accents for sources that ship no artwork.
 const NP_PALETTES: { cover: string; accent: string; accent2: string }[] = [
   { cover: 'linear-gradient(135deg, #f97316, #ec4899)', accent: '#fb923c', accent2: '#ec4899' },
   { cover: 'linear-gradient(135deg, #1e3a8a, #06b6d4)', accent: '#06b6d4', accent2: '#3b82f6' },
@@ -438,6 +438,8 @@ export interface HourForecast {
   /** Raw 0-23 hour (0.7.2 additive). Absent on payloads from an older backend
    *  — consumers fall back to the preformatted `time`. */
   hour?: number;
+  /** City-local "2026-04-29T20:00". Absent from an older backend. */
+  iso?: string;
   temp_f: number;
   code: number;
   icon: string;
@@ -457,10 +459,15 @@ export interface Weather {
   hourly: HourForecast[];
   forecast: DayForecast[];
   location: string;
+  /** When this was fetched, and the city's UTC offset. Absent from an older backend. */
+  fetched_at_ms?: number;
+  utc_offset_seconds?: number;
 }
 
-export function useWeather(): Weather | null {
+export function useWeather(): { weather: Weather | null; failures: number } {
   const [weather, setWeather] = useState<Weather | null>(null);
+  /** Consecutive failed fetches — a count, so a repeat failure is still a change. */
+  const [failures, setFailures] = useState(0);
   useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
@@ -475,6 +482,10 @@ export function useWeather(): Weather | null {
       .then(({ listen }) => listen<Weather>('weather:tick', (e) => {
         if (cancelled) return;
         setWeather(e.payload);
+        setFailures(0);
+      }).then(async (offTick) => {
+        const offError = await listen('weather:error', () => { if (!cancelled) setFailures((n) => n + 1); });
+        return () => { offTick(); offError(); };
       }))
       .then((unlisten) => {
         if (cancelled) { unlisten(); return; }
@@ -490,7 +501,7 @@ export function useWeather(): Weather | null {
       .catch((err) => console.error('weather listen failed', err));
     return () => { cancelled = true; cleanup?.(); };
   }, []);
-  return weather;
+  return { weather, failures };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

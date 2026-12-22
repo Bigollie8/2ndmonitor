@@ -208,7 +208,10 @@ function EditToolbar({
       boxShadow: '0 12px 40px rgba(0,0,0,0.5)', zIndex: 60,
     }}>
       {historyControls}
-      <ToolBtn icon="+" label="Add tile" active={false} onClick={onPickerOpen} accent={accent} />
+      <button onClick={onPickerOpen} style={{
+        padding: '6px 12px', fontSize: 11, fontWeight: 600, borderRadius: 6,
+        background: `${accent}22`, color: accent, border: `1px solid ${accent}66`, cursor: 'pointer',
+      }}>+ Add tile</button>
       <Divider />
       <ToolToggle label="Snap" active={snap} onClick={() => setSnap(!snap)} accent={accent} />
       <ToolToggle label="Grid" active={showGrid} onClick={() => setShowGrid(!showGrid)} accent={accent} />
@@ -223,19 +226,6 @@ function EditToolbar({
         background: accent, color: '#000', border: 'none', cursor: 'pointer',
       }}>Done</button>
     </div>
-  );
-}
-
-function ToolBtn({ icon, label, active, onClick, accent }: { icon: string; label: string; active: boolean; onClick: () => void; accent: string }) {
-  return (
-    <button onClick={onClick} title={label} style={{
-      display: 'flex', alignItems: 'center', justifyContent: 'center',
-      width: 32, height: 32, borderRadius: 6, fontSize: 14,
-      background: active ? `${accent}20` : 'transparent',
-      color: active ? accent : 'rgba(255,255,255,0.65)',
-      border: active ? `1px solid ${accent}55` : '1px solid transparent',
-      cursor: 'pointer',
-    }}>{icon}</button>
   );
 }
 
@@ -364,7 +354,7 @@ function PropertiesPanel({
         <button
           onClick={onRemove}
           disabled={!onRemove}
-          title={onRemove ? 'Remove this tile (add it back from the content library)' : 'This tile cannot be removed here'}
+          title={onRemove ? 'Remove this tile (add it back from the Library)' : 'This tile cannot be removed here'}
           style={{
             flex: 1, padding: '7px', fontSize: 10.5, fontWeight: 600,
             background: 'rgba(239,68,68,0.1)', color: onRemove ? '#fca5a5' : 'rgba(239,68,68,0.4)',

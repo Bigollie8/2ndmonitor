@@ -52,7 +52,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
       <span style={{
         fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.14em',
         color: accent, textTransform: 'uppercase',
-      }}>Market</span>
+      }}>Marketplace</span>
 
       <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
         {totalCount} item{totalCount === 1 ? '' : 's'}

@@ -40,16 +40,21 @@ const SECTIONS: { id: LibrarySection; label: string }[] = [
  *  served both. Discovery lives in the Store now; this surface only manages. */
 export function LibraryView({
   accent, catalogRemoved, setCatalogRemoved,
-  onRemoveTileInstances, onAddTileInstance, onVisualizerRemoved, onClose, initialSection,
+  onRemoveTileInstances, placedIn, onAddTileInstance, onVisualizerRemoved, onClose, initialSection, initialQuery = '', onGetMore,
 }: {
   accent: string;
   catalogRemoved: string[];
   setCatalogRemoved: (next: string[]) => void;
   onRemoveTileInstances: (type: TileType) => void;
+  /** How many profiles have this tile placed. */
+  placedIn: (type: TileType) => number;
   onAddTileInstance: (type: TileType) => void;
   onVisualizerRemoved: (key: string) => void;
   onClose: () => void;
   initialSection?: LibrarySection;
+  initialQuery?: string;
+  /** Opens the marketplace, on one kind when the list is filtered to it. */
+  onGetMore: (kind: 'visualizer' | 'tile' | 'preset' | null) => void;
 }) {
   const data = useCatalogData({ catalogRemoved });
   const mutations = useContentMutations({
@@ -81,7 +86,7 @@ export function LibraryView({
   // (Installed / Updates / Needs setup / Removed) do not narrow it. Reuses the
   // same scored search and the same kind facets the Store uses, so ranking is
   // identical in both places.
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [kind, setKind] = useState<CatalogKind>('all');
 
   const rows = useMemo(() => {
@@ -187,6 +192,13 @@ export function LibraryView({
         }}>
           <span style={{ fontSize: 13, fontWeight: 600, color: '#fff' }}>Library</span>
           <div style={{ flex: 1 }} />
+          <button
+            onClick={() => onGetMore(kind === 'all' ? null : kind)}
+            style={{
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6, cursor: 'pointer',
+              background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
+            }}
+          >Get more in the marketplace →</button>
           <button
             onClick={onClose}
             aria-label="Close the library"
@@ -358,6 +370,7 @@ export function LibraryView({
               plan={rowPlanFor(item, data.appVersion)}
               accent={accent}
               glyph={glyphOf(item)}
+              placedIn={item.kind === 'tile' ? placedIn(tileInstanceType(item)!) : 0}
               busy={mutations.busyKeys.has(item.key)}
               disabled={mutations.anyBusy}
               onAction={(a) => handleAction(item, a)}

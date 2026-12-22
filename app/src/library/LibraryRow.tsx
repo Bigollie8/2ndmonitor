@@ -21,7 +21,7 @@ const ACTION_LABEL: Record<RowAction, string> = {
  *  Hide, is `rowPlanFor`'s decision (state/libraryRows.ts) — a pure function
  *  with a real test, because "Remove" on a compiled-in tile was a lie. */
 export function LibraryRow({
-  item, plan, accent, glyph: tileGlyph, busy, disabled, onAction,
+  item, plan, accent, glyph: tileGlyph, placedIn, busy, disabled, onAction,
 }: {
   item: CatalogItem;
   /** From `rowPlanFor`. Passed in rather than computed here so this component
@@ -29,6 +29,8 @@ export function LibraryRow({
   plan: ReturnType<typeof rowPlanFor>;
   accent: string;
   glyph: string | null;
+  /** Profiles this tile is placed in — removing it empties those spots too. */
+  placedIn: number;
   /** This row's own mutation is in flight — drives the '…' label. */
   busy: boolean;
   /** Any mutation anywhere is in flight. See useContentMutations' anyBusy:
@@ -104,7 +106,9 @@ export function LibraryRow({
                 cursor: disabled ? 'not-allowed' : 'pointer',
                 opacity: disabled ? 0.55 : 1,
               }}
-            >{busy ? '…' : a === 'remove' || a === 'hide' ? plan.removeLabel : ACTION_LABEL[a]}</button>
+            >{busy ? '…' : a === 'remove' || a === 'hide'
+              ? `${plan.removeLabel}${placedIn > 0 ? ` (removes it from ${placedIn} profile${placedIn === 1 ? '' : 's'})` : ''}`
+              : ACTION_LABEL[a]}</button>
           ))}
         </div>
       </div>

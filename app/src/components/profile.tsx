@@ -1,15 +1,14 @@
 import { SetupPreview } from './SetupPreview';
 import React, { useState } from 'react';
 import type { Profile } from '../types';
-import type { TileInstance } from './../state/layout';
-import { newId } from './../state/layout';
+import type { Orientation, TileInstance } from './../state/layout';
+import { newId, paintOrder, rectsOverlap } from './../state/layout';
 import {
   buildProfileExport, exportFileName, parseProfileExport, type ParsedProfile,
   buildSetupExport, parseSetupExport, mergeSetupTiles, setupExportFileName,
 } from '../state/profileIO';
 import { TILE_META } from '../state/tileMeta';
 import { createBackupQuietly } from '../state/settingsBackups';
-import { isPhone } from '../phone/env';
 import type { BuiltinTileType } from '../state/layout';
 import { shortcutLabel } from '../state/platform';
 
@@ -19,7 +18,7 @@ const CARD_PALETTE = [
 ];
 
 export function ProfileSwitcher({
-  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, orientation, onClose,
+  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, onDeleted, orientation, onClose,
 }: {
   availableTiles: string[] | null;
   automationPanel?: React.ReactNode;
@@ -28,6 +27,8 @@ export function ProfileSwitcher({
   activeProfileId: string;
   setActiveProfileId: (id: string) => void;
   setProfiles: (next: Profile[]) => void;
+  /** Called after a delete, so App can offer an undo. */
+  onDeleted: (profile: Profile, index: number, wasActive: boolean) => void;
   /** Which orientation setup export/import targets (0.9.8) — the one the
    *  user is looking at. */
   orientation: 'landscape' | 'portrait';
@@ -41,15 +42,15 @@ export function ProfileSwitcher({
 
   const deleteProfile = (id: string) => {
     if (profiles.length <= 1) return;
-    if (!window.confirm(isPhone
-      ? 'Delete this profile? Its layout will be lost.'
-      : 'Delete this profile? A backup is made first, so you can bring it back from Settings → Advanced → Backups.')) return;
+    const index = profiles.findIndex((p) => p.id === id);
+    if (index < 0) return;
     createBackupQuietly('delete');
     const next = profiles.filter((p) => p.id !== id);
     setProfiles(next);
     if (id === activeProfileId) {
       setActiveProfileId(next[0]!.id);
     }
+    onDeleted(profiles[index]!, index, id === activeProfileId);
   };
 
   const createProfile = () => {
@@ -371,7 +372,7 @@ function ProfileCard({
       display: 'flex', flexDirection: 'column',
     }}>
       <button onClick={onSelect} style={{ all: 'unset', cursor: 'pointer', display: 'block' }}>
-        <LayoutPreview profile={profile} />
+        <LayoutPreview tiles={profile.landscape.tiles} color={profile.color} />
       </button>
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -518,78 +519,35 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
   );
 }
 
-/** New: render the profile's actual layout as a small SVG. Used by the switcher. */
-function LayoutPreview({ profile }: { profile: Profile }) {
-  const W = 480, H = 270;
+/** Draws a layout's real tiles as a small SVG. Used by the switcher, the setup
+ *  cards and the empty screen, so none of them can show a layout that differs
+ *  from what the user gets. */
+export function LayoutPreview({ tiles, color, orientation = 'landscape' }: {
+  tiles: TileInstance[]; color: string; orientation?: Orientation;
+}) {
+  const [W, H] = orientation === 'portrait' ? [270, 480] : [480, 270];
+  const screenH = orientation === 'portrait' ? 2560 : 1440;
+  const viz = tiles.filter((t) => t.type === 'viz');
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-      <rect x="0" y="0" width={W} height={56 / 1440 * H} fill="rgba(255,255,255,0.04)" />
-      {profile.landscape.tiles.map((inst) => {
+      <rect x="0" y="0" width={W} height={56 / screenH * H} fill="rgba(255,255,255,0.04)" />
+      {paintOrder(tiles).map((inst) => {
         const r = inst.rect;
         const isViz = inst.type === 'viz';
+        const floating = !isViz && viz.some((v) => rectsOverlap(v.rect, r));
         return (
           <rect
             key={inst.instanceId}
             x={r.x * W} y={r.y * H}
             width={r.w * W} height={r.h * H}
-            fill={isViz ? `${profile.color}40` : 'rgba(255,255,255,0.03)'}
-            stroke={isViz ? `${profile.color}88` : 'rgba(255,255,255,0.06)'}
+            fill={isViz ? `${color}40` : floating ? 'rgba(8,9,12,0.75)' : 'rgba(255,255,255,0.06)'}
+            stroke={isViz || floating ? `${color}88` : 'rgba(255,255,255,0.12)'}
             rx={3}
           />
         );
       })}
-      <rect x="0" y={H - 32 / 1440 * H} width={W} height={32 / 1440 * H} fill="rgba(255,255,255,0.04)" />
-    </svg>
-  );
-}
-
-/** Backwards-compat: hardcoded SVG preview for onboarding's static template
- *  cards. Same signature and bodies as the original profile.tsx export. */
-export function ProfilePreview({ layout, accent }: { layout: 'work' | 'gaming' | 'chill'; accent: string }) {
-  const w = 480, h = 270;
-  const stroke = 'rgba(255,255,255,0.06)';
-  const fill = 'rgba(255,255,255,0.03)';
-  const vizFill = `${accent}40`;
-  const vizStroke = `${accent}88`;
-
-  if (layout === 'work') {
-    return (
-      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-        <rect x="0" y="0" width={w} height="14" fill="rgba(255,255,255,0.04)" />
-        <rect x="8" y="20" width="100" height="50" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="74" width="100" height="40" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="118" width="100" height="30" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="152" width="100" height="30" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="186" width="100" height="30" fill={fill} stroke={stroke} rx="3" />
-        <rect x="112" y="20" width={w - 120} height="160" fill={vizFill} stroke={vizStroke} rx="3" />
-        <rect x="112" y="184" width="180" height="36" fill={fill} stroke={stroke} rx="3" />
-        <rect x="296" y="184" width="80" height="36" fill={fill} stroke={stroke} rx="3" />
-        <rect x="380" y="184" width={w - 388} height="36" fill={fill} stroke={stroke} rx="3" />
-        <rect x="0" y={h - 8} width={w} height="8" fill="rgba(255,255,255,0.04)" />
-      </svg>
-    );
-  }
-  if (layout === 'gaming') {
-    return (
-      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-        <rect x="0" y="0" width={w} height="14" fill="rgba(255,255,255,0.04)" />
-        <rect x="8" y="20" width={w - 16} height="160" fill={vizFill} stroke={vizStroke} rx="3" />
-        <rect x="8" y="184" width={w - 16} height="36" fill={fill} stroke={stroke} rx="3" />
-        <line x1={(w / 3)} y1="190" x2={(w / 3)} y2="214" stroke={stroke} />
-        <line x1={(2 * w / 3)} y1="190" x2={(2 * w / 3)} y2="214" stroke={stroke} />
-        <rect x="0" y={h - 8} width={w} height="8" fill="rgba(255,255,255,0.04)" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-      <rect x="0" y="0" width={w} height="14" fill="rgba(255,255,255,0.04)" />
-      <rect x="0" y="14" width={w} height={h - 22} fill={vizFill} stroke="none" />
-      <rect x="20" y="40" width="180" height="80" fill="rgba(8,9,12,0.6)" stroke={vizStroke} rx="6" />
-      <rect x="20" y={h - 100} width="180" height="60" fill="rgba(8,9,12,0.6)" stroke={vizStroke} rx="6" />
-      <rect x={w - 200} y="40" width="180" height="60" fill="rgba(8,9,12,0.6)" stroke={vizStroke} rx="6" />
-      <rect x="0" y={h - 8} width={w} height="8" fill="rgba(255,255,255,0.04)" />
+      <rect x="0" y={H - 32 / screenH * H} width={W} height={32 / screenH * H} fill="rgba(255,255,255,0.04)" />
     </svg>
   );
 }

@@ -83,6 +83,16 @@ async function tauriSave(value: unknown): Promise<void> {
   await invoke('tweaks_save', { value });
 }
 
+let flushPending: (() => Promise<void>) | null = null;
+
+/** Write any debounced settings change now and wait for it to land. Call before
+ *  anything that ends the process: saves run 300 ms behind the UI. Gives up
+ *  after 3 s so a stuck disk can never block quitting or updating. */
+export async function flushTweaks(): Promise<void> {
+  await new Promise((r) => setTimeout(r, 0)); // let React commit a setTweak from this same click
+  await Promise.race([flushPending?.(), new Promise((r) => setTimeout(r, 3000))]);
+}
+
 export function useTweaks<T extends Record<string, unknown>>(
   defaults: T,
   opts?: Upgrade & { store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> } },
@@ -175,10 +185,12 @@ export function useTweaks<T extends Record<string, unknown>>(
   // debounce the localStorage write fired per pointermove while dragging the
   // sensitivity/smoothing sliders.
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveNow = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!hydrated || !loadOk) return;
     if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(() => {
+    const save = () => {
+      saveNow.current = null;
       // Under Tauri the file IS the store — the localStorage copy is only a
       // browser-dev fallback and the one-time migration source read on first
       // run (see the hydrate effect above, which writes the file when it finds
@@ -194,11 +206,23 @@ export function useTweaks<T extends Record<string, unknown>>(
       } else {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(values)); setError(null); } catch (err) { setError(`Settings could not be saved: ${String(err)}`); }
       }
-    }, 300);
+    };
+    saveNow.current = save;
+    saveTimer.current = setTimeout(save, 300);
     return () => {
       if (saveTimer.current) clearTimeout(saveTimer.current);
     };
   }, [values, hydrated, loadOk]);
+
+  useEffect(() => {
+    const flush = async () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      saveNow.current?.();
+      await saveQueue.current;
+    };
+    flushPending = flush;
+    return () => { if (flushPending === flush) flushPending = null; };
+  }, []);
 
   const setTweak = useCallback(<K extends keyof T>(key: K, value: T[K]) => {
     setValues((prev) => ({ ...prev, [key]: value }));

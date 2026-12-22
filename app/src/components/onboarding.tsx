@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { ProfilePreview } from './profile';
+import { LayoutPreview } from './profile';
+import { STARTER_INFO, starterKindOf } from '../state/starterProfiles';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
-import type { WeatherLocation } from '../types';
+import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
@@ -13,7 +14,7 @@ export interface OnboardingResult {
   profileId?: string;      // id of profile chosen on the "Pick a profile" step
   hiddenForActive?: Partial<Record<string, boolean>>; // legacy — no longer collected; kept optional so App.tsx compiles
   /** Chosen on the "Your location" step (0.9.6) — undefined means the user
-   *  skipped it, and the labelled default stays. */
+   *  skipped it, and the location tiles ask for a city. */
   weatherLocation?: WeatherLocation;
 }
 
@@ -21,7 +22,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
   spectrumRef: React.MutableRefObject<SpectrumState>;
   audioSourceLabel: string;
   accent: string;
-  profiles: { id: string; name: string }[];
+  profiles: Profile[];
   onFinish: (result?: OnboardingResult) => void;
 }) {
   const [integrations, setIntegrations] = useState<('discord' | 'claude')[]>([]);
@@ -111,7 +112,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
 /** "Your location" (0.9.6) — every fresh install used to start on the
  *  hardcoded Knoxville default with nothing ever asking. One search step:
  *  the same Open-Meteo geocoder Settings uses, skippable (the footer's
- *  Continue works with nothing chosen; the copy says what the default is). */
+ *  Continue works with nothing chosen; the location tiles then ask). */
 function OnbLocation({ accent, value, setValue }: {
   accent: string;
   value: WeatherLocation | null;
@@ -146,8 +147,8 @@ function OnbLocation({ accent, value, setValue }: {
       <h2 style={{ fontSize: 24, fontWeight: 700, margin: '0 0 10px' }}>Where are you?</h2>
       <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.6, margin: '0 0 24px' }}>
         Weather, radar, sun, air quality and pollen tiles all key off one place.
-        Search your city — or skip and set it later in Settings (until then the
-        tiles show Knoxville, TN as a placeholder).
+        Search your city, or skip this and set it later. Until then those tiles
+        ask for a city.
       </p>
       <input
         value={query}
@@ -228,24 +229,23 @@ function OnbWelcome({ accent }: { accent: string }) {
 
 function OnbProfile({ accent, profiles, value, setValue }: {
   accent: string;
-  profiles: { id: string; name: string }[];
+  profiles: Profile[];
   value: string | null;
   setValue: (s: string) => void;
 }) {
-  // Render up to 3 cards mapped to the user's first 3 real profiles. Each
-  // displayed card uses a hardcoded preview layout for visual variety, but its
-  // underlying id is the real profile id so the App can apply the choice.
-  const PREVIEWS: { layout: 'work' | 'gaming' | 'chill'; subtitle: string }[] = [
-    { layout: 'work',   subtitle: 'Music, mixer, notes and system stats' },
-    { layout: 'gaming', subtitle: 'Big viz hero with sysmon strip' },
-    { layout: 'chill',  subtitle: 'Fullscreen ambient with glass overlays' },
-  ];
-  const cards = profiles.slice(0, 3).map((p, i) => ({
-    id: p.id,
-    name: p.name,
-    subtitle: PREVIEWS[i]?.subtitle ?? '',
-    layout: PREVIEWS[i]?.layout ?? 'work',
-  }));
+  // The user's first 3 real profiles, drawn from their real tiles. On a replay
+  // these may be customised, so the starter blurb shows only while it is true.
+  const cards = profiles.slice(0, 3).map((p) => {
+    const kind = starterKindOf(p.landscape.tiles, 'landscape');
+    const count = p.landscape.tiles.length;
+    return {
+      id: p.id,
+      name: p.name,
+      subtitle: kind ? STARTER_INFO[kind].subtitle : `Your layout, ${count} tile${count === 1 ? '' : 's'}`,
+      tiles: p.landscape.tiles,
+      color: p.color,
+    };
+  });
   return (
     <div style={{ maxWidth: 1200, width: '100%' }}>
       <h1 style={{ fontSize: 40, fontWeight: 700, margin: '0 0 8px 0', letterSpacing: '-0.02em', textAlign: 'center' }}>Pick a starter layout</h1>
@@ -260,7 +260,7 @@ function OnbProfile({ accent, profiles, value, setValue }: {
             transform: value === p.id ? 'translateY(-2px)' : 'none',
             boxShadow: value === p.id ? `0 12px 40px -8px ${accent}88` : 'none',
           }}>
-            <ProfilePreview layout={p.layout} accent={accent} />
+            <LayoutPreview tiles={p.tiles} color={p.color} />
             <div style={{ padding: 18 }}>
               <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>{p.name}</div>
               <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)' }}>{p.subtitle}</div>

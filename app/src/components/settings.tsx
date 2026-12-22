@@ -10,13 +10,16 @@ import { describeCaptureProblem, effectiveSensitivity, sourceKey } from '../stat
 import { AudioSourcePicker } from './AudioSourcePicker';
 import { useAudioSource } from '../state/useAudioSource';
 import type { AudioSourceState, SourceOption } from '../state/useAudioSource';
-import type { GeocodeResult } from '../state/weatherLocation';
+import { isPlaceholderLocation, type GeocodeResult } from '../state/weatherLocation';
 import { redactLocation, REDACTED_TEXT } from '../state/streamer';
 import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
 import { useVizStyles } from './useVizStyles';
-import { defaultBookmarks, type Bookmark } from './browser-player';
-import { isTauri } from '../state/tauri';
+import { type Bookmark } from './browser-player';
+import { isTauri, useDiscord, useSpotify } from '../state/tauri';
+import { useSecret } from '../state/secrets';
+import { getStoredUrl } from '../state/homeAssistant';
+import { searchSettings } from '../state/settingsSearch';
 import { IS_MAC, shortcutLabel } from '../state/platform';
 import {
   LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
@@ -133,8 +136,8 @@ export function useAutostart(): [boolean | null, (next: boolean) => void] {
 
 // ---------------------------------------------------------------------------
 // Row + pane model. Every setting is ONE row: label + hint left, control
-// right (or below when `stacked`). Search filters rows across all panes by
-// substring on label + hint.
+// right (or below when `stacked`). Search ranks rows across all panes — see
+// state/settingsSearch.ts, which also needs keywords for every new row.
 // ---------------------------------------------------------------------------
 
 interface RowDef {
@@ -155,14 +158,16 @@ interface PaneDef {
 
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
-  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onExportSettings, onImportSettings, onOpenBackups, onClose,
+  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onOpenBackups, onClose, initialPane = 'visualizer',
+  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
   accent: string;
   accent2: string;
   accentLinked: boolean;
-  trackTitle: string;
+  /** null while nothing is playing. */
+  trackTitle: string | null;
   /** Closes Settings and opens the content library (App owns both). */
   onOpenContentLibrary?: () => void;
   /** Closes Settings and opens the full-bleed market (App owns both). */
@@ -173,12 +178,22 @@ export function SettingsWindow({
   onOpenCommunity?: () => void;
   onReplayOnboarding: () => void;
   onResetLayout: () => void;
+  /** Swaps the bookmark list for the defaults (App offers an undo). */
+  onRestoreBookmarks: () => void;
   onExportSettings?: () => void;
   onImportSettings?: () => void;
   onOpenBackups?: () => void;
   onClose: () => void;
+  /** The category to open on. */
+  initialPane?: string;
+  /** Closes Settings and searches the library for this text. */
+  onSearchLibrary: (query: string) => void;
+  /** Closes Settings and makes sure this tile is on screen. */
+  onSetUpTile: (type: 'spotify' | 'discord' | 'homeAssistant') => void;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
 }) {
-  const [activePane, setActivePane] = useState('visualizer');
+  const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
@@ -310,7 +325,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-accent', label: 'Accent theme',
-          hint: accentLinked ? `Theme-linked — colors come from "${trackTitle}"` : 'Manual palette',
+          hint: !accentLinked ? 'Manual palette' : trackTitle ? `Theme-linked — colors come from "${trackTitle}"` : 'Theme-linked — follows the current song',
           control: (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ display: 'flex', gap: 4 }}>
@@ -385,6 +400,11 @@ export function SettingsWindow({
           control: <Toggle checked={v.autoHideTopBar} onChange={(c) => set('autoHideTopBar', c)} accent={accent} />,
         },
         {
+          id: 'appearance-fullscreen', label: 'Fullscreen',
+          hint: 'Fill this monitor, taskbar included — F11 does the same from anywhere',
+          control: <Toggle checked={fullscreen} onChange={onToggleFullscreen} accent={accent} />,
+        },
+        {
           id: 'appearance-streamer', label: 'Streamer mode',
           hint: "Hides maps and location details so screenshares can't reveal where you are",
           control: <Toggle checked={v.streamerMode} onChange={(c) => set('streamerMode', c)} accent={accent} />,
@@ -395,20 +415,20 @@ export function SettingsWindow({
       id: 'tiles', icon: '⊞', title: 'Tiles',
       rows: [
         {
-          id: 'content-library', label: 'Content library',
-          hint: 'Add and remove tiles and visualizers for the active profile from one place — search, categories, and explicit per-item controls.',
-          control: <SettingsButton label="Open content library →" onClick={() => onOpenContentLibrary?.()} accent={accent} />,
-        },
-        {
-          id: 'market', label: 'Market',
-          hint: 'Browse the marketplace full-screen — shelves, filters, sorting, and a detail page per bundle. Installing and removing what you already have stays in the content library.',
-          control: <SettingsButton label="Open market →" onClick={() => onOpenMarket?.()} accent={accent} />,
+          id: 'content-library', label: 'Library',
+          hint: 'Everything you have: add tiles to this profile, update, hide or restore them.',
+          control: <SettingsButton label="Open the library →" onClick={() => onOpenContentLibrary?.()} accent={accent} />,
         },
       ],
     },
     {
       id: 'marketplace', icon: '⇄', title: 'Marketplace',
       rows: [
+        {
+          id: 'market', label: 'Marketplace',
+          hint: 'Find new tiles, visualizers and presets. What you already have is in the Library.',
+          control: <SettingsButton label="Open the marketplace →" onClick={() => onOpenMarket?.()} accent={accent} />,
+        },
         {
           id: 'marketplace-community', label: 'Community',
           hint: 'Creators, the forum and the shoutbox.',
@@ -423,6 +443,26 @@ export function SettingsWindow({
           id: 'marketplace-server', label: 'Server & signing key', stacked: true,
           hint: 'The app ships pointed at the official marketplace. To use your own server, enter its URL and the signing public key it prints on startup — the app verifies the index signature and every bundle’s checksum before installing.',
           control: <MarketplaceServerEditor accent={accent} />,
+        },
+      ],
+    },
+    {
+      id: 'accounts', icon: '⚿', title: 'Accounts',
+      rows: [
+        {
+          id: 'account-spotify', label: 'Spotify',
+          hint: 'Shows your queue and lets you pick songs. Connect it in the Now playing tile, under Up next',
+          control: <SpotifyAccount onOpen={() => onSetUpTile('spotify')} accent={accent} />,
+        },
+        {
+          id: 'account-discord', label: 'Discord',
+          hint: 'Voice channel and server list. Connect it in the Discord tile',
+          control: <DiscordAccount onOpen={() => onSetUpTile('discord')} accent={accent} />,
+        },
+        {
+          id: 'account-homeassistant', label: 'Home Assistant',
+          hint: 'Lights, switches and scenes. Connect it in the Smart home tile',
+          control: <HomeAssistantAccount onOpen={() => onSetUpTile('homeAssistant')} accent={accent} />,
         },
       ],
     },
@@ -568,6 +608,7 @@ export function SettingsWindow({
               bookmarks={v.videoBookmarks}
               setEnabled={(x) => set('videoEnabled', x)}
               setBookmarks={(next) => set('videoBookmarks', next)}
+              onRestoreDefaults={onRestoreBookmarks}
               accent={accent}
             />
           ),
@@ -632,14 +673,8 @@ export function SettingsWindow({
   ];
   const panes = isPhone ? phonePanes(allPanes) : allPanes;
 
-  const q = query.trim().toLowerCase();
-  const searching = q.length > 0;
-  const matches = (row: RowDef) => `${row.label} ${row.hint ?? ''}`.toLowerCase().includes(q);
-  const filtered = searching
-    ? panes
-        .map((p) => ({ pane: p, rows: p.rows.filter(matches) }))
-        .filter((g) => g.rows.length > 0)
-    : [];
+  const searching = query.trim().length > 0;
+  const filtered = searchSettings<RowDef, PaneDef>(panes, query);
   const current = panes.find((p) => p.id === activePane) ?? panes[0]!;
 
   return (
@@ -740,7 +775,8 @@ export function SettingsWindow({
             {searching ? (
               filtered.length === 0 ? (
                 <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)', padding: '20px 0' }}>
-                  No settings match "{query.trim()}"
+                  <div style={{ marginBottom: 12 }}>No settings match "{query.trim()}"</div>
+                  <SettingsButton label={`Search tiles and visualizers for “${query.trim()}” →`} onClick={() => onSearchLibrary(query.trim())} accent={accent} />
                 </div>
               ) : (
                 filtered.map((g, gi) => (
@@ -779,6 +815,7 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
  *  audio/weather state) — on the phone they would either do nothing or change
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
 const PC_ONLY_ROWS = new Set([
+  'appearance-fullscreen', 'account-spotify', 'account-discord', 'account-homeassistant',
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
@@ -788,6 +825,33 @@ export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[
   return panes
     .map((p) => ({ ...p, rows: p.rows.filter((r) => !PC_ONLY_ROWS.has(r.id)) }))
     .filter((p) => p.rows.length > 0);
+}
+
+/** One account's state, with the way to the tile that holds its sign-in. */
+function AccountControl({ connected, onOpen, accent }: { connected: boolean; onOpen: () => void; accent: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <span style={{ fontSize: 10.5, fontFamily: MONO, color: connected ? '#22c55e' : 'rgba(255,255,255,0.4)' }}>
+        {connected ? 'Connected' : 'Not connected'}
+      </span>
+      <SettingsButton label={connected ? 'Show tile' : 'Set up'} onClick={onOpen} accent={accent} />
+    </div>
+  );
+}
+
+function SpotifyAccount(props: { onOpen: () => void; accent: string }) {
+  const { state } = useSpotify();
+  return <AccountControl connected={state.connected && !state.needs_reauth} {...props} />;
+}
+
+function DiscordAccount(props: { onOpen: () => void; accent: string }) {
+  const { state } = useDiscord();
+  return <AccountControl connected={state.connected} {...props} />;
+}
+
+function HomeAssistantAccount(props: { onOpen: () => void; accent: string }) {
+  const { value: token } = useSecret('ha_token', { legacyLocalStorageKey: '2mh.ha.token' });
+  return <AccountControl connected={!!token && !!getStoredUrl()} {...props} />;
 }
 
 function PaneHeading({ icon, title }: { icon: string; title: string }) {
@@ -1151,7 +1215,7 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
         />
       </div>
       {error && <div style={{ color: '#fb7185', fontSize: 11 }}>{error}</div>}
-      {saved && !error && <div style={{ color: accent, fontSize: 11 }}>Saved — reopen the content library to reload.</div>}
+      {saved && !error && <div style={{ color: accent, fontSize: 11 }}>Saved — reopen the library to reload.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <SettingsButton label="Save" onClick={save} accent={accent} />
         {!isDefaultServer() && <SettingsButton label="Use official server" onClick={reset} />}
@@ -1198,7 +1262,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <span>Current</span>
-        <span style={{ fontFamily: MONO, fontSize: 10.5, color: accent }}>{redactLocation(current.label, streamer)}</span>
+        <span style={{ fontFamily: MONO, fontSize: 10.5, color: accent }}>{isPlaceholderLocation(current) ? 'Not set' : redactLocation(current.label, streamer)}</span>
       </div>
       <input
         type="text" value={streamer ? REDACTED_TEXT : query}
@@ -1257,11 +1321,12 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
 
 const BOOKMARK_PALETTE = ['#fb7185', '#60a5fa', '#a78bfa', '#facc15', '#7cf5d4', '#fb923c', '#22c55e', '#ec4899'];
 
-function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent }: {
+function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, onRestoreDefaults, accent }: {
   enabled: boolean;
   bookmarks: Bookmark[];
   setEnabled: (v: boolean) => void;
   setBookmarks: (next: Bookmark[]) => void;
+  onRestoreDefaults: () => void;
   accent: string;
 }) {
   const [draftName, setDraftName] = useState('');
@@ -1287,7 +1352,6 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
     setDraftName(''); setDraftUrl(''); setDraftLetters('');
   };
   const remove = (id: string) => setBookmarks(bookmarks.filter((b) => b.id !== id));
-  const restore = () => setBookmarks(defaultBookmarks());
 
   const canEnable = bookmarks.length > 0;
   const canAdd = !!draftName.trim() && !!draftUrl.trim() && /^https?:\/\//i.test(draftUrl.trim());
@@ -1381,7 +1445,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
         </div>
       </div>
       <button
-        onClick={restore}
+        onClick={onRestoreDefaults}
         style={{
           fontSize: 10.5, color: 'rgba(255,255,255,0.45)', background: 'transparent',
           border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',

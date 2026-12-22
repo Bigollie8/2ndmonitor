@@ -19,7 +19,6 @@ import {
   rectsOverlap,
   addInstance,
   removeInstance,
-  removeTilesOfType,
   updateInstance,
   remapRetiredTileType,
   repairPileTiles,
@@ -28,11 +27,13 @@ import {
   nudgeStep,
   renderRectFrac,
 } from './state/layout';
-import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
+import { seedStarterProfiles, withStarterExtras, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
 import { topOverlay, type OverlayKind } from './state/overlays';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
+import { isPlaceholderLocation, PLACEHOLDER_LOCATION } from './state/weatherLocation';
+import { CityPrompt } from './components/CityPrompt';
 import { isBundleTile, bundleIdOf } from './tiles/tileRegistry';
 import { useTileCatalog } from './tiles/useTileCatalog';
 import type { Track, Profile, AccentTheme, VizMode, Density, Todo, WeatherLocation } from './types';
@@ -43,13 +44,13 @@ import {
   type PomodoroSettings,
 } from './state/pomodoro';
 import { DEFAULT_PET_STATE, type PetState } from './state/pet';
-import { TRACKS, ACCENT_PALETTES } from './data';
+import { IDLE_ACCENTS, ACCENT_PALETTES } from './data';
 import { DEFAULT_AUTOMATION, parseAutomation, type ProfileAutomation } from './state/profileAutomation';
 import { useProfileAutomation } from './state/useProfileAutomation';
 import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
 import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
-import { useTweaks } from './state/useTweaks';
+import { flushTweaks, useTweaks } from './state/useTweaks';
 import { planImport, storedProblem, type ImportPlan } from './state/settingsImport';
 import { createBackup, createBackupQuietly } from './state/settingsBackups';
 import { mergeSetupTiles } from './state/profileIO';
@@ -69,6 +70,11 @@ import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { PhoneDashboard } from './phone/PhoneDashboard';
 import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
+import { WhatsNewCard } from './components/WhatsNewCard';
+import { CloseChoiceDialog } from './components/CloseChoiceDialog';
+import { UndoToast, type UndoOffer } from './components/UndoToast';
+import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
+import { withoutRemoval } from './state/removedContent';
 import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
@@ -89,14 +95,16 @@ import {
   bundleIdOf as vizBundleIdOf,
   isBundleMode as isVizBundleMode,
 } from './state/contentRegistry';
+import { TILE_META } from './state/tileMeta';
 import { markSeedSettled } from './state/seedStatus';
-import { catalogKey } from './state/catalog';
+import { catalogKey, type CatalogKind } from './state/catalog';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
   SpotifyTile, MusicPlayerTile, MusicQueueTile, MusicLyricsTile, NotesTile,
-  SysMonTile,
+  SysMonTile, HFTile,
 } from './components/tiles';
 import { EditModeOverlay } from './components/edit';
+import { EmptyCanvas } from './components/EmptyCanvas';
 import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
@@ -110,6 +118,12 @@ import { parseStreamDeckConfig } from './state/actions';
 // './components/tiles' (Spotify/Notes/Sysmon — entangled with boot), VizHero,
 // TileFrame, EditModeOverlay, ContentLibrary, ProfileSwitcher, Onboarding,
 // SettingsWindow (see imports above/below).
+/** Tiles that show a place, and so have nothing true to show without a city.
+ *  The forecast tile is not here: its clock works anyway, so it asks itself. */
+const NEEDS_CITY: ReadonlySet<TileType> = new Set<TileType>([
+  'weatherRadar', 'sun', 'aurora', 'airQuality', 'iss', 'pollen', 'lightning', 'aircraft',
+]);
+
 const VizGallery = lazy(() => import('./components/viz-gallery').then((m) => ({ default: m.VizGallery })));
 const ClaudeCodeTile = lazy(() => import('./components/claude-tile').then((m) => ({ default: m.ClaudeCodeTile })));
 const DiscordTile = lazy(() => import('./components/discord-tile').then((m) => ({ default: m.DiscordTile })));
@@ -211,6 +225,9 @@ interface TweakState extends Record<string, unknown> {
   /** When true, the window close button hides to the system tray instead of
    *  quitting the app. Quit is then only available from the tray menu. */
   closeToTray: boolean;
+  /** True once the user has said what closing the window should do — see
+   *  CloseChoiceDialog. */
+  closeChoiceMade: boolean;
   /** Discord Rich Presence (0.9.13): publish 2ndMonitor + now-playing on
    *  the user's Discord profile over the existing RPC session. */
   discordRichPresence: boolean;
@@ -314,12 +331,13 @@ const TWEAK_DEFAULTS: TweakState = {
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
+  closeChoiceMade: false,
   discordRichPresence: true,
   glassEnabled: false,
   glassStrength: DEFAULT_GLASS_STRENGTH,
   surfaceTheme: 'default',
   todos: [],
-  weatherLocation: { label: 'Knoxville, TN', lat: 35.9606, lon: -83.9207 },
+  weatherLocation: PLACEHOLDER_LOCATION,
   pomodoro: {
     state: { ...DEFAULT_POMODORO_STATE },
     settings: { ...DEFAULT_POMODORO_SETTINGS },
@@ -604,7 +622,6 @@ export default function App() {
       setShowOnboarding(true);
     }
   }, [tweaksHydrated, t.onboardingDone, t.profiles.length, t.activeProfileId]);
-  const [manualTrack, setManualTrack] = useState<Track>(TRACKS[0]!);
   const [editMode, setEditMode] = useState(false);
 
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -615,7 +632,13 @@ export default function App() {
   const [showBackups, setShowBackups] = useState(false);
   /** Everything as it was before the last import or restore, while its Undo is on offer. */
   const [settingsUndo, setSettingsUndo] = useState<{ label: string; before: TweakState; at: number } | null>(null);
+  // Which category Settings opens on; undefined = its default.
+  const [settingsPane, setSettingsPane] = useState<string | undefined>(undefined);
+  useEffect(() => { if (!showSettings) setSettingsPane(undefined); }, [showSettings]);
   const [showContentLibrary, setShowContentLibrary] = useState(false);
+  // Text a Settings search handed over to the library. Cleared on close.
+  const [librarySearch, setLibrarySearch] = useState('');
+  useEffect(() => { if (!showContentLibrary) setLibrarySearch(''); }, [showContentLibrary]);
   // Market v2's full-bleed store. Deliberately one boolean beside the Content
   // Library's — the store is a sibling surface, not a mode of that modal.
   const [showMarket, setShowMarket] = useState(false);
@@ -659,13 +682,21 @@ export default function App() {
       .catch(() => { if (!cancelled) setIsStaff(false); });
     return () => { cancelled = true; };
   }, []);
-  // Set when the Store was opened by a "browse presets" action rather than
-  // plainly — the MilkDrop picker's button. That is a BROWSE action, so it
-  // opens the Store filtered to presets; it only ever lived in the old
-  // catalog modal because that modal was also the browser. Reset on close so
-  // the next plain open starts at Discover.
-  const [marketPresets, setMarketPresets] = useState(false);
+  // Set when the Store was opened from something of one kind — the MilkDrop
+  // picker, the visualizer gallery, a filtered Library — so it opens filtered
+  // to that kind. Reset on close so the next plain open starts at Discover.
+  const [marketKind, setMarketKind] = useState<CatalogKind | null>(null);
+  const openMarket = (kind: CatalogKind | null = null) => { setMarketKind(kind); setShowMarket(true); };
   const [showShortcuts, setShowShortcuts] = useState(false);
+  // One undo on offer at a time (Hide in the Library, a deleted profile,
+  // restored bookmarks). Its closure must read live state, not the state from
+  // when the offer was made.
+  const [undoOffer, setUndoOffer] = useState<UndoOffer | null>(null);
+  // Both undo notices sit in the same spot, so the newer one replaces the other.
+  const offerUndo = (offer: UndoOffer) => { setSettingsUndo(null); setUndoOffer(offer); };
+  const offerSettingsUndo = (undo: NonNullable<typeof settingsUndo>) => { setUndoOffer(null); setSettingsUndo(undo); };
+  const liveTweaksRef = useRef(t);
+  liveTweaksRef.current = t;
   // Auto-hide top bar (0.6.7 §3). `topBarRevealed` is true while the pointer
   // is holding the bar open — set on reveal-strip or bar pointerenter,
   // cleared on bar pointerleave.
@@ -683,16 +714,15 @@ export default function App() {
   const { entries: tileCatalog, loaded: tileCatalogLoaded } = useTileCatalog(t.catalogRemoved);
   const spectrumRef = useSpectrumRef();
   const { track: livePlaying, playback: livePlayback, sourceAppId: liveSourceAppId } = useNowPlaying();
-  // Real GSMTC track wins when it's available; otherwise the user's manual
-  // selection from the "Up next" list (or the initial demo) drives the theme.
-  const track: Track = livePlaying ?? manualTrack;
-  const setTrack = setManualTrack;
+  // null until something actually plays in this run — every consumer shows its
+  // own empty state rather than a made-up song.
+  const track: Track | null = livePlaying;
 
   // ?? auto: a persisted accentTheme the map doesn't know (corrupt save, or
   // a downgrade from a version that had more palettes) must not crash boot.
   const palette = ACCENT_PALETTES[t.accentTheme] ?? ACCENT_PALETTES.auto;
-  const accent = palette.accent ?? track.accent;
-  const accent2 = palette.accent2 ?? track.accent2;
+  const accent = palette.accent ?? track?.accent ?? IDLE_ACCENTS.accent;
+  const accent2 = palette.accent2 ?? track?.accent2 ?? IDLE_ACCENTS.accent2;
   const accentLinked = t.accentTheme === 'auto';
 
   // ── Discord Rich Presence (0.9.13) ─────────────────────────────────────
@@ -704,7 +734,7 @@ export default function App() {
   useEffect(() => {
     // The PC's Discord status belongs to the desktop, not to a phone viewing it.
     if (isPhone) return;
-    const playing = livePlayback?.playing === true && !!track.title;
+    const playing = livePlayback?.playing === true && !!track?.title;
     const key = !t.discordRichPresence ? 'off' : playing ? `p|${track.title}|${track.artist}` : 'idle';
     if (key === richPresenceKeyRef.current) return;
     richPresenceKeyRef.current = key;
@@ -728,7 +758,7 @@ export default function App() {
     }, 1500);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t.discordRichPresence, track.title, track.artist, livePlayback?.playing]);
+  }, [t.discordRichPresence, track?.title, track?.artist, livePlayback?.playing]);
   const vizAccent  = t.vizColorOverride.enabled ? t.vizColorOverride.accent  : accent;
   const vizAccent2 = t.vizColorOverride.enabled ? t.vizColorOverride.accent2 : accent2;
 
@@ -739,17 +769,18 @@ export default function App() {
 
   // Theme-sync toast: when the accent follows the track ("auto" theme) and the
   // track title changes, announce it for 2 seconds. Skips the initial mount
-  // (prev === null) so app launch doesn't toast. Timer is cleared on re-fire
+  // and the first song after silence (prev === null). Timer is cleared on re-fire
   // and unmount via the effect cleanup.
   const prevToastTitleRef = useRef<string | null>(null);
   useEffect(() => {
     const prev = prevToastTitleRef.current;
-    prevToastTitleRef.current = track.title;
-    if (!accentLinked || prev === null || prev === track.title) return;
-    setThemeToast(track.title);
+    const title = track?.title ?? null;
+    prevToastTitleRef.current = title;
+    if (!accentLinked || prev === null || title === null || prev === title) return;
+    setThemeToast(title);
     const id = setTimeout(() => setThemeToast(null), 2000);
     return () => clearTimeout(id);
-  }, [accentLinked, track.title]);
+  }, [accentLinked, track?.title]);
 
   // Perf-debug instrumentation: enable/disable the long-task observer +
   // ResizeObserver-wrap + window-resize counter as the user toggles. When off,
@@ -759,6 +790,34 @@ export default function App() {
     else perfDebug.disable();
   }, [t.perfDebug]);
   useDisplayRateSampler(t.perfDebug);
+
+  // The close-to-tray question, asked once. 'closing' holds up the X button;
+  // 'returned' explains a window that already hid itself.
+  const [closeChoice, setCloseChoice] = useState<'closing' | 'returned' | null>(null);
+  const cancelCloseChoice = useCallback(() => setCloseChoice(null), []);
+  const closeWindow = async () => {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      await getCurrentWindow().close();
+    } catch { /* browser dev */ }
+  };
+  const answerCloseChoice = async (keep: boolean) => {
+    const closing = closeChoice === 'closing';
+    setCloseChoice(null);
+    setTweak('closeToTray', keep);
+    setTweak('closeChoiceMade', true);
+    if (!closing) return;
+    if (!keep) {
+      // Quitting is an ordinary close with the tray flag off. Save first: the
+      // process is gone before the debounced write would run.
+      await flushTweaks();
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('set_close_to_tray', { enabled: false });
+      } catch { /* browser dev */ }
+    }
+    await closeWindow();
+  };
 
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
@@ -1169,7 +1228,13 @@ export default function App() {
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const off = await listen<boolean>('hub://window-visibility', (e) => setWindowHidden(!e.payload));
+        const off = await listen<boolean>('hub://window-visibility', (e) => {
+          setWindowHidden(!e.payload);
+          // Alt+F4 and the taskbar close without passing our own X button, so
+          // Rust hides the window unasked. Explain it once it is back.
+          const live = liveTweaksRef.current;
+          if (e.payload && !isPhone && live.closeToTray && !live.closeChoiceMade) setCloseChoice('returned');
+        });
         if (cancelled) { off(); return; }
         un = off;
       } catch { /* browser dev — no tauri */ }
@@ -1229,11 +1294,13 @@ export default function App() {
     // Whenever the saved location changes (including initial load from disk),
     // tell Rust so the next emit is for the right city. The weather poller is
     // PC-wide, so a phone shows the PC's location rather than moving it.
-    if (isPhone || !tweaksHydrated) return;
+    // Rust fetches nothing until the first push, so hold it until the saved
+    // city has loaded and never send the placeholder.
+    if (isPhone || !tweaksHydrated || isPlaceholderLocation(t.weatherLocation)) return;
     void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
       pushLocationToRust(t.weatherLocation),
     );
-  }, [tweaksHydrated, t.weatherLocation]);
+  }, [t.weatherLocation, tweaksHydrated]);
 
   // Phone companion (desktop side): run the commands paired phones relay
   // through this webview. See src/phone/relay.ts.
@@ -1251,7 +1318,7 @@ export default function App() {
   // key listener through a ref, so a panel missing from its deps cannot leave
   // it acting on old state (Esc ignored four panels that way).
   const openPanel = topOverlay({
-    settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    closeChoice: closeChoice !== null, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
     switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
     admin: showAdmin, profile: showProfile, market: showMarket,
     library: showContentLibrary, community: showCommunity,
@@ -1261,6 +1328,7 @@ export default function App() {
   /** Ends the current nudge run. A ref: every nudge re-binds the listener. */
   const nudgeIdleRef = useRef<ReturnType<typeof setTimeout>>();
   const closePanel: Record<OverlayKind, () => void> = {
+    closeChoice: cancelCloseChoice,
     settings: () => setShowSettings(false),
     onboarding: () => {
       // Esc counts as "skip setup" — without marking done, the fresh-install
@@ -1505,7 +1573,7 @@ export default function App() {
       label = `Added ${added} tile${added === 1 ? '' : 's'}${dropped ? `, ${dropped} did not fit` : ''}.`;
     }
     setImportPlan(null);
-    setSettingsUndo({ label, before: t, at: Date.now() });
+    offerSettingsUndo({ label, before: t, at: Date.now() });
   };
   // Settings → Backups. Both reject, with nothing changed, when the current
   // settings could not be copied first.
@@ -1513,7 +1581,7 @@ export default function App() {
     await createBackup('restore');
     tweaksStorage.restore(values);
     setShowBackups(false);
-    setSettingsUndo({ label: 'Backup restored.', before: t, at: Date.now() });
+    offerSettingsUndo({ label: 'Backup restored.', before: t, at: Date.now() });
   };
   const restoreProfile = async (profile: Profile) => {
     await createBackup('restore');
@@ -1521,7 +1589,7 @@ export default function App() {
       ? t.profiles.map((p) => (p.id === profile.id ? profile : p))
       : [...t.profiles, profile]);
     setShowBackups(false);
-    setSettingsUndo({ label: `Profile “${profile.name}” restored.`, before: t, at: Date.now() });
+    offerSettingsUndo({ label: `Profile “${profile.name}” restored.`, before: t, at: Date.now() });
   };
   const removeTileByType = (type: TileType) => {
     const inst = findInstance(activeOrientation.tiles, type);
@@ -1648,12 +1716,28 @@ export default function App() {
   }, [setTweak]);
   const setVizModeStable = useCallback((m: VizMode) => setTweak('vizMode', m), [setTweak]);
 
+  const needsCity = isPlaceholderLocation(t.weatherLocation);
+  const pickCity = useCallback((loc: WeatherLocation) => setTweak('weatherLocation', loc), [setTweak]);
+  // Pushing the same city again is what makes the Rust poller fetch now.
+  const retryForecast = useCallback(() => {
+    void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
+      pushLocationToRust(liveTweaksRef.current.weatherLocation));
+  }, []);
+
   const renderTile = (instance: TileInstance) => {
+    // Hydration first: the saved city must not flash as missing at launch.
+    if (needsCity && tweaksHydrated && NEEDS_CITY.has(instance.type) && !isBundleTile(instance.type)) {
+      return (
+        <HFTile title={TILE_META[instance.type].label} density={t.density} style={{ height: '100%' }}>
+          <CityPrompt accent={accent} streamer={t.streamerMode} onPick={pickCity} />
+        </HFTile>
+      );
+    }
     switch (instance.type) {
       case 'discord':
         return <DiscordTile density={t.density} accent={accent} />;
       case 'spotify':
-        return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} onPick={setTrack} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
+        return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicPlayer':
         return <MusicPlayerTile density={t.density} accent={accent} accent2={accent2} track={track} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicQueue':
@@ -1679,7 +1763,7 @@ export default function App() {
       case 'sysmon':
         return <SysMonTile density={t.density} accent={accent} accent2={accent2} tempUnit={tempUnit} />;
       case 'clock':
-        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} />;
+        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} needsCity={needsCity && tweaksHydrated} onPickCity={isPhone ? undefined : pickCity} onRetry={isPhone ? undefined : retryForecast} />;
       case 'viz':
         return (
           <VizHero
@@ -1721,7 +1805,7 @@ export default function App() {
             catalogRemoved={t.catalogRemoved}
             onOpenAudioSettings={isPhone ? undefined : () => setShowSettings(true)}
             onOpenLibrary={(rail) => {
-              if (rail === 'preset:all') { setMarketPresets(true); setShowMarket(true); }
+              if (rail === 'preset:all') openMarket('preset');
               else setShowContentLibrary(true);
             }}
           />
@@ -2035,11 +2119,18 @@ export default function App() {
           onOnboarding={() => setShowOnboarding(true)}
           onSettings={() => setShowSettings(true)}
           onProfile={() => setShowProfile(true)}
+          onMarket={() => openMarket()}
+          compact={canvas.w < 1100}
           onCommunity={() => setShowCommunity(true)}
           onAdmin={isStaff ? () => setShowAdmin(true) : undefined}
           onNotifications={() => setShowNotifications(true)}
           unread={unread}
           onShortcuts={() => setShowShortcuts(true)}
+          closeTitle={t.closeToTray ? 'Close to tray' : 'Quit'}
+          onCloseWindow={() => {
+            if (t.closeToTray && !t.closeChoiceMade) setCloseChoice('closing');
+            else void closeWindow();
+          }}
         />}
         {!isPhone && topBarHidden && (
           // 4px reveal strip (0.6.7 §3): invisible, sits at the very top edge
@@ -2092,6 +2183,25 @@ export default function App() {
             </TileFrame>
           );
         })}
+        {/* Gated on hydration so it can't flash before the saved layout loads. */}
+        {!isPhone && tweaksHydrated && t.profiles.length > 0 && activeOrientation.tiles.length === 0 && (
+          <EmptyCanvas
+            accent={accent}
+            color={activeProfile.color}
+            orientation={orientation}
+            otherHasTiles={activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.length > 0}
+            canUndo={historyAvailable.undo}
+            onAddTile={() => setShowContentLibrary(true)}
+            onUseTiles={(tiles) => updateActiveOrientation({ tiles })}
+            onCopyOther={() => updateActiveOrientation({
+              tiles: arrangeTiles(
+                activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => ({ ...structuredClone(tile), instanceId: newId() })),
+                canvas, orientation,
+              ),
+            })}
+            onUndo={() => layoutActionsRef.current('undo')}
+          />
+        )}
         {!isPhone && <BottomStatus
           accent={accent}
           onSwitcher={() => setShowSwitcher(true)}
@@ -2155,6 +2265,13 @@ export default function App() {
             activeProfileId={t.activeProfileId}
             setActiveProfileId={selectProfileManually}
             setProfiles={(next) => setProfiles(next)}
+            onDeleted={(profile, index, wasActive) => offerUndo({
+              message: `Deleted the profile “${profile.name}”`,
+              undo: () => {
+                setProfiles(reinsertProfile(liveTweaksRef.current.profiles, profile, index));
+                if (wasActive) selectProfileManually(profile.id);
+              },
+            })}
             orientation={orientation}
             onClose={() => setShowSwitcher(false)}
           />
@@ -2201,6 +2318,10 @@ export default function App() {
                 setProfiles(t.profiles.map(profile => {
                   if (profile.id !== targetId) return profile;
                   const add = (orient: Orientation) => {
+                    // An untouched starter re-flows to give them a slot; a
+                    // layout the user arranged only gets free space filled.
+                    const reflowed = withStarterExtras(profile[orient].tiles, orient, result.integrations ?? []);
+                    if (reflowed) return { tiles: reflowed };
                     let tiles = profile[orient].tiles;
                     const size = orient === 'portrait' ? { w: 1440, h: 2560 } : { w: 2560, h: 1440 };
                     const defaults = orient === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
@@ -2233,6 +2354,7 @@ export default function App() {
               smoothing={t.vizSmoothing}
               onPick={(m) => setTweak('vizMode', m)}
               onClose={() => setShowGallery(false)}
+              onGetMore={() => { setShowGallery(false); openMarket('visualizer'); }}
               catalogRemoved={t.catalogRemoved}
             />
           </Suspense>
@@ -2244,15 +2366,26 @@ export default function App() {
             accent={accent}
             catalogRemoved={t.catalogRemoved}
             setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
-            onRemoveTileInstances={(type) => setProfiles(t.profiles.map((p) => ({
-              ...p,
-              landscape: { tiles: removeTilesOfType(p.landscape.tiles, type) },
-              portrait: { tiles: removeTilesOfType(p.portrait.tiles, type) },
-              ...(p.phone ? { phone: { tiles: p.phone.tiles.filter((pt) => pt.type !== type) } } : {}),
-            })))}
+            placedIn={(type) => profilesUsing(t.profiles, type)}
+            onRemoveTileInstances={(type) => {
+              const { profiles, removed } = stripTileType(liveTweaksRef.current.profiles, type);
+              if (removed.length) setProfiles(profiles);
+              // A bundle's folder is deleted too, so putting the tiles back
+              // would leave empty frames — only built-ins can be undone here.
+              if (isBundleTile(type)) return;
+              offerUndo({
+                message: `${TILE_META[type].label} hidden${removed.length ? ' and removed from your profiles' : ''}`,
+                undo: () => {
+                  setTweak('catalogRemoved', withoutRemoval(liveTweaksRef.current.catalogRemoved, catalogKey('tile', type)));
+                  if (removed.length) setProfiles(reinsertTiles(liveTweaksRef.current.profiles, removed));
+                },
+              });
+            }}
             onAddTileInstance={addTileInstance}
             onVisualizerRemoved={onVisualizerRemoved}
             onClose={() => setShowContentLibrary(false)}
+            initialQuery={librarySearch}
+            onGetMore={(kind) => { setShowContentLibrary(false); openMarket(kind); }}
           />
           </ErrorBoundary>
         )}
@@ -2260,7 +2393,7 @@ export default function App() {
           // Guarded (0.8.5): these overlays are lazy behind `fallback={null}`,
           // so before this a throw inside one unmounted the whole React tree
           // and the app simply went black with no message.
-          <ErrorBoundary surface="Marketplace" onClose={() => { setShowMarket(false); setMarketPresets(false); }}>
+          <ErrorBoundary surface="Marketplace" onClose={() => { setShowMarket(false); setMarketKind(null); }}>
           <Suspense fallback={null}>
             <MarketView
               accent={accent}
@@ -2268,11 +2401,11 @@ export default function App() {
               spectrumRef={spectrumRef}
               catalogRemoved={t.catalogRemoved}
               setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
-              initialFacets={marketPresets ? { tags: [], kind: 'preset' } : undefined}
-              onClose={() => { setShowMarket(false); setMarketPresets(false); }}
-              onOpenLibrary={() => { setShowMarket(false); setMarketPresets(false); setShowContentLibrary(true); }}
-              onOpenProfile={() => { setShowMarket(false); setMarketPresets(false); setShowProfile(true); }}
-              onOpenCommunity={() => { setShowMarket(false); setMarketPresets(false); setShowCommunity(true); }}
+              initialFacets={marketKind ? { tags: [], kind: marketKind } : undefined}
+              onClose={() => { setShowMarket(false); setMarketKind(null); }}
+              onOpenLibrary={() => { setShowMarket(false); setMarketKind(null); setShowContentLibrary(true); }}
+              onOpenProfile={() => { setShowMarket(false); setMarketKind(null); setShowProfile(true); }}
+              onOpenCommunity={() => { setShowMarket(false); setMarketKind(null); setShowCommunity(true); }}
               initialCreator={marketCreator}
               onCreatorConsumed={() => setMarketCreator(null)}
             />
@@ -2366,11 +2499,12 @@ export default function App() {
               if (reclamped !== t.profiles) setProfiles(reclamped);
             }
             setTweak(key, value as unknown as TweakState[typeof key]);
+            if (key === 'closeToTray') setTweak('closeChoiceMade', true);
           }}
           accent={accent}
           accent2={accent2}
           accentLinked={accentLinked}
-          trackTitle={track.title}
+          trackTitle={track?.title ?? null}
           onOpenContentLibrary={() => { setShowSettings(false); setShowContentLibrary(true); }}
           onOpenMarket={() => { setShowSettings(false); setShowMarket(true); }}
           onOpenProfile={() => { setShowSettings(false); setShowProfile(true); }}
@@ -2379,6 +2513,19 @@ export default function App() {
           // Close Settings and drop into edit mode so the empty canvas lands
           // with the "+ Add tile" picker one click away.
           onResetLayout={() => { resetLayout(); setShowSettings(false); setEditMode(true); }}
+          onRestoreBookmarks={() => {
+            const previous = t.videoBookmarks;
+            const defaults = defaultBookmarks();
+            setTweak('videoBookmarks', defaults);
+            offerUndo({
+              message: 'Bookmarks replaced with the defaults',
+              // Keep anything added since; drop only what the restore put in.
+              undo: () => setTweak('videoBookmarks', [
+                ...previous,
+                ...liveTweaksRef.current.videoBookmarks.filter((b) => ![...previous, ...defaults].some((x) => x.id === b.id)),
+              ]),
+            });
+          }}
           onExportSettings={async () => {
             try {
               const { invoke } = await import('@tauri-apps/api/core');
@@ -2398,6 +2545,11 @@ export default function App() {
           }}
           onOpenBackups={() => setShowBackups(true)}
           onClose={() => setShowSettings(false)}
+          initialPane={settingsPane}
+          onSearchLibrary={(query) => { setShowSettings(false); setLibrarySearch(query); setShowContentLibrary(true); }}
+          onSetUpTile={(type) => { setShowSettings(false); addTileByType(type); }}
+          fullscreen={isFullscreen}
+          onToggleFullscreen={() => void toggleFullscreen()}
         />
         </ErrorBoundary>
       )}
@@ -2434,12 +2586,33 @@ export default function App() {
       {t.perfDebug && <PerfDebugHUD />}
       {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={() => setF11Report(null)} />}
 
+      {closeChoice && (
+        <CloseChoiceDialog
+          accent={accent}
+          returned={closeChoice === 'returned'}
+          onKeep={() => void answerCloseChoice(true)}
+          onQuit={() => void answerCloseChoice(false)}
+          onCancel={cancelCloseChoice}
+        />
+      )}
+      {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
       <UpdateToast accent={accent} />
+      {!isPhone && tweaksHydrated && (
+        <WhatsNewCard
+          accent={accent}
+          existingUser={t.onboardingDone}
+          onOpen={(target) => {
+            if (target === 'marketplace') { openMarket(); return; }
+            setSettingsPane(target.settings);
+            setShowSettings(true);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
@@ -2457,6 +2630,10 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   /** Your marketplace identity. In the top bar rather than behind Settings:
    *  it is a place you go, not a preference you configure. */
   onProfile: () => void;
+  /** The store. The only bar button with words, because it is the one people
+   *  go looking for; narrow windows keep just the glyph. */
+  onMarket: () => void;
+  compact: boolean;
   /** The community home — same reasoning. */
   onCommunity: () => void;
   /** The staff panel. Undefined for everyone who is not staff, so the
@@ -2479,6 +2656,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
    *  App omits it entirely when the auto-hide feature is off, since the
    *  pin decision is irrelevant then — see the call site in App(). */
   onMenuOpenChange?: (open: boolean) => void;
+  /** What the X will do, for its tooltip. */
+  closeTitle: string;
+  onCloseWindow: () => void;
 }) {
   const visibleProfiles = profiles.slice(0, 4);
   const overflow = Math.max(0, profiles.length - visibleProfiles.length);
@@ -2558,7 +2738,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         position: 'absolute', top: 0, left: 0, right: 0, height: 56,
         background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
         borderBottom: '1px solid var(--hairline, rgba(255,255,255,0.05))',
-        display: 'flex', alignItems: 'center', padding: '0 18px', gap: 16, zIndex: 10,
+        display: 'flex', alignItems: 'center', padding: '0 18px', gap: compact ? 8 : 16, zIndex: 10,
         transform: hidden ? 'translateY(-100%)' : 'translateY(0)',
         transition: 'transform 150ms ease',
       }}
@@ -2636,6 +2816,11 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         >⚔</button>
       )}
       <button
+        onClick={onMarket}
+        title="Marketplace — new tiles, visualizers and presets"
+        style={{ ...ghostButton, padding: compact ? '5px 9px' : '5px 10px', whiteSpace: 'nowrap' }}
+      >⇄{compact ? '' : ' Marketplace'}</button>
+      <button
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"
         style={{ ...ghostButton, padding: '5px 9px' }}
@@ -2687,7 +2872,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           </div>
         )}
       </div>
-      {!IS_MAC && <WindowControls />}
+      {!IS_MAC && <WindowControls closeTitle={closeTitle} onClose={onCloseWindow} />}
     </div>
   );
 }
@@ -2697,7 +2882,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
  *  / close the OS used to draw, styled like the rest of the bar. Close goes
  *  through the normal close-request path, so close-to-tray keeps working.
  *  The maximize glyph tracks real window state via onResized. */
-function WindowControls() {
+function WindowControls({ closeTitle, onClose }: { closeTitle: string; onClose: () => void }) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -2721,7 +2906,7 @@ function WindowControls() {
     return () => { cancelled = true; un?.(); };
   }, []);
 
-  const act = (fn: 'minimize' | 'toggleMaximize' | 'close') => async () => {
+  const act = (fn: 'minimize' | 'toggleMaximize') => async () => {
     try {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       await getCurrentWindow()[fn]();
@@ -2754,8 +2939,8 @@ function WindowControls() {
         {...hover('rgba(255,255,255,0.08)', '#fff')}
       >{maximized ? '❐' : '☐'}</button>
       <button
-        title="Close"
-        onClick={act('close')}
+        title={closeTitle}
+        onClick={onClose}
         style={base}
         {...hover('rgba(239,68,68,0.85)', '#fff')}
       >✕</button>
