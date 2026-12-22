@@ -16,6 +16,7 @@ import {
 import type { AudioSource } from '../state/audioSource';
 import { MAX_AUDIO_APPS, toggleAppInSource } from '../state/audioSource';
 import { Slider } from './Slider';
+import { useCapabilities, whyMissing } from '../state/capabilities';
 
 export function AudioMixerTile({
   density, accent, accent2, spectrumRef, audioSource, onSetAudioSource,
@@ -41,6 +42,9 @@ export function AudioMixerTile({
   const master = state?.master ?? null;
   const sessions = state?.sessions ?? [];
   const devices = state?.devices ?? [];
+  const noAppVolume = whyMissing(useCapabilities(), 'perAppVolume');
+  // An output is there but has no volume of its own (most HDMI displays).
+  const fixedVolume = !master && devices.some((d) => d.is_default);
 
   // Tell the Rust worker someone is actually looking: the 1Hz COM
   // device/session enumeration only runs while a mixer tile is mounted.
@@ -62,10 +66,11 @@ export function AudioMixerTile({
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <MasterRow master={master} accent={accent} accent2={accent2} spectrumRef={spectrumRef} />
+        <MasterRow master={master} fixedVolume={fixedVolume} accent={accent} accent2={accent2} spectrumRef={spectrumRef} />
         <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }} />
         <SessionList
           sessions={sessions}
+          noAppVolume={noAppVolume}
           accent={accent}
           accent2={accent2}
           audioSource={audioSource}
@@ -286,8 +291,9 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
 }
 
 function MasterRow({
-  master, accent, accent2, spectrumRef,
+  master, fixedVolume, accent, accent2, spectrumRef,
 }: {
+  fixedVolume: boolean;
   master: { volume: number; mute: boolean; device_name: string } | null;
   accent: string;
   accent2: string;
@@ -340,7 +346,7 @@ function MasterRow({
           textTransform: 'uppercase', fontWeight: 600, marginBottom: 4,
           display: 'flex', justifyContent: 'space-between',
         }}>
-          <span>Master</span>
+          <span>{fixedVolume ? 'Master · this output has no volume control' : 'Master'}</span>
           <span style={{ fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'rgba(255,255,255,0.85)' }}>
             {master ? `${Math.round((master.mute ? 0 : master.volume) * 100)}%` : '—'}
           </span>
@@ -361,8 +367,10 @@ function MasterRow({
 }
 
 function SessionList({
-  sessions, accent, accent2, audioSource, onSetAudioSource,
+  sessions, noAppVolume, accent, accent2, audioSource, onSetAudioSource,
 }: {
+  /** Why the apps are listed without a slider, or null when they have one. */
+  noAppVolume: string | null;
   sessions: { pid: number; name: string; volume: number; mute: boolean; is_system_sounds: boolean; icon: string | null; exe: string | null }[];
   accent: string;
   accent2: string;
@@ -375,7 +383,7 @@ function SessionList({
         flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
         color: 'var(--text-muted)', fontSize: 11, padding: 16, textAlign: 'center',
       }}>
-        No apps playing audio
+        {noAppVolume ?? 'No apps playing audio'}
       </div>
     );
   }
@@ -385,19 +393,24 @@ function SessionList({
         <SessionRow
           key={s.pid + ':' + s.name}
           session={s}
+          adjustable={!noAppVolume}
           accent={accent}
           accent2={accent2}
           audioSource={audioSource}
           onSetAudioSource={onSetAudioSource}
         />
       ))}
+      {noAppVolume && (
+        <div style={{ padding: '4px 8px', fontSize: 10, color: 'var(--text-muted)' }}>{noAppVolume}</div>
+      )}
     </div>
   );
 }
 
 function SessionRow({
-  session, accent, accent2, audioSource, onSetAudioSource,
+  session, adjustable, accent, accent2, audioSource, onSetAudioSource,
 }: {
+  adjustable: boolean;
   session: { pid: number; name: string; volume: number; mute: boolean; is_system_sounds: boolean; icon: string | null; exe: string | null };
   accent: string;
   accent2: string;
@@ -427,14 +440,14 @@ function SessionRow({
           }}>
             {displayName}
           </span>
-          <span style={{
+          {adjustable && <span style={{
             fontSize: 10, color: 'var(--text-muted)',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0,
           }}>
             {Math.round((session.mute ? 0 : session.volume) * 100)}%
-          </span>
+          </span>}
         </div>
-        <Slider
+        {adjustable && <Slider
           label={`${displayName} volume`}
           value={session.volume}
           disabled={false}
@@ -442,7 +455,7 @@ function SessionRow({
           accent={accent}
           accent2={accent2}
           onCommit={(v) => mixerControls.setSessionVolume(session.pid, v)}
-        />
+        />}
       </div>
       {exe != null && (
         <SourceButton
@@ -453,13 +466,13 @@ function SessionRow({
           onToggle={() => onSetAudioSource(toggleAppInSource(audioSource, exe))}
         />
       )}
-      <MuteButton
+      {adjustable && <MuteButton
         name={displayName}
         muted={session.mute}
         disabled={false}
         accent={accent}
         onToggle={() => mixerControls.setSessionMute(session.pid, !session.mute)}
-      />
+      />}
     </div>
   );
 }
