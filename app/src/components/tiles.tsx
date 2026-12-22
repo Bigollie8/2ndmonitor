@@ -385,7 +385,7 @@ function MediaTransportRow({ playback, compact, bare }: {
 }
 
 /** Live size of an element, for layouts that depend on the room they get. */
-function useElementSize() {
+export function useElementSize() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {

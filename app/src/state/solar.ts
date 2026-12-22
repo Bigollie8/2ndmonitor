@@ -121,6 +121,20 @@ export function solarTimes(lat: number, lon: number, date: Date): SolarTimes {
   };
 }
 
+/** The sun's altitude in degrees at any moment of the solar day containing
+ *  `date`, from the same declination and noon solarTimes uses, so it crosses
+ *  -0.833 exactly at that day's sunrise and sunset. */
+export function sunAltitude(lat: number, lon: number, date: Date): { noon: number; altitudeAt: (ms: number) => number } {
+  const { Jtransit, delta } = solarBasics(new Date(`${solarDayKey(lon, date)}T12:00:00Z`), lon);
+  const noon = jdToDate(Jtransit).getTime();
+  const latRad = lat * Math.PI / 180;
+  return {
+    noon,
+    altitudeAt: (ms) => Math.asin(Math.sin(latRad) * Math.sin(delta)
+      + Math.cos(latRad) * Math.cos(delta) * Math.cos(((ms - noon) / 86_400_000) * 2 * Math.PI)) * 180 / Math.PI,
+  };
+}
+
 /** Determine the current sun-phase given the current time and the day's solar times.
  *  Boundaries are:
  *    night → civilTwilightStart → dawn → sunrise → morningGolden → morningGoldenEnd
