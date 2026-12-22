@@ -18,6 +18,9 @@ All notable changes to 2ndMonitor are documented here. Format follows
 - **Made for long sessions.** They lower their own detail when the graphics card
   falls behind, move less when Reduced motion is on, and fall back to a simpler
   drawing on a PC without WebGL2.
+- The Album-art backdrop no longer lays a haze over these scenes. They already
+  take their colors from the cover, so the backdrop now only tints styles drawn
+  on black, such as MilkDrop.
 - Strings looks as before for now.
 
 ### Added

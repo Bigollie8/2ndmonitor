@@ -286,7 +286,7 @@ export function SettingsWindow({
         },
         {
           id: 'viz-artbg', label: 'Album-art backdrop',
-          hint: 'Tint the visualizer with a soft blur of the current album art',
+          hint: 'Tint the visualizer with a soft blur of the current album art. Scenes that already take their colours from the cover are left as they are',
           control: <Toggle checked={v.vizArtBg} onChange={(c) => set('vizArtBg', c)} accent={accent} />,
         },
         {

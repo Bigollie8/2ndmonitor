@@ -21,7 +21,7 @@ import { PlaybackProgress } from './playback-progress';
 import { PlayButton } from './PlayButton';
 import { FlashNotice } from './FlashNotice';
 import { BrowserPlayer, type Bookmark } from './browser-player';
-import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
+import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel, takesArtBackdrop } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { Icon } from './Icon';
@@ -783,7 +783,7 @@ export function VizHero({
           <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused || notice === 'flashing'} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
         )}
       </div>
-      {showArtBg && !showVideo && track && <ArtBackdrop cover={track.cover} />}
+      {showArtBg && takesArtBackdrop(mode) && !showVideo && track && <ArtBackdrop cover={track.cover} />}
       {!showVideo && (
         <div style={{
           position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2,

@@ -94,6 +94,21 @@ export function officialBundleFlashing(id: string): boolean {
   return (bundleMetadata as Record<string, { tags?: string[] }>)[id]?.tags?.includes(FLASHING_TAG) === true;
 }
 
+/** Official bundles that still draw marks on black, so the album-art backdrop
+ *  has dark space to tint. */
+export const SPARSE_OFFICIAL_BUNDLES: readonly string[] = ['shaderlab', 'strings'];
+
+/** Whether the album-art backdrop suits this style. The backdrop screens a
+ *  blurred cover over the picture, which tints a style drawn on black. The
+ *  rebuilt official bundles paint a whole lit scene in the album's own colours;
+ *  over those it only lifts the blacks, and the scene looks hazy. Builtin styles
+ *  and somebody else's bundles keep whatever the user chose. */
+export function takesArtBackdrop(mode: string): boolean {
+  const id = bundleIdOf(mode);
+  if (id === null || !Object.prototype.hasOwnProperty.call(bundleMetadata, id)) return true;
+  return SPARSE_OFFICIAL_BUNDLES.includes(id);
+}
+
 export function mergeVizStyles(
   builtin: VizStyle[],
   installed: InstalledVizFolder[],
