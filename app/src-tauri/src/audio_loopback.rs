@@ -536,7 +536,8 @@ mod tests {
     #[test]
     fn process_alive_tells_a_running_process_from_an_exited_one() {
         assert!(process_alive(std::process::id()));
-        let mut child = std::process::Command::new("cmd").args(["/C", "exit 0"]).spawn().unwrap();
+        // Any program that ends at once will do; the app never starts a command shell, tests included.
+        let mut child = std::process::Command::new("hostname").stdout(std::process::Stdio::null()).spawn().unwrap();
         child.wait().unwrap();
         // `child` still holds a handle, so the pid cannot have been reused.
         assert!(!process_alive(child.id()));
