@@ -104,6 +104,8 @@ pub struct AppState {
     pub cfg: Config,
     /// (caller, route) -> hit timestamps within the window. See limits.rs.
     pub limiter: Arc<Mutex<crate::limits::Hits>>,
+    /// The signed index as last built, and what makes it out of date.
+    pub index: Arc<crate::index::IndexCache>,
     /// ed25519 signing key seed (32 bytes). Loaded/generated at startup.
     pub signing_seed: [u8; 32],
     /// AI reviewer: (manifest, code, prev_code) -> ai_report JSON. None = skip.

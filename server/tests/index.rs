@@ -390,7 +390,9 @@ async fn an_empty_index_is_refused_when_approved_bundles_exist() {
     assert_eq!(st, StatusCode::OK);
 
     // The author rows are gone: that is damage, not an empty store.
-    state.db.lock().execute("DELETE FROM users", []).unwrap();
+    // (With a WHERE: SQLite empties a whole table without reporting any row,
+    // so the cached index would answer until it is a minute old.)
+    state.db.lock().execute("DELETE FROM users WHERE id > 0", []).unwrap();
     let (st, _) = call(&app, "GET", "/index.json", None, None).await;
     assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
 }
@@ -554,4 +556,99 @@ async fn nothing_but_publishing_can_overfill_the_index_either() {
     // What adds nothing still works in a full store.
     let (st, _) = patch(serde_json::json!({ "displayName": "Al", "bio": "new" })).await;
     assert_eq!(st, StatusCode::OK);
+}
+
+async fn get(app: &axum::Router, uri: &str, headers: &[(header::HeaderName, &str)]) -> axum::response::Response {
+    let mut req = Request::builder().uri(uri);
+    for (name, value) in headers {
+        req = req.header(name, *value);
+    }
+    app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap()
+}
+
+fn etag(res: &axum::response::Response) -> String {
+    res.headers()[header::ETAG].to_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn an_unchanged_index_is_not_sent_again() {
+    let app = router(test_state());
+    setup_approved_preset(&app).await;
+    let first = etag(&get(&app, "/index.json", &[]).await);
+    let again = get(&app, "/index.json", &[(header::IF_NONE_MATCH, &first)]).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    assert!(again.into_body().collect().await.unwrap().to_bytes().is_empty());
+}
+
+/// Every route that changes what the index says has to show at once, whether
+/// or not its author knew there was a cache. Two that live far from it.
+#[tokio::test]
+async fn a_cached_index_never_hides_a_change() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let before = etag(&get(&app, "/index.json", &[]).await);
+
+    state.db.lock().execute("UPDATE users SET display_name = 'New Name'", []).unwrap();
+    let res = get(&app, "/index.json", &[(header::IF_NONE_MATCH, &before)]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let renamed = etag(&res);
+    assert_ne!(renamed, before);
+
+    let (st, _) = call(&app, "POST", "/admin/moderate", Some("test-admin"), Some(serde_json::json!({
+        "action": "suspend", "handle": "indexer",
+    }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/index.json", None, None).await;
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["bundles"].as_array().unwrap().is_empty(), "a suspended author's work must be gone at once");
+}
+
+/// Otherwise every install would make every app download the catalogue again.
+#[tokio::test]
+async fn a_download_does_not_by_itself_change_the_index() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let before = etag(&get(&app, "/index.json", &[]).await);
+    get(&app, "/bundle/cool-preset/1.0.0", &[]).await;
+    get(&app, "/bundle/cool-preset/1.0.0", &[]).await;
+    assert_eq!(etag(&get(&app, "/index.json", &[]).await), before);
+
+    // The minute-by-minute housekeeping.
+    state.index.save_downloads(&state.db.lock());
+    let (_, body) = call(&app, "GET", "/index.json", None, None).await;
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["bundles"][0]["downloads"], 2);
+}
+
+#[tokio::test]
+async fn a_compressed_index_is_the_same_index() {
+    let app = router(test_state());
+    setup_approved_preset(&app).await;
+    let plain = get(&app, "/index.json", &[]).await;
+    assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
+    let plain = plain.into_body().collect().await.unwrap().to_bytes();
+    let packed = get(&app, "/index.json", &[(header::ACCEPT_ENCODING, "gzip")]).await;
+    assert_eq!(packed.headers()[header::CONTENT_ENCODING], "gzip");
+    let packed = packed.into_body().collect().await.unwrap().to_bytes();
+    let mut unpacked = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut unpacked).unwrap();
+    assert_eq!(unpacked, plain);
+}
+
+/// A bundle never changes, but it can be withdrawn, and having a copy already
+/// must not be a way around that.
+#[tokio::test]
+async fn a_bundle_is_revalidated_and_a_withdrawn_one_is_gone() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let res = get(&app, "/bundle/cool-preset/1.0.0", &[]).await;
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
+    let tag = etag(&res);
+    let same = [(header::IF_NONE_MATCH, tag.as_str())];
+    assert_eq!(get(&app, "/bundle/cool-preset/1.0.0", &same).await.status(), StatusCode::NOT_MODIFIED);
+    state.db.lock().execute("UPDATE bundles SET status = 'removed'", []).unwrap();
+    assert_eq!(get(&app, "/bundle/cool-preset/1.0.0", &same).await.status(), StatusCode::NOT_FOUND);
 }

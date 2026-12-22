@@ -10,6 +10,7 @@ pub mod collections;
 pub mod db;
 pub mod email;
 pub mod handle;
+pub mod httpcache;
 pub mod index;
 pub mod profiles;
 pub mod comments;
@@ -133,22 +134,26 @@ pub fn router(state: AppState) -> Router {
 
 pub fn build_state(cfg: Config, conn: rusqlite::Connection, seed: [u8; 32]) -> AppState {
     db::init(&conn);
+    let index = Arc::new(index::IndexCache::default());
+    index.watch(&conn);
     AppState {
         db: Arc::new(Mutex::new(conn)),
         cfg,
         limiter: Arc::new(Mutex::new(HashMap::new())),
+        index,
         signing_seed: seed,
         review_fn: None,
     }
 }
 
-/// Forget what has expired: rate-limit counters every minute, tokens every
-/// hour. A plain thread, because both hold a blocking lock.
+/// Save download counts and forget expired rate-limit counters every minute,
+/// expired tokens every hour. A plain thread, because both hold a blocking lock.
 pub fn housekeeping(state: AppState) {
     std::thread::spawn(move || {
         for minute in 1u64.. {
             std::thread::sleep(std::time::Duration::from_secs(60));
             limits::sweep(&mut state.limiter.lock());
+            state.index.save_downloads(&state.db.lock());
             if minute % 60 == 0 {
                 if let Err(e) = db::purge_expired_tokens(&state.db.lock()) {
                     eprintln!("[db] purging expired tokens: {e}");

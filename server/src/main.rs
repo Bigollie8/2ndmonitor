@@ -45,6 +45,8 @@ async fn main() {
     let app = router(state.clone()).into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app).with_graceful_shutdown(asked_to_stop()).await.expect("serve");
 
+    state.index.save_downloads(&state.db.lock());
+
     // Fold the write-ahead log into the database, so that copying the one file
     // while the server is stopped copies everything.
     let folded = state.db.lock().query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
