@@ -162,6 +162,10 @@ pub fn end_session<R: Runtime>(app: &AppHandle<R>) {
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     thread::spawn(move || loop {
+        if !discord::restored() {
+            thread::sleep(Duration::from_millis(250));
+            continue;
+        }
         let started = discord::generation();
         let Some(client_id) = discord::current_client_id() else {
             // No app configured yet; wait for the user to connect via REST first.

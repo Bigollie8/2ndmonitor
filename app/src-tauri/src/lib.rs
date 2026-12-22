@@ -38,6 +38,7 @@ mod presets_cloud;
 mod sandbox;
 mod secrets;
 mod seed;
+mod session_store;
 mod tiles;
 mod visualizers;
 mod spotify;

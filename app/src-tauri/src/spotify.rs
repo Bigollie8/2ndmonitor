@@ -1,24 +1,23 @@
 //! Spotify Web API integration via OAuth-PKCE.
 //!
 //! User pastes their Spotify Developer App's Client ID. We open the system
-//! browser to the authorize URL with redirect to http://localhost:14202/callback,
-//! catch the code, exchange for an access + refresh token, and store both at
-//! `app_config_dir()/spotify.json`. A unified polling worker hits `/me/player`
+//! browser to the authorize URL with redirect to http://127.0.0.1:14202/callback,
+//! catch the code, exchange for an access + refresh token, and keep both in
+//! the encrypted store (session_store.rs). A unified polling worker hits `/me/player`
 //! every 5 s for current device + volume, and `/me/player/queue` every other
 //! tick (10 s effective) for the upcoming-track list. State diffs emit on
 //! `spotify:state`; queue snapshots also emit on `spotify:queue`.
 
 use crate::oauth;
+use crate::session_store::{self, Loaded, Session};
 use base64::Engine;
 use parking_lot::Mutex;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
-use std::fs;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 const REDIRECT_URI: &str = "http://127.0.0.1:14202/callback";
 const CALLBACK_PORT: u16 = 14202;
@@ -27,7 +26,7 @@ const PLAYER_POLL_SECS: u64 = 5;
 // matching the previous QUEUE_POLL_SECS behaviour).
 const SCOPES: &str = "user-read-currently-playing user-read-playback-state user-modify-playback-state";
 
-#[derive(Default, Serialize, Deserialize, Clone)]
+#[derive(Default, Clone)]
 struct StoredCreds {
     client_id: Option<String>,
     access_token: Option<String>,
@@ -66,24 +65,14 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn creds_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    let dir = app.path().app_config_dir().ok()?;
-    let _ = fs::create_dir_all(&dir);
-    Some(dir.join("spotify.json"))
-}
-
-fn load_creds<R: Runtime>(app: &AppHandle<R>) -> StoredCreds {
-    let Some(path) = creds_path(app) else { return StoredCreds::default() };
-    let Ok(bytes) = fs::read(&path) else { return StoredCreds::default() };
-    serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
 fn save_creds<R: Runtime>(app: &AppHandle<R>, creds: &StoredCreds) {
-    if let Some(path) = creds_path(app) {
-        if let Ok(bytes) = serde_json::to_vec_pretty(creds) {
-            let _ = fs::write(path, bytes);
-        }
-    }
+    let session = Session {
+        access_token: creds.access_token.clone(),
+        refresh_token: creds.refresh_token.clone(),
+        expires_at: creds.expires_at,
+        granted_scopes: None,
+    };
+    session_store::save(app, &session_store::SPOTIFY, creds.client_id.as_deref(), &session);
 }
 
 fn emit_state<R: Runtime>(app: &AppHandle<R>) {
@@ -117,21 +106,39 @@ fn urlencode(s: &str) -> String {
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    {
-        let creds = load_creds(&app);
-        *CREDS.lock() = creds.clone();
-        let mut s = STATE.lock();
+    CREDS.lock().client_id = session_store::load_client_id(&app, &session_store::SPOTIFY);
+    std::thread::spawn(move || {
+        restore(&app);
+        poll_worker(app);
+    });
+}
+
+/// Bring back the previous run's sign-in.
+fn restore<R: Runtime>(app: &AppHandle<R>) {
+    let loaded = session_store::load_session(app, &session_store::SPOTIFY);
+    let mut c = CREDS.lock();
+    if c.access_token.is_some() {
+        return; // signed in while the store was being read
+    }
+    let mut s = STATE.lock();
+    match loaded {
+        Loaded::SignedOut => return,
         // A stored refresh grant counts as connected even when the (1-hour)
         // access token has long expired — the poll worker's first tick
         // refreshes it. Before 0.9.2 an expired-but-refreshable session
         // started "connected" and then dropped to the Connect form the
         // moment one refresh attempt failed transiently.
-        s.connected = creds.access_token.is_some() || creds.refresh_token.is_some();
+        Loaded::Session(session) => {
+            c.access_token = session.access_token;
+            c.refresh_token = session.refresh_token;
+            c.expires_at = session.expires_at;
+            s.connected = true;
+        }
+        Loaded::Unreadable => s.error = Some(session_store::UNREADABLE_MESSAGE.into()),
     }
-    emit_state(&app);
-
-    let app_poll = app.clone();
-    std::thread::spawn(move || poll_worker(app_poll));
+    drop(s);
+    drop(c);
+    emit_state(app);
 }
 
 fn poll_worker<R: Runtime>(app: AppHandle<R>) {

@@ -14,9 +14,10 @@
 //!   4. Paste it in our tile's "Connect Discord" prompt
 //!
 //! After that, "Connect" opens the browser, user clicks Authorize once, and
-//! we cache the access+refresh tokens to %APPDATA%/Second-Monitor Hub/.
+//! we keep the access+refresh tokens in the encrypted store (session_store.rs).
 
 use crate::oauth;
+use crate::session_store::{self, Loaded, Session};
 use base64::Engine;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -24,9 +25,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
     io::Cursor,
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
@@ -34,7 +33,7 @@ use std::{
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use tauri::{AppHandle, Emitter, Runtime};
 
 const REDIRECT_PORT: u16 = 14201;
 const REDIRECT_URI: &str = "http://localhost:14201/callback";
@@ -73,7 +72,7 @@ pub struct DiscordState {
     pub has_data: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, Default, Clone)]
+#[derive(Default, Clone)]
 struct StoredCreds {
     client_id: Option<String>,
     access_token: Option<String>,
@@ -81,7 +80,6 @@ struct StoredCreds {
     expires_at: Option<u64>,
     /// Space-separated list of OAuth scopes Discord actually granted us.
     /// Used by the RPC module to detect missing scopes before subscribing.
-    #[serde(default)]
     granted_scopes: Option<String>,
 }
 
@@ -128,24 +126,14 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-fn creds_path<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
-    let dir = app.path().app_config_dir().ok()?;
-    let _ = fs::create_dir_all(&dir);
-    Some(dir.join("discord.json"))
-}
-
-fn load_creds<R: Runtime>(app: &AppHandle<R>) -> StoredCreds {
-    let Some(path) = creds_path(app) else { return StoredCreds::default() };
-    let Ok(bytes) = fs::read(&path) else { return StoredCreds::default() };
-    serde_json::from_slice(&bytes).unwrap_or_default()
-}
-
 fn save_creds<R: Runtime>(app: &AppHandle<R>, creds: &StoredCreds) {
-    if let Some(path) = creds_path(app) {
-        if let Ok(bytes) = serde_json::to_vec_pretty(creds) {
-            let _ = fs::write(path, bytes);
-        }
-    }
+    let session = Session {
+        access_token: creds.access_token.clone(),
+        refresh_token: creds.refresh_token.clone(),
+        expires_at: creds.expires_at,
+        granted_scopes: creds.granted_scopes.clone(),
+    };
+    session_store::save(app, &session_store::DISCORD, creds.client_id.as_deref(), &session);
 }
 
 fn emit_state<R: Runtime>(app: &AppHandle<R>) {
@@ -401,22 +389,48 @@ fn poll<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    *CREDS.lock() = load_creds(&app);
-    // If we already have creds from a previous run, mark connected (poll will refine).
-    {
-        let creds = CREDS.lock();
-        let mut s = STATE.lock();
-        if creds.access_token.is_some() {
-            s.connected = true;
-        }
-    }
-    emit_state(&app);
+/// False until the stored sign-in has been looked up, so the RPC thread can
+/// tell "not yet" from "not signed in".
+static RESTORED: AtomicBool = AtomicBool::new(false);
 
-    let app2 = app.clone();
-    thread::spawn(move || loop {
-        poll(&app2);
-        thread::sleep(Duration::from_secs(POLL_INTERVAL_SECS));
+pub fn restored() -> bool {
+    RESTORED.load(Ordering::SeqCst)
+}
+
+/// Bring back the previous run's sign-in. The first poll refines it.
+fn restore<R: Runtime>(app: &AppHandle<R>) {
+    let started = generation();
+    let loaded = session_store::load_session(app, &session_store::DISCORD);
+    let mut c = CREDS.lock();
+    if generation() != started {
+        return;
+    }
+    let mut s = STATE.lock();
+    match loaded {
+        Loaded::SignedOut => return,
+        Loaded::Session(session) => {
+            c.access_token = session.access_token;
+            c.refresh_token = session.refresh_token;
+            c.expires_at = session.expires_at;
+            c.granted_scopes = session.granted_scopes;
+            s.connected = c.access_token.is_some();
+        }
+        Loaded::Unreadable => s.error = Some(session_store::UNREADABLE_MESSAGE.into()),
+    }
+    drop(s);
+    drop(c);
+    emit_state(app);
+}
+
+pub fn spawn<R: Runtime>(app: AppHandle<R>) {
+    CREDS.lock().client_id = session_store::load_client_id(&app, &session_store::DISCORD);
+    thread::spawn(move || {
+        restore(&app);
+        RESTORED.store(true, Ordering::SeqCst);
+        loop {
+            poll(&app);
+            thread::sleep(Duration::from_secs(POLL_INTERVAL_SECS));
+        }
     });
 }
 
