@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { injectedConfig, mergeHosts, pair, pairedBefore, parsePairLink, pickHost, provesItself, replacedBy, type Hub, type PairPayload } from './src/pairing';
+import { injectedConfig, mergeHosts, openingHost, pair, pairedBefore, parsePairLink, pickHost, probe, provesItself, replacedBy, type Hub, type PairPayload } from './src/pairing';
 import { isTailscale, LinkFollower } from './src/follow';
 import { isExternalLink, isHubUrl, onOpenedLink } from './src/links';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
@@ -249,11 +249,10 @@ function HubScreen({ hub, onSaved, onPair, onExit, onUnpaired }: {
     void (async () => {
       const key = await hubKey(hub.deviceId);
       if (!key) { unpairedRef.current(); return; }
-      const { hosts, lastHost } = saved.current;
       const genuine = provesItself(hub.deviceId, key);
-      const host = await pickHost(fetch, hosts, hub.port, lastHost, genuine);
+      const host = await openingHost(fetch, saved.current, genuine);
       if (!host) {
-        const other = await pickHost(fetch, hosts, hub.port, lastHost);
+        const other = await openingHost(fetch, saved.current, probe);
         if (!cancelled) setState({ s: other ? 'stranger' : 'offline' });
         return;
       }
@@ -293,6 +292,8 @@ function HubScreen({ hub, onSaved, onPair, onExit, onUnpaired }: {
       if (hosts.join() !== saved.current.hosts.join()) save({ hosts });
     }
     if (msg.type === 'editing') follower.current?.setEditing(msg.on === true);
+    if (msg.type === 'unsaved') follower.current?.setUnsaved(msg.on === true);
+    if (msg.type === 'replaced') follower.current?.layoutReplaced();
     if (msg.type === 'link' && msg.state) follower.current?.link(msg.state);
     if (msg.type === 'link' && msg.state === 'unpaired') {
       Alert.alert(`${hub.hubName} removed this phone`, 'Pair again from the PC to reconnect.', [

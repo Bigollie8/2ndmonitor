@@ -77,6 +77,50 @@ test('the page is not reloaded while its layout is being edited', async () => {
   expect(log).toEqual([`move ${TS}`, `load ${TS}`]);
 });
 
+test('the page is not reloaded while it has unsaved changes', async () => {
+  const { f, net, log } = setup(LAN);
+  f.link('ready');
+  net.reachable = [TS];
+  f.link('offline');
+  await pass(4100);
+  f.link('ready');
+  await pass(1000);
+  f.setUnsaved(true);
+  await pass(60000);
+  expect(log).toEqual([`move ${TS}`]);
+  f.setUnsaved(false);
+  await pass(2000);
+  expect(log).toEqual([`move ${TS}`, `load ${TS}`]);
+});
+
+test('a layout replaced on the PC loads even with changes that can no longer be saved', async () => {
+  const { f, net, log } = setup(LAN);
+  net.reachable = [TS];
+  f.link('offline');
+  await pass(4100);
+  f.link('ready');
+  f.setUnsaved(true);
+  f.layoutReplaced();
+  f.setUnsaved(true);
+  await pass(2000);
+  expect(log).toEqual([`move ${TS}`, `load ${TS}`]);
+});
+
+test('a link that drops again right away is not used to load the page', async () => {
+  const { f, net, log } = setup(LAN);
+  net.reachable = [TS];
+  f.link('offline');
+  await pass(4100);
+  f.link('ready');
+  await pass(500);
+  f.link('offline');
+  await pass(3000);
+  expect(log).toEqual([`move ${TS}`]);
+  f.link('ready');
+  await pass(2000);
+  expect(log).toEqual([`move ${TS}`, `load ${TS}`]);
+});
+
 test('goes back to the home network only when the app is opened again', async () => {
   const { f, net, log } = setup(TS);
   net.reachable = [LAN, TS];

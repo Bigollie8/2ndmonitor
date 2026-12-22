@@ -1,6 +1,6 @@
 import nacl from 'tweetnacl';
 import {
-  b64decode, b64encode, injectedConfig, mergeHosts, open, pair, pairedBefore, parsePairLink, pickHost, provesItself, rankHosts, replacedBy, seal, type Hub, type PairPayload,
+  b64decode, b64encode, injectedConfig, mergeHosts, open, openingHost, pair, pairedBefore, parsePairLink, pickHost, provesItself, rankHosts, replacedBy, seal, type Hub, type PairPayload,
 } from './pairing';
 
 const link = (p: object) =>
@@ -29,6 +29,17 @@ test('host order prefers the last working address', () => {
   expect(rankHosts(['a', 'b', 'c'], 'c')).toEqual(['c', 'a', 'b']);
   expect(rankHosts(['a', 'b', 'a'])).toEqual(['a', 'b']);
   expect(rankHosts(['a', 'b'], 'zzz')).toEqual(['a', 'b']);
+});
+
+test('opening the hub at home uses the home network, even after Tailscale', async () => {
+  const LAN = '192.168.1.20', LAN2 = '10.0.0.4', TS = '100.75.91.17';
+  const from = (up: string[], lastHost?: string) =>
+    openingHost(jest.fn(), { hosts: [TS, LAN, LAN2], port: 1, ...(lastHost ? { lastHost } : {}) }, async (_f, h) => up.includes(h));
+  expect(await from([LAN, TS], TS)).toBe(LAN);
+  expect(await from([TS], TS)).toBe(TS);
+  expect(await from([TS], LAN)).toBe(TS);
+  expect(await from([LAN, LAN2, TS], LAN2)).toBe(LAN2);
+  expect(await from([], TS)).toBeNull();
 });
 
 type Init = { method?: string; body?: string; signal?: AbortSignal };

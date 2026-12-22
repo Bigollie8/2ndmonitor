@@ -33,6 +33,9 @@ export class LinkFollower {
   private target: string;
   private up = false;
   private editing = false;
+  private unsaved = false;
+  /** The PC replaced the layout this page has; nothing in it is worth keeping. */
+  private replaced = false;
   private searching = false;
   private stopped = false;
   private searchTimer: ReturnType<typeof setTimeout> | null = null;
@@ -52,7 +55,8 @@ export class LinkFollower {
   link(state: string): void {
     if (this.stopped) return;
     this.up = state === 'ready';
-    if (this.up) { this.clear(); this.settle(); }
+    this.settle(); // also calls off a load over a link that is gone again
+    if (this.up) this.stopSearch();
     else if (state === 'offline') this.searchIn(GRACE_MS);
     else if (state === 'unpaired') this.stop();
   }
@@ -60,6 +64,19 @@ export class LinkFollower {
   /** The layout is being edited: a reload now would throw the work away. */
   setEditing(on: boolean): void {
     this.editing = on;
+    this.settle();
+  }
+
+  /** The page has changes the PC has not confirmed: they only exist there. */
+  setUnsaved(on: boolean): void {
+    this.unsaved = on;
+    this.settle();
+  }
+
+  /** The page's layout was replaced on the PC and it cannot reload itself,
+   *  because it came from an address that may not work any more. */
+  layoutReplaced(): void {
+    this.replaced = true;
     this.settle();
   }
 
@@ -78,9 +95,14 @@ export class LinkFollower {
   }
 
   private clear(): void {
-    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.stopSearch();
     if (this.loadTimer) clearTimeout(this.loadTimer);
-    this.searchTimer = this.loadTimer = null;
+    this.loadTimer = null;
+  }
+
+  private stopSearch(): void {
+    if (this.searchTimer) clearTimeout(this.searchTimer);
+    this.searchTimer = null;
   }
 
   private searchIn(ms: number): void {
@@ -108,11 +130,12 @@ export class LinkFollower {
 
   private settle(): void {
     if (this.loadTimer) { clearTimeout(this.loadTimer); this.loadTimer = null; }
-    if (this.stopped || !this.up || this.editing || this.target === this.page) return;
+    if (this.stopped || !this.up || this.target === this.page) return;
+    if ((this.editing || this.unsaved) && !this.replaced) return;
     this.loadTimer = setTimeout(() => {
       this.loadTimer = null;
       this.page = this.target;
-      this.up = false; // until the new page reports in
+      this.up = this.editing = this.unsaved = this.replaced = false; // until the new page reports in
       this.deps.load(this.page);
     }, SETTLE_MS);
   }

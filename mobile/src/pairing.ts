@@ -172,6 +172,14 @@ export async function pickHost(
   return i >= 0 ? order[i]! : null;
 }
 
+/** Where to open the hub: at home over the home network, even if Tailscale was
+ *  used last and still works, because it is slower. */
+export function openingHost(fetchImpl: Fetch, hub: Pick<Hub, 'hosts' | 'port' | 'lastHost'>, check: Check): Promise<string | null> {
+  const last = hub.lastHost && !isTailscale(hub.lastHost) ? hub.lastHost : undefined;
+  const home = hub.hosts.filter((h) => !isTailscale(h));
+  return pickHost(fetchImpl, [...home, ...hub.hosts.filter(isTailscale)], hub.port, last, check);
+}
+
 export class PairError extends Error {}
 
 /** Saved PCs that may be the one in this code: the same id, or for one saved
