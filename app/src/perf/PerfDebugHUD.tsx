@@ -83,8 +83,9 @@ export function PerfDebugHUD() {
         overflowY: 'auto',
         zIndex: 9999,
         padding: 10,
-        background: 'var(--surface-chrome, rgba(8,9,12,0.92))',
-        backdropFilter: 'blur(8px)',
+        // No backdrop blur, and so not the theme's glassy surface either: over a
+        // moving canvas a blur costs a compositing pass on every frame.
+        background: 'rgba(8,9,12,0.92)',
         border: '1px solid rgba(255,255,255,0.12)',
         borderRadius: 8,
         color: 'rgba(255,255,255,0.85)',
@@ -232,7 +233,8 @@ export function PerfDebugHUD() {
 }
 
 /** Long-running session log: one-line summary + export controls. Reads the
- *  log on every HUD refresh (~2 Hz); summarising ≤3600 samples is sub-ms. */
+ *  log on every HUD refresh; the log sums up its ≤3600 samples once for each new
+ *  one. */
 function SessionLogSection() {
   const [flash, setFlash] = useState<string | null>(null);
   const log = getSessionLog();

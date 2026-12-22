@@ -255,9 +255,9 @@ test('toCSV emits a header row plus one flattened row per sample', () => {
   assert.equal(lines[1], [
     String(s.t), '2026-09-06T12:00:00.000Z', '12.35', '20', '60', 'balanced', 'milkdrop',
     '2', 'viz|gallery', '0', '83.3', '0', '0', 'a:3;b:1', '123456', '7.12', '256.79',
-    '[a] elapsed=2000 px=1920x1080 ticks=0 sent=61 answered=60 perSec=30 sentPerSec=30.5'
-      + ' waiting=0 slices=8 sliceMin=0 sliceMax=0 empty=8 handled=0 errors=0 noHandler=0 ms=1.23 max=4 level=1 scale=0.85',
-    '2', '2', '3', '7', '5', '12.5',
+    '[a] id=1 elapsed=2000 px=1920x1080 ticks=0 sent=61 answered=60 perSec=30 sentPerSec=30.5'
+      + ' waiting=0 slices=8 sliceMin=0 sliceMax=0 empty=8 tail=0 tailAnswered=0 handled=0 errors=0 noHandler=0 contextLost=0 ms=1.23 max=4 level=1 scale=0.85 firstRow=1',
+    '2', '3', '3', '7', '5', '12.5',
   ].join(','));
   assert.equal(lines[2], '', 'file ends with a trailing newline');
   assert.equal(lines.length, 3);
@@ -280,7 +280,7 @@ test('toCSV leaves null gpu/memory cells empty and escapes commas in mode names'
 
 /** A row of a surface that did nothing for 2 s, with these facts changed. */
 function row(over: Partial<VizCostSample> = {}): VizCostSample {
-  const r = { ...takeRow(createVizCost('idle', 0), 2000), ...over };
+  const r = { ...takeRow(createVizCost('idle', 0, 1), 2000), ...over };
   return { ...r, answeredPerSec: r.answered / 2, sentPerSec: r.sent / 2 };
 }
 const cutNothing = { vizSchema: VIZ_SCHEMA, vizRows: 0, vizCut: 0, vizCutSent: 0, vizCutAnswered: 0, vizCutLongestWaitMs: null };
@@ -292,7 +292,8 @@ test('8. nine to twenty surfaces: the cut totals add up, and an idle one goes be
   const quiet = (i: number) => row({ name: `frozen, not asked ${i}`, ticks: 18, waitingAtEnd: 2, oldestWaitingMs: 450 });
   const idle = (i: number) => row({ name: `idle ${i}`, ticks: 500 });
   const removed = (i: number) => row({ name: `removed ${i}`, ticks: 40, sent: 40, answered: 40, longestWaitMs: 9, removed: true });
-  const make = (n: number, f: (i: number) => VizCostSample) => Array.from({ length: n }, (_, i) => f(i));
+  let id = 0;
+  const make = (n: number, f: (i: number) => VizCostSample) => Array.from({ length: n }, (_, i) => ({ ...f(i), id: ++id }));
   for (const [b, f, q, i, r] of [[9, 0, 0, 0, 0], [3, 3, 0, 4, 0], [10, 2, 1, 4, 1], [15, 1, 0, 4, 0], [12, 4, 0, 0, 4], [0, 0, 0, 20, 0], [20, 0, 0, 0, 0], [0, 20, 0, 0, 0]] as const) {
     const all = [...make(i, idle), ...make(f, frozen), ...make(b, busy), ...make(q, quiet), ...make(r, removed)];
     const why = [b, f, q, i, r].join();
@@ -300,18 +301,37 @@ test('8. nine to twenty surfaces: the cut totals add up, and an idle one goes be
     const kept = k.viz!;
     const cut = all.filter((x) => !kept.includes(x));
     assert.equal(kept.length, Math.min(16, all.length), why);
-    assert.deepEqual(kept, all.filter((x) => kept.includes(x)), 'in the order they came');
-    assert.deepEqual([k.vizSchema, k.vizRows, k.vizCut], [2, all.length, cut.length], why);
+    assert.deepEqual(kept, all.filter((x) => kept.includes(x)), 'by number, as they were made');
+    assert.deepEqual([k.vizSchema, k.vizRows, k.vizCut], [3, all.length, cut.length], why);
     const sum = (list: VizCostSample[], pick: (x: VizCostSample) => number) => list.reduce((n, x) => n + pick(x), 0);
     assert.equal(sum(kept, (x) => x.sent) + k.vizCutSent!, sum(all, (x) => x.sent), why);
     assert.equal(sum(kept, (x) => x.answered) + k.vizCutAnswered!, sum(all, (x) => x.answered), why);
     const waits = cut.flatMap((x) => [x.longestWaitMs, x.oldestWaitingMs]).filter((x) => x !== null);
     assert.equal(k.vizCutLongestWaitMs, waits.length ? Math.max(...waits) : null, why);
     if (cut.some((x) => x.name.startsWith('frozen'))) assert.ok(!kept.some((x) => x.name.startsWith('idle')), why);
-    const least = Math.min(...kept.map((x) => x.ticks));
-    if (!i) assert.ok(cut.every((x) => x.ticks <= least), `${why}: fewest ticks first`);
+    const least = Math.min(...kept.map((x) => x.sent));
+    assert.ok(cut.every((x) => x.sent <= least), `${why}: fewest sent first`);
   }
   assert.equal(MAX_VIZ_COSTS, 16);
+});
+
+test('8. what is cut does not hang on one tick more or less', () => {
+  const main = (ticks: number, sent: number) => row({ id: 9, name: 'main', ticks, sent, answered: sent });
+  const previews = Array.from({ length: 16 }, (_, i) => row({ id: i < 8 ? i + 1 : i + 2, name: 'p (preview)', ticks: 120, sent: 15, answered: 15 }));
+  for (const [ticks, sent] of [[119, 119], [120, 120], [118, 60]] as const) {
+    const k = keepVizRows([...previews, main(ticks, sent)]);
+    assert.ok(k.viz!.some((r) => r.name === 'main'), `${ticks} ticks`);
+    assert.deepEqual(k.viz!.map((r) => r.id), Array.from({ length: 16 }, (_, i) => i + 1), 'the newest preview goes, whatever the order they came in');
+    assert.deepEqual([k.vizCut, k.vizCutSent], [1, 15]);
+  }
+  // Fewest answered decides between equal sent, before the number does.
+  const slow = previews.map((r) => (r.id === 3 ? { ...r, answered: 14 } : r));
+  assert.ok(!keepVizRows([...slow, main(119, 119)]).viz!.some((r) => r.id === 3));
+});
+
+test('8. a surface that changed bundle has two rows of one number, the ended one first', () => {
+  const rows = [row({ id: 2, name: 'old', removed: true }), row({ id: 1 }), row({ id: 2, name: 'new' })];
+  assert.deepEqual(keepVizRows(rows).viz!.map((r) => [r.id, r.name]), [[1, 'idle'], [2, 'old'], [2, 'new']]);
 });
 
 /** Split CSV text the way RFC 4180 says. */
@@ -342,7 +362,7 @@ test('11. CSV: whatever a bundle is called, it is one cell in one row that is no
     assert.equal(cell[0], '[');
     const parts = cell.split(';');
     assert.equal(parts.length, 2, cell);
-    assert.match(parts[0]!, /^\[[^\[\]=;]*\] elapsed=2000 /);
+    assert.match(parts[0]!, /^\[[^\[\]=;]*\] id=1 elapsed=2000 /);
     assert.equal(parts[0]!.match(/ sent=/g)?.length, 1, 'a name cannot pose as a figure');
     assert.ok(parts[1]!.startsWith('[second] '));
   }
@@ -352,11 +372,15 @@ test('11. CSV: whatever a bundle is called, it is one cell in one row that is no
 
 test('11. CSV: a figure that is not there is left out, and the rest are named', () => {
   const full = encodeVizCosts([row({
-    ticks: 288, tickGap: { p50: 6.94, p95: 6.95, max: 14 }, sentGap: { p50: 13.9, p95: 20.8, max: 21 }, answerGap: { p50: 13.8, p95: 20.9, max: 22 },
-    longestWaitMs: 8.1, waitingAtEnd: 1, oldestWaitingMs: 3, contextLost: 2, gpuMs: 4.5, removed: true,
+    id: 4, firstRow: false,
+    ticks: 288, tickGap: { min: 6.9, p50: 6.94, p95: 6.95, max: 14 }, tickLate: { p50: 0.2, p95: 1.5, max: 3 },
+    sentGap: { min: 13, p50: 13.9, p95: 20.8, max: 21 }, answerGap: { min: 12, p50: 13.8, p95: 20.9, max: 22 },
+    longestWaitMs: 8.1, waitingAtEnd: 1, oldestWaitingMs: 3, contextLost: 2, gpuMs: 4.5, removed: true, tailMs: 249.9, tailAnswered: 14,
   })]);
-  assert.equal(full, '[idle] elapsed=2000 ticks=288 tick50=6.94 tickMax=14 sent=0 sentGap50=13.9 sentGapMax=21 answered=0 gap50=13.8 gap95=20.9 gapMax=22'
-    + ' perSec=0 sentPerSec=0 wait=8.1 waiting=1 oldest=3 slices=8 sliceMin=0 sliceMax=0 empty=8 handled=0 errors=0 noHandler=0 contextLost=2 gpu=4.5 removed=1');
+  assert.equal(full, '[idle] id=4 elapsed=2000 ticks=288 tick50=6.94 tick95=6.95 tickMax=14 late50=0.2 late95=1.5 lateMax=3'
+    + ' sent=0 sentGap50=13.9 sentGap95=20.8 sentGapMax=21 answered=0 gap50=13.8 gap95=20.9 gapMax=22'
+    + ' perSec=0 sentPerSec=0 wait=8.1 waiting=1 oldest=3 slices=8 sliceMin=0 sliceMax=0 empty=8 tail=249.9 tailAnswered=14'
+    + ' handled=0 errors=0 noHandler=0 contextLost=2 gpu=4.5 removed=1');
 });
 
 test('11. JSON: an export made under older rules loads, and is written again without the new notes', () => {
@@ -381,16 +405,18 @@ test('11. JSON: an export made under older rules loads, and is written again wit
 
 test('the JSON export explains every field, and the CSV is only a table', () => {
   const text = VIZ_NOTES.join('\n');
-  for (const word of [...Object.keys(row()), ...Object.keys(keepVizRows([])).filter((k) => k !== 'viz'), 'p50', 'p95', 'max', 'n', 'minAnswered', 'maxAnswered', 'emptyCount']) {
+  for (const word of [...Object.keys(row()), ...Object.keys(keepVizRows([])).filter((k) => k !== 'viz'), 'min', 'p50', 'p95', 'max', 'n', 'minAnswered', 'maxAnswered', 'emptyCount']) {
     assert.match(text, new RegExp(`\\b${word}\\b`), word);
   }
   assert.doesNotMatch(text, /\b(partial|stalled|frozen|steady|fault)\b/i, 'facts, not verdicts');
+  assert.match(text, /p50 equal to p95 means the same within that 3%, not that the pace was even/);
+  assert.match(text, /compared only between rows with the same n,/);
   assert.ok(VIZ_NOTES.every((n) => !/[\r\n]/.test(n)));
   assert.deepEqual(toCSV([sample()]).split('\n').map((l) => l.split(',').length), [CSV_COLUMNS.length, CSV_COLUMNS.length, 1]);
   const log = new SessionLog({ collect: () => sample() });
-  assert.deepEqual([log.toJSON().vizSchema, log.toJSON().notes], [2, VIZ_NOTES]);
+  assert.deepEqual([log.toJSON().vizSchema, log.toJSON().notes], [3, VIZ_NOTES]);
   const back = SessionLog.fromJSON(log.toJSON());
-  assert.deepEqual([back.toJSON().vizSchema, back.toJSON().notes], [2, VIZ_NOTES]);
+  assert.deepEqual([back.toJSON().vizSchema, back.toJSON().notes], [3, VIZ_NOTES]);
 });
 
 test('toCSV of no samples is just the header', () => {
@@ -429,6 +455,19 @@ test('SessionLog swallows a throwing collector instead of dying', () => {
   } finally {
     console.warn = origWarn;
   }
+});
+
+test('the summary is worked out once for each new sample', () => {
+  let i = 0;
+  const log = new SessionLog({ capacity: 3, collect: () => sample({ t: ++i }) });
+  for (let k = 0; k < 5; k++) { // past the capacity too
+    log.tick();
+    const s = log.summary();
+    assert.equal(log.summary(), s, 'asked again, not worked out again');
+    assert.deepEqual(s, summarize(log.samples()));
+  }
+  log.clear();
+  assert.equal(log.summary().samples, 0);
 });
 
 test('JSON export round-trips through fromJSON with order and metadata intact', () => {

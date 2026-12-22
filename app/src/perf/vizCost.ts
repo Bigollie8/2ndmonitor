@@ -9,20 +9,25 @@
  *  numbers it likes. So those are checked and clamped, and nothing but the perf
  *  HUD and the session log may read them.
  *
- *  Memory is the same however much happens: about 4.3 KB a surface (as
- *  Node counts it), most of it the three histograms and the send times. No call but takeRow allocates.
+ *  Memory is the same however much happens: about 22 KB a surface, nearly all of
+ *  it the four histograms. Counting an event makes no object; creating a record
+ *  and ending or restarting a row do.
  *
  *  Pure, like perfLog.ts. debug.ts feeds it, only while perfDebug is on. */
 
 /** Of the fields below. Rows without a `vizSchema` in their sample came from
  *  the version that labelled them. */
-export const VIZ_SCHEMA = 2;
+export const VIZ_SCHEMA = 3;
 
-/** Waits in ms. p50 and p95 are nearest-rank, to the width of a bucket. */
-export interface Gaps { p50: number; p95: number; max: number }
+/** Times in ms. p50 and p95 are nearest-rank, to the width of a bucket (3%). */
+export interface Spread { p50: number; p95: number; max: number }
+/** From one event to the next. */
+export interface Gaps extends Spread { min: number }
 
 /** One surface over one row. All times are in ms. */
 export interface VizCostSample {
+  /** The surface's number: the same in every row of it, whatever it shows. */
+  id: number;
   name: string;
   /** Canvas pixels the host asked for. 0 for a DOM surface, and until a frame
    *  has been sent. */
@@ -32,9 +37,15 @@ export interface VizCostSample {
   elapsedMs: number;
   /** The surface went away, or changed to another bundle, and the row ends there. */
   removed: boolean;
+  /** The row began with the first thing that happened on the surface, so there
+   *  is an event at its very start. */
+  firstRow: boolean;
   /** Animation callbacks that reached the surface's frame loop. */
   ticks: number;
+  /** Between the times the browser gave those frames. */
   tickGap: Gaps | null;
+  /** From a frame's time to when this surface's callback ran. */
+  tickLate: Spread | null;
   sent: number;
   sentGap: Gaps | null;
   /** `drawn` messages received. Two frames may be merged into one answer. */
@@ -58,8 +69,9 @@ export interface VizCostSample {
   oldestWaitingMs: number | null;
   /** The row in pieces of `ms`, from its start. */
   slices: { ms: number; n: number; minAnswered: number | null; maxAnswered: number | null; emptyCount: number };
-  /** What is left after the last whole slice. */
+  /** What is left after the last whole slice, and the answers in it. */
   tailMs: number;
+  tailAnswered: number;
   /** From the start of the row. */
   firstAnswerAtMs: number | null;
   lastAnswerAtMs: number | null;
@@ -74,33 +86,45 @@ export interface VizCostSample {
 }
 
 const SLICE_MS = 250;
-/** Histogram buckets: three to a doubling, from 0.25 ms to 8.2 s. */
+/** Histogram buckets: 24 to a doubling, from 0.25 ms to 8.2 s. */
 const FIRST_EDGE_MS = 0.25;
-const PER_DOUBLING = 3;
-const BUCKETS = 45;
-/** Send times kept. The host re-sends every half second at the most, so a
- *  frame's own time is known for the first half minute of a freeze. */
+const PER_DOUBLING = 24;
+const BUCKETS = 15 * PER_DOUBLING;
+/** Send times kept: of this many of the oldest frames waiting, and of as many of
+ *  the newest. The host re-sends every half second at the most, so all of them
+ *  are known for the first minute of a freeze. */
 const SENDS_KEPT = 64;
+
+interface Histogram {
+  n: number;
+  min: number;
+  max: number;
+  /** Per bucket: how many, the shortest and the longest. A percentile is placed
+   *  between those two by its rank. So an even pace reads as itself, and times
+   *  that fall now on one side of an edge and now on the other move it by less
+   *  than a bucket, which the mean of a bucket would not promise. */
+  counts: Uint32Array;
+  lows: Float32Array;
+  highs: Float32Array;
+}
 
 interface Stream {
   count: number;
   /** Kept across rows: a gap belongs to the row it ends in. */
   last: number | null;
-  gaps: number;
-  max: number;
-  /** Per bucket. The sums make a percentile the mean of its bucket, so an even
-   *  pace reads as itself and not as the middle of a bucket. */
-  counts: Uint32Array;
-  sums: Float64Array;
+  gaps: Histogram;
 }
 
 export interface VizCost {
+  id: number;
   name: string;
   width: number;
   height: number;
   /** When the running row began. */
   start: number;
+  firstRow: boolean;
   ticks: Stream;
+  late: Histogram;
   sent: Stream;
   answers: Stream;
   /** Number of the newest frame sent, and of the newest one settled. */
@@ -108,8 +132,11 @@ export interface VizCost {
   lastAnswered: number;
   /** When the oldest unsettled frame was sent. Only valid if there is one. */
   oldestAt: number;
-  /** By frame number, modulo the length. */
+  /** The newest frames, by number modulo the length. */
   sendTimes: Float64Array;
+  /** The oldest frames waiting, likewise, with the number each time is for. */
+  oldTimes: Float64Array;
+  oldSeqs: Float64Array;
   /** Since the row began. */
   row: Row;
 }
@@ -124,8 +151,15 @@ interface Row {
   gpuMs: number | null; level: number | null; scale: number | null;
 }
 
+function newHistogram(): Histogram {
+  return {
+    n: 0, min: 0, max: 0,
+    counts: new Uint32Array(BUCKETS), lows: new Float32Array(BUCKETS), highs: new Float32Array(BUCKETS),
+  };
+}
+
 function newStream(): Stream {
-  return { count: 0, last: null, gaps: 0, max: 0, counts: new Uint32Array(BUCKETS), sums: new Float64Array(BUCKETS) };
+  return { count: 0, last: null, gaps: newHistogram() };
 }
 
 function newRow(): Row {
@@ -136,31 +170,43 @@ function newRow(): Row {
   };
 }
 
-export function createVizCost(name: string, now: number): VizCost {
+/** `id` is the surface's number in the log. */
+export function createVizCost(name: string, now: number, id: number): VizCost {
   return {
-    name, width: 0, height: 0, start: now,
-    ticks: newStream(), sent: newStream(), answers: newStream(),
+    id, name, width: 0, height: 0, start: now, firstRow: true,
+    ticks: newStream(), late: newHistogram(), sent: newStream(), answers: newStream(),
     lastSent: 0, lastAnswered: 0, oldestAt: 0, sendTimes: new Float64Array(SENDS_KEPT),
+    oldTimes: new Float64Array(SENDS_KEPT), oldSeqs: new Float64Array(SENDS_KEPT),
     row: newRow(),
   };
 }
 
+function add(h: Histogram, ms: number): void {
+  const i = ms > FIRST_EDGE_MS ? Math.min(BUCKETS - 1, Math.floor(Math.log2(ms / FIRST_EDGE_MS) * PER_DOUBLING)) : 0;
+  if (h.counts[i]! === 0 || ms < h.lows[i]!) h.lows[i] = ms;
+  if (h.counts[i]! === 0 || ms > h.highs[i]!) h.highs[i] = ms;
+  h.counts[i]! += 1;
+  if (h.n === 0 || ms < h.min) h.min = ms;
+  if (ms > h.max) h.max = ms;
+  h.n++;
+}
+
 function mark(s: Stream, now: number): void {
   s.count++;
-  if (s.last !== null) {
-    const gap = Math.max(0, now - s.last);
-    const i = gap > FIRST_EDGE_MS ? Math.min(BUCKETS - 1, Math.floor(Math.log2(gap / FIRST_EDGE_MS) * PER_DOUBLING)) : 0;
-    s.counts[i]! += 1;
-    s.sums[i]! += gap;
-    s.gaps++;
-    if (gap > s.max) s.max = gap;
-  }
+  if (s.last !== null) add(s.gaps, Math.max(0, now - s.last));
   s.last = now;
 }
 
-/** Count one animation callback of the surface's frame loop. */
-export function addTick(c: VizCost, now: number): void {
-  mark(c.ticks, now);
+/** Count one animation callback of the surface's frame loop. `frameAt` is the
+ *  time the browser gave that frame, null if it is not known. */
+export function addTick(c: VizCost, now: number, frameAt: number | null): void {
+  if (frameAt === null) {
+    c.ticks.count++;
+    c.ticks.last = null;
+    return;
+  }
+  mark(c.ticks, frameAt);
+  add(c.late, Math.max(0, now - frameAt));
 }
 
 /** Count one frame sent. `seq` is its number, from the ledger in backPressure.ts:
@@ -172,8 +218,24 @@ export function addSent(c: VizCost, seq: number, now: number, width: number, hei
   if (c.lastAnswered === c.lastSent || c.lastSent === 0) c.oldestAt = now;
   c.lastSent = seq;
   c.sendTimes[seq % SENDS_KEPT] = now;
+  if (seq - c.lastAnswered <= SENDS_KEPT) keepOld(c, seq, now);
   c.width = width;
   c.height = height;
+}
+
+/** Only for one of the SENDS_KEPT oldest waiting: the frame this writes over is
+ *  then answered. */
+function keepOld(c: VizCost, seq: number, at: number): void {
+  c.oldTimes[seq % SENDS_KEPT] = at;
+  c.oldSeqs[seq % SENDS_KEPT] = seq;
+}
+
+/** When frame `seq` was sent, or the first one after it whose time is known. */
+function sentAt(c: VizCost, seq: number): number {
+  for (; seq <= c.lastSent - SENDS_KEPT; seq++) {
+    if (c.oldSeqs[seq % SENDS_KEPT] === seq) return c.oldTimes[seq % SENDS_KEPT]!;
+  }
+  return c.sendTimes[seq % SENDS_KEPT]!;
 }
 
 function clamped(v: unknown, max: number): number | null {
@@ -182,6 +244,12 @@ function clamped(v: unknown, max: number): number | null {
 
 function isCount(v: unknown): v is number {
   return Number.isInteger(v) && (v as number) >= 0;
+}
+
+/** Which slice a moment is in. The hair is for clock arithmetic: 2000 ms after
+ *  2000.1 comes out a little short. */
+function sliceAt(c: VizCost, now: number): number {
+  return Math.floor((now - c.start + 1e-6) / SLICE_MS);
 }
 
 /** The slices before number `index` are over. */
@@ -204,7 +272,7 @@ export function addDrawn(c: VizCost, msg: unknown, now: number): void {
   if (c.answers.count === 0) r.firstAt = now;
   r.lastAt = now;
   mark(c.answers, now);
-  endSlices(r, Math.floor((now - c.start) / SLICE_MS));
+  endSlices(r, sliceAt(c, now));
   r.inSlice++;
 
   // An answer settles every older frame too: they were merged into it, or lost
@@ -213,7 +281,10 @@ export function addDrawn(c: VizCost, msg: unknown, now: number): void {
   if (isCount(seq) && seq > c.lastAnswered && seq <= c.lastSent) {
     r.longestWait = Math.max(r.longestWait, now - c.oldestAt);
     c.lastAnswered = seq;
-    c.oldestAt = c.sendTimes[Math.max(seq + 1, c.lastSent - SENDS_KEPT + 1) % SENDS_KEPT]!;
+    if (seq < c.lastSent) c.oldestAt = sentAt(c, seq + 1);
+    // Frames that were newest only and are now among the oldest.
+    const newest = Math.max(seq, c.lastSent - SENDS_KEPT) + 1;
+    for (let s = newest; s <= Math.min(seq + SENDS_KEPT, c.lastSent); s++) keepOld(c, s, c.sendTimes[s % SENDS_KEPT]!);
   }
 
   if (isCount(m.ran)) {
@@ -235,29 +306,45 @@ export function addDrawn(c: VizCost, msg: unknown, now: number): void {
 /** To a hundredth, which is finer than the clock. */
 const round = (v: number) => Math.round(v * 100) / 100;
 
-function percentile(s: Stream, q: number): number {
-  const rank = Math.ceil(q * s.gaps);
+function percentile(h: Histogram, q: number): number {
+  const rank = Math.ceil(q * h.n);
   let below = 0;
   for (let i = 0; i < BUCKETS; i++) {
-    below += s.counts[i]!;
-    if (below >= rank) return round(s.sums[i]! / s.counts[i]!);
+    const n = h.counts[i]!;
+    if (below + n >= rank) {
+      const low = h.lows[i]!;
+      const at = n > 1 ? low + (h.highs[i]! - low) * (rank - below - 1) / (n - 1) : low;
+      return round(Math.max(h.min, Math.min(h.max, at)));
+    }
+    below += n;
   }
-  return round(s.max);
+  return round(h.max);
+}
+
+function spreadOf(h: Histogram): Spread | null {
+  return h.n === 0 ? null : { p50: percentile(h, 0.5), p95: percentile(h, 0.95), max: round(h.max) };
 }
 
 function gapsOf(s: Stream): Gaps | null {
-  return s.gaps === 0 ? null : { p50: percentile(s, 0.5), p95: percentile(s, 0.95), max: round(s.max) };
+  const spread = spreadOf(s.gaps);
+  return spread && { min: round(s.gaps.min), ...spread };
+}
+
+function empty(h: Histogram): void {
+  h.n = h.min = h.max = 0;
+  h.counts.fill(0);
 }
 
 /** Begin a new row at `now` and forget the running one. What is still waiting
  *  goes on waiting, and gaps go on. */
 export function restartRow(c: VizCost, now: number): void {
   for (const s of [c.ticks, c.sent, c.answers]) {
-    s.count = s.gaps = s.max = 0;
-    s.counts.fill(0);
-    s.sums.fill(0);
+    s.count = 0;
+    empty(s.gaps);
   }
+  empty(c.late);
   c.start = now;
+  c.firstRow = false;
   c.row = newRow();
 }
 
@@ -265,19 +352,22 @@ export function restartRow(c: VizCost, now: number): void {
 export function takeRow(c: VizCost, now: number, removed = false): VizCostSample {
   const r = c.row;
   const elapsedMs = round(now - c.start);
-  const n = Math.floor((now - c.start) / SLICE_MS);
+  const n = sliceAt(c, now);
   endSlices(r, n);
   const perSec = (count: number) => (elapsedMs < SLICE_MS ? null : round(count / (elapsedMs / 1000)));
   const answered = c.answers.count;
   const waiting = c.lastSent - c.lastAnswered;
   const sample: VizCostSample = {
+    id: c.id,
     name: c.name,
     width: c.width,
     height: c.height,
     elapsedMs,
     removed,
+    firstRow: c.firstRow,
     ticks: c.ticks.count,
     tickGap: gapsOf(c.ticks),
+    tickLate: spreadOf(c.late),
     sent: c.sent.count,
     sentGap: gapsOf(c.sent),
     answered,
@@ -292,7 +382,8 @@ export function takeRow(c: VizCost, now: number, removed = false): VizCostSample
     waitingAtEnd: waiting,
     oldestWaitingMs: waiting > 0 ? round(now - c.oldestAt) : null,
     slices: { ms: SLICE_MS, n, minAnswered: n ? r.minSlice : null, maxAnswered: n ? r.maxSlice : null, emptyCount: r.emptySlices },
-    tailMs: round(now - c.start - n * SLICE_MS),
+    tailMs: round(Math.max(0, now - c.start - n * SLICE_MS)),
+    tailAnswered: r.inSlice,
     firstAnswerAtMs: answered ? round(r.firstAt - c.start) : null,
     lastAnswerAtMs: answered ? round(r.lastAt - c.start) : null,
     ms: r.timed ? round(r.ms / r.timed) : null,

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -404,7 +405,7 @@ test('surface: a new pixel limit reaches a held picture too', () => {
 
 test('surface: every perf call in the frame loop is behind the perf debug switch', () => {
   const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
-  assert.match(tsx, /const tick = \(\): boolean => \{\s+if \(perfDebugOn\(\)\) recordVizTick\(/, 'a tick is counted before anything can turn it away');
+  assert.match(tsx, /const tick = \(frameAt: number\): boolean => \{\s+if \(perfDebugOn\(\)\) recordVizTick\(costKey, costNameRef\.current, frameAt\)/, 'a tick is counted, with the frame\'s own timestamp, before anything can turn it away');
   for (const [, before] of tsx.matchAll(/^(.*)\brecordViz(?:Tick|Sent|Cost)\(/gm)) assert.ok(before!.includes('if (perfDebugOn())'), before);
 });
 
@@ -449,4 +450,33 @@ test('runtime: an answer says how many handlers ran and how many threw', () => {
   assert.deepEqual(frame(), { seq: 6, ran: 2, threw: 1, lost: 1 });
   on.webglcontextrestored!({});
   assert.deepEqual(frame(), { seq: 7, ran: 2, threw: 1 });
+});
+
+test('runtime: a handler that clears the handler list has still run', () => {
+  // The bundle and the runtime share one global scope, as in a real frame, so
+  // the list can be reached.
+  const answer = (code: string) => {
+    const posts: { type: string }[] = [];
+    const rafs: (() => void)[] = [];
+    let onMessage: (ev: unknown) => void = () => {};
+    const parent = { postMessage: (m: { type: string }) => { posts.push(JSON.parse(JSON.stringify(m))); } };
+    const frame: Record<string, unknown> = {
+      parent, performance: { now: () => 1 }, navigator: { userAgent: 'Chrome' },
+      document: { getElementById: () => ({ addEventListener() {}, getContext: () => null }) },
+      requestAnimationFrame: (cb: () => void) => rafs.push(cb), setTimeout: () => 0, setInterval: () => 1, clearInterval() {},
+      addEventListener: (name: string, cb: typeof onMessage) => { if (name === 'message') onMessage = cb; },
+    };
+    frame.window = frame;
+    runInNewContext(/<script>([\s\S]*)<\/script>/.exec(buildSandboxHtml())![1]!, frame);
+    onMessage({ source: parent, data: { type: 'init', code } });
+    onMessage({ source: parent, data: { type: 'frame', seq: 1, dt: 0.02 } });
+    for (const cb of rafs.splice(0)) cb();
+    return posts.find((p) => p.type === 'drawn');
+  };
+  const drawn = (ran: number, threw: number) => ({ type: 'drawn', seq: 1, ms: 0, ran, threw });
+  assert.deepEqual(answer('viz.on("frame", () => { frameCbs = []; throw 1; })'), drawn(1, 1));
+  assert.deepEqual(answer('viz.on("frame", () => { frameCbs.length = 0; })'), drawn(1, 0));
+  assert.deepEqual(answer('viz.on("frame", () => { frameCbs = []; }); viz.on("frame", () => { throw 1; })'), drawn(1, 0), 'the second never ran');
+  assert.deepEqual(answer('viz.on("frame", () => { throw 1; }); viz.on("frame", () => { threw = 0; ran = 0; })'), drawn(2, 1), 'the counts are not globals');
+  assert.deepEqual(answer(''), drawn(0, 0));
 });

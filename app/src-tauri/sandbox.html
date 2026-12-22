@@ -230,7 +230,6 @@ function queueFrame(msg) {
   pendingFrame = msg;
   if (!paintQueued) { paintQueued = true; nextPaint(paint); }
 }
-var threw = 0;
 function paint() {
   paintQueued = false;
   var msg = pendingFrame;
@@ -238,9 +237,8 @@ function paint() {
   if (!msg) return;
   // A bundle that failed to load, or throws every time, answers all the same:
   // the host must not wait for it. ran and threw tell the perf log so.
-  threw = 0;
-  var ms = drawFrame(msg);
-  var done = { type: 'drawn', seq: msg.seq, ms: ms, ran: frameCbs.length, threw: threw };
+  var done = { type: 'drawn', seq: msg.seq, ms: 0, ran: 0, threw: 0 };
+  drawFrame(msg, done);
   if (contextLost) done.lost = 1;
   if (stats && typeof stats === 'object') addStats(done);
   parent.postMessage(done, '*');
@@ -254,11 +252,13 @@ function addStats(done) {
     }
   } catch (e) { /* its loss */ }
 }
-// Returns the milliseconds the bundle's own code took.
-function drawFrame(msg) {
+// Notes in done how long the bundle's own code took, how many handlers were
+// called and how many of those threw. Counted as they are called: a handler can
+// change the list.
+function drawFrame(msg, done) {
   applySize(msg.size, msg.dpr);
   perfHint = msg.perf || null;
-  if (!frameCbs.length) return 0;
+  if (!frameCbs.length) return;
   // Lazily grab a 2D context unless user code already took webgl/webgl2.
   if (!ctx2d && !userGotContext) {
     try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
@@ -290,12 +290,12 @@ function drawFrame(msg) {
   };
   var start = __now();
   for (var i = 0; i < frameCbs.length; i++) {
-    try { frameCbs[i](payload); } catch (e) { threw++; reportError(e); }
+    done.ran++;
+    try { frameCbs[i](payload); } catch (e) { done.threw++; reportError(e); }
   }
-  var ms = __now() - start;
+  done.ms = __now() - start;
   // Once per init: the host may be waiting to fade this frame in.
   if (!painted) { painted = true; parent.postMessage({ type: 'painted' }, '*'); }
-  return ms;
 }
 
 window.addEventListener('message', function (ev) {
