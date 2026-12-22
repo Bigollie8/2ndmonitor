@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::submit::zip_bundle;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Html;
+use axum::response::Response;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -228,13 +228,22 @@ pub async fn patch_bundle(
 
 /// Minimal single-file review UI. Token is pasted once and kept in
 /// sessionStorage; all data flows through the JSON endpoints above.
-pub async fn page() -> Html<&'static str> {
-    Html(ADMIN_HTML)
+///
+/// Everything in a queue entry was written by whoever submitted it, and this
+/// page holds a credential with full rights. So every server value goes in
+/// through `textContent` — never innerHTML — and `html_page` adds a policy
+/// that would stop an injected script from running anyway.
+pub async fn page() -> Response {
+    crate::page::html_page(
+        StatusCode::OK,
+        "Hub Marketplace — Review Queue",
+        ADMIN_CSS,
+        ADMIN_BODY,
+        ADMIN_JS,
+    )
 }
 
-const ADMIN_HTML: &str = r#"<!doctype html>
-<html><head><meta charset="utf-8"><title>Hub Marketplace — Review Queue</title>
-<style>
+const ADMIN_CSS: &str = r#"
 body{font-family:system-ui;background:#0b0c10;color:#ddd;max-width:920px;margin:24px auto;padding:0 16px}
 input,button,textarea{font:inherit;background:#15171d;color:#ddd;border:1px solid #333;border-radius:6px;padding:6px 10px}
 button{cursor:pointer}button.ok{border-color:#2c7}button.no{border-color:#c44}
@@ -243,41 +252,84 @@ pre{background:#0d0f14;border:1px solid #23262e;border-radius:8px;padding:10px;o
 .perm{display:inline-block;background:#1d2436;border:1px solid #35507a;border-radius:5px;padding:1px 8px;margin:2px;font-size:12px}
 .preview{max-width:220px;max-height:220px;display:block;border:1px solid #2a2d35;border-radius:8px;margin:8px 0}
 .ai{border-left:3px solid #557;padding-left:10px;margin:8px 0;font-size:13px}
+.err{color:#f88}
 small{color:#889}
-</style></head><body>
-<h1>Review queue</h1>
-<div id="auth">Admin token: <input id="tok" type="password" size="40"> <button onclick="saveTok()">Load queue</button></div>
-<div id="list"></div>
-<script>
+"#;
+
+const ADMIN_BODY: &str = r#"<h1>Review queue</h1>
+<div id="auth">Admin token: <input id="tok" type="password" size="40"> <button id="load">Load queue</button></div>
+<div id="list"></div>"#;
+
+const ADMIN_JS: &str = r#"
 const $=id=>document.getElementById(id);
+// Every node goes through here. Text is only ever set as text.
+function h(tag,cls,text){
+  const e=document.createElement(tag);
+  if(cls)e.className=cls;
+  if(text!==undefined&&text!==null)e.textContent=String(text);
+  return e;
+}
 function tok(){return sessionStorage.getItem('admtok')||''}
-function saveTok(){sessionStorage.setItem('admtok',$('tok').value);load()}
+function say(cls,text){$('list').replaceChildren(h('p',cls,text))}
+function codeBlock(title,text,open){
+  const d=h('details');d.open=open;
+  d.append(h('summary','',title),h('pre','',text));
+  return d;
+}
+function card(b){
+  const el=h('div','card');
+  el.append(h('b','',b.name),' ',
+    h('small','',b.id+' v'+b.version+' · '+b.kind+' · by '+b.author),h('br'));
+  if(typeof b.preview==='string'&&/^data:image\/(png|jpeg);base64,/.test(b.preview)){
+    const img=h('img','preview');img.alt='preview';img.src=b.preview;el.append(img);
+  }
+  const perms=Array.isArray(b.permissions)?b.permissions:[];
+  if(perms.length)for(const p of perms)el.append(h('span','perm',p));
+  else el.append(h('small','','no permissions'));
+  const ai=h('div','ai');
+  if(b.ai_report){
+    ai.append(h('b','','AI review ('+(b.ai_report.verdict||'?')+'):'),' ',h('span','',b.ai_report.notes||''));
+  }else ai.append(h('small','','no AI report'));
+  el.append(ai,codeBlock('code',b.code||b.manifest,true));
+  if(b.diff_base)el.append(codeBlock('Previous approved version (diff base)',b.diff_base,false));
+  const note=h('input','note');note.placeholder='note (optional)';note.size=40;
+  const ok=h('button','ok','Approve'),no=h('button','no','Reject'),err=h('p','err');
+  const send=async approve=>{
+    const r=await fetch('/admin/decide',{method:'POST',
+      headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok()},
+      body:JSON.stringify({id:b.id,version:b.version,approve,note:note.value||null})});
+    if(!r.ok){err.textContent='That did not go through (HTTP '+r.status+').';return}
+    load();
+  };
+  ok.addEventListener('click',()=>send(true));
+  no.addEventListener('click',()=>send(false));
+  el.append(note,' ',ok,' ',no,err);
+  return el;
+}
 async function load(){
   const r=await fetch('/admin/queue',{headers:{Authorization:'Bearer '+tok()}});
-  if(!r.ok){$('list').innerHTML='<p>forbidden — check token</p>';return}
+  if(!r.ok){say('err',r.status===403?'forbidden — check token':'could not load the queue (HTTP '+r.status+')');return}
   const q=(await r.json()).pending;
-  $('list').innerHTML=q.length?'':'<p>Queue is empty 🎉</p>';
-  for(const b of q){
-    const el=document.createElement('div');el.className='card';
-    const perms=(b.permissions||[]).map(p=>'<span class=perm>'+p+'</span>').join('')||'<small>no permissions</small>';
-    const ai=b.ai_report?('<div class=ai><b>AI review ('+(b.ai_report.verdict||'?')+'):</b> '+(b.ai_report.notes||'')+'</div>'):'<div class=ai><small>no AI report</small></div>';
-    const diff=b.diff_base?'<details><summary>Previous approved version (diff base)</summary><pre></pre></details>':'';
-    const preview=b.preview?'<img class=preview src="'+b.preview+'" alt="preview">':'';
-    el.innerHTML='<b>'+b.name+'</b> <small>'+b.id+' v'+b.version+' · '+b.kind+' · by '+b.author+'</small><br>'+preview+perms+ai+
-      '<details open><summary>code</summary><pre></pre></details>'+diff+
-      '<input placeholder="note (optional)" size=40 class=note> '+
-      '<button class=ok>Approve</button> <button class=no>Reject</button>';
-    el.querySelector('details pre').textContent=b.code||b.manifest;
-    if(b.diff_base)el.querySelectorAll('pre')[1].textContent=b.diff_base;
-    const send=async ok=>{
-      await fetch('/admin/decide',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok()},
-        body:JSON.stringify({id:b.id,version:b.version,approve:ok,note:el.querySelector('.note').value||null})});
-      load();
-    };
-    el.querySelector('.ok').onclick=()=>send(true);
-    el.querySelector('.no').onclick=()=>send(false);
-    $('list').appendChild(el);
-  }
+  if(!q.length){say('','Queue is empty');return}
+  $('list').replaceChildren(...q.map(card));
 }
+$('load').addEventListener('click',()=>{sessionStorage.setItem('admtok',$('tok').value);load()});
 if(tok())load();
-</script></body></html>"#;
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A source check on purpose: there is no browser here to prove the page
+    // does not run a hostile bundle name, but every way of parsing text as
+    // markup can be ruled out by name.
+    #[test]
+    fn the_review_page_never_parses_a_value_as_markup() {
+        for sink in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("] {
+            assert!(!ADMIN_JS.contains(sink), "{sink} would run markup from a submission");
+        }
+        // Inline handlers are blocked by the page's own policy.
+        assert!(!ADMIN_BODY.contains("onclick"));
+    }
+}

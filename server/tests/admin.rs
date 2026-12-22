@@ -120,3 +120,48 @@ async fn admin_page_serves_html() {
     let body = res.into_body().collect().await.unwrap().to_bytes();
     assert!(String::from_utf8_lossy(&body).contains("Review queue"));
 }
+
+#[tokio::test]
+async fn admin_page_only_lets_its_own_script_run() {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    let app = router(test_state());
+    let res = app
+        .oneshot(Request::builder().uri("/admin").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let h = res.headers().clone();
+    let csp = h[header::CONTENT_SECURITY_POLICY].to_str().unwrap().to_string();
+    assert!(csp.contains("default-src 'none'"));
+    assert!(csp.contains("frame-ancestors 'none'"));
+    assert!(!csp.contains("unsafe-inline"));
+    assert_eq!(h[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
+
+    // The hash has to match the bytes a browser will hash, or the page is
+    // locked down so well that it does nothing at all.
+    let html = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    for tag in ["script", "style"] {
+        let inner = html.split(&format!("<{tag}>")).nth(1).unwrap()
+            .split(&format!("</{tag}>")).next().unwrap();
+        let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(inner.as_bytes()));
+        assert!(csp.contains(&format!("{tag}-src 'sha256-{hash}'")), "{tag} hash missing from {csp}");
+    }
+}
+
+#[tokio::test]
+async fn markup_in_a_name_or_an_address_is_refused_at_the_door() {
+    let app = router(test_state());
+    let t = make_user(&app, "a@b.c").await;
+    let manifest = serde_json::json!({
+        "id": "evil", "name": "<img src=x onerror=alert(1)>", "version": "1.0.0", "api": 1, "permissions": []
+    }).to_string();
+    let (st, _) = call(&app, "POST", "/submissions", Some(&t), Some(serde_json::json!({
+        "kind": "visualizer", "manifest": manifest, "code": "v()"
+    }))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _) = call(&app, "POST", "/auth/register", None,
+        Some(serde_json::json!({"email": "<img/src=x>@b.c", "password": "hunter22"}))).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}

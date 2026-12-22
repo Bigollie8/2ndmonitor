@@ -19,6 +19,7 @@ pub mod forum;
 pub mod shouts;
 pub mod invites;
 pub mod notify;
+pub mod page;
 pub mod roles;
 pub mod social;
 pub mod staff;

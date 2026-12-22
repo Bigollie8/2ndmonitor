@@ -104,6 +104,17 @@ fn deliver(state: &AppState, kind: &str, email: &str, token: &str) -> Result<Opt
     }
 }
 
+/// Shape only — the mail it sends is what proves an address is real. What this
+/// does rule out is anything that could not be an address but could be markup:
+/// the raw address is shown to whoever works the review queue.
+fn email_ok(email: &str) -> bool {
+    email.len() <= 254
+        && email.contains('@')
+        && !email
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\\'))
+}
+
 #[derive(Deserialize)]
 pub struct RegisterBody {
     email: String,
@@ -133,7 +144,7 @@ pub async fn register(
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     let email = body.email.trim().to_lowercase();
-    if !email.contains('@') || email.len() > 254 {
+    if !email_ok(&email) {
         return Err(StatusCode::BAD_REQUEST);
     }
     if body.password.len() < 8 {
