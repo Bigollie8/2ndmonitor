@@ -67,6 +67,23 @@ function profileProblem(profile: unknown): string | null {
   return null;
 }
 
+/** Why migrated settings from disk would crash the dashboard, or null. Looser
+ *  than planImport on purpose: a file the app has been running on must not
+ *  land someone in recovery over a detail nothing reads. */
+export function storedProblem(values: Raw): string | null {
+  if (values.profiles !== undefined) {
+    if (!Array.isArray(values.profiles)) return 'The list of profiles is damaged.';
+    for (const profile of values.profiles) {
+      const message = profileProblem(profile);
+      if (message) return message;
+    }
+  }
+  if (values.todos !== undefined && !(Array.isArray(values.todos) && values.todos.every(isObject))) {
+    return 'The to-do list is damaged.';
+  }
+  return null;
+}
+
 const isTodo = (t: unknown): boolean =>
   isObject(t) && typeof t.id === 'string' && typeof t.text === 'string' && typeof t.createdAt === 'number';
 

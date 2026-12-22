@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { toLoadProblem, useTweaks } from './useTweaks';
+import { storedProblem } from './settingsImport';
 
 const settle = async () => { for (let n = 0; n < 12; n++) await Promise.resolve(); };
 type Store = { load: () => Promise<unknown>; save: (value: unknown) => Promise<void> };
@@ -73,6 +74,36 @@ test('a damaged file is reported at once and saving resumes only after a recover
   await act(async () => { probe.state[4].restore(null); });
   assert.equal(probe.state[0].name, 'default');
   await unmount();
+});
+
+test('contents that break the migration or fail validation are damage, not a read failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const migrate = (raw: Record<string, unknown>) => {
+    for (const p of raw.profiles as { landscape: unknown }[]) void p.landscape;
+    return raw;
+  };
+  const cases: [unknown, RegExp][] = [
+    [[null], /Cannot read properties of null/],
+    [[{ id: 'a', name: 'A', landscape: {}, portrait: { tiles: [] } }], /landscape layout/],
+  ];
+  for (const [profiles, reason] of cases) {
+    let loads = 0;
+    const writes: unknown[] = [];
+    let state!: ReturnType<typeof useTweaks<{ profiles: unknown[] }>>;
+    const store = { load: async () => { loads++; return { profiles }; }, save: async (v: unknown) => { writes.push(v); } };
+    function Probe() { state = useTweaks({ profiles: [] as unknown[] }, { store, migrate, validate: storedProblem }); return null; }
+    let tree!: ReactTestRenderer;
+    await act(async () => { tree = create(createElement(Probe)); await settle(); });
+    assert.equal(loads, 1);
+    assert.equal(state[3], false);
+    assert.equal(state[4].problem?.kind, 'corrupt');
+    assert.equal(state[4].problem?.rejected, true);
+    assert.match(state[4].problem!.reason, reason);
+    assert.deepEqual(state[0].profiles, []);
+    await act(async () => { t.mock.timers.tick(1000); await settle(); });
+    assert.deepEqual(writes, []);
+    await act(async () => tree.unmount());
+  }
 });
 
 test('load problems: damage is told apart from anything that may pass', () => {

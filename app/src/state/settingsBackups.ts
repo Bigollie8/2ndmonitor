@@ -43,9 +43,18 @@ export async function readBackup(id: string): Promise<Record<string, unknown>> {
   return call<Record<string, unknown>>('tweaks_backup_read', { id });
 }
 
-/** Rename a damaged tweaks.json so a new one can be written. */
-export async function setAsideDamaged(): Promise<void> {
-  if (available) await call('tweaks_set_aside_damaged');
+/** Rename a damaged tweaks.json so a new one can be written. Rust judges the
+ *  damage itself unless the file parsed and the app rejected its contents:
+ *  then pass `rejects`, which is asked again about the file as it is now, so
+ *  one that was repaired by hand in the meantime stays where it is. */
+export async function setAsideDamaged(rejects?: (raw: Record<string, unknown>) => boolean): Promise<void> {
+  if (!available) return;
+  if (rejects) {
+    // A failed read is for the command below to judge and report.
+    const now = await call<Record<string, unknown> | null>('tweaks_load').catch(() => null);
+    if (now && !rejects(now)) throw new Error('The settings file can be read again. Press Retry to load it.');
+  }
+  await call('tweaks_set_aside_damaged', { rejected: !!rejects });
 }
 
 export async function openSettingsFolder(): Promise<void> {

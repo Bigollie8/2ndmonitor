@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Profile } from '../types';
 import { mergeTweaks } from './useTweaks';
-import { migrateImport, planImport } from './settingsImport';
+import { migrateImport, planImport, storedProblem } from './settingsImport';
 import { buildProfileExport, buildSetupExport } from './profileIO';
 import { seedStarterProfiles } from './starterProfiles';
 
@@ -95,6 +95,17 @@ test('damaged profiles and to-dos are refused', () => {
   }
   assert.equal(planImport({ todos: ['text'] }, current(), seeding).kind, 'error');
   assert.equal(planImport({ profiles: [profile('x')] }, current(), () => { throw new Error('bad'); }).kind, 'error');
+});
+
+test('stored settings are refused only for what would crash the dashboard', () => {
+  assert.equal(storedProblem({}), null);
+  assert.equal(storedProblem({ profiles: [], todos: [] }), null);
+  assert.equal(storedProblem(current()), null);
+  // An old to-do without a date is refused in an import but has always loaded.
+  assert.equal(storedProblem({ todos: [{ id: 't', text: 'old' }] }), null);
+  for (const bad of [{ profiles: {} }, { profiles: [null] }, { profiles: [{ ...profile('x'), portrait: {} }] }, { todos: null }, { todos: [null] }]) {
+    assert.equal(typeof storedProblem(bad), 'string');
+  }
 });
 
 test('unknown keys and values of the wrong shape are left out', () => {

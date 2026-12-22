@@ -32,11 +32,33 @@ export function mergeTweaks<T extends Record<string, unknown>>(defaults: T, load
 
 /** Why loading failed. `corrupt` will fail the same way every time and needs a
  *  recovery; `io` (a locked file, a phone that lost its link) may pass. */
-export interface LoadProblem { kind: 'corrupt' | 'io'; path: string; reason: string }
+export interface LoadProblem {
+  kind: 'corrupt' | 'io';
+  path: string;
+  reason: string;
+  /** The file is valid JSON; it is what it says that cannot be used. Rust
+   *  sees nothing wrong with such a file, so a recovery has to say so. */
+  rejected?: true;
+}
 
-/** Rust rejects with a tagged object (tweaks.rs LoadError). A phone's own blob
- *  comes through the relay as plain text, and this hook throws SyntaxErrors
- *  for a damaged browser copy. Exported for unit tests. */
+type Upgrade = {
+  migrate?: (loaded: Record<string, unknown>) => Record<string, unknown>;
+  /** Says what is wrong with migrated settings the app could not run on. */
+  validate?: (values: Record<string, unknown>) => string | null;
+};
+
+/** Bring stored settings to the current shape, or throw when their contents
+ *  are damaged. May mutate `raw`, as migrations do. */
+export function upgradeStored(raw: Record<string, unknown>, { migrate, validate }: Upgrade = {}): Record<string, unknown> {
+  const next = migrate ? migrate(raw) : raw;
+  const damage = validate?.(next);
+  if (damage) throw new Error(damage);
+  return next;
+}
+
+/** What a failed read means. Rust rejects with a tagged object (tweaks.rs
+ *  LoadError); a phone's own blob comes through the relay as plain text.
+ *  Exported for unit tests. */
 export function toLoadProblem(err: unknown): LoadProblem {
   if (isPlainObject(err) && (err.kind === 'corrupt' || err.kind === 'io')) {
     return { kind: err.kind, path: String(err.path ?? ''), reason: String(err.reason ?? '') };
@@ -63,17 +85,16 @@ async function tauriSave(value: unknown): Promise<void> {
 
 export function useTweaks<T extends Record<string, unknown>>(
   defaults: T,
-  opts?: { migrate?: (loaded: Record<string, unknown>) => Record<string, unknown>; store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> } },
+  opts?: Upgrade & { store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> } },
 ): [T, <K extends keyof T>(key: K, value: T[K]) => void, (raw: Record<string, unknown>) => void, boolean, { error: string | null; problem: LoadProblem | null; retry: () => void; restore: (raw: Record<string, unknown> | null) => void }] {
   // Synchronous initial state from localStorage (browser dev + first-paint hint).
   const [values, setValues] = useState<T>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        let parsed = JSON.parse(raw) as Record<string, unknown>;
+        const parsed: unknown = JSON.parse(raw);
         if (!isPlainObject(parsed)) throw new Error('Settings must be an object');
-        if (opts?.migrate) parsed = opts.migrate(parsed);
-        return mergeTweaks(defaults, parsed);
+        return mergeTweaks(defaults, upgradeStored(parsed, opts));
       }
     } catch { /* fall through */ }
     return defaults;
@@ -110,30 +131,39 @@ export function useTweaks<T extends Record<string, unknown>>(
       }
     };
     (async () => {
-      try {
-        const fromFile = await load();
+      const fail = (p: LoadProblem) => {
         if (cancelled) return;
+        setLoadOk(false);
+        setProblem(p);
+      };
+      let fromFile: unknown;
+      try {
+        fromFile = await load();
+      } catch (err) {
+        fail(toLoadProblem(err));
+        return;
+      }
+      if (cancelled) return;
+      // The read worked, so whatever throws from here on is the contents, and
+      // would throw again on every retry.
+      try {
         if (isPlainObject(fromFile)) {
-          let raw = fromFile;
-          if (opts?.migrate) raw = opts.migrate(raw);
-          setValues(mergeTweaks(defaults, raw));
+          setValues(mergeTweaks(defaults, upgradeStored(fromFile, opts)));
         } else if (fromFile !== null) {
           throw new SyntaxError('Saved settings are not a JSON object.');
         } else {
           const legacy = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
           if (legacy !== null) {
-            let raw: unknown = JSON.parse(legacy);
+            const raw: unknown = JSON.parse(legacy);
             if (!isPlainObject(raw)) throw new SyntaxError('Legacy settings are not a JSON object.');
-            if (opts?.migrate) raw = opts.migrate(raw);
-            setValues(mergeTweaks(defaults, raw as Record<string, unknown>));
+            setValues(mergeTweaks(defaults, upgradeStored(raw, opts)));
           }
         }
-        if (!cancelled) { setLoadOk(true); setHydrated(true); setProblem(null); }
+        setLoadOk(true);
+        setHydrated(true);
+        setProblem(null);
       } catch (err) {
-        if (!cancelled) {
-          setLoadOk(false);
-          setProblem(toLoadProblem(err));
-        }
+        fail({ kind: 'corrupt', path: '', reason: err instanceof Error ? err.message : String(err), rejected: true });
       }
     })();
     return () => { cancelled = true; clearTimeout(wait); };

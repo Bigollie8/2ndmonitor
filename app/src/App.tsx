@@ -49,7 +49,7 @@ import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
 import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
 import { useTweaks } from './state/useTweaks';
-import { planImport, type ImportPlan } from './state/settingsImport';
+import { planImport, storedProblem, type ImportPlan } from './state/settingsImport';
 import { createBackup, createBackupQuietly } from './state/settingsBackups';
 import { mergeSetupTiles } from './state/profileIO';
 import { ImportDialog, UndoNotice } from './components/SettingsDialogs';
@@ -563,7 +563,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
 }
 
 export default function App() {
-  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks });
+  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem });
   const saveProfiles = useCallback((profiles: Profile[]) => setTweak('profiles', profiles), [setTweak]);
   const layoutHistory = useLayoutHistory(t.profiles, saveProfiles, tweaksHydrated);
   const setProfiles = layoutHistory.setProfiles;

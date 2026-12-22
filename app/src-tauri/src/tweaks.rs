@@ -55,23 +55,24 @@ fn read_settings(path: &Path) -> Result<Option<Value>, LoadError> {
 
 /// Rename a damaged settings file out of the way so a recovery can write a new
 /// one. Refuses to touch a file that reads fine: the damage may have been
-/// repaired by hand since the app looked.
+/// repaired by hand since the app looked. `rejected` lifts that: the file is
+/// valid JSON, but the frontend has just checked that it cannot use the contents.
 #[tauri::command]
-pub async fn tweaks_set_aside_damaged<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
+pub async fn tweaks_set_aside_damaged<R: Runtime>(app: AppHandle<R>, rejected: bool) -> Result<Option<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = SAVE_LOCK.lock();
-        set_aside_damaged(&tweaks_path(&app)?)
+        set_aside_damaged(&tweaks_path(&app)?, rejected)
     })
     .await
     .map_err(|e| format!("tweaks_set_aside_damaged worker failed: {e}"))?
 }
 
-fn set_aside_damaged(path: &Path) -> Result<Option<String>, String> {
+fn set_aside_damaged(path: &Path, rejected: bool) -> Result<Option<String>, String> {
     match read_settings(path) {
         Ok(None) => Ok(None),
-        Ok(Some(_)) => Err("The settings file can be read again. Press Retry to load it.".into()),
+        Ok(Some(_)) if !rejected => Err("The settings file can be read again. Press Retry to load it.".into()),
         Err(LoadError::Io { reason, .. }) => Err(format!("The settings file is not accessible: {reason}")),
-        Err(LoadError::Corrupt { .. }) => {
+        Ok(Some(_)) | Err(LoadError::Corrupt { .. }) => {
             let secs = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
@@ -229,26 +230,34 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tweaks.json");
         assert_eq!(read_settings(&path), Ok(None));
-        assert_eq!(set_aside_damaged(&path), Ok(None));
+        assert_eq!(set_aside_damaged(&path, false), Ok(None));
+        assert_eq!(set_aside_damaged(&path, true), Ok(None));
 
         fs::write(&path, "{}").unwrap();
         assert!(matches!(read_settings(&path), Ok(Some(_))));
         // A healthy file is never moved.
-        assert!(set_aside_damaged(&path).is_err());
+        assert!(set_aside_damaged(&path, false).is_err());
         assert!(path.exists());
+        // Unless the frontend could not use what it says.
+        fs::write(&path, r#"{"profiles":[null]}"#).unwrap();
+        let kept = set_aside_damaged(&path, true).unwrap().unwrap();
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&kept).unwrap(), r#"{"profiles":[null]}"#);
+        fs::remove_file(kept).unwrap();
 
         for damaged in ["", "{\"a\":", "[1]"] {
             fs::write(&path, damaged).unwrap();
             assert!(matches!(read_settings(&path), Err(LoadError::Corrupt { .. })), "{damaged}");
         }
-        let kept = set_aside_damaged(&path).unwrap().unwrap();
+        let kept = set_aside_damaged(&path, false).unwrap().unwrap();
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(kept).unwrap(), "[1]");
 
         // A directory in its place cannot be read, but is not damage.
         fs::create_dir(&path).unwrap();
         assert!(matches!(read_settings(&path), Err(LoadError::Io { .. })));
-        assert!(set_aside_damaged(&path).is_err());
+        assert!(set_aside_damaged(&path, false).is_err());
+        assert!(set_aside_damaged(&path, true).is_err());
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Profile, Todo } from '../types';
-import { isPhone } from '../phone/env';
-import { planImport } from '../state/settingsImport';
+import { isPhone, onPhoneLinkState, phoneLinkState } from '../phone/env';
+import { planImport, storedProblem } from '../state/settingsImport';
 import {
   backupReasonLabel, listBackups, openSettingsFolder, readBackup, setAsideDamaged, type SettingsBackup,
 } from '../state/settingsBackups';
-import type { LoadProblem } from '../state/useTweaks';
+import { upgradeStored, type LoadProblem } from '../state/useTweaks';
 import { wireframeDataUri } from '../state/layoutWireframe';
 import { SafetyButton, SafetyDialog, safetyErrorStyle, safetyTextStyle } from './SettingsDialogs';
 
@@ -20,6 +20,10 @@ function usable(raw: Raw, current: Current, migrate: Migrate): Raw {
   const plan = planImport(raw, current, migrate);
   if (plan.kind === 'settings') return plan.values;
   throw new Error(plan.kind === 'error' ? plan.message : 'This file is a shared profile or setup, not a settings backup.');
+}
+
+function rejects(raw: Raw, migrate: Migrate): boolean {
+  try { upgradeStored(raw, { migrate, validate: storedProblem }); return false; } catch { return true; }
 }
 
 function summaryOf(backup: SettingsBackup): string {
@@ -149,6 +153,16 @@ export function SettingsRecovery({ problem, accent, current, migrate, onRetry, o
   // Every failed attempt reports a new problem object, which ends a Retry.
   useEffect(() => { setBusy(false); }, [problem]);
 
+  // A phone gets here by losing its PC, so the link coming back is the cue to
+  // try again. It may already be back by the time the last attempt gave up.
+  const retryRef = useRef(onRetry);
+  retryRef.current = onRetry;
+  useEffect(() => {
+    if (!isPhone || damaged) return;
+    if (phoneLinkState() === 'ready') retryRef.current();
+    return onPhoneLinkState((state) => { if (state === 'ready') retryRef.current(); });
+  }, [damaged]);
+
   // `find` returns undefined to mean "never mind" (a cancelled file picker).
   const recover = async (find: () => Promise<Raw | null | undefined>) => {
     setBusy(true);
@@ -156,7 +170,7 @@ export function SettingsRecovery({ problem, accent, current, migrate, onRetry, o
     try {
       const values = await find();
       if (values !== undefined) {
-        await setAsideDamaged();
+        await setAsideDamaged(problem.rejected && ((raw) => rejects(raw, migrate)));
         onRestore(values);
         return;
       }
@@ -174,14 +188,16 @@ export function SettingsRecovery({ problem, accent, current, migrate, onRetry, o
     }}>
       <div style={{ width: 640, maxWidth: '100%', maxHeight: '100%', overflowY: 'auto' }}>
         <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 10 }}>
-          {damaged ? 'Your settings file is damaged' : 'Your settings could not be read'}
+          {damaged ? 'Your settings file is damaged' : isPhone ? 'Your layout could not be loaded' : 'Your settings could not be read'}
         </div>
         <div style={safetyTextStyle}>
           {damaged
             ? (isPhone
               ? 'The layout saved for this phone cannot be read. Starting fresh replaces it with a new one.'
               : 'It cannot be read, so your profiles and preferences did not load. Nothing has been overwritten. Whatever you choose here, the damaged file is kept next to the new one.')
-            : 'The file is there but could not be opened. Another program, such as a backup tool or antivirus, may be using it. Nothing has been overwritten.'}
+            : isPhone
+              ? 'This phone could not load its layout from the PC. It tries again by itself when the connection returns. Nothing has been overwritten.'
+              : 'The file is there but could not be opened. Another program, such as a backup tool or antivirus, may be using it. Nothing has been overwritten.'}
         </div>
         {(problem.path || problem.reason) && (
           <div style={{ ...safetyErrorStyle, color: 'rgba(255,255,255,0.45)', fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
