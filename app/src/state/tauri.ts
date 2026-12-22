@@ -147,8 +147,8 @@ export interface Playback {
   syncedAt: number;
 }
 
-// Five accent palettes the GSMTC hash maps into. Mirrors the demo TRACKS list
-// so the visual rhythm of the tile design carries over to real tracks.
+// Five accent palettes the GSMTC hash maps into. Used as
+// the cover and accents for sources that ship no artwork.
 const NP_PALETTES: { cover: string; accent: string; accent2: string }[] = [
   { cover: 'linear-gradient(135deg, #f97316, #ec4899)', accent: '#fb923c', accent2: '#ec4899' },
   { cover: 'linear-gradient(135deg, #1e3a8a, #06b6d4)', accent: '#06b6d4', accent2: '#3b82f6' },

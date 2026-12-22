@@ -197,7 +197,7 @@ export interface VizProps {
   /** Currently playing track. Visualizers that surface album art (e.g. vinyl)
    *  read `track.cover` — a CSS background string that's either a gradient
    *  fallback or `center / cover no-repeat url("...")` when GSMTC has art. */
-  track?: Track;
+  track?: Track | null;
   /** Live playback state. Used by playback-aware viz (vinyl stops spinning
    *  when not playing; cassette shows the track length on the label). */
   playback?: Playback | null;
@@ -367,7 +367,8 @@ export function VizOverlay({
   track, mode, accent, accent2, playback, onConfigure, onToggleImmersive, immersive = false,
   videoEnabled = false, videoAvailable = false, onToggleVideo, catalogRemoved,
 }: {
-  track: Track;
+  /** null while nothing is playing. */
+  track: Track | null;
   mode: VizMode;
   accent: string;
   accent2: string;
@@ -456,16 +457,21 @@ export function VizOverlay({
           ? { flexDirection: 'column', alignItems: 'stretch', gap: 12 }
           : { alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }),
       }}>
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
+        {track ? <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
           <div style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, background: track.cover, position: 'relative', overflow: 'hidden', flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{narrow ? '● Now playing' : '● Now playing — accent linked'}</div>
+            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playback?.playing ? '● Now playing' : 'Paused'}</div>
             <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist} — {track.album}</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[track.artist, track.album].filter(Boolean).join(' — ')}</div>
           </div>
-        </div>
+        </div> : (
+          <div style={{ minWidth: 0, fontSize: 13, lineHeight: 1.5, color: 'rgba(255,255,255,0.65)' }}>
+            <div style={{ fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
+            Start a song in any app and it shows up here.
+          </div>
+        )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
             <button title="Previous" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
@@ -592,7 +598,8 @@ export function VizHero({
   mode: VizMode;
   accent: string;
   accent2: string;
-  track: Track;
+  /** null while nothing is playing. */
+  track: Track | null;
   spectrumRef?: MutableRefObject<SpectrumState>;
   playback?: Playback | null;
   /** When true, render a heavily blurred album-art backdrop behind the viz. */
@@ -653,7 +660,7 @@ export function VizHero({
       border: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       boxShadow: 'var(--tile-shadow, 0 8px 24px -8px rgba(0,0,0,0.4))',
     }}>
-      {showArtBg && !showVideo && (
+      {showArtBg && !showVideo && track && (
         <div style={{
           position: 'absolute', inset: '-8%',  // overscan so the blur edges don't show
           background: track.cover,

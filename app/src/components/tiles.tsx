@@ -109,12 +109,11 @@ function useLivePosition(playback: Playback | null): number {
 
 type SpotifyTab = 'now' | 'lyrics' | 'upnext';
 
-export function SpotifyTile({ density, accent, accent2, track, onPick: _onPick, playback, sourceAppId, spectrumRef }: {
+export function SpotifyTile({ density, accent, accent2, track, playback, sourceAppId, spectrumRef }: {
   density: Density;
   accent: string;
   accent2: string;
-  track: Track;
-  onPick: (t: Track) => void;
+  track: Track | null;
   playback?: Playback | null;
   /** GSMTC SourceAppUserModelId — drives the platform pill and gates the
    *  Spotify-only Up Next + volume controls. */
@@ -163,7 +162,7 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
   density: Density;
   accent: string;
   accent2: string;
-  track: Track;
+  track: Track | null;
   playback?: Playback | null;
   sourceAppId?: string;
   spectrumRef?: MutableRefObject<SpectrumState>;
@@ -338,7 +337,7 @@ function MediaTransportRow({ playback, compact }: { playback?: Playback | null; 
 }
 
 function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef }: {
-  accent: string; accent2: string; track: Track;
+  accent: string; accent2: string; track: Track | null;
   playback?: Playback | null;
   sourceKind: MediaSourceKind;
   spectrumRef?: MutableRefObject<SpectrumState>;
@@ -349,6 +348,21 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
   const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
   const positionLabel = havePlayback ? formatMMSS(position) : '—';
   const durationLabel = havePlayback ? formatMMSS(duration) : '—';
+  if (!track) {
+    return (
+      <>
+        <div style={{
+          flex: 1, minHeight: 0, overflow: 'hidden', padding: '8px 18px', textAlign: 'center',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4,
+          fontSize: 11.5, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)',
+        }}>
+          <div style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
+          Start a song in any app and it shows up here.
+        </div>
+        <MediaTransportRow playback={playback} />
+      </>
+    );
+  }
   return (
     <>
       {/* Big album art */}

@@ -162,7 +162,8 @@ export function SettingsWindow({
   accent: string;
   accent2: string;
   accentLinked: boolean;
-  trackTitle: string;
+  /** null while nothing is playing. */
+  trackTitle: string | null;
   /** Closes Settings and opens the content library (App owns both). */
   onOpenContentLibrary?: () => void;
   /** Closes Settings and opens the full-bleed market (App owns both). */
@@ -309,7 +310,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-accent', label: 'Accent theme',
-          hint: accentLinked ? `Theme-linked — colors come from "${trackTitle}"` : 'Manual palette',
+          hint: !accentLinked ? 'Manual palette' : trackTitle ? `Theme-linked — colors come from "${trackTitle}"` : 'Theme-linked — follows the current song',
           control: (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ display: 'flex', gap: 4 }}>

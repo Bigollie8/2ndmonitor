@@ -42,7 +42,7 @@ import {
   type PomodoroSettings,
 } from './state/pomodoro';
 import { DEFAULT_PET_STATE, type PetState } from './state/pet';
-import { TRACKS, ACCENT_PALETTES } from './data';
+import { IDLE_ACCENTS, ACCENT_PALETTES } from './data';
 import { DEFAULT_AUTOMATION, parseAutomation, type ProfileAutomation } from './state/profileAutomation';
 import { useProfileAutomation } from './state/useProfileAutomation';
 import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
@@ -596,7 +596,6 @@ export default function App() {
       setShowOnboarding(true);
     }
   }, [tweaksHydrated, t.onboardingDone, t.profiles.length, t.activeProfileId]);
-  const [manualTrack, setManualTrack] = useState<Track>(TRACKS[0]!);
   const [editMode, setEditMode] = useState(false);
 
   const [showSwitcher, setShowSwitcher] = useState(false);
@@ -671,16 +670,15 @@ export default function App() {
   const { entries: tileCatalog, loaded: tileCatalogLoaded } = useTileCatalog(t.catalogRemoved);
   const spectrumRef = useSpectrumRef();
   const { track: livePlaying, playback: livePlayback, sourceAppId: liveSourceAppId } = useNowPlaying();
-  // Real GSMTC track wins when it's available; otherwise the user's manual
-  // selection from the "Up next" list (or the initial demo) drives the theme.
-  const track: Track = livePlaying ?? manualTrack;
-  const setTrack = setManualTrack;
+  // null until something actually plays in this run — every consumer shows its
+  // own empty state rather than a made-up song.
+  const track: Track | null = livePlaying;
 
   // ?? auto: a persisted accentTheme the map doesn't know (corrupt save, or
   // a downgrade from a version that had more palettes) must not crash boot.
   const palette = ACCENT_PALETTES[t.accentTheme] ?? ACCENT_PALETTES.auto;
-  const accent = palette.accent ?? track.accent;
-  const accent2 = palette.accent2 ?? track.accent2;
+  const accent = palette.accent ?? track?.accent ?? IDLE_ACCENTS.accent;
+  const accent2 = palette.accent2 ?? track?.accent2 ?? IDLE_ACCENTS.accent2;
   const accentLinked = t.accentTheme === 'auto';
 
   // ── Discord Rich Presence (0.9.13) ─────────────────────────────────────
@@ -692,7 +690,7 @@ export default function App() {
   useEffect(() => {
     // The PC's Discord status belongs to the desktop, not to a phone viewing it.
     if (isPhone) return;
-    const playing = livePlayback?.playing === true && !!track.title;
+    const playing = livePlayback?.playing === true && !!track?.title;
     const key = !t.discordRichPresence ? 'off' : playing ? `p|${track.title}|${track.artist}` : 'idle';
     if (key === richPresenceKeyRef.current) return;
     richPresenceKeyRef.current = key;
@@ -716,7 +714,7 @@ export default function App() {
     }, 1500);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t.discordRichPresence, track.title, track.artist, livePlayback?.playing]);
+  }, [t.discordRichPresence, track?.title, track?.artist, livePlayback?.playing]);
   const vizAccent  = t.vizColorOverride.enabled ? t.vizColorOverride.accent  : accent;
   const vizAccent2 = t.vizColorOverride.enabled ? t.vizColorOverride.accent2 : accent2;
 
@@ -727,17 +725,18 @@ export default function App() {
 
   // Theme-sync toast: when the accent follows the track ("auto" theme) and the
   // track title changes, announce it for 2 seconds. Skips the initial mount
-  // (prev === null) so app launch doesn't toast. Timer is cleared on re-fire
+  // and the first song after silence (prev === null). Timer is cleared on re-fire
   // and unmount via the effect cleanup.
   const prevToastTitleRef = useRef<string | null>(null);
   useEffect(() => {
     const prev = prevToastTitleRef.current;
-    prevToastTitleRef.current = track.title;
-    if (!accentLinked || prev === null || prev === track.title) return;
-    setThemeToast(track.title);
+    const title = track?.title ?? null;
+    prevToastTitleRef.current = title;
+    if (!accentLinked || prev === null || title === null || prev === title) return;
+    setThemeToast(title);
     const id = setTimeout(() => setThemeToast(null), 2000);
     return () => clearTimeout(id);
-  }, [accentLinked, track.title]);
+  }, [accentLinked, track?.title]);
 
   // Perf-debug instrumentation: enable/disable the long-task observer +
   // ResizeObserver-wrap + window-resize counter as the user toggles. When off,
@@ -1555,7 +1554,7 @@ export default function App() {
       case 'discord':
         return <DiscordTile density={t.density} accent={accent} />;
       case 'spotify':
-        return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} onPick={setTrack} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
+        return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicPlayer':
         return <MusicPlayerTile density={t.density} accent={accent} accent2={accent2} track={track} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicQueue':
@@ -2249,7 +2248,7 @@ export default function App() {
           accent={accent}
           accent2={accent2}
           accentLinked={accentLinked}
-          trackTitle={track.title}
+          trackTitle={track?.title ?? null}
           onOpenContentLibrary={() => { setShowSettings(false); setShowContentLibrary(true); }}
           onOpenMarket={() => { setShowSettings(false); setShowMarket(true); }}
           onOpenProfile={() => { setShowSettings(false); setShowProfile(true); }}
