@@ -28,6 +28,12 @@ mod foreground;
 mod glass;
 mod home_assistant;
 mod lyrics;
+/// GPU use from the IO registry, for sysmon.rs.
+#[cfg(target_os = "macos")]
+mod mac_gpu;
+/// Now playing via Music and Spotify, for nowplaying.rs.
+#[cfg(any(target_os = "macos", test))]
+mod mac_media;
 mod market;
 mod news;
 mod crash_log;

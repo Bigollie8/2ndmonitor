@@ -9,12 +9,14 @@ import { getDensity } from '../data';
 import type { Density, Track } from '../types';
 import type { Todo } from '../types';
 import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
-import { type Playback, type SpectrumState, mediaControls, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
+import { type Playback, type SpectrumState, mediaControls, useNowPlayingBlocked, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
 import { useLyrics, currentLineIndex, lyricsViewState, retryLyrics, trackKeyOf } from '../state/lyrics';
 import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
+import { useCapabilities, whyMissing } from '../state/capabilities';
+import { IS_MAC } from '../state/platform';
 import { Slider } from './Slider';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
@@ -277,15 +279,10 @@ function SourceBadge({ source, playback }: { source: MediaSourceInfo; playback?:
  *  view; everything else gets a small explainer so the tab doesn't visually
  *  shimmer when the user switches platforms. */
 function UpNextRouter({ accent, source }: { accent: string; source: MediaSourceInfo }) {
-  if (source.hasQueueIntegration) {
+  // With nothing playing there is no source to go by, and this is the only
+  // place to connect Spotify from.
+  if (source.hasQueueIntegration || source.kind === 'none') {
     return <SpotifyUpNextView accent={accent} />;
-  }
-  if (source.kind === 'none') {
-    return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'var(--text-muted)', fontSize: 11, lineHeight: 1.55 }}>
-        Start playing something to see Up Next.
-      </div>
-    );
   }
   return (
     <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1.55 }}>
@@ -348,20 +345,30 @@ function MediaTransportRow({ playback, compact, bare }: {
 }) {
   const side = compact || bare ? 26 : 32;
   const main = compact ? 32 : bare ? 40 : 44;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!error) return;
+    const id = setTimeout(() => setError(null), 8000);
+    return () => clearTimeout(id);
+  }, [error]);
+  // 'no session' is just nothing playing, which the tile already says.
+  const press = (action: () => Promise<string | null>) =>
+    void action().then((e) => setError(e === 'no session' ? null : e));
   return (
     <div style={{
-      display: 'flex', alignItems: 'center', gap: bare ? 6 : 12, justifyContent: 'center',
+      flexWrap: 'wrap', display: 'flex', alignItems: 'center', gap: bare ? 6 : 12, justifyContent: 'center',
       padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
+      <button title="Previous" aria-label="Previous track" onClick={() => press(mediaControls.previous)} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
       <button
         title={playback?.playing ? 'Pause' : 'Play'}
         aria-label={playback?.playing ? 'Pause' : 'Play'}
-        onClick={() => mediaControls.togglePlayPause()}
+        onClick={() => press(mediaControls.togglePlayPause)}
         style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
       >{playback?.playing ? '⏸' : '⏵'}</button>
-      <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      <button title="Next" aria-label="Next track" onClick={() => press(mediaControls.next)} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      {error && <div role="alert" style={{ flexBasis: '100%', textAlign: 'center', fontSize: 10.5, lineHeight: 1.4, color: '#fca5a5', padding: '0 8px' }}>{error}</div>}
     </div>
   );
 }
@@ -387,6 +394,20 @@ function useElementSize() {
  *  and pushes the play button out of view, so it turns sideways instead. */
 const PLAYER_STACKED_MIN_H = 260;
 
+/** Mounted only while there is no track, so its listener costs nothing else. */
+function NothingPlaying() {
+  const missing = whyMissing(useCapabilities(), 'nowPlaying');
+  const blocked = useNowPlayingBlocked();
+  return (
+    <>
+      <div style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
+      {missing ?? blocked ?? (IS_MAC
+        ? 'Start a song in Music or Spotify and it shows up here.'
+        : 'Start a song in any app and it shows up here.')}
+    </>
+  );
+}
+
 function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef }: {
   accent: string; accent2: string; track: Track | null;
   playback?: Playback | null;
@@ -403,8 +424,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4,
           fontSize: 11.5, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)',
         }}>
-          <div style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
-          Start a song in any app and it shows up here.
+          <NothingPlaying />
         </div>
         <MediaTransportRow playback={playback} compact={body.h > 0 && body.h < 120} />
       </div>
@@ -1404,6 +1424,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
   // The strip keeps the non-CPU/GPU parts (Board/drives) so nothing is lost.
   const tempChips = tempsToChips(stripReadings(history.latest.temps), tempUnit);
   const watts = formatWatts(history.latest.power_watts);
+  const noGpu = whyMissing(useCapabilities(), 'gpu');
   if (narrow) {
     const mono = '"JetBrains Mono", ui-monospace, monospace';
     const NarrowCell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
@@ -1425,7 +1446,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
             <NarrowCell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
             <NarrowCell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-            <NarrowCell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
+            {!noGpu && <NarrowCell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />}
             <NarrowCell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
           </div>
           {top.length > 0 && (
@@ -1449,7 +1470,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
         <div style={{ display: 'flex', flex: 1, padding: '8px 0', minHeight: 0 }}>
           <Cell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
           <Cell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-          <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
+          {!noGpu && <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />}
           <Cell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
           <div style={{ flex: 0.9, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
             <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>Top processes</div>

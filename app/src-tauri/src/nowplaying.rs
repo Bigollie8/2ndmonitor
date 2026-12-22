@@ -1,4 +1,5 @@
 //! Now-playing track via Windows Global System Media Transport Controls (GSMTC).
+//! On macOS the Music and Spotify apps are asked instead; see mac_media.rs.
 //!
 //! GSMTC reports the active media session for *any* app on Windows — Spotify,
 //! Apple Music, browser audio, anything that registers with the SMTC API.
@@ -53,6 +54,9 @@ pub struct NowPlaying {
     /// this to label the platform pill and gate platform-specific UI (queue,
     /// volume control). Empty string when no session.
     pub source_app_id: String,
+    /// Set when macOS refuses to let us ask Music or Spotify: what to do about
+    /// it, ready to show.
+    pub blocked: Option<&'static str>,
 }
 
 impl NowPlaying {
@@ -272,10 +276,22 @@ mod payload_tests {
     }
 }
 
-#[cfg(windows)]
-mod windows_impl {
-    use super::{NowPlaying, Polled, ThumbnailGate};
+#[cfg(any(windows, target_os = "macos"))]
+fn image_data_url(bytes: &[u8]) -> String {
     use base64::Engine;
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    };
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[cfg(windows)]
+mod backend {
+    use super::{NowPlaying, Polled, ThumbnailGate};
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
@@ -395,17 +411,7 @@ mod windows_impl {
         let mut buffer = vec![0u8; size as usize];
         reader.ReadBytes(&mut buffer).ok()?;
 
-        let mime = if buffer.starts_with(b"\xFF\xD8\xFF") {
-            "image/jpeg"
-        } else if buffer.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if buffer.starts_with(b"GIF8") {
-            "image/gif"
-        } else {
-            "image/jpeg"
-        };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&buffer);
-        Some(format!("data:{};base64,{}", mime, b64))
+        Some(super::image_data_url(&buffer))
     }
 
     pub fn toggle_play_pause() -> Result<(), String> {
@@ -436,17 +442,162 @@ mod windows_impl {
     }
 }
 
-#[cfg(not(windows))]
-mod windows_impl {
+#[cfg(target_os = "macos")]
+mod backend {
+    use super::{image_data_url, NowPlaying, Polled, ThumbnailGate};
+    use crate::mac_media::{self, Failure, Player, State};
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    use parking_lot::Mutex;
+    use std::time::{Duration, Instant};
+
+    /// The first question to a player opens the permission prompt and waits
+    /// for the user, so it gets longer than AppleScript's own two minutes.
+    const FIRST_ANSWER: Duration = Duration::from_secs(130);
+    const ANSWER: Duration = Duration::from_secs(8);
+    /// Pause after a refusal or no answer. Asking again after a refusal does
+    /// not prompt; it is how a permission granted later is noticed.
+    const BACKOFF: Duration = Duration::from_secs(60);
+
+    const BLOCKED: &str = "macOS is not letting this app see what is playing. Turn on Music and \
+        Spotify for it under System Settings > Privacy & Security > Automation.";
+
+    /// The player the transport buttons act on: the last one shown.
+    static SHOWN: Mutex<Option<Player>> = Mutex::new(None);
+
+    fn is_running(player: Player) -> bool {
+        autoreleasepool(|_| {
+            let id = NSString::from_str(player.bundle_id());
+            // SAFETY: a read-only class method, safe from any thread.
+            unsafe { !NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).is_empty() }
+        })
+    }
+
+    #[derive(Default)]
+    struct Access {
+        answered: bool,
+        retry_at: Option<Instant>,
+        denied: bool,
+    }
+
+    pub struct Poller {
+        gate: ThumbnailGate,
+        access: [Access; 2],
+    }
+
+    impl Poller {
+        pub fn new() -> Self {
+            Self { gate: ThumbnailGate::default(), access: Default::default() }
+        }
+
+        /// A playing app wins over a paused one, and the one already shown
+        /// over the other.
+        pub fn poll(&mut self) -> Polled {
+            let mut players = Player::ALL;
+            if *SHOWN.lock() == Some(players[1]) {
+                players.swap(0, 1);
+            }
+            let mut found: Option<(Player, State)> = None;
+            let mut blocked = false;
+            for player in players {
+                if !is_running(player) {
+                    continue;
+                }
+                if let Some(state) = self.ask(player) {
+                    if state.playing || found.is_none() {
+                        let playing = state.playing;
+                        found = Some((player, state));
+                        if playing {
+                            break;
+                        }
+                    }
+                }
+                blocked |= self.access[player as usize].denied;
+            }
+            let Some((player, state)) = found else {
+                *SHOWN.lock() = None;
+                return Polled {
+                    np: NowPlaying { blocked: blocked.then_some(BLOCKED), ..Default::default() },
+                    art: None,
+                };
+            };
+            *SHOWN.lock() = Some(player);
+            let np = NowPlaying {
+                title: state.title.clone(),
+                artist: state.artist.clone(),
+                album: state.album.clone(),
+                has_session: true,
+                playing: state.playing,
+                position: state.position,
+                duration: state.duration,
+                source_app_id: player.bundle_id().to_string(),
+                ..Default::default()
+            };
+            let art = self
+                .gate
+                .should_extract(&np.track_key())
+                .then(|| mac_media::artwork(player, &state).map(|bytes| image_data_url(&bytes)));
+            Polled { np, art }
+        }
+
+        fn ask(&mut self, player: Player) -> Option<State> {
+            let access = &mut self.access[player as usize];
+            if access.retry_at.is_some_and(|at| Instant::now() < at) {
+                return None;
+            }
+            let timeout = if access.answered { ANSWER } else { FIRST_ANSWER };
+            match mac_media::state(player, timeout) {
+                Ok(state) => {
+                    *access = Access { answered: true, retry_at: None, denied: false };
+                    state
+                }
+                Err(Failure::Other(e)) => {
+                    // The app did answer, just not with a track.
+                    access.answered = true;
+                    access.denied = false;
+                    access.retry_at = Some(Instant::now() + Duration::from_secs(10));
+                    eprintln!("nowplaying: {} could not say what is playing: {e}", player.bundle_id());
+                    None
+                }
+                Err(failure) => {
+                    access.denied = failure == Failure::Denied;
+                    access.retry_at = Some(Instant::now() + BACKOFF);
+                    eprintln!("nowplaying: {} did not answer: {failure:?}", player.bundle_id());
+                    None
+                }
+            }
+        }
+    }
+
+    fn command(name: &str) -> Result<(), String> {
+        let shown = *SHOWN.lock();
+        let player = shown
+            .or_else(|| Player::ALL.into_iter().find(|p| is_running(*p)))
+            .ok_or("Open Music or Spotify first.")?;
+        mac_media::command(player, name).map_err(|failure| match failure {
+            Failure::Denied => BLOCKED.to_string(),
+            Failure::TimedOut => "The player did not answer.".to_string(),
+            Failure::Other(e) => e,
+        })
+    }
+
+    pub fn toggle_play_pause() -> Result<(), String> { command("playpause") }
+    pub fn next() -> Result<(), String> { command("next track") }
+    pub fn previous() -> Result<(), String> { command("previous track") }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+mod backend {
     use super::Polled;
     pub struct Poller;
     impl Poller {
         pub fn new() -> Self { Poller }
         pub fn poll(&mut self) -> Polled { Polled::default() }
     }
-    pub fn toggle_play_pause() -> Result<(), String> { Err("Windows-only".into()) }
-    pub fn next() -> Result<(), String> { Err("Windows-only".into()) }
-    pub fn previous() -> Result<(), String> { Err("Windows-only".into()) }
+    pub fn toggle_play_pause() -> Result<(), String> { Err("not available on this platform".into()) }
+    pub fn next() -> Result<(), String> { Err("not available on this platform".into()) }
+    pub fn previous() -> Result<(), String> { Err("not available on this platform".into()) }
 }
 
 // What the two replay commands below answer from.
@@ -459,7 +610,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let _ = std::thread::Builder::new().name("nowplaying-poll".into()).spawn(move || {
         let mut last_track_key: Option<String> = None;
         let mut played = crate::lyrics::PlayedGate::default();
-        let mut poller = windows_impl::Poller::new();
+        let mut poller = backend::Poller::new();
         let mut gate = EmitGate::default();
         let mut schedule = crate::background::WorkSchedule::new();
         loop {
@@ -514,17 +665,22 @@ pub async fn nowplaying_art(id: String) -> Option<String> {
     ART.lock().data_url(&id)
 }
 
+/// A player can take seconds to answer, so not on the async executor.
+async fn transport(action: fn() -> Result<(), String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(action).await.map_err(|e| format!("media control failed: {e}"))?
+}
+
 #[tauri::command]
 pub async fn media_toggle() -> Result<(), String> {
-    windows_impl::toggle_play_pause()
+    transport(backend::toggle_play_pause).await
 }
 
 #[tauri::command]
 pub async fn media_next() -> Result<(), String> {
-    windows_impl::next()
+    transport(backend::next).await
 }
 
 #[tauri::command]
 pub async fn media_previous() -> Result<(), String> {
-    windows_impl::previous()
+    transport(backend::previous).await
 }
