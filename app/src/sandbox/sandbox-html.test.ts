@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
-  buildSandboxHtml, SANDBOX_ATTR, SANDBOX_CSP,
+  buildSandboxHtml, SANDBOX_ATTR, SANDBOX_CSP, SANDBOX_HEADER_CSP,
   SANDBOX_ORIGIN, SANDBOX_SCHEME, SANDBOX_SRC,
 } from './sandbox-html';
 
@@ -81,6 +81,12 @@ test('SANDBOX_CSP grants no connect-src, which is what keeps the frame off the I
   // The Rust copy is byte-pinned to this one above, so both move together.
 });
 
+test('the ways out that no policy covers are removed before anything else runs', () => {
+  const html = buildSandboxHtml();
+  const removal = html.indexOf("['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'WebTransport']");
+  assert.ok(removal > 0 && removal < html.indexOf('var __sbToken'), 'a child frame may break the runtime after its first lines');
+});
+
 test('sandbox document references no external origins', () => {
   const html = buildSandboxHtml();
   assert.ok(!/https?:\/\//.test(html), 'sandbox document must not reference http(s) URLs');
@@ -105,11 +111,13 @@ test('committed src-tauri/sandbox.html matches buildSandboxHtml()', () => {
 
 test('the Rust handler serves the same CSP the TS module declares', () => {
   const rs = readApp('src-tauri', 'src', 'sandbox.rs');
-  assert.ok(rs.includes(`"${SANDBOX_CSP}"`),
-    'sandbox.rs SANDBOX_CSP must be byte-identical to the TS SANDBOX_CSP');
+  assert.ok(rs.includes(`"${SANDBOX_HEADER_CSP}"`),
+    'sandbox.rs SANDBOX_CSP must be byte-identical to the TS SANDBOX_HEADER_CSP');
+  assert.equal(SANDBOX_HEADER_CSP.replace("'sha256-__SCRIPT_HASH__'", "'unsafe-inline'"), SANDBOX_CSP,
+    'the header may differ from the documented base policy only in naming the script');
   assert.ok(rs.includes(`pub const SCHEME: &str = "${SANDBOX_SCHEME}"`),
     'sandbox.rs SCHEME must match SANDBOX_SCHEME');
-  assert.ok(rs.includes('.header("Content-Security-Policy", csp_with_ancestors(dev_origin))'),
+  assert.ok(rs.includes('.header("Content-Security-Policy", csp_with_ancestors(&csp, dev_origin))'),
     'the policy must be delivered as a real response header, not only <meta>');
 });
 
@@ -152,7 +160,7 @@ test('the served document carries a token placeholder the host can check', () =>
   const rs = readApp('src-tauri', 'src', 'sandbox.rs');
   assert.ok(rs.includes('const TOKEN_PLACEHOLDER: &str = "__SANDBOX_TOKEN__"'),
     'the Rust placeholder must match the one in the document');
-  assert.ok(rs.includes('SANDBOX_HTML.replace(TOKEN_PLACEHOLDER, token())'),
+  assert.ok(rs.includes('.replace(TOKEN_PLACEHOLDER, token)') && rs.includes('document(token())') && rs.includes('document(phone_token())'),
     'the handler must substitute the live token into every response');
   assert.ok(rs.includes('webview.label() != "main"'),
     'sandbox_token must be readable only by the main webview — the inner gate, below the app ACL manifest that scopes every app command to the main webview');

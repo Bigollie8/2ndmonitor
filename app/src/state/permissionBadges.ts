@@ -32,7 +32,7 @@ export function describePermission(p: string): string {
 /** What to say in the detail view when there is no permission list to show. */
 export function describeNoPermissions(trust: PermissionTrust | undefined, id: string): string {
   if (trust === 'declared') {
-    return 'Declares no permissions — it cannot reach the network, store credentials, or run app commands.';
+    return 'Declares no permissions — the app gives it no internet access, credentials or app commands.';
   }
   if (trust === 'built-in') {
     const services = servicesForTile(id);
@@ -51,13 +51,11 @@ export function permissionBadges(permissions: string[], trust?: PermissionTrust)
     return [{ text: 'not checked', title: 'Its permissions are not known until the marketplace can be reached', tone: 'neutral' }];
   }
   if (permissions.length === 0) {
-    // Declaring nothing is a genuine selling point — "this cannot phone home"
-    // — so it gets a badge rather than an empty space.
-    // 'no network', not 'offline' (0.9.13): users read the bare word
-    // 'offline' as "this item is unavailable" — the tester report. The
-    // badge means the OPPOSITE: this bundle declares no permissions and
-    // cannot phone home.
-    return [{ text: 'no network', title: 'Declares no permissions', tone: 'neutral' }];
+    // Declaring nothing is a genuine selling point, so it gets a badge rather
+    // than an empty space. It says what was declared, not 'no network': the
+    // sandbox has one narrow way out left (KNOWN_OPEN in
+    // scripts/sandbox-escape.ts), so that would promise too much.
+    return [{ text: 'no permissions', title: 'Declares no permissions', tone: 'neutral' }];
   }
 
   const hosts: string[] = [];

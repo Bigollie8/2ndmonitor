@@ -55,18 +55,38 @@ pub const SCHEME: &str = "vizsandbox";
 /// source, so a stale document cannot ship.
 const SANDBOX_HTML: &str = include_str!("../sandbox.html");
 
-/// Must match `SANDBOX_CSP` in `app/src/sandbox/sandbox-html.ts` (a frontend
+/// Must match `SANDBOX_HEADER_CSP` in `app/src/sandbox/sandbox-html.ts` (a frontend
 /// test pins the two together). `default-src 'none'` kills fetch/XHR/img/
 /// script-src/websocket at the policy layer even if user code builds a URL;
-/// `script-src 'unsafe-inline' 'unsafe-eval'` is exactly what the runtime shim
+/// a hash and `'unsafe-eval'` are exactly what the runtime shim
 /// and its `new Function(userCode)()` need and nothing else - no `'self'`, no
 /// host source, so there is no URL the frame may load script from.
 ///
 /// `frame-ancestors` is appended per-response by [`csp_with_ancestors`] rather
 /// than baked in here, because the embedder's origin differs between a
 /// packaged build and `tauri dev`.
+///
+/// `__SCRIPT_HASH__` is replaced by the hash of the document's one inline
+/// script, so that a child frame a bundle creates can run that script and no
+/// other: see `SANDBOX_HEADER_CSP` there.
 const SANDBOX_CSP: &str =
-    "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'";
+    "default-src 'none'; script-src 'sha256-__SCRIPT_HASH__' 'unsafe-eval'; style-src 'unsafe-inline'";
+
+/// The document with its token filled in, and the policy that fits it.
+fn document(token: &str) -> (String, String) {
+    use base64::Engine;
+    use sha2::{Digest, Sha256};
+    // Browsers hash the script after turning CRLF into LF, so a checkout with
+    // Windows line ends would otherwise serve a hash that never matches.
+    let body = SANDBOX_HTML.replace("\r\n", "\n").replace(TOKEN_PLACEHOLDER, token);
+    let script = body
+        .split_once("<script>")
+        .and_then(|(_, rest)| rest.rsplit_once("</script>"))
+        .map_or("", |(script, _)| script);
+    let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script.as_bytes()));
+    let csp = SANDBOX_CSP.replace("__SCRIPT_HASH__", &hash);
+    (body, csp)
+}
 
 /// The one document allowed to frame the sandbox in a packaged build: the app
 /// itself. Tauri serves the frontend from `http://tauri.localhost` on Windows
@@ -88,8 +108,8 @@ const EMBEDDER_ORIGIN: &str = "http://tauri.localhost";
 ///
 /// `'self'` would be wrong here: it names *this* scheme's origin, not the
 /// embedder's. The embedder is named explicitly instead.
-fn csp_with_ancestors(dev_origin: Option<&str>) -> String {
-    let mut csp = format!("{SANDBOX_CSP}; frame-ancestors {EMBEDDER_ORIGIN}");
+fn csp_with_ancestors(csp: &str, dev_origin: Option<&str>) -> String {
+    let mut csp = format!("{csp}; frame-ancestors {EMBEDDER_ORIGIN}");
     if let Some(origin) = dev_origin {
         csp.push(' ');
         csp.push_str(origin);
@@ -181,11 +201,11 @@ pub fn handle<R: Runtime>(ctx: UriSchemeContext<'_, R>, _req: Request<Vec<u8>>) 
 /// The entire body of [`handle`], split out only so tests can drive the real
 /// response builder rather than re-asserting the constants it reads.
 fn build_response(dev_origin: Option<&str>) -> Response<Vec<u8>> {
-    let body = SANDBOX_HTML.replace(TOKEN_PLACEHOLDER, token());
+    let (body, csp) = document(token());
     Response::builder()
         .status(200)
         .header("Content-Type", "text/html; charset=utf-8")
-        .header("Content-Security-Policy", csp_with_ancestors(dev_origin))
+        .header("Content-Security-Policy", csp_with_ancestors(&csp, dev_origin))
         // The whole point of this module: without nosniff a response body is
         // still only interpreted per Content-Type, but pinning it costs
         // nothing and keeps the frame from ever being treated as anything
@@ -211,13 +231,13 @@ pub fn phone_token() -> &'static str {
 /// The sandbox document as served to a phone. Same bytes and policy as the
 /// desktop frame; only the token and the one allowed embedder differ.
 pub fn phone_response(embedder_origin: &str) -> Response<Vec<u8>> {
-    let body = SANDBOX_HTML.replace(TOKEN_PLACEHOLDER, phone_token());
+    let (body, csp) = document(phone_token());
     Response::builder()
         .status(200)
         .header("Content-Type", "text/html; charset=utf-8")
         .header(
             "Content-Security-Policy",
-            format!("{SANDBOX_CSP}; frame-ancestors {embedder_origin}"),
+            format!("{csp}; frame-ancestors {embedder_origin}"),
         )
         .header("X-Content-Type-Options", "nosniff")
         .header("Cache-Control", "no-store")
@@ -238,7 +258,7 @@ mod tests {
             .find(|d| d.starts_with("script-src "))
             .expect("script-src directive");
         // Exactly the two documented tokens - no 'self', no scheme, no host.
-        assert_eq!(script_src, "script-src 'unsafe-inline' 'unsafe-eval'");
+        assert_eq!(script_src, "script-src 'sha256-__SCRIPT_HASH__' 'unsafe-eval'");
         assert!(!SANDBOX_CSP.contains("connect-src"));
         assert!(!SANDBOX_CSP.contains("http"));
     }
@@ -253,7 +273,7 @@ mod tests {
             res.headers()
                 .get("Content-Security-Policy")
                 .and_then(|v| v.to_str().ok()),
-            Some(csp_with_ancestors(None).as_str()),
+            Some(csp_with_ancestors(&document(token()).1, None).as_str()),
             "the frame's policy must arrive as a real header, not only as <meta>"
         );
         assert_eq!(
@@ -271,7 +291,7 @@ mod tests {
         // Without this directive any document may frame the sandbox, including
         // an arbitrary remote page mounted as a webtile - see the doc comment
         // on csp_with_ancestors.
-        let packaged = csp_with_ancestors(None);
+        let packaged = csp_with_ancestors(SANDBOX_CSP, None);
         assert!(packaged.starts_with(SANDBOX_CSP), "base policy must be unchanged");
         assert_eq!(
             packaged
@@ -285,7 +305,7 @@ mod tests {
         assert!(!packaged.contains("'self'"), "'self' would name this scheme, not the embedder");
 
         // Dev appends the dev-server origin, and only that.
-        let dev = csp_with_ancestors(Some("http://localhost:1420"));
+        let dev = csp_with_ancestors(SANDBOX_CSP, Some("http://localhost:1420"));
         assert!(dev.ends_with("frame-ancestors http://tauri.localhost http://localhost:1420"));
     }
 
@@ -302,6 +322,25 @@ mod tests {
         let body = String::from_utf8(build_response(None).body().clone()).unwrap();
         assert!(!body.contains(TOKEN_PLACEHOLDER), "placeholder must be substituted");
         assert!(body.contains(token()), "served document must carry the live token");
+    }
+
+    #[test]
+    fn the_policy_names_the_one_script_as_a_browser_will_hash_it() {
+        use base64::Engine;
+        use sha2::{Digest, Sha256};
+        for token in [token(), phone_token()] {
+            let (body, csp) = document(token);
+            assert!(!body.contains('\r'));
+            assert_eq!(body.matches("<script").count(), 1, "a second script would be blocked");
+            let start = body.find("<script>").unwrap() + "<script>".len();
+            let script = &body[start..body.find("</script>").unwrap()];
+            assert!(script.contains(token) && script.contains("new Function(msg.code)"));
+            let hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(script));
+            assert!(csp.contains(&format!("script-src 'sha256-{hash}' 'unsafe-eval';")), "{csp}");
+        }
+        let phone = phone_response("http://192.168.1.2:9");
+        let csp = phone.headers()["Content-Security-Policy"].to_str().unwrap();
+        assert!(csp.starts_with(&document(phone_token()).1) && !csp.contains("__SCRIPT_HASH__"));
     }
 
     #[test]

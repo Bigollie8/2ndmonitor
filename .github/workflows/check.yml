@@ -54,6 +54,11 @@ jobs:
         run: |
           npx tsc -b
           npm test
+      - name: A hostile bundle stays in the sandbox
+        # Uses the Edge that comes with the runner.
+        if: runner.os == 'Windows'
+        working-directory: app
+        run: npm run test:sandbox
       - name: Rust check + tests
         working-directory: app/src-tauri
         run: |

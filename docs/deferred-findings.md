@@ -26,6 +26,15 @@ Reachable via `app/src/state/browserWebview.ts:88-94`. Also exposes `secret_set`
 
 `app/src/components/viz-sandbox-surface.tsx:241-269`. The `rpc` and `settings:set` branches run before the token check at `:258`. In the fail-open scenario the token exists to close (a foreign document answering at `http://vizsandbox.localhost`), that document can still write `localStorage['scripted.settings.<bundleId>']` — later fed to the real bundle as `init.settings` — and reach the broker, since `brokerRef` is populated independently of `readyRef`. `tauri.invoke` stays dead (`BROKER_COMMANDS` empty); `net.fetch` to manifest-allowlisted hosts is live. Two comments claim a protection the code does not provide.
 
+### 2c. A sandboxed bundle can still make the browser connect to a host name
+
+`<link rel="preconnect">` and `rel="dns-prefetch"` are not covered by any CSP directive, and
+`X-DNS-Prefetch-Control: off` does not stop a preconnect (tested in Edge, 2026-12-22). A bundle can
+put a short message, such as a song title, in a host name it controls. WebRTC, the wider hole, is
+closed. `npm run test:sandbox` reports this one as known; the marketplace refuses code containing
+the words, and the store no longer says such a bundle cannot reach the network. Closing it needs a
+browser-level switch in WebView2 and WKWebView, or a resolver that refuses names for that frame.
+
 ### 2a. The sandbox iframe is granted everything by the ACL — only the CSP stops it
 
 **This is the highest-value thing in this file to remember before touching `SANDBOX_CSP`.**

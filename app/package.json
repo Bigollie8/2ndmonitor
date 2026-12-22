@@ -13,6 +13,7 @@
     "prebuild": "npm run gen:sandbox",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "test:sandbox": "tsx scripts/sandbox-escape.ts",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
