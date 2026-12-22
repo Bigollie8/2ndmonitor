@@ -26,6 +26,7 @@ import { AuthorPage } from './AuthorPage';
 import { CreatorProfile } from './CreatorProfile';
 import { MultiInstallDialog } from './MultiInstallDialog';
 import { ConsentDialog } from './ConsentDialog';
+import { isDialogOpen } from './Dialog';
 import { authorIndexOf } from '../state/authorIndex';
 import { planMultiInstall, type InstallPlan } from '../state/installPlan';
 import { fetchFeedIds } from '../state/social';
@@ -113,6 +114,8 @@ export function MarketView({
   const [escapedAt, setEscapedAt] = useState(0);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A dialog on top owns the keyboard, Escape included (see Dialog.tsx).
+      if (isDialogOpen()) return;
       if (e.key === 'Escape') {
         // Esc pops ONE level (detail -> grid -> discover) and only closes the
         // store when there is nothing left to pop. `browseReducer` signals
@@ -354,7 +357,7 @@ export function MarketView({
   useEffect(() => {
     if (browse.view !== 'grid') return;
     const onKey = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) return; // arrows still move the caret
+      if (isDialogOpen() || isEditableTarget(e.target)) return; // arrows still move the caret
       const total = gridItems.length;
       if (total === 0) return;
       let next: number | null = null;
