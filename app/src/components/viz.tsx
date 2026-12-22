@@ -8,6 +8,8 @@ import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
 import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
+import { DUR, useReducedMotion } from '../state/motion';
+import { stageFaded, stageFor, stagePainted, steadyStage } from '../state/vizStage';
 import { countVizFrame } from '../state/vizFrames';
 import { ArtBackdrop } from './art-backdrop';
 import { CoverArt, TrackText } from './CoverArt';
@@ -228,6 +230,11 @@ export interface VizProps {
    *  currently only MilkDrop's "Get more presets →" — call this instead of
    *  owning any content-library UI themselves. */
   onOpenLibrary?: (rail?: string) => void;
+  /** The surface has something to show: its first picture, or an error. */
+  onFirstPaint?: () => void;
+  /** Being replaced by another style. Keeps moving until the fade is over, but
+   *  at a low rate, and must not save settings or change presets any more. */
+  retired?: boolean;
 }
 
 /** Combined visibility + frame-rate gate. Each viz calls `shouldDraw()` once
@@ -314,24 +321,73 @@ export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity
   // `fallback={null}` renders a blank frame while a lazy chunk fetches rather
   // than unmounting anything outside this component (the VizOverlay chrome in
   // VizHero is a sibling, not a Suspense descendant, so it stays mounted).
-  const surface = (() => {
-    if (target.kind === 'pending') return null; // not yet known — render nothing, not a guess
-    if (target.kind === 'empty') return <VizEmptyState accent={accent} />;
-    switch (target.mode) {
-      case 'milkdrop': return <VizMilkdrop {...props} />;
-      case 'scripted': return <VizScripted {...props} />;
+  const surface = (id: string, extra: Pick<VizProps, 'onFirstPaint' | 'retired'>) => {
+    if (id === 'pending') return null; // not yet known — render nothing, not a guess
+    if (id === 'empty') return <VizEmptyState accent={accent} />;
+    switch (id) {
+      case 'milkdrop': return <VizMilkdrop {...props} {...extra} />;
+      case 'scripted': return <VizScripted {...props} {...extra} />;
       default: {
         // Every remaining style is a marketplace bundle: same sandbox runtime
         // as Scripted, without the authoring chrome. `resolveVizSurface` only
         // ever names an entry it found in `vizStyles`, so the folder is
         // installed and SandboxVizSurface will not hit its "visualizers_read"
         // error banner.
-        const bundleId = bundleIdOf(target.mode);
-        return bundleId === null ? null : <SandboxVizSurface {...props} bundleId={bundleId} />;
+        const bundleId = bundleIdOf(id);
+        return bundleId === null ? null : <SandboxVizSurface {...props} {...extra} bundleId={bundleId} />;
       }
     }
-  })();
-  return <Suspense fallback={null}>{surface}</Suspense>;
+  };
+  // Only the dashboard's own visualizer fades between styles, and only while it
+  // is seen: a pick from the gallery changes behind it. Battery mode (and any
+  // cap that low) is not asked to run two at once.
+  const reduced = useReducedMotion();
+  const canFade = !!followSound && !paused && !reduced && !(vizMaxFps > 0 && vizMaxFps <= 30);
+  return <VizStage id={target.kind === 'style' ? target.mode : target.kind} canFade={canFade} surface={surface} />;
+}
+
+/** How long the old style waits for the new one's first picture. */
+const STAGE_WAIT_MS = 1500;
+
+/** Mounts the wanted style, keeping the previous one underneath until the new
+ *  one has drawn and faded in, so a change never passes through black. */
+function VizStage({ id, canFade, surface }: {
+  /** A style's mode, or 'pending' / 'empty'. */
+  id: string;
+  canFade: boolean;
+  surface: (id: string, extra: Pick<VizProps, 'onFirstPaint' | 'retired'>) => React.ReactNode;
+}) {
+  const [stored, setStage] = useState(() => steadyStage(id));
+  const isStyle = (s: string) => s !== 'pending' && s !== 'empty';
+  const stage = stageFor(stored, id, canFade && isStyle(id) && isStyle(stored.current));
+  if (stage !== stored) setStage(stage);
+  const { current, incoming, fading } = stage;
+  useEffect(() => {
+    if (!incoming) return;
+    const timer = fading
+      ? window.setTimeout(() => setStage(stageFaded), DUR.slow * 1.25 + 50) // the slowest theme's fade
+      : window.setTimeout(() => setStage((s) => stagePainted(s, incoming)), STAGE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [incoming, fading]);
+  return (
+    <>
+      {[current, incoming].map((layer) => layer !== null && (
+        <div key={layer} style={{
+          position: 'absolute', inset: 0,
+          opacity: layer === incoming && !fading ? 0 : 1,
+          transition: layer === incoming ? 'opacity var(--dur-slow) linear' : undefined,
+          pointerEvents: incoming && layer === current ? 'none' : undefined,
+        }}>
+          <Suspense fallback={null}>
+            {surface(layer, {
+              retired: incoming !== null && layer === current,
+              onFirstPaint: () => setStage((s) => stagePainted(s, layer)),
+            })}
+          </Suspense>
+        </div>
+      ))}
+    </>
+  );
 }
 
 /** Shown when the merged catalog is genuinely empty — every built-in engine

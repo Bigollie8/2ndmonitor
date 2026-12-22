@@ -348,4 +348,7 @@ export interface DataMessage { type: typeof MSG_DATA; payload: unknown }
 /** The canvas lost its WebGL context; the host answers with a fresh frame. */
 export interface ContextLostMessage { type: 'context-lost' }
 
-export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;
+/** The first frame since `init` has been drawn. */
+export interface PaintedMessage { type: 'painted' }
+
+export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage | PaintedMessage;

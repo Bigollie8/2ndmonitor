@@ -29,9 +29,9 @@ const USER_PRESETS_HINT = IS_MAC
  *  data channel. In `preview` mode (gallery grid) renders a cheap 2D
  *  placeholder instead: the gallery mounts all surfaces simultaneously and
  *  Chromium caps live WebGL contexts (~16). */
-export function VizMilkdrop({ accent, accent2, spectrumRef, paused, followSound, preview, track, onOpenLibrary }: VizProps) {
+export function VizMilkdrop({ accent, accent2, spectrumRef, paused, followSound, preview, track, onOpenLibrary, onFirstPaint, retired }: VizProps) {
   if (preview) return <MilkdropPreviewCard accent={accent} accent2={accent2} />;
-  return <MilkdropSurface accent={accent} accent2={accent2} spectrumRef={spectrumRef} paused={paused} followSound={followSound} track={track} onOpenLibrary={onOpenLibrary} />;
+  return <MilkdropSurface accent={accent} accent2={accent2} spectrumRef={spectrumRef} paused={paused} followSound={followSound} track={track} onOpenLibrary={onOpenLibrary} onFirstPaint={onFirstPaint} retired={retired} />;
 }
 
 const BLEND_SECONDS = 2.7;
@@ -51,7 +51,7 @@ const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE, hidpi: true };
 const MILKDROP_BUNDLE_ID = 'builtin-milkdrop';
 const LOAD_TIMEOUT_MS = 5000;
 
-function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, track, onOpenLibrary }: Pick<VizProps, 'accent' | 'accent2' | 'spectrumRef' | 'paused' | 'followSound' | 'track' | 'onOpenLibrary'>) {
+function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, track, onOpenLibrary, onFirstPaint, retired }: Pick<VizProps, 'accent' | 'accent2' | 'spectrumRef' | 'paused' | 'followSound' | 'track' | 'onOpenLibrary' | 'onFirstPaint' | 'retired'>) {
   const libraryRef = useRef<PresetEntry[]>([]);
   const indexRef = useRef(0);
   /** key → resolution error message, shown as ⚠ in the picker. */
@@ -334,11 +334,15 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
     };
   }, [rebuildLibrary]);
 
+  const onFirstPaintRef = useRef(onFirstPaint);
+  onFirstPaintRef.current = onFirstPaint;
   const handleData = useCallback((payload: unknown) => {
     const msg = payload as MilkdropFrameToHost;
     if (msg?.kind === 'milkdrop:load:result') {
       const pending = pendingRef.current.get(msg.seq);
       if (pending) { pendingRef.current.delete(msg.seq); pending({ ok: msg.ok, error: msg.error }); }
+      // Its frames are black until a preset is in; give this one time to draw.
+      if (msg.ok) setTimeout(() => onFirstPaintRef.current?.(), 60);
     } else if (msg?.kind === 'milkdrop:names') {
       void onNames(msg.names);
     }
@@ -350,7 +354,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
   // preset, and with no live audio at all the tracker reproduces the classic
   // 30s cadence. Paused also pauses this — same as the old interval.
   useEffect(() => {
-    if (!autoAdvance || paused) return;
+    if (!autoAdvance || paused || retired) return;
     const id = setInterval(() => {
       const s = spectrumRef?.current;
       // Held still in silence: loading presets would only wake it again.
@@ -359,7 +363,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
       if (verdict) advanceSongAware(verdict === 'shift' ? 1.8 : BLEND_SECONDS);
     }, 250);
     return () => clearInterval(id);
-  }, [autoAdvance, paused, followSound, advanceSongAware, spectrumRef]);
+  }, [autoAdvance, paused, retired, followSound, advanceSongAware, spectrumRef]);
 
   // A new track gets a new preset. Compared by track KEY, not object identity
   // — GSMTC polls re-create the Track object with identical content. The
@@ -371,9 +375,9 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
     if (key === prevTrackKeyRef.current) return;
     const prev = prevTrackKeyRef.current;
     prevTrackKeyRef.current = key;
-    if (prev === null || key === null || !autoAdvance || paused) return;
+    if (prev === null || key === null || !autoAdvance || paused || retired) return;
     advanceSongAware(1.2);
-  }, [track, autoAdvance, paused, advanceSongAware]);
+  }, [track, autoAdvance, paused, retired, advanceSongAware]);
 
   // Rebuild a TINTED original when the app accents change under it — its
   // colors are baked from the accents at build time, so without this it keeps
@@ -415,6 +419,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
         spectrumRef={spectrumRef}
         paused={paused}
         followSound={followSound}
+        retired={retired}
       />
       {/* Mouse events over an iframe are dispatched to ITS document, never the
           parent's — without this shield the wrapper's onMouseEnter never fires

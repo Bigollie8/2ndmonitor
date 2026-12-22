@@ -85,7 +85,7 @@ export type ScriptError = { message: string; line: number | null } | null;
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
   paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
-  localSource, onData, dataSenderRef,
+  localSource, onData, dataSenderRef, onFirstPaint, retired,
 }: VizProps & {
   bundleId: string | null;
   // Deliberately no `chrome` flag: this component renders only the iframe
@@ -178,8 +178,15 @@ export function SandboxVizSurface({
   const [scriptError, setScriptErrorState] = useState<ScriptError>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onFirstPaintRef = useRef(onFirstPaint);
+  onFirstPaintRef.current = onFirstPaint;
+  const retiredRef = useRef(retired);
+  retiredRef.current = retired;
+  /** A replaced surface only has to look alive for the length of a fade. */
+  const fpsLimit = retired ? Math.min(maxFps || 30, 30) : maxFps;
   const setScriptError = useCallback((e: ScriptError) => {
     setScriptErrorState(e);
+    if (e) onFirstPaintRef.current?.(); // the message is what there is to see
     onErrorRef.current?.(e);
   }, []);
   const onDataRef = useRef(onData);
@@ -490,7 +497,10 @@ export function SandboxVizSurface({
         const delay = restartDelay(lossesRef.current, performance.now());
         if (delay === null) setContextDead(true);
         else restartTimerRef.current = window.setTimeout(restartFrame, delay);
+      } else if (msg?.type === 'painted') {
+        onFirstPaintRef.current?.();
       } else if (msg?.type === 'settings:set' && bundleId) {
+        if (retiredRef.current) return;
         try {
           const cur = JSON.parse(localStorage.getItem(settingsKey(bundleId)) ?? '{}');
           cur[msg.key] = msg.value;
@@ -519,7 +529,7 @@ export function SandboxVizSurface({
       const now = performance.now();
       // Per-instance reduced budget (e.g. card previews), on top of — not
       // instead of — the global cap `gate.shouldDraw()` already applied.
-      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return true;
+      if (fpsLimit && !paceFrame(now, paceState, 1000 / fpsLimit)) return true;
       const dtMs = now - last;
       last = now;
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
@@ -549,7 +559,7 @@ export function SandboxVizSurface({
     // bundleId is a dep so `gate` (whose perf-debug label is derived from it)
     // is re-captured by this closure on every bundle switch, not just at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
+  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, fpsLimit]);
 
   useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
   // Recolour a held picture when the theme changes under it.
