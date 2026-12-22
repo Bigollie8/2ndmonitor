@@ -9,6 +9,7 @@ import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
 import { restartDelay } from '../state/contextLoss';
 import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from '../sandbox/frame';
+import { createFrameLedger } from '../sandbox/backPressure';
 import { createThemeFade, FADE_MS } from '../sandbox/themeFade';
 import { paletteFromAccents } from '../state/artPalette';
 import { coverUrl } from './art-backdrop';
@@ -207,6 +208,8 @@ export function SandboxVizSurface({
   localSourceRef.current = localSource;
 
   const readyRef = useRef(false);
+  const ledgerRef = useRef<ReturnType<typeof createFrameLedger> | null>(null);
+  const ledger = ledgerRef.current ??= createFrameLedger();
   /** Count of `ready` pings dropped because the frame could not prove itself.
    *  Drives the give-up banner; reset whenever a fresh load starts. */
   const unprovenReadyRef = useRef(0);
@@ -397,6 +400,7 @@ export function SandboxVizSurface({
       surface: surfaceRef.current,
     };
     win.postMessage(msg, '*');
+    ledger.reset();
     // A re-inited frame starts with no cached grid — replay it (the sync
     // post effect below only fires on VERSION changes, and a hot reload or
     // handshake retry doesn't bump the version).
@@ -538,6 +542,8 @@ export function SandboxVizSurface({
           win?.postMessage({ type: 'rpc:result', rpcId: msg.rpcId, ...r }, '*');
         if (!handler) { reply({ ok: false, error: 'no permissions granted' }); return; }
         void handler({ rpc: msg.rpc, url: msg.url, command: msg.command, args: msg.args }).then(reply);
+      } else if (msg?.type === 'drawn') {
+        ledger.drawn(msg.seq);
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
       } else if (msg?.type === 'context-lost') {
@@ -570,8 +576,10 @@ export function SandboxVizSurface({
     const tick = (): boolean => {
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
-      if (!gate.shouldDraw()) return !gate.parked();
       const now = performance.now();
+      // Still drawing the last ones: skip before the gate counts this as drawn.
+      if (ledger.full(now)) return true;
+      if (!gate.shouldDraw()) return !gate.parked();
       // Per-instance reduced budget (e.g. card previews), on top of — not
       // instead of — the global cap `gate.shouldDraw()` already applied.
       if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return true;
@@ -594,6 +602,7 @@ export function SandboxVizSurface({
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist, album: trackRef.current.album } : null,
         playback: toVizPlayback(playbackRef.current, now),
       });
+      msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');
       return true;
     };

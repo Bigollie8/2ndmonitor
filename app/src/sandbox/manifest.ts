@@ -262,6 +262,7 @@ export function validateManifest(
 //   { type: 'error', message, line }
 //   { type: 'settings:set', key, value }
 //   { type: 'context-lost' }
+//   { type: 'drawn', seq }     (the newest frame drawn; older ones were merged into it)
 //   { type: 'data', payload }   (both directions; first-party surfaces only —
 //                                delivered to viz.on('data') / posted by viz.post)
 
@@ -315,6 +316,8 @@ export interface InitMessage {
 
 export interface FrameMessage {
   type: typeof MSG_FRAME;
+  /** Echoed back in `drawn`. See backPressure.ts. */
+  seq?: number;
   /** 64 spectrum bins, [0,1]. */
   spectrum: Float32Array;
   /** 1024 time-domain bytes, 0-255 centered 128. */
@@ -357,4 +360,6 @@ export interface DataMessage { type: typeof MSG_DATA; payload: unknown }
 /** The canvas lost its WebGL context; the host answers with a fresh frame. */
 export interface ContextLostMessage { type: 'context-lost' }
 
-export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;
+export interface DrawnMessage { type: 'drawn'; seq: number }
+
+export type SandboxToHost = DrawnMessage | ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;

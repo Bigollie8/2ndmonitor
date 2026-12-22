@@ -180,6 +180,76 @@ function applySize(size, dpr) {
   if (canvas.height !== h) canvas.height = h;
 }
 
+// Draw the newest frame once per paint. Messages can arrive faster than a heavy
+// bundle draws; drawing each of them would fall further and further behind the
+// music. A replaced frame leaves its time and its hits to the next one.
+var pendingFrame = null;
+var paintQueued = false;
+// WebKit (the Mac app, iPhones) holds animation frames of a frame like this one
+// to 30 a second until it is clicked, so there a plain task does the merging.
+// Both kept before bundle code can replace them.
+var __raf = requestAnimationFrame;
+var __timeout = setTimeout;
+var webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent);
+function nextPaint(cb) { if (webkit) __timeout(cb, 0); else __raf(cb); }
+function queueFrame(msg) {
+  var old = pendingFrame;
+  if (old) {
+    msg.dt = Math.min(0.25, old.dt + msg.dt);
+    if (old.onset && msg.onset) {
+      msg.onset = {
+        kick: Math.max(old.onset.kick, msg.onset.kick),
+        snare: Math.max(old.onset.snare, msg.onset.snare),
+        hat: Math.max(old.onset.hat, msg.onset.hat),
+      };
+    }
+  }
+  pendingFrame = msg;
+  if (!paintQueued) { paintQueued = true; nextPaint(paint); }
+}
+function paint() {
+  paintQueued = false;
+  var msg = pendingFrame;
+  pendingFrame = null;
+  if (!msg) return;
+  drawFrame(msg);
+  parent.postMessage({ type: 'drawn', seq: msg.seq }, '*');
+}
+function drawFrame(msg) {
+  applySize(msg.size, msg.dpr);
+  if (!frameCbs.length) return;
+  // Lazily grab a 2D context unless user code already took webgl/webgl2.
+  if (!ctx2d && !userGotContext) {
+    try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
+    userGotContext = true;
+  }
+  // Every frame, because resizing the canvas resets the transform.
+  if (ctx2d && msg.dpr && msg.dpr !== 1) ctx2d.setTransform(msg.dpr, 0, 0, msg.dpr, 0, 0);
+  lastSpectrum = msg.spectrum;
+  if (msg.track) msg.track.art = lastArt;
+  var payload = {
+    ctx: ctx2d,
+    spectrum: msg.spectrum,
+    waveform: msg.waveform,
+    waveformL: msg.waveformL,
+    waveformR: msg.waveformR,
+    bands: msg.bands,
+    onset: msg.onset,
+    level: msg.level,
+    dt: msg.dt,
+    size: msg.size,
+    dpr: msg.dpr || 1,
+    pixelSize: { width: canvas.width, height: canvas.height },
+    theme: msg.theme,
+    track: msg.track,
+    playback: msg.playback || null,
+    sync: lastSync,
+  };
+  for (var i = 0; i < frameCbs.length; i++) {
+    try { frameCbs[i](payload); } catch (e) { reportError(e); }
+  }
+}
+
 window.addEventListener('message', function (ev) {
   // Only the embedder drives this runtime. Deliberately a SOURCE check, not
   // an origin check: this document is sandboxed without allow-same-origin,
@@ -203,6 +273,7 @@ window.addEventListener('message', function (ev) {
     }
   } else if (msg.type === 'init') {
     stopReadyPings();
+    pendingFrame = null;
     frameCbs = [];
     dataCbs = [];
     settingsCache = msg.settings || {};
@@ -223,38 +294,7 @@ window.addEventListener('message', function (ev) {
       reportError(e);
     }
   } else if (msg.type === 'frame') {
-    applySize(msg.size, msg.dpr);
-    if (!frameCbs.length) return;
-    // Lazily grab a 2D context unless user code already took webgl/webgl2.
-    if (!ctx2d && !userGotContext) {
-      try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
-      userGotContext = true;
-    }
-    // Every frame, because resizing the canvas resets the transform.
-    if (ctx2d && msg.dpr && msg.dpr !== 1) ctx2d.setTransform(msg.dpr, 0, 0, msg.dpr, 0, 0);
-    lastSpectrum = msg.spectrum;
-    if (msg.track) msg.track.art = lastArt;
-    var payload = {
-      ctx: ctx2d,
-      spectrum: msg.spectrum,
-      waveform: msg.waveform,
-      waveformL: msg.waveformL,
-      waveformR: msg.waveformR,
-      bands: msg.bands,
-      onset: msg.onset,
-      level: msg.level,
-      dt: msg.dt,
-      size: msg.size,
-      dpr: msg.dpr || 1,
-      pixelSize: { width: canvas.width, height: canvas.height },
-      theme: msg.theme,
-      track: msg.track,
-      playback: msg.playback || null,
-      sync: lastSync,
-    };
-    for (var i = 0; i < frameCbs.length; i++) {
-      try { frameCbs[i](payload); } catch (e) { reportError(e); }
-    }
+    queueFrame(msg);
   } else if (msg.type === 'sync') {
     lastSync = msg.grid || null;
   } else if (msg.type === 'art') {
