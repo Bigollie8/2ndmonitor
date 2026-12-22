@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { TileType, TileInstance, Rect } from '../state/layout';
 import {
   DEFAULT_LANDSCAPE_LAYOUT,
@@ -6,6 +6,7 @@ import {
   DEFAULT_BUNDLE_TILE_RECT,
   clampRectFrac,
   moveRectFrac,
+  SNAP_FRAC,
   useCanvas,
   useOrientation,
   getInstance,
@@ -309,10 +310,10 @@ function PropertiesPanel({
       </div>
       <div style={{ overflow: 'auto', padding: '4px 0' }}>
         <PropSection title="Position & size">
-          <PropRow label="X"><PropNum v={tile.rect.x * canvas.w} onChange={(px) => onChangeRect({ ...tile.rect, x: px / canvas.w })} /></PropRow>
-          <PropRow label="Y"><PropNum v={tile.rect.y * canvas.h} onChange={(px) => onChangeRect({ ...tile.rect, y: px / canvas.h })} /></PropRow>
-          <PropRow label="W"><PropNum v={tile.rect.w * canvas.w} onChange={(px) => onChangeRect({ ...tile.rect, w: px / canvas.w })} /></PropRow>
-          <PropRow label="H"><PropNum v={tile.rect.h * canvas.h} onChange={(px) => onChangeRect({ ...tile.rect, h: px / canvas.h })} /></PropRow>
+          <PropRow label="X"><PropNum key={selectedInstanceId} label="X position in pixels" v={tile.rect.x * canvas.w} cell={SNAP_FRAC * canvas.w} onChange={(px) => onChangeRect({ ...tile.rect, x: px / canvas.w })} /></PropRow>
+          <PropRow label="Y"><PropNum key={selectedInstanceId} label="Y position in pixels" v={tile.rect.y * canvas.h} cell={SNAP_FRAC * canvas.h} onChange={(px) => onChangeRect({ ...tile.rect, y: px / canvas.h })} /></PropRow>
+          <PropRow label="W"><PropNum key={selectedInstanceId} label="Width in pixels" v={tile.rect.w * canvas.w} cell={SNAP_FRAC * canvas.w} onChange={(px) => onChangeRect({ ...tile.rect, w: px / canvas.w })} /></PropRow>
+          <PropRow label="H"><PropNum key={selectedInstanceId} label="Height in pixels" v={tile.rect.h * canvas.h} cell={SNAP_FRAC * canvas.h} onChange={(px) => onChangeRect({ ...tile.rect, h: px / canvas.h })} /></PropRow>
         </PropSection>
       </div>
       <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', padding: 8, display: 'flex', gap: 6 }}>
@@ -361,22 +362,63 @@ function PropRow({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-function PropNum({ v, onChange }: { v: number; onChange: (n: number) => void }) {
+/** A px field that keeps what is being typed to itself: the tile changes once,
+ *  on Enter, on leaving the field, or when a held Up/Down is let go. Committing
+ *  every keystroke clamped half-typed numbers (8 on the way to 800 became 200)
+ *  and made each one an undo step. */
+export function PropNum({ v, onChange, label, cell }: {
+  v: number;
+  onChange: (n: number) => void;
+  /** Accessible name; the visible label is a single letter. */
+  label: string;
+  /** One snap cell in px: the Shift+Up/Down step. */
+  cell: number;
+}) {
+  // null = not editing, show the live value. Mirrored in a ref because Esc and
+  // Enter read it back (through blur) before React has re-rendered.
+  const [draft, setDraftState] = useState<string | null>(null);
+  const draftRef = useRef<string | null>(null);
+  const setDraft = (next: string | null) => { draftRef.current = next; setDraftState(next); };
+  const commit = () => {
+    const n = parseInt(draftRef.current ?? '', 10);
+    setDraft(null);
+    // An empty or unchanged field leaves the tile alone: its real position is
+    // fractional, so writing back the rounded number would shift it.
+    if (Number.isFinite(n) && n !== Math.round(v)) onChange(n);
+  };
   return (
-    <input
-      type="number"
-      value={Math.round(v)}
-      onChange={(e) => {
-        const n = parseInt(e.target.value, 10);
-        if (Number.isFinite(n)) onChange(n);
-      }}
-      style={{
-        flex: 1, fontSize: 11, padding: '4px 6px', borderRadius: 4,
-        background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
-        color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        width: '100%',
-      }}
-    />
+    <>
+      <input
+        type="text"
+        inputMode="numeric"
+        aria-label={label}
+        value={draft ?? String(Math.round(v))}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') commit();
+          else if (e.key === 'Escape') {
+            // Revert and leave the field; edit mode itself stays open.
+            e.stopPropagation();
+            setDraft(null);
+            e.currentTarget.blur();
+          } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+            e.preventDefault();
+            const typed = parseInt(draftRef.current ?? '', 10);
+            const step = (e.shiftKey ? cell : 1) * (e.key === 'ArrowUp' ? 1 : -1);
+            setDraft(String(Math.round((Number.isFinite(typed) ? typed : v) + step)));
+          }
+        }}
+        onKeyUp={(e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') commit(); }}
+        style={{
+          flex: 1, fontSize: 11, padding: '4px 6px', borderRadius: 4,
+          background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+          color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          width: '100%',
+        }}
+      />
+      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>px</span>
+    </>
   );
 }
 
