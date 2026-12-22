@@ -85,6 +85,7 @@ import { markSeedSettled } from './state/seedStatus';
 import { catalogKey, type CatalogItem } from './state/catalog';
 import { usePlanFor } from './state/useItem';
 import type { LibrarySection } from './state/libraryRows';
+import { useContentUpdateCount } from './state/useContentUpdateCount';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
   SpotifyTile, MusicPlayerTile, MusicQueueTile, MusicLyricsTile, NotesTile,
@@ -659,6 +660,10 @@ export default function App() {
   // plain open starts at Installed.
   const [librarySection, setLibrarySection] = useState<LibrarySection | undefined>();
   useEffect(() => { if (!showContentLibrary) setLibrarySection(undefined); }, [showContentLibrary]);
+  const contentUpdates = useContentUpdateCount({
+    enabled: tweaksHydrated && !isPhone, removed: t.catalogRemoved,
+    recountKey: showMarket || showContentLibrary,
+  });
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Auto-hide top bar (0.6.7 §3). `topBarRevealed` is true while the pointer
   // is holding the bar open — set on reveal-strip or bar pointerenter,
@@ -1976,6 +1981,8 @@ export default function App() {
           onAdmin={isStaff ? () => setShowAdmin(true) : undefined}
           onNotifications={() => setShowNotifications(true)}
           unread={unread}
+          contentUpdates={contentUpdates}
+          onContentUpdates={() => { setLibrarySection('updates'); setShowContentLibrary(true); }}
           onShortcuts={() => setShowShortcuts(true)}
         />}
         {!isPhone && topBarHidden && (
@@ -2339,7 +2346,7 @@ export default function App() {
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, contentUpdates, onContentUpdates, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
@@ -2365,6 +2372,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   onNotifications: () => void;
   /** Unread count for the bell's badge. */
   unread: number;
+  /** Installed marketplace items with a newer version. Zero hides the button. */
+  contentUpdates: number;
+  onContentUpdates: () => void;
   /** Auto-hide (0.6.7 §3): when true the bar translates up out of view.
    *  App owns the decision — see topBarHidden in App(). */
   hidden: boolean;
@@ -2512,6 +2522,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           border: streamerMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
         }}
       >⊘</button>
+      {contentUpdates > 0 && (
+        <button
+          onClick={onContentUpdates}
+          title={`${contentUpdates} installed ${contentUpdates === 1 ? 'item has an update' : 'items have updates'}. Open the Library`}
+          style={{ ...ghostButton, padding: '5px 9px', color: accent, border: `1px solid ${accent}55` }}
+        >↑ {contentUpdates}</button>
+      )}
       <button
         onClick={onNotifications}
         title="Notifications"
