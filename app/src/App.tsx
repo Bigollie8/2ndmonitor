@@ -1440,17 +1440,22 @@ export default function App() {
   const applyImport = async (plan: ImportPlan) => {
     if (plan.kind === 'error') return;
     await createBackup('import');
+    let label = 'Settings imported.';
     if (plan.kind === 'settings') replaceTweaks(plan.values);
     else if (plan.kind === 'profile') {
       const created: Profile = { id: newId(), ...plan.profile };
       setProfiles([...t.profiles, created]);
       selectProfileManually(created.id);
+      label = 'Profile added.';
     } else {
       const slot = plan.setup.orientation;
-      updateActiveProfile({ [slot]: { tiles: mergeSetupTiles(activeProfile[slot].tiles, plan.setup.tiles).tiles } });
+      const { tiles, dropped } = mergeSetupTiles(activeProfile[slot].tiles, plan.setup.tiles);
+      updateActiveProfile({ [slot]: { tiles } });
+      const added = plan.setup.tiles.length - dropped;
+      label = `Added ${added} tile${added === 1 ? '' : 's'}${dropped ? `, ${dropped} did not fit` : ''}.`;
     }
     setImportPlan(null);
-    setSettingsUndo({ label: plan.kind === 'settings' ? 'Settings imported.' : plan.kind === 'profile' ? 'Profile added.' : 'Tiles added.', before: t, at: Date.now() });
+    setSettingsUndo({ label, before: t, at: Date.now() });
   };
   // Settings → Backups. Both reject, with nothing changed, when the current
   // settings could not be copied first.
