@@ -278,6 +278,7 @@ commands.allow = [
   "mixer_set_session_mute",
   "mixer_set_default_output",
   "mixer_refresh",
+  "mixer_output_id",
   "set_mixer_active",
   "set_claude_active",
   # Spotify is polled only while a tile shows it (src/state/tauri.ts).
@@ -285,6 +286,7 @@ commands.allow = [
   # lyrics — demand flag and the two Settings → Privacy switches (src/state/lyrics.ts).
   "set_lyrics_active",
   "set_lyrics_policy",
+  "lyrics_clear_saved",
   "set_content_editing",
 
   # secrets — DPAPI-backed credential store, read by the Settings credential UI

@@ -17,6 +17,7 @@ import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../sta
 import { useVizStyles } from './useVizStyles';
 import { type Bookmark } from './browser-player';
 import { isTauri, useDiscord, useSpotify } from '../state/tauri';
+import { forgetSongDelays } from '../state/lyricsTiming';
 import { useSecret } from '../state/secrets';
 import { getStoredUrl } from '../state/homeAssistant';
 import { searchSettings } from '../state/settingsSearch';
@@ -646,6 +647,11 @@ export function SettingsWindow({
           control: <Toggle checked={v.lyricsAllSources} onChange={(c) => set('lyricsAllSources', c)} accent={accent} />,
         }] : []),
         {
+          id: 'privacy-lyrics-saved', label: 'Saved lyrics',
+          hint: 'Lyrics are kept on this PC so a song needs only one lookup. The files show which songs you have played',
+          control: <ClearSavedLyrics />,
+        },
+        {
           id: 'privacy-services', label: 'Online services', stacked: true,
           hint: 'Everything this app can contact, what it sends, and how to stop it',
           control: <NetworkServicesList />,
@@ -857,7 +863,7 @@ const PC_ONLY_ROWS = new Set([
   'appearance-fullscreen', 'account-spotify', 'account-discord', 'account-homeassistant',
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
-  'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
+  'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all', 'privacy-lyrics-saved',
   'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
@@ -1208,6 +1214,21 @@ function SettingsButton({ label, onClick, accent }: { label: string; onClick: ()
       }}
     >{label}</button>
   );
+}
+
+function ClearSavedLyrics() {
+  const [label, setLabel] = useState('Delete');
+  const clear = async () => {
+    try {
+      if (isTauri) await (await import('@tauri-apps/api/core')).invoke('lyrics_clear_saved');
+      forgetSongDelays();
+      setLabel('Deleted');
+    } catch (err) {
+      console.warn('lyrics_clear_saved failed', err);
+      setLabel('Failed. Try again');
+    }
+  };
+  return <SettingsButton label={label} onClick={() => void clear()} />;
 }
 
 function AutostartSwitch({ accent }: { accent: string }) {

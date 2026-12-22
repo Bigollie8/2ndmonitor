@@ -114,6 +114,7 @@ const RELAYED: &[(&str, Class)] = &[
     ("mixer_set_session_mute", Class::Control),
     ("mixer_set_default_output", Class::Control),
     ("mixer_refresh", Class::View),
+    ("mixer_output_id", Class::View),
     // installed content
     ("presets_list", Class::View),
     ("presets_read", Class::View),
@@ -210,6 +211,7 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("spotify_cancel_connect", ACCOUNTS),
     ("spotify_disconnect", ACCOUNTS),
     ("set_lyrics_policy", "Lyrics lookup is switched on or off on the PC"),
+    ("lyrics_clear_saved", "Saved lyrics are managed on the PC"),
     ("marketplace_login", ACCOUNTS),
     ("marketplace_logout", ACCOUNTS),
     ("marketplace_register", ACCOUNTS),

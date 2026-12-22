@@ -4,6 +4,7 @@ import type { VizMode, Track } from '../types';
 import { type SpectrumState, type Playback, mediaControls } from '../state/tauri';
 import { useAudioSourceStatus } from '../state/useAudioSource';
 import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
+import { useLyricTiming } from '../state/lyricsTiming';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
 import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
@@ -751,27 +752,22 @@ export function VizHero({
   );
 }
 
-/** GSMTC's reported position lags real audio by ~300-800ms because Spotify
- *  only pushes position to GSMTC at ~1Hz. Bumping the lyric position forward
- *  by a fixed amount compensates so lines hit on time instead of late. */
-const LYRICS_FORWARD_OFFSET_SECS = 0.4;
-
 /** Returns the active synced-line index, recomputed on a 200ms interval against
  *  interpolated playback position. Only setState when the index actually changes. */
-function useCurrentLyricIndex(lines: import('../state/lyrics').LrcLine[], playback?: Playback | null): number {
+function useCurrentLyricIndex(lines: import('../state/lyrics').LrcLine[], playback: Playback | null | undefined, offsetSecs: number): number {
   const [idx, setIdx] = useState(-1);
   useEffect(() => {
     if (!playback || lines.length === 0) { setIdx(-1); return; }
     const tick = () => {
       const elapsed = playback.playing ? (performance.now() - playback.syncedAt) / 1000 : 0;
-      const pos = playback.positionAtSync + elapsed + LYRICS_FORWARD_OFFSET_SECS;
+      const pos = playback.positionAtSync + elapsed + offsetSecs;
       const next = currentLineIndex(lines, pos);
       setIdx((prev) => (prev === next ? prev : next));
     };
     tick();
     const id = setInterval(tick, 200);
     return () => clearInterval(id);
-  }, [playback, lines]);
+  }, [playback, lines, offsetSecs]);
   return idx;
 }
 
@@ -785,7 +781,8 @@ export function LyricsOverlay({
   track?: Track | null;
 }) {
   const lyrics = useLyrics(enabled);
-  const idx = useCurrentLyricIndex(lyrics.syncedLines, playback);
+  const { offsetSecs } = useLyricTiming(trackKeyOf(track), enabled && lyrics.syncedLines.length > 0);
+  const idx = useCurrentLyricIndex(lyrics.syncedLines, playback, offsetSecs);
   const line = idx >= 0 ? lyrics.syncedLines[idx]?.text ?? '' : '';
 
   // Hide unless we have synced lyrics, the user enabled the overlay, and a

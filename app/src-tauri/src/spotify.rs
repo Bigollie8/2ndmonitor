@@ -115,6 +115,8 @@ pub fn playback_changed() {
 /// After a poke Spotify's servers can lag behind the player for a moment, so
 /// keep the quick pace this long even if the first answer still says paused.
 const LIVELY: Duration = Duration::from_secs(15);
+/// How long after a new song its queue can be trusted to start with the next one.
+const SETTLE: Duration = Duration::from_secs(5);
 const PLAYING_GAP: Duration = Duration::from_secs(5);
 const RESTING_GAP: Duration = Duration::from_secs(30);
 const FAILED_GAP: Duration = Duration::from_secs(15);
@@ -154,7 +156,7 @@ impl Pace {
         // The queue changes with the track, which pokes; the slow poll is for
         // songs added from another device.
         let queue = (need.tile && (need.poked || past(self.queue_at, RESTING_GAP)))
-            || (need.lyrics && need.poked);
+            || (need.lyrics && self.poked_at.is_some_and(|t| past(Some(t), SETTLE) && self.queue_at.map_or(true, |q| q < t + SETTLE)));
         if player {
             self.player_at = Some(now);
         }
@@ -359,6 +361,15 @@ fn apply_queue<R: Runtime>(app: &AppHandle<R>) -> bool {
     let answered = answer.is_ok();
     match answer {
         Ok(queue) => {
+            if let Some(next) = queue.first() {
+                crate::lyrics::prefetch(app, crate::lyrics::TrackInfo {
+                    title: next.title.clone(),
+                    artist: next.artist.clone(),
+                    album: next.album.clone(),
+                    duration_secs: next.duration_ms as f64 / 1000.0,
+                    source_app_id: "spotify".into(),
+                });
+            }
             {
                 let mut s = STATE.lock();
                 s.queue = queue;
@@ -1533,7 +1544,12 @@ mod pace_tests {
         assert_eq!(pace.due(at(11), paused), (true, false), "the answer may have lagged");
         assert_eq!(pace.due(at(16), paused), (true, false));
         assert_eq!(pace.due(at(21), paused), (false, false), "really paused");
-        assert_eq!(pace.due(at(22), Need { lyrics: true, poked: true, ..IDLE }), (false, true));
+
+        // Lyrics alone: one look at the queue per song, once it has settled.
+        let lyrics = Need { lyrics: true, ..IDLE };
+        assert_eq!(pace.due(at(22), Need { poked: true, ..lyrics }), (false, false));
+        assert_eq!(pace.due(at(27), lyrics), (false, true));
+        assert_eq!(pace.due(at(40), lyrics), (false, false));
     }
 
     #[test]

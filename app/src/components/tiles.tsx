@@ -11,6 +11,8 @@ import type { Todo } from '../types';
 import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
 import { type Playback, type SpectrumState, mediaControls, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
 import { useLyrics, currentLineIndex, lyricsViewState, retryLyrics, trackKeyOf } from '../state/lyrics';
+import { countIn, useLyricTiming } from '../state/lyricsTiming';
+import { LyricTimingControl } from './LyricTimingControl';
 import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
@@ -795,8 +797,6 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
   );
 }
 
-// GSMTC lags real audio by ~300-800ms; same forward offset as the viz overlay.
-const LYRICS_FORWARD_OFFSET_SECS = 0.4;
 /** A new song's lyrics ease in over the skeleton (keyframes in styles.css). */
 const LYRICS_FADE = 'lyrics-in 250ms ease-out';
 
@@ -805,7 +805,9 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   const key = trackKeyOf(track);
   const view = lyricsViewState(lyrics, key);
   const pos = useLivePosition(playback ?? null);
-  const idx = currentLineIndex(lyrics.syncedLines, pos + LYRICS_FORWARD_OFFSET_SECS);
+  const timing = useLyricTiming(key, view === 'found' && lyrics.syncedLines.length > 0);
+  const idx = currentLineIndex(lyrics.syncedLines, pos + timing.offsetSecs);
+  const dots = countIn(lyrics.syncedLines[0]?.tsMs, pos + timing.offsetSecs);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
 
@@ -847,12 +849,15 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   // Synced view
   if (lyrics.syncedLines.length > 0) {
     return (
+      <>
       <div ref={containerRef} key={key} style={{
-        flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
+        flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE, position: 'relative',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
         scrollBehavior: 'smooth',
       }}>
+        {/* Over the padding, so the lines do not move when it goes. */}
+        {dots > 0 && <div aria-hidden style={{ position: 'absolute', top: 0, left: 16, color: accent, fontSize: 9, lineHeight: '14px', letterSpacing: 4 }}>{'●'.repeat(dots)}</div>}
         {lyrics.syncedLines.map((line, i) => {
           const active = i === idx;
           return (
@@ -874,6 +879,8 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
           );
         })}
       </div>
+      <LyricTimingControl timing={timing} accent={accent} />
+      </>
     );
   }
 

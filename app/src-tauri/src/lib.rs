@@ -28,6 +28,7 @@ mod foreground;
 mod glass;
 mod home_assistant;
 mod lyrics;
+mod lyrics_store;
 mod market;
 mod news;
 mod crash_log;
@@ -198,6 +199,7 @@ pub fn run() {
             weather::weather_refetch,
             lyrics::lyrics_current,
             lyrics::lyrics_retry,
+            lyrics::lyrics_clear_saved,
             audio::set_audio_emit_hz,
             audio::set_waveform_enabled,
             eq::eq_status,
@@ -279,6 +281,7 @@ pub fn run() {
             mixer::mixer_set_session_mute,
             mixer::mixer_set_default_output,
             mixer::mixer_refresh,
+            mixer::mixer_output_id,
             mixer::set_mixer_active,
             claude::set_claude_active,
             lyrics::set_lyrics_active,

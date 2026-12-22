@@ -41,7 +41,7 @@ export const NETWORK_SERVICES: NetworkService[] = [
     id: 'lyrics', name: 'LRCLIB', hosts: ['lrclib.net'],
     purpose: 'Song lyrics',
     sends: 'Title, artist, album and length of the song. Only for music apps, unless you allow other sources',
-    when: 'When the song changes while a lyrics view or the lyrics overlay is on screen, here or on a paired phone',
+    when: 'When the song changes while a lyrics view or the lyrics overlay is on screen, here or on a paired phone. With Spotify connected, also for the next song in your queue. Each song is asked for once and then kept on this PC',
     stop: 'Settings → Privacy → Look up lyrics online',
     tiles: ['viz', 'spotify', 'musicLyrics'],
   },
@@ -228,6 +228,7 @@ ${rows.join('\n')}
 - Spotify, Discord and marketplace sign-ins, and any API keys you enter, are encrypted: with your
   Windows account on Windows, in the Keychain on macOS. They are sent only to the service they belong to.
 - Audio is analysed on your computer to draw the visualizer. It is not recorded or sent anywhere.
+- Lyrics that were looked up are kept in the app's data folder. You can delete them under Settings → Privacy.
 - The crash log is a local file. It leaves your computer only if you attach it to a bug report yourself.
 - A paired phone talks to your computer directly.
 
