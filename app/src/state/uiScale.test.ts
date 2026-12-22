@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { effectiveUiScale, maxUiScale, settingsCounterScale, suggestedUiScale } from './uiScale';
+import { effectiveUiScale, maxUiScale, monitorSize, settingsCounterScale, setupUiScale, suggestedUiScale } from './uiScale';
 import { parseAutomation } from './profileAutomation';
 
 test('large screens may go to 200%, smaller ones keep the old 150% limit', () => {
@@ -28,6 +28,29 @@ test('the suggested scale grows with the screen', () => {
   assert.equal(suggestedUiScale({ w: 2560, h: 1440 }), 1.15);
   assert.equal(suggestedUiScale({ w: 3840, h: 2160 }), 1.5);
   assert.equal(suggestedUiScale({ w: 1440, h: 2560 }), 1.15);
+});
+
+test('setup goes by the monitor, not by the window a fresh install opens in', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true, value: { innerWidth: 1920, innerHeight: 1080, screen: { width: 3840, height: 2160 } },
+  });
+  try {
+    const s = setupUiScale(null, monitorSize());
+    assert.equal(s.suggested, 1.5);
+    assert.equal(s.value, 1.5);
+    assert.deepEqual(s.options, [1, 1.15, 1.3, 1.5, 1.75, 2]);
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'window', had);
+    else delete (globalThis as { window?: unknown }).window;
+  }
+});
+
+test('the setup selection follows the monitor until the user picks', () => {
+  assert.equal(setupUiScale(null, { w: 1920, h: 1080 }).value, 1);
+  assert.equal(setupUiScale(null, { w: 2560, h: 1440 }).value, 1.15);
+  const picked = setupUiScale(1.3, { w: 3840, h: 2160 });
+  assert.deepEqual([picked.value, picked.suggested], [1.3, 1.5]);
 });
 
 test('Settings grows with the scale but holds still while the slider is held', () => {

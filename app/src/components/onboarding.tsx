@@ -7,7 +7,7 @@ import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
 import { BrandMark, Icon } from './Icon';
-import { appliedUiScale, maxUiScale, suggestedUiScale, unzoomedWindow } from '../state/uiScale';
+import { appliedUiScale, maxUiScale, monitorSize, setupUiScale, unzoomedWindow } from '../state/uiScale';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Text size', 'Ready'];
 
@@ -37,13 +37,14 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, ui
   const [profile, setProfile] = useState<string | null>(null);
   const [location, setLocation] = useState<WeatherLocation | null>(null);
 
-  const [scale, setScale] = useState(() => uiScale ?? suggestedUiScale(unzoomedWindow()));
+  const [pickedScale, setPickedScale] = useState(uiScale);
+  const scale = setupUiScale(pickedScale, monitorSize());
 
   const buildResult = (): OnboardingResult => ({
     profileId: profile ?? undefined,
     integrations,
     weatherLocation: location ?? undefined,
-    uiScale: scale,
+    uiScale: scale.value,
   });
 
   return (
@@ -89,7 +90,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, ui
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
         {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
         {step === 3 && <OnbLocation accent={accent} value={location} setValue={setLocation} />}
-        {step === 4 && <OnbTextSize accent={accent} value={scale} setValue={setScale} />}
+        {step === 4 && <OnbTextSize accent={accent} {...scale} setValue={setPickedScale} />}
         {step === 5 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
       </div>
       <div style={{ position: 'relative', zIndex: 2, padding: '24px 48px', display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(255,255,255,0.04)' }}>
@@ -206,11 +207,10 @@ function OnbLocation({ accent, value, setValue }: {
 /** A second monitor usually sits further away than the main one, so its size
  *  only suggests a starting point. The sample shows the text at the size it
  *  will have; nothing is zoomed until setup finishes. */
-function OnbTextSize({ accent, value, setValue }: { accent: string; value: number; setValue: (v: number) => void }) {
-  const size = unzoomedWindow();
-  const suggested = suggestedUiScale(size);
-  const options = [...new Set([1, 1.15, 1.3, 1.5, 1.75, 2, suggested, value])]
-    .filter((s) => s === value || s <= maxUiScale(size)).sort((a, b) => a - b);
+function OnbTextSize({ accent, value, suggested, options, setValue }: {
+  accent: string; value: number; suggested: number; options: number[]; setValue: (v: number) => void;
+}) {
+  const windowLimit = maxUiScale(unzoomedWindow());
   const px = (n: number) => n * value / appliedUiScale();
   return (
     <div style={{ maxWidth: 640, width: '100%', textAlign: 'center' }}>
@@ -229,6 +229,11 @@ function OnbTextSize({ accent, value, setValue }: { accent: string; value: numbe
           }}>{Math.round(s * 100)}%{s === suggested && ' · suggested'}</button>
         ))}
       </div>
+      {value > windowLimit && (
+        <p role="status" style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)', margin: '12px 0 0' }}>
+          Shown at {Math.floor(windowLimit * 100)}% until you make the window larger.
+        </p>
+      )}
       <div style={{ height: 210, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <div style={{
           width: px(270), padding: px(12), borderRadius: px(14), textAlign: 'left', boxSizing: 'border-box',

@@ -1,6 +1,6 @@
 /** Interface scale: the webview zoom behind Settings → Appearance. Sizes here
  *  are CSS pixels at 100%, that is, before any zoom of ours. */
-interface Size { w: number; h: number }
+export interface Size { w: number; h: number }
 
 export const UI_SCALE_MIN = 0.75;
 export const UI_SCALE_MAX = 2;
@@ -31,6 +31,18 @@ export function suggestedUiScale(window: Size): number {
   return Math.min(maxUiScale(window), Math.round(raw * 20) / 20);
 }
 
+/** The scales first-run setup offers, and the one selected. They follow the
+ *  monitor: a fresh install opens in a 1920x1080 window whatever the screen
+ *  is. `chosen` is null until the user has a scale; until then the suggestion
+ *  is the selection, so it follows the window to another monitor. */
+export function setupUiScale(chosen: number | null, screen: Size): { value: number; suggested: number; options: number[] } {
+  const suggested = suggestedUiScale(screen);
+  const value = chosen ?? suggested;
+  const options = [...new Set([1, 1.15, 1.3, 1.5, 1.75, 2, suggested, value])]
+    .filter((s) => s === value || s <= maxUiScale(screen)).sort((a, b) => a - b);
+  return { value, suggested, options };
+}
+
 /** CSS scale for the Settings panel under a zoom of `factor`. It follows the
  *  zoom, but never below 100%, and while its slider is held (`heldFrom` is the
  *  zoom when the drag began) it keeps its size so the slider stays under the
@@ -45,6 +57,11 @@ let heldFrom: number | null = null;
 
 export function unzoomedWindow(): Size {
   return { w: window.innerWidth * applied, h: window.innerHeight * applied };
+}
+
+/** The monitor the window is on. Unlike the window, page zoom leaves it alone. */
+export function monitorSize(): Size {
+  return { w: window.screen.width, h: window.screen.height };
 }
 
 export function appliedUiScale(): number { return applied; }
