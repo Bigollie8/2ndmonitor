@@ -1770,6 +1770,13 @@ pub async fn marketplace_verify_index_body(
 
 /// The verification half of `marketplace_fetch_index`, factored out so the
 /// live fetch and the cache read cannot drift into two different checks.
+///
+/// Returns `{ "bundles": [...] }` parsed from the VERIFIED substring, never
+/// the outer document. The two are not the same thing: `extract_bundles_str`
+/// reads the first `"bundles"` key while serde_json keeps the last duplicate,
+/// so returning the outer parse let a forged second list ride in behind a
+/// genuine signature. Everything else in the body (`generated_at`, ...) is
+/// unsigned, so it is deliberately not handed back.
 fn verify_body(body: &str, pubkey: &str) -> Result<serde_json::Value, String> {
     let v: serde_json::Value =
         serde_json::from_str(body).map_err(|e| format!("index not JSON: {e}"))?;
@@ -1778,7 +1785,9 @@ fn verify_body(body: &str, pubkey: &str) -> Result<serde_json::Value, String> {
     if !verify_index(bundles_str, sig, pubkey) {
         return Err("index signature does not verify — wrong key or tampered index".into());
     }
-    Ok(v)
+    let bundles: serde_json::Value =
+        serde_json::from_str(bundles_str).map_err(|e| format!("index not JSON: {e}"))?;
+    Ok(serde_json::json!({ "bundles": bundles }))
 }
 
 fn content_dir<R: Runtime>(
@@ -2365,6 +2374,29 @@ mod tests {
         // Wrong key → fails.
         let other = hex::encode(SigningKey::from_bytes(&[9u8; 32]).verifying_key().to_bytes());
         assert!(!verify_index(bundles, &sig, &other));
+    }
+
+    /// serde_json keeps the LAST duplicate key while `extract_bundles_str`
+    /// reads the first, so a forged list appended after the genuine one used
+    /// to pass verification and then be the one the app actually used.
+    #[test]
+    fn verify_body_returns_only_the_signed_bundles() {
+        let sk = SigningKey::from_bytes(&[3u8; 32]);
+        let pubkey = hex::encode(sk.verifying_key().to_bytes());
+        let good = r#"[{"id":"good","sha256":"aa"}]"#;
+        let sig = hex::encode(sk.sign(good.as_bytes()).to_bytes());
+
+        let honest = format!(r#"{{"generated_at":1,"bundles":{good},"pubkey":"{pubkey}","sig":"{sig}"}}"#);
+        let v = verify_body(&honest, &pubkey).unwrap();
+        assert_eq!(v["bundles"][0]["id"], "good");
+
+        let forged = format!(
+            r#"{{"generated_at":1,"bundles":{good},"pubkey":"{pubkey}","sig":"{sig}","bundles":[{{"id":"evil"}}]}}"#
+        );
+        // Rejecting outright would be fine too; using the forged list is not.
+        if let Ok(v) = verify_body(&forged, &pubkey) {
+            assert_eq!(v, serde_json::json!({ "bundles": [{ "id": "good", "sha256": "aa" }] }));
+        }
     }
 
     #[test]
