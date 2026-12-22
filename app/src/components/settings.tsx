@@ -79,6 +79,9 @@ export interface SettingsValues {
   videoEnabled: boolean;
   videoBookmarks: Bookmark[];
   closeToTray: boolean;
+  /** Hub-wide alerts — see state/alerts.ts. */
+  alertTodos: boolean;
+  alertPomodoro: boolean;
   /** Discord Rich Presence toggle (0.9.13). */
   discordRichPresence: boolean;
   discordPresenceAsked: boolean;
@@ -600,6 +603,16 @@ export function SettingsWindow({
           id: 'system-tray', label: 'Close to tray',
           hint: 'The window close button hides to the system tray instead of quitting — quit from the tray menu',
           control: <Toggle checked={v.closeToTray} onChange={(c) => set('closeToTray', c)} accent={accent} />,
+        },
+        {
+          id: 'system-alert-todos', label: 'Todo reminders',
+          hint: 'When a todo is due, a card appears over the hub on any profile, with or without the Todos tile',
+          control: <Toggle checked={v.alertTodos} onChange={(c) => set('alertTodos', c)} accent={accent} />,
+        },
+        {
+          id: 'system-alert-pomodoro', label: 'Pomodoro alerts',
+          hint: 'A card when a focus or break ends. The timer runs either way; the chime is the bell in the Pomodoro tile',
+          control: <Toggle checked={v.alertPomodoro} onChange={(c) => set('alertPomodoro', c)} accent={accent} />,
         },
         {
           id: 'system-rich-presence', label: 'Discord Rich Presence',

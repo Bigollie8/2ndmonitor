@@ -44,6 +44,8 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'system-updates': ['upgrade', 'release', 'latest', 'download'],
   'system-autostart': ['boot', 'login', 'autostart', 'start with windows'],
   'system-tray': ['quit', 'exit', 'minimize', 'background', 'x button'],
+  'system-alert-todos': ['alert', 'notification', 'due', 'task', 'alarm', 'popup'],
+  'system-alert-pomodoro': ['notification', 'focus', 'break', 'timer', 'sound', 'chime', 'popup'],
   'system-rich-presence': ['status', 'activity', 'privacy'],
   'system-rich-presence-all': ['discord', 'status', 'video', 'chrome', 'privacy'],
   'system-bookmarks': ['youtube', 'netflix', 'video', 'browser', 'links', 'websites'],

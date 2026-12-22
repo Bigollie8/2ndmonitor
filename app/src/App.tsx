@@ -72,6 +72,8 @@ import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, setTileConfig
 import { UpdateToast } from './components/UpdateToast';
 import { WhatsNewCard } from './components/WhatsNewCard';
 import { CloseChoiceDialog } from './components/CloseChoiceDialog';
+import { AlertLayer } from './components/AlertLayer';
+import { useReminders } from './state/useReminders';
 import { UndoToast, type UndoOffer } from './components/UndoToast';
 import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
 import { withoutRemoval } from './state/removedContent';
@@ -262,6 +264,9 @@ interface TweakState extends Record<string, unknown> {
    *  'default', never crash. */
   surfaceTheme: string;
   todos: Todo[];
+  /** Hub-wide alerts for due todos and for Pomodoro phases. */
+  alertTodos: boolean;
+  alertPomodoro: boolean;
   weatherLocation: WeatherLocation;
   pomodoro: { state: PomodoroState; settings: PomodoroSettings };
   /** Virtual pet meters + timestamps — see state/pet.ts. Persisted JSON is
@@ -360,6 +365,8 @@ const TWEAK_DEFAULTS: TweakState = {
   glassStrength: DEFAULT_GLASS_STRENGTH,
   surfaceTheme: 'default',
   todos: [],
+  alertTodos: true,
+  alertPomodoro: true,
   weatherLocation: PLACEHOLDER_LOCATION,
   pomodoro: {
     state: { ...DEFAULT_POMODORO_STATE },
@@ -1548,6 +1555,12 @@ export default function App() {
     select: id => setTweak('activeProfileId', id), setScale: scale => setTweak('uiScale', scale),
   });
   const selectProfileManually = (id: string) => { automation.pause(); setTweak('activeProfileId', id); };
+  useReminders({
+    enabled: tweaksHydrated,
+    todos: t.todos, setTodos: (next) => setTweak('todos', next),
+    pomodoro: t.pomodoro, setPomodoroState: (state) => setTweak('pomodoro', { ...t.pomodoro, state }),
+    todoAlerts: t.alertTodos, pomodoroAlerts: t.alertPomodoro,
+  });
   // Pin/hide decision for the auto-hiding top bar. Pinned ⇒ never hidden.
   // Hiding does NOT reflow tiles: the bar overlays the same reserved space
   // when revealed (like the Windows taskbar) — CHROME_TOP_PX stays as-is.
@@ -2751,6 +2764,7 @@ export default function App() {
         />
       )}
       {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
+      <AlertLayer accent={accent} streamer={t.streamerMode} />
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (
         <WhatsNewCard

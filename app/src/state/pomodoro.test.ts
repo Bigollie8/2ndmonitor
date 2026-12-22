@@ -5,6 +5,7 @@ import {
   phaseDurationMs,
   tickRemainingMs,
   nextPhase,
+  advancePomodoro,
   todayDateString,
   DEFAULT_POMODORO_SETTINGS,
   type PomodoroState,
@@ -103,4 +104,55 @@ test('DEFAULT_POMODORO_SETTINGS: standard 25/5/15/4', () => {
   assert.equal(DEFAULT_POMODORO_SETTINGS.longBreakMin, 15);
   assert.equal(DEFAULT_POMODORO_SETTINGS.cycleLength, 4);
   assert.equal(DEFAULT_POMODORO_SETTINGS.soundEnabled, true);
+});
+
+// ── advancePomodoro ─────────────────────────────────────────────────────────
+
+const MIN = 60_000;
+const NOON = new Date(2026, 7, 18, 12, 0).getTime();
+const running = (over: Partial<PomodoroState> = {}): PomodoroState => ({
+  phase: 'focus', status: 'running', startedAt: NOON, pausedRemainingMs: 0,
+  cycleIndex: 0, todayCount: 2, todayDate: todayDateString(NOON), ...over,
+});
+
+test('advancePomodoro: nothing to do before the end, or when not running', () => {
+  assert.equal(advancePomodoro(running(), SETTINGS, NOON + 25 * MIN - 1), null);
+  assert.equal(advancePomodoro(running({ status: 'paused', startedAt: null }), SETTINGS, NOON + 99 * MIN), null);
+});
+
+test('advancePomodoro: the next phase starts at the scheduled end, not when it was noticed', () => {
+  const next = advancePomodoro(running(), SETTINGS, NOON + 27 * MIN)!;
+  assert.equal(next.phase, 'shortBreak');
+  assert.equal(next.status, 'running');
+  assert.equal(next.startedAt, NOON + 25 * MIN);
+  assert.equal(next.todayCount, 3);
+  assert.equal(tickRemainingMs(next, SETTINGS, NOON + 27 * MIN), 3 * MIN);
+});
+
+test('advancePomodoro: a break that is already over is not started again', () => {
+  const next = advancePomodoro(running(), SETTINGS, NOON + 32 * MIN)!;
+  assert.equal(next.phase, 'focus');
+  assert.equal(next.startedAt, NOON + 30 * MIN);
+  assert.equal(next.todayCount, 3);
+});
+
+test('advancePomodoro: hours away count one focus and leave the timer stopped', () => {
+  const next = advancePomodoro(running(), SETTINGS, NOON + 6 * 60 * MIN)!;
+  assert.equal(next.phase, 'focus');
+  assert.equal(next.status, 'idle');
+  assert.equal(next.startedAt, null);
+  assert.equal(next.todayCount, 3);
+  assert.equal(next.cycleIndex, 1);
+});
+
+test('advancePomodoro: a focus that ended yesterday is not counted today', () => {
+  const next = advancePomodoro(running(), SETTINGS, NOON + 24 * 60 * MIN)!;
+  assert.equal(next.todayCount, 0);
+  assert.equal(next.todayDate, todayDateString(NOON + 24 * 60 * MIN));
+});
+
+test('advancePomodoro: yesterday\'s count does not carry over midnight', () => {
+  const start = new Date(2026, 7, 18, 23, 50).getTime();
+  const next = advancePomodoro(running({ startedAt: start }), SETTINGS, start + 25 * MIN)!;
+  assert.equal(next.todayCount, 1);
 });
