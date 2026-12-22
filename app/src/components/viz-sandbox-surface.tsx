@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
 import { useWaveformRef } from '../state/waveform';
+import { useSpectrumDemand } from '../state/spectrumDemand';
 import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
@@ -165,7 +166,8 @@ export function SandboxVizSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, []);
   const [wantsStereo, setWantsStereo] = useState(false);
-  const waveRef = useWaveformRef({ stereo: wantsStereo });
+  const waveRef = useWaveformRef({ stereo: wantsStereo, active: !paused });
+  useSpectrumDemand(!paused);
   // Spotify beat/bar/section grid (0.9.10): polled only while a bundle whose
   // manifest declares "sync": true is mounted and unpaused; reposted to the
   // frame on track change and after every (re-)init.

@@ -7,7 +7,7 @@ export interface WorkerDown { name: string; restarting: boolean }
 const LABELS: Record<string, string> = {
   audio: 'Audio analysis', 'audio-capture': 'Audio capture', claude: 'Claude sessions', discord: 'Discord',
   'discord-voice': 'Discord voice', lyrics: 'Lyrics', mixer: 'Audio mixer', 'nowplaying-poll': 'Now playing',
-  spotify: 'Spotify', sysmon: 'System monitor', weather: 'Weather',
+  power: 'Game mode and battery', spotify: 'Spotify', sysmon: 'System monitor', weather: 'Weather',
   'tiles-watcher': 'Installed tiles', 'visualizers-watcher': 'Installed visualizers',
 };
 export const workerLabel = (name: string) => LABELS[name] ?? 'A background task';

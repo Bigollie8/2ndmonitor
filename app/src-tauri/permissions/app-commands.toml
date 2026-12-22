@@ -158,8 +158,12 @@ commands.allow = [
   "lyrics_current",
   "lyrics_retry",
   "set_audio_emit_hz",
+  # Fullscreen app, battery, locked PC (src/state/usePower.ts).
+  "power_state",
   "eq_status",
   "eq_apply",
+  # Whether anything on screen shows the spectrum (src/state/spectrumDemand.ts).
+  "set_spectrum_enabled",
   "set_waveform_enabled",
   "set_stereo_waveform_enabled",
 

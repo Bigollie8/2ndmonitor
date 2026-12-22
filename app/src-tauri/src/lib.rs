@@ -45,6 +45,7 @@ mod nowplaying;
 mod platform;
 mod oauth;
 mod phone;
+mod power;
 mod marketplace;
 mod presets;
 mod presets_cloud;
@@ -85,6 +86,9 @@ pub fn set_window_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible:
     use tauri::Emitter;
     if WINDOW_VISIBLE.swap(visible, std::sync::atomic::Ordering::Relaxed) != visible {
         let _ = app.emit("hub://window-visibility", visible);
+        if visible {
+            mixer::desktop_returned();
+        }
     }
 }
 
@@ -99,11 +103,17 @@ fn window_on_screen(is_visible: bool, is_minimized: bool, gained_focus: bool, ma
     (macos && gained_focus) || (is_visible && !is_minimized)
 }
 
+/// Whether someone at the PC can see the window: it is on screen, and the PC is
+/// not locked with its displays asleep (power.rs).
+pub fn desktop_visible() -> bool {
+    WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) && !power::away()
+}
+
 /// Whether anything can display live data right now: the desktop window, or
 /// a paired phone with an open session (phone/). Background loops that idle
 /// while hidden to the tray read this instead of WINDOW_VISIBLE directly.
 pub fn window_visible() -> bool {
-    WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) || phone::any_connected()
+    desktop_visible() || phone::any_connected()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -176,6 +186,7 @@ pub fn run() {
             market::fetch_aircraft_states,
             foreground::foreground_get,
             platform::platform_capabilities,
+            power::power_state,
             docker_tile::docker_list_containers,
             home_assistant::ha_states,
             home_assistant::ha_entities,
@@ -206,6 +217,7 @@ pub fn run() {
             lyrics::lyrics_current,
             lyrics::lyrics_retry,
             audio::set_audio_emit_hz,
+            audio::set_spectrum_enabled,
             audio::set_waveform_enabled,
             eq::eq_status,
             eq::eq_apply,
@@ -343,6 +355,7 @@ pub fn run() {
             spotify::spawn(app.handle().clone());
             tray::init(app.handle())?;
             phone::init(app.handle().clone());
+            power::spawn(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

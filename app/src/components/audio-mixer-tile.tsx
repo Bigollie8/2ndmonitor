@@ -1,5 +1,6 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
+import { useSpectrumDemand } from '../state/spectrumDemand';
 import { startFrameLoop } from '../state/frameLoop';
 import { getVizMaxFps } from './viz';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
@@ -300,6 +301,7 @@ function MasterRow({
   spectrumRef?: MutableRefObject<SpectrumState>;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  useSpectrumDemand(!!spectrumRef);
   // Subtle reactive glow: pulse the master track's box-shadow with the live
   // FFT level so the tile feels alive when audio is playing. No-op when there's
   // no spectrumRef (mock mode) or no live audio.

@@ -13,6 +13,7 @@ import { trackKeyOf } from '../state/lyrics';
 import { ORIGINALS } from '../state/originals';
 import { TRON_PALETTE, paletteFromAccents } from '../state/originals/palette';
 import { IS_MAC } from '../state/platform';
+import { visualsResting } from '../state/visualRest';
 import { PresetCloudSync } from './PresetCloudSync';
 
 /** Where user-dropped presets live, for the folder hint shown under the
@@ -360,7 +361,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
       if (isVizCalm()) return; // Reduce flashing: presets change by hand only
       const s = spectrumRef?.current;
       // Held still in silence: loading presets would only wake it again.
-      if (followSound && getVizHoldWhenQuiet() && !s?.live) return;
+      if (followSound && (visualsResting() || (getVizHoldWhenQuiet() && !s?.live))) return;
       const verdict = trackerRef.current.feed(s?.live ? s.level : null, performance.now());
       if (verdict) advanceSongAware(verdict === 'shift' ? 1.8 : BLEND_SECONDS);
     }, 250);

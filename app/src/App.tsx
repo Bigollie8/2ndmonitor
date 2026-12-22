@@ -86,7 +86,10 @@ import { setWindowHidden } from './state/framePace';
 import { applyMotionSetting, resolveMotionSetting, useReducedMotion } from './state/motion';
 import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm, setVizHeld } from './state/calmViz';
 import { isNudgeKey } from './state/nudgeKeys';
-import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
+import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps, easeViz } from './components/viz';
+import { EASE, type GameMode, type PowerView } from './state/powerMode';
+import { usePower } from './state/usePower';
+import { useSpectrumDemand } from './state/spectrumDemand';
 import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
@@ -223,6 +226,11 @@ interface TweakState extends Record<string, unknown> {
   perfCustomFps: number;
   perfCustomDpr: number;
   perfCustomAudioHz: number;
+  /** Stepping back while a game is fullscreen or on battery — see
+   *  state/powerMode.ts. Never changes perfMode itself. */
+  gameMode: GameMode;
+  gameModeIgnore: string;
+  savePower: boolean;
   /** When true, mounts the perf-debug HUD and starts long-task / GPU spike
    *  instrumentation. Off by default; flip from Settings when investigating
    *  GPU spikes. */
@@ -371,6 +379,9 @@ const TWEAK_DEFAULTS: TweakState = {
   perfCustomFps: 60,
   perfCustomDpr: 1.0,
   perfCustomAudioHz: 30,
+  gameMode: 'ease',
+  gameModeIgnore: '',
+  savePower: true,
   eqEnabled: false,
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   uiScale: 1,
@@ -780,6 +791,8 @@ export default function App() {
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(t.catalogRemoved);
   const { entries: tileCatalog, loaded: tileCatalogLoaded } = useTileCatalog(t.catalogRemoved);
   const spectrumRef = useSpectrumRef();
+  useSpectrumDemand(false); // the root only listens; whatever draws it asks for it
+  const power = usePower(t);
   const { track: livePlaying, playback: livePlayback, sourceAppId: liveSourceAppId } = useNowPlaying();
   // null until something actually plays in this run — every consumer shows its
   // own empty state rather than a made-up song.
@@ -1258,6 +1271,10 @@ export default function App() {
     }
     if (t.vizReduceFlashing) setVizMaxFps(calmFps(getVizMaxFps()));
     setVizCalm(t.vizReduceFlashing);
+    if (power.level !== 'full') {
+      easeViz();
+      audioHz = Math.min(audioHz, EASE.audioHz);
+    }
     // Push the audio FFT rate to Rust. Halving it on Balanced/Battery is the
     // biggest single CPU win when audio is actively playing.
     void import('@tauri-apps/api/core').then(({ invoke }) => {
@@ -1267,7 +1284,7 @@ export default function App() {
     // ResizeObserver fires on subtree size changes; window resize is the cheap
     // trigger that all our viz already listen to.
     window.dispatchEvent(new Event('resize'));
-  }, [t.perfMode, t.perfCustomFps, t.perfCustomDpr, t.perfCustomAudioHz, t.vizReduceFlashing]);
+  }, [t.perfMode, t.perfCustomFps, t.perfCustomDpr, t.perfCustomAudioHz, t.vizReduceFlashing, power.level]);
 
   useEffect(() => {
     // Whenever the saved location changes (including initial load from disk),
@@ -2282,6 +2299,7 @@ export default function App() {
           audioSource={t.vizAudioSource}
           streamer={t.streamerMode}
           spectrumRef={spectrumRef}
+          power={power}
         />}
         </div>
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
@@ -3241,8 +3259,29 @@ function useVizFps(): number {
   return fps;
 }
 
+/** Says why the dashboard is drawing less than its performance mode allows. */
+function PowerChip({ power, accent }: { power: PowerView & { toggleGame: () => void }; accent: string }) {
+  const { chip } = power;
+  if (!chip) return null;
+  const look: React.CSSProperties = {
+    color: accent, padding: '1px 7px', borderRadius: 4, background: `${accent}15`, border: `1px solid ${accent}44`,
+    maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+  };
+  if (chip.kind === 'battery') {
+    return <span title="Drawing less to save power. Change this in Settings, Performance" style={look}>saving power</span>;
+  }
+  const on = chip.kind === 'game';
+  return (
+    <button
+      type="button" onClick={power.toggleGame} aria-pressed={on}
+      title={on ? 'Drawing less while this is fullscreen. Click for full speed' : 'Click to draw less while this is fullscreen'}
+      style={{ ...look, fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', ...(on ? {} : { color: 'var(--text-muted)', background: 'transparent' }) }}
+    >{on ? 'game mode' : 'game mode off'}{chip.app ? `: ${chip.app}` : ''}</button>
+  );
+}
+
 function BottomStatus({
-  accent, onSwitcher, profileName, tileCount, audioSource, streamer, spectrumRef,
+  accent, onSwitcher, profileName, tileCount, audioSource, streamer, spectrumRef, power,
 }: {
   accent: string;
   onSwitcher: () => void;
@@ -3252,6 +3291,7 @@ function BottomStatus({
   /** Streamer-mode indicator chip (0.7.1 §2). */
   streamer: boolean;
   spectrumRef: { current: { live: boolean } };
+  power: PowerView & { toggleGame: () => void };
 }) {
   // The 1Hz sysmon subscription and draw counter live HERE, not in App:
   // this bar is the only chrome that displays them, and keeping them out of
@@ -3317,6 +3357,7 @@ function BottomStatus({
           background: `${accent}15`, border: `1px solid ${accent}44`,
         }}>streamer</span>
       )}
+      <PowerChip power={power} accent={accent} />
       <span title="App CPU usage">CPU {cpuText}</span>
       <span title="App resident memory">RAM {ramText}</span>
       {!noAppGpu && <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>}

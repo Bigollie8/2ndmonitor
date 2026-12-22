@@ -202,6 +202,8 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("ha_states", HOME_ASSISTANT),
     ("ha_entities", HOME_ASSISTANT),
     ("ha_call_service", HOME_ASSISTANT),
+    // A game or the battery on the PC says nothing about the phone.
+    ("power_state", "Game mode only applies on the PC"),
     ("set_weather_location", "The PC's location is set on the PC"),
     // The status the PC shows on Discord describes the PC's screen.
     ("discord_rpc_set_activity", UNKNOWN),
@@ -248,6 +250,7 @@ pub fn route(cmd: &str, grants: Grants) -> Route {
         "set_claude_active" => return Route::Demand(Flag::Claude),
         "set_lyrics_active" => return Route::Demand(Flag::Lyrics),
         "set_content_editing" => return Route::Demand(Flag::ContentEditing),
+        "set_spectrum_enabled" => return Route::Demand(Flag::Spectrum),
         "set_waveform_enabled" => return Route::Demand(Flag::Waveform),
         "set_stereo_waveform_enabled" => return Route::Demand(Flag::StereoWaveform),
         "set_audio_emit_hz" => return Route::Demand(Flag::EmitHz),
@@ -385,6 +388,7 @@ mod tests {
         assert_eq!(route("set_mixer_active", NONE), Route::Demand(Flag::Mixer));
         assert_eq!(route("set_lyrics_active", NONE), Route::Demand(Flag::Lyrics));
         assert_eq!(route("set_audio_emit_hz", NONE), Route::Demand(Flag::EmitHz));
+        assert_eq!(route("set_spectrum_enabled", NONE), Route::Demand(Flag::Spectrum));
     }
 
     #[test]
