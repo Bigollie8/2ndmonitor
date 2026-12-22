@@ -8,7 +8,7 @@ posting. Set up 2026-07-31.
 
 | Channel   | Mode                | Embed                                  | Content policy |
 |-----------|---------------------|----------------------------------------|----------------|
-| Releases  | `--version`, `--all`| `2ndMonitor vX.Y.Z`, blurple `0x5865f2`| Full changelog section per shipped version. Automated on tag push. |
+| Releases  | `--version`, `--all`| `2ndMonitor vX.Y.Z`, blurple `0x5865f2`| Full changelog section per shipped version. Automated once a release is public. |
 | Features  | `--feature` ✨ / `--dev` 🔧 | green `0x57f287` / orange `0xfaa61a` | Curated, **long-form** app-feature content: what it does, how to use it, why it matters. Release spotlights (auto, from `### Added`) also land here. |
 | Progress  | `--progress` 🚧     | magenta `0xeb459e`, footer `Dev Log`   | Short dev-log updates for ALL workstreams (app, marketplace, visualizer, audits). |
 | Info      | `--info` 📘         | blue `0x5bc0de`, footer `2ndMonitor Info` | Evergreen: roadmap, Tips & Tricks series (numbered — continue from the last posted #). |
@@ -36,27 +36,37 @@ Ad-hoc modes (`--dev/--progress/--feature/--info`) require `--title` and
    `app/package-lock.json`, `app/src-tauri/Cargo.toml`, and the app package
    entry in `app/src-tauri/Cargo.lock`.
 3. Commit, `git tag vX.Y.Z`, push branch and tag.
-4. `.github/workflows/announce-release.yml` posts the changelog to the
+4. `.github/workflows/release-build.yml` does the rest, in this order, and
+   stops at the first failure:
+   - checks that the tag, the five version files and the changelog agree
+     (`scripts/check-version.mjs`; run it locally before tagging) and that
+     `RELEASES_TOKEN` is present and accepted;
+   - runs every test (`check.yml`) on Windows, macOS and Linux;
+   - builds both platforms and composes the updater manifest;
+   - uploads everything to a draft on `Bigollie8/2ndmonitor-releases`,
+     downloads it again to compare, publishes it, and checks that the
+     anonymous update feed serves this version (`scripts/mirror-release.mjs`);
+   - announces it on Discord.
+5. The announcement posts the changelog to the
    releases channel and, if the section has `### Added` or `### Fixed`, a spotlight to the
-   features channel. **It fails loudly if the tagged commit lacks the
-   changelog section** — no fallback post.
-5. Wait for both Windows and macOS release builds and the merged updater
-   manifest. The build workflow reads the same tagged changelog through
-   `scripts/release-notes.mjs` for GitHub descriptions and updater notes.
-6. Verify the public mirror at `Bigollie8/2ndmonitor-releases`, including
-   anonymous access to `releases/latest/download/latest.json` and every
-   platform artifact it names. A successful private upload alone does not
-   mean users can install or update.
-7. Check the announcement job log for BOTH `posted: release vX.Y.Z` and
-   `posted: spotlight vX.Y.Z`. Do not run the local sender as well after
-   success: that would duplicate the Discord posts.
+   features channel, each with the public download link. It does not run if
+   either platform failed to build; re-run the failed jobs and it follows.
+6. Re-running the workflow is safe: a channel that was already posted to is
+   skipped. To post again on purpose, or to finish by hand, run the
+   "Announce release" workflow (tick `repost` to override the skip). Do not
+   run the local sender after a success: it does not know about earlier posts.
 
 ### Public mirror fallback
 
-The `RELEASES_TOKEN` Actions secret is required for automatic cross-repo
-mirroring. It was absent on the 0.9.15 release; installer builds succeeded
-but the mirror step failed. Until a scoped publishing credential is
-configured, an authenticated maintainer can finish the existing release:
+The `RELEASES_TOKEN` Actions secret is required: a fine-grained token with
+Contents read and write on `Bigollie8/2ndmonitor-releases` only. Without it, or
+once it expires, the release workflow stops in its first job, before building.
+Set it with `gh secret set RELEASES_TOKEN`, then re-run the workflow.
+
+If the builds finished but publishing did not, an authenticated maintainer can
+run the same script the workflow uses:
+`node scripts/mirror-release.mjs vX.Y.Z <assets-dir> <notes-file>`, then
+`node scripts/mirror-release.mjs --verify vX.Y.Z`. Fully by hand, that is:
 
 1. Download every asset from the private versioned release into a fresh
    staging directory, including the generated `latest.json`.
