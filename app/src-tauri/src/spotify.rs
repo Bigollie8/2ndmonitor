@@ -251,10 +251,14 @@ fn poll_worker<R: Runtime>(app: AppHandle<R>) {
     let mut heal_at: Option<Instant> = None;
     loop {
         std::thread::sleep(Duration::from_secs(1));
+        let connected = STATE.lock().connected;
         if rate_limited().is_some() {
+            // Any call can have hit the limit, not only this worker's.
+            if connected {
+                note_error(&app, LIMITED);
+            }
             continue;
         }
-        let connected = STATE.lock().connected;
         let has_grant = CREDS.lock().refresh_token.is_some();
         if connected {
             let need = Need {
@@ -310,6 +314,7 @@ fn apply_player<R: Runtime>(app: &AppHandle<R>) -> bool {
             let mut s = STATE.lock();
             clear_rejected(&mut s);
             s.volume_percent = d.volume_percent;
+            *KNOWN_VOLUME.lock() = d.volume_percent;
             s.device_id = d.id;
             s.device_name = d.name;
             s.volume_supported = d.supports_volume.unwrap_or(false);
@@ -904,9 +909,24 @@ fn sign_in<R: Runtime>(app: &AppHandle<R>, client_id: &str) -> Result<(), String
     Ok(())
 }
 
+/// The last volume Spotify reported or accepted. `volume_percent` runs ahead of
+/// it while a change is on its way.
+static KNOWN_VOLUME: Mutex<Option<u8>> = Mutex::new(None);
+
+/// Take back changes that a rate limit stopped: no poll will correct them until
+/// it ends.
+fn undo_volume(s: &mut SpotifyState, known: Option<u8>) {
+    if s.volume_percent.is_some() && known.is_some() {
+        s.volume_percent = known;
+    }
+}
+
 #[tauri::command]
 pub async fn spotify_set_volume<R: Runtime>(app: AppHandle<R>, percent: u8) -> Result<(), String> {
     let percent = percent.min(100);
+    if let Some(secs) = rate_limited() {
+        return Err(command_error(ApiErr::RateLimited(secs)));
+    }
 
     // Snapshot device id before we PUT, then optimistically update local state
     // so the slider doesn't snap back before the next /me/player poll lands.
@@ -967,11 +987,16 @@ pub async fn spotify_set_volume<R: Runtime>(app: AppHandle<R>, percent: u8) -> R
             .set("Content-Length", "0")
             .timeout(Duration::from_secs(8))
             .call()
-    })
-    .map_err(command_error);
+    });
+    if matches!(resp, Err(ApiErr::RateLimited(_))) {
+        undo_volume(&mut STATE.lock(), *KNOWN_VOLUME.lock());
+        emit_state(&app);
+    }
+    let resp = resp.map_err(command_error);
     let done = resp.and_then(|r| classify(r, &app));
-    if done.is_err() {
-        playback_changed(); // the slider moved ahead of the answer
+    match done {
+        Ok(()) => *KNOWN_VOLUME.lock() = Some(percent),
+        Err(_) => playback_changed(), // the slider moved ahead of the answer
     }
     done
     })
@@ -1511,6 +1536,16 @@ mod pick_a_song_tests {
 #[cfg(test)]
 mod pace_tests {
     use super::*;
+
+    #[test]
+    fn a_volume_change_stopped_by_a_rate_limit_is_taken_back() {
+        let mut s = SpotifyState { volume_percent: Some(80), ..Default::default() };
+        undo_volume(&mut s, Some(30));
+        assert_eq!(s.volume_percent, Some(30));
+        s.volume_percent = None;
+        undo_volume(&mut s, Some(30));
+        assert_eq!(s.volume_percent, None, "the device is gone");
+    }
 
     const IDLE: Need = Need { tile: false, lyrics: false, playing: false, poked: false };
 
