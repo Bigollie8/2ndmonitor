@@ -1881,7 +1881,7 @@ export default function App() {
       case 'sysmon':
         return <SysMonTile density={t.density} accent={accent} accent2={accent2} tempUnit={tempUnit} />;
       case 'clock':
-        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} needsCity={needsCity && tweaksHydrated} onPickCity={isPhone ? undefined : pickCity} />;
+        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} needsCity={needsCity && tweaksHydrated} onPickCity={isPhone ? undefined : pickCity} location={displayLocation} sceneMoving={!isPhone && !anyOverlayOpen && t.perfMode !== 'battery'} />;
       case 'viz':
         return (
           <VizHero

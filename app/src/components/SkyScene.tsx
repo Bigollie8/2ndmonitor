@@ -95,7 +95,7 @@ export const WeatherScene = memo(function WeatherScene({ code, windMph, phase, m
           <div key={i} style={{
             position: 'absolute', top: 0, bottom: 0, left: 0, width: '200%',
             backgroundImage: background, backgroundSize: '50% 100%', backgroundRepeat: 'repeat-x',
-            animation: `sky-drift ${seconds}s steps(${seconds * 10}) infinite`, animationPlayState: playState,
+            animation: `sky-drift ${seconds}s steps(${seconds * 4}) infinite`, animationPlayState: playState,
           }} />
         );
       })}
@@ -131,12 +131,14 @@ export function WeatherIcon({ code, night = false, size, label }: {
   const mood = skyMood(code);
   const small = mood !== 'clear';
   const covered = mood === 'overcast' || mood === 'storm';
+  // Only showers leave room for the sun or moon beside a rain or snow cloud.
+  const peeks = mood === 'clear' || mood === 'cloudy' || (code >= 80 && code <= 86);
   return (
     <svg
       width={size} height={size} viewBox="0 0 24 24" style={{ display: 'block', flexShrink: 0 }}
       {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })}
     >
-      {!covered && mood !== 'fog' && (night ? (
+      {peeks && (night ? (
         <path
           transform={small ? 'translate(9.5 0.5) scale(0.56)' : undefined}
           d="M20 14.500A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.500Z" fill="#cbd5f5"
