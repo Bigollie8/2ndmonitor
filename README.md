@@ -10,7 +10,7 @@ Built with Tauri 2 (Rust + platform WebView) and React, with native audio captur
 - **Code your own visualizer** — the **Scripted** style runs your JavaScript (sandboxed: audio data in, pixels out, no network/app access) with folder hot-reload and a built-in editor. See [docs/scripted-visualizers.md](docs/scripted-visualizers.md).
 - **Marketplace** — the Tile Library connects to a marketplace server (defaults to the official self-hosted instance) to browse and install community presets, visualizers, and permission-manifest tiles. Everything is ed25519-signed and checksum-verified; installed tiles get exactly the network/command permissions they declare, shown to you at install. Point it at your own server instead — see [`server/README.md`](server/README.md).
 - **Now-playing + lyrics** via Windows GSMTC (no service required) and LRCLIB for line-synced lyrics. Optional Spotify connection unlocks "Up next" queue.
-- **Discord voice tile** — see who's in your call, who's speaking, mute/deafen status. Uses Discord's local RPC over WebSocket; you provide your own application ID, no token leaves your machine.
+- **Discord voice tile** — see who's in your call, who's speaking, mute/deafen status. Uses Discord's local RPC over WebSocket; you provide your own application ID. Showing your music on your Discord profile is off until you say yes.
 - **System monitor** — CPU/RAM/GPU live, with NVML for per-process GPU% on NVIDIA cards.
 - **Audio mixer tile** — master volume, output-device picker, and per-app session control (Windows Core Audio).
 - **Weather, todos, clock**.
@@ -58,7 +58,7 @@ A 5-step onboarding walks you through profile choice, audio activity, optional i
 2. Add `http://127.0.0.1:14202/callback` as a Redirect URI (must be the literal IP — Spotify deprecated `localhost` in 2025)
 3. Copy your Client ID, paste it in the Spotify tile's "Up next" tab, click Connect
 
-PKCE flow — no client secret needed, tokens stay on your machine.
+PKCE flow — no client secret needed. Your sign-in is stored encrypted and sent only to Spotify.
 
 ## Connecting Discord (optional)
 
@@ -82,18 +82,19 @@ app/
         └── lib.rs          Tauri commands + GSMTC bridge
 ```
 
-The frontend never talks to the network directly except through the WebView; everything sensitive (OAuth flows, audio capture, system metrics) runs in Rust.
+Some tiles fetch public data straight from the WebView; everything sensitive (OAuth flows, audio capture, system metrics) runs in Rust.
 
 ## Storage
 
 - Tweaks/layout/profiles: `%APPDATA%/com.secondmonitor.hub/tweaks.json`
-- Discord credentials: `%APPDATA%/com.secondmonitor.hub/discord.json`
-- Spotify credentials: `%APPDATA%/com.secondmonitor.hub/spotify.json`
+- Sign-ins and API keys: `%APPDATA%/com.secondmonitor.hub/secrets.json`, encrypted with your Windows account (on macOS they are in the Keychain). `discord.json` and `spotify.json` beside it hold only the app IDs you pasted
 - MilkDrop presets: `%APPDATA%/com.secondmonitor.hub/presets/` — drop Butterchurn preset `.json` files here (convert `.milk` at butterchurn.app; MilkDrop 3 `.milk2` is not supported)
 - Scripted visualizers: `%APPDATA%/com.secondmonitor.hub/visualizers/<id>/` (manifest.json + main.js)
 - Marketplace server: defaults to `https://market.basedsecurity.net` with its signing key pinned in the app. A custom server (set via "Change server" in the Marketplace tab) overrides it in browser localStorage (`marketplace.url`, `marketplace.pubkey`).
 
-Credentials are stored locally. The app makes no backend calls of its own except to the marketplace server — and only when you open the Marketplace tab or install from it.
+## Privacy
+
+No analytics, no ads, no crash reporting. The app does contact online services: weather and update checks run from launch, lyrics are looked up while they are on screen, and many tiles fetch their own data. [PRIVACY.md](PRIVACY.md) lists every service, what it is sent, and how to stop it; Settings → Privacy shows the same list.
 
 ## Contributing
 

@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "gen:sandbox": "tsx scripts/gen-sandbox-html.ts",
+    "gen:privacy": "tsx scripts/gen-privacy.ts",
     "predev": "npm run gen:sandbox",
     "dev": "vite",
     "prebuild": "npm run gen:sandbox",
