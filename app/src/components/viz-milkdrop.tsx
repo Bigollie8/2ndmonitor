@@ -8,6 +8,7 @@ import {
   type PresetEntry, type MilkdropLoadSource, type MilkdropHostToFrame, type MilkdropFrameToHost,
 } from '../state/milkdrop-presets';
 import { createEnergyTracker, pickPreset } from '../state/milkdrop-dj';
+import { isVizCalm } from '../state/calmViz';
 import { trackKeyOf } from '../state/lyrics';
 import { ORIGINALS } from '../state/originals';
 import { TRON_PALETTE, paletteFromAccents } from '../state/originals/palette';
@@ -356,6 +357,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
   useEffect(() => {
     if (!autoAdvance || paused || retired) return;
     const id = setInterval(() => {
+      if (isVizCalm()) return; // Reduce flashing: presets change by hand only
       const s = spectrumRef?.current;
       // Held still in silence: loading presets would only wake it again.
       if (followSound && getVizHoldWhenQuiet() && !s?.live) return;
@@ -375,7 +377,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
     if (key === prevTrackKeyRef.current) return;
     const prev = prevTrackKeyRef.current;
     prevTrackKeyRef.current = key;
-    if (prev === null || key === null || !autoAdvance || paused || retired) return;
+    if (prev === null || key === null || !autoAdvance || paused || retired || isVizCalm()) return;
     advanceSongAware(1.2);
   }, [track, autoAdvance, paused, retired, advanceSongAware]);
 

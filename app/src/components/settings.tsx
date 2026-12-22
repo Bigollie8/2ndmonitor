@@ -16,6 +16,7 @@ import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
 import { resolveMotionSetting, type MotionSetting } from '../state/motion';
 import { useVizStyles } from './useVizStyles';
+import { FLASH_WARNING, REDUCE_FLASHING_HINT } from './FlashNotice';
 import { type Bookmark } from './browser-player';
 import { isTauri, useDiscord, useSpotify } from '../state/tauri';
 import { useSecret } from '../state/secrets';
@@ -59,6 +60,8 @@ export interface VizColorOverride {
 export interface SettingsValues {
   vizMode: VizMode;
   vizArtBg: boolean;
+  /** Calmer visualizers. See state/calmViz.ts. */
+  vizReduceFlashing: boolean;
   /** What the visualizer listens to — the whole system mix, or one app
    *  included/excluded. See state/audioSource.ts. */
   vizAudioSource: AudioSource;
@@ -228,6 +231,11 @@ export function SettingsWindow({
               onChange={(m) => set('vizMode', m)}
             />
           ),
+        },
+        {
+          id: 'viz-reduce-flashing', label: 'Reduce flashing',
+          hint: `${FLASH_WARNING} ${REDUCE_FLASHING_HINT}`,
+          control: <Toggle checked={v.vizReduceFlashing} onChange={(c) => set('vizReduceFlashing', c)} accent={accent} />,
         },
         {
           id: 'viz-artbg', label: 'Album-art backdrop',

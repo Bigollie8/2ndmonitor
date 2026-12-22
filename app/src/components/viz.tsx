@@ -16,6 +16,7 @@ import { CoverArt, TrackText } from './CoverArt';
 import { usePlayToggle } from '../state/expectedPlay';
 import { PlaybackProgress } from './playback-progress';
 import { PlayButton } from './PlayButton';
+import { FlashNotice } from './FlashNotice';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
@@ -677,6 +678,7 @@ export function VizHero({
   videoEnabled = false, videoCurrentUrl = null, videoBookmarks = [],
   videoAvailable = false, onToggleVideo, onNavigate, onExit, overlaysOpen = false,
   paused = false, onConfigure, audioDebug = false, catalogRemoved, onOpenLibrary, onOpenAudioSettings,
+  notice = null, onNoticeAnswer,
 }: {
   mode: VizMode;
   accent: string;
@@ -722,6 +724,10 @@ export function VizHero({
   /** Opens Settings on the audio source. Omit to never show the "Not hearing
    *  your audio" chip (the phone, which can't fix the PC's capture). */
   onOpenAudioSettings?: () => void;
+  /** A question about flashing to ask over the picture. 'flashing' also keeps
+   *  it still until answered. */
+  notice?: 'flashing' | 'motion' | null;
+  onNoticeAnswer?: (reduce: boolean) => void;
 }) {
   const [immersive, setImmersive] = useState(false);
   useEffect(() => {
@@ -757,7 +763,7 @@ export function VizHero({
             suppress={overlaysOpen}
           />
         ) : (
-          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
+          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused || notice === 'flashing'} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
         )}
       </div>
       {showArtBg && !showVideo && track && <ArtBackdrop cover={track.cover} />}
@@ -769,6 +775,7 @@ export function VizHero({
       )}
       {!showVideo && <LyricsOverlay accent={accent} playback={playback} enabled={lyricsOverlayEnabled} track={track} />}
       {!showVideo && onOpenAudioSettings && <NoAudioChip accent={accent} onOpenSettings={onOpenAudioSettings} />}
+      {!showVideo && notice && onNoticeAnswer && <FlashNotice kind={notice} accent={accent} onAnswer={onNoticeAnswer} />}
       {!showVideo && audioDebug && <AudioDebugHud spectrumRef={spectrumRef} paused={paused} />}
       {/* VizOverlay (mode buttons + track info + immersive/📺 toggles) hides
        *  entirely when video mode is active. Otherwise its top button row

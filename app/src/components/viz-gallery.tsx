@@ -5,6 +5,7 @@ import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
 import { ModalPanel } from './ModalPanel';
+import { FlashingBadge } from './FlashNotice';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -346,7 +347,9 @@ function GalleryCard({
       </div>
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'baseline', gap: 12 }}>
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3 }}>{style.label}</div>
+          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3, display: 'flex', alignItems: 'center', gap: 8 }}>
+            {style.label}{style.flashing && <FlashingBadge />}
+          </div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{style.desc}</div>
         </div>
         <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '.06em' }}>

@@ -7,6 +7,7 @@
 export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'data-health': ['diagnostics', 'offline', 'network', 'refresh', 'problem'],
   'viz-style': ['visualiser', 'milkdrop', 'bars', 'preset', 'effect'],
+  'viz-reduce-flashing': ['epilepsy', 'photosensitive', 'seizure', 'strobe', 'flicker', 'calm', 'accessibility'],
   'viz-artbg': ['cover', 'background', 'image'],
   'viz-cloud-backup': ['sync', 'save', 'milkdrop', 'restore'],
   'viz-audio-source': ['sound', 'input', 'microphone', 'app', 'spotify', 'discord', 'music'],

@@ -68,6 +68,10 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 
 API v1 is frozen — future fields will be added, never changed or removed.
 
+### Flashing
+
+If large parts of your picture can go from dark to bright three or more times a second, add `"flashing"` to the manifest's `tags`. The marketplace and gallery then mark it, and people who turned on Reduce flashing skip it when they press V. When `reducedMotion` is true, please also tone it down.
+
 ### Sharp drawing on scaled displays
 
 Add `"hidpi": true` to the manifest to draw at the display's real resolution when the performance mode allows it. `size` is then in CSS pixels and the 2D context is already scaled, so most code needs no change. Two things do: multiply `shadowBlur` by `dpr`, and use `pixelSize` for WebGL viewports and `getImageData`/`putImageData`.

@@ -31,7 +31,8 @@
     "tags": [
       "bars",
       "classic",
-      "readable"
+      "readable",
+      "flashing"
     ],
     "icon": "▤"
   },
@@ -133,7 +134,8 @@
     "tags": [
       "minimal",
       "calm",
-      "dots"
+      "dots",
+      "flashing"
     ],
     "icon": "◌"
   },
@@ -145,7 +147,8 @@
       "neon",
       "bars",
       "glow",
-      "mirrored"
+      "mirrored",
+      "flashing"
     ],
     "icon": "▮"
   },
@@ -191,7 +194,8 @@
       "retro",
       "led",
       "matrix",
-      "pixel"
+      "pixel",
+      "flashing"
     ],
     "icon": "▨"
   },
@@ -213,7 +217,8 @@
     "tags": [
       "ribbon",
       "smooth",
-      "symmetric"
+      "symmetric",
+      "flashing"
     ],
     "icon": "◡"
   },
@@ -236,7 +241,8 @@
     "tags": [
       "waterfall",
       "heatmap",
-      "history"
+      "history",
+      "flashing"
     ],
     "icon": "▧",
     "featured": true
@@ -272,7 +278,8 @@
       "physics",
       "strings",
       "simulation",
-      "onset"
+      "onset",
+      "flashing"
     ],
     "icon": "≣",
     "featured": true
@@ -435,7 +442,8 @@
       "shadertoy",
       "webgl",
       "shaders",
-      "engine"
+      "engine",
+      "flashing"
     ],
     "icon": "◮",
     "featured": true
@@ -448,7 +456,8 @@
       "spotify",
       "beats",
       "synced",
-      "grid"
+      "grid",
+      "flashing"
     ],
     "icon": "▦"
   },
@@ -460,7 +469,8 @@
       "beats",
       "bpm",
       "meter",
-      "diagnostic"
+      "diagnostic",
+      "flashing"
     ],
     "icon": "𝄞"
   },
@@ -760,7 +770,8 @@
       "weave",
       "strands",
       "flow",
-      "elegant"
+      "elegant",
+      "flashing"
     ],
     "icon": "≀"
   },

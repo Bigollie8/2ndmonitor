@@ -6,6 +6,7 @@ import type { SpectrumState } from '../state/tauri';
 import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
+import { FLASH_WARNING } from './FlashNotice';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -19,9 +20,13 @@ export interface OnboardingResult {
   weatherLocation?: WeatherLocation;
 }
 
-export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onFinish }: {
+export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, reduceFlashing, onReduceFlashing, onFinish }: {
   spectrumRef: React.MutableRefObject<SpectrumState>;
   audioSourceLabel: string;
+  /** The first step carries the flashing notice, so it is read before any
+   *  visualizer plays. Applied at once: Skip must not lose it. */
+  reduceFlashing: boolean;
+  onReduceFlashing: (on: boolean) => void;
   accent: string;
   profiles: Profile[];
   onFinish: (result?: OnboardingResult) => void;
@@ -82,7 +87,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         // Slides in the way you are going. Not on the first step: the whole page is arriving then.
         animation: step === 0 && !back ? undefined : `${back ? 'step-back' : 'step-next'} var(--dur-base) var(--ease-out)`,
       }}>
-        {step === 0 && <OnbWelcome accent={accent} />}
+        {step === 0 && <OnbWelcome accent={accent} reduceFlashing={reduceFlashing} onReduceFlashing={onReduceFlashing} />}
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
         {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
         {step === 3 && <OnbLocation accent={accent} value={location} setValue={setLocation} />}
@@ -199,7 +204,7 @@ function OnbLocation({ accent, value, setValue }: {
   );
 }
 
-function OnbWelcome({ accent }: { accent: string }) {
+function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: string; reduceFlashing: boolean; onReduceFlashing: (on: boolean) => void }) {
   return (
     <div style={{ maxWidth: 720, textAlign: 'center' }}>
       <div style={{
@@ -229,6 +234,13 @@ function OnbWelcome({ accent }: { accent: string }) {
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</span>
           </div>
         ))}
+      </div>
+      <div style={{ marginTop: 40, fontSize: 13, lineHeight: 1.55, color: 'rgba(255,255,255,0.72)' }}>
+        {FLASH_WARNING}
+        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 10, cursor: 'pointer', color: '#fff' }}>
+          <input type="checkbox" checked={reduceFlashing} onChange={(e) => onReduceFlashing(e.target.checked)} style={{ accentColor: accent, width: 15, height: 15 }} />
+          Reduce flashing
+        </label>
       </div>
     </div>
   );

@@ -81,7 +81,8 @@ import { setLyricsPolicy } from './state/lyrics';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
-import { applyMotionSetting, resolveMotionSetting } from './state/motion';
+import { applyMotionSetting, resolveMotionSetting, useReducedMotion } from './state/motion';
+import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm } from './state/calmViz';
 import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
@@ -235,6 +236,13 @@ interface TweakState extends Record<string, unknown> {
   /** Interface animation: follow the system, always, or reduced. A string
    *  because it round-trips saved JSON; see state/motion.ts. */
   motion: string;
+  /** Calmer visualizers (state/calmViz.ts). */
+  vizReduceFlashing: boolean;
+  /** The flashing notice has been shown: on setup's first step, or answered on
+   *  the visualizer tile by anyone who never saw setup. */
+  flashNoticeSeen: boolean;
+  /** Calmer visuals have been offered because reduced motion is on. */
+  calmOfferSeen: boolean;
   perfDebug: boolean;
   /** When true, the small live/fps/levels readout overlays the viz. Off by
    *  default — only useful for diagnosing why a viz isn't reacting. */
@@ -355,6 +363,9 @@ const TWEAK_DEFAULTS: TweakState = {
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   uiScale: 1,
   motion: 'system',
+  vizReduceFlashing: false,
+  flashNoticeSeen: false,
+  calmOfferSeen: false,
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
@@ -622,7 +633,9 @@ export default function App() {
   const endLayoutGroup = layoutHistory.endGroup;
   // Gain for whatever vizAudioSource currently points at — falls back to
   // DEFAULT_SENSITIVITY the first time a given source is picked.
-  const vizSensitivity = effectiveSensitivity(t.vizSensitivityBySource, t.vizAudioSource);
+  const savedSensitivity = effectiveSensitivity(t.vizSensitivityBySource, t.vizAudioSource);
+  const vizSensitivity = t.vizReduceFlashing ? calmSensitivity(savedSensitivity) : savedSensitivity;
+  const vizSmoothing = t.vizReduceFlashing ? calmSmoothing(t.vizSmoothing) : t.vizSmoothing;
   useEffect(() => {
     // Wait for the disk hydrate before deciding storage is truly empty —
     // seeding off the pre-hydrate defaults would race an existing profile
@@ -927,6 +940,18 @@ export default function App() {
 
   // Layout effect: decided before the first paint, so nothing animates once at launch.
   useLayoutEffect(() => { applyMotionSetting(resolveMotionSetting(t.motion)); }, [t.motion]);
+
+  // The first setup step carries the flashing notice, so opening it is seeing it.
+  useEffect(() => { if (showOnboarding) setTweak('flashNoticeSeen', true); }, [showOnboarding, setTweak]);
+  const reducedMotion = useReducedMotion();
+  const vizNotice = !tweaksHydrated || showOnboarding ? null
+    : !t.flashNoticeSeen ? 'flashing'
+    : reducedMotion && !t.calmOfferSeen && !t.vizReduceFlashing ? 'motion' : null;
+  const answerVizNotice = (reduce: boolean) => {
+    if (reduce) setTweak('vizReduceFlashing', true);
+    setTweak('flashNoticeSeen', true);
+    if (reducedMotion) setTweak('calmOfferSeen', true);
+  };
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -1339,6 +1364,8 @@ export default function App() {
         audioHz = Math.max(5, Math.min(60, Math.round(t.perfCustomAudioHz)));
         break;
     }
+    if (t.vizReduceFlashing) setVizMaxFps(calmFps(getVizMaxFps()));
+    setVizCalm(t.vizReduceFlashing);
     // Push the audio FFT rate to Rust. Halving it on Balanced/Battery is the
     // biggest single CPU win when audio is actively playing.
     void import('@tauri-apps/api/core').then(({ invoke }) => {
@@ -1348,7 +1375,7 @@ export default function App() {
     // ResizeObserver fires on subtree size changes; window resize is the cheap
     // trigger that all our viz already listen to.
     window.dispatchEvent(new Event('resize'));
-  }, [t.perfMode, t.perfCustomFps, t.perfCustomDpr, t.perfCustomAudioHz]);
+  }, [t.perfMode, t.perfCustomFps, t.perfCustomDpr, t.perfCustomAudioHz, t.vizReduceFlashing]);
 
   useEffect(() => {
     // Whenever the saved location changes (including initial load from disk),
@@ -1503,14 +1530,12 @@ export default function App() {
         // actual selection. Make cycling a no-op until the catalog is known
         // rather than guessing.
         if (!vizStylesLoaded) return;
-        const ids = vizStyles.map((s) => s.id);
         // Every style removed: (i+1) % 0 is NaN, and the old `?? 'bars'`
         // fallback could reactivate a style the user tombstoned on purpose —
         // and now names one that isn't compiled in at all. Nothing to cycle
         // to, so leave vizMode exactly where it is.
-        if (ids.length === 0) return;
-        const i = ids.indexOf(t.vizMode);
-        setTweak('vizMode', ids[(i + 1) % ids.length] ?? ids[0] ?? t.vizMode);
+        if (vizStyles.length === 0) return;
+        setTweak('vizMode', nextVizStyle(vizStyles, t.vizMode, t.vizReduceFlashing));
       }
     };
     // A run of nudges is one undo step; it ends 600ms after the arrow is let go
@@ -1529,7 +1554,7 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', endLayoutGroup);
     };
-  }, [editMode, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
+  }, [editMode, t.vizMode, t.vizReduceFlashing, t.profiles, setTweak, vizStyles, vizStylesLoaded,
     // Arrow-key nudge (0.8.4). Everything else it needs (live tiles, canvas,
     // top inset) is read through refs, because those are declared further down
     // the component body than this listener is bound.
@@ -1918,7 +1943,7 @@ export default function App() {
             showArtBg={t.vizArtBg}
             sensitivity={vizSensitivity}
             autoGain={t.vizAutoGain}
-            smoothing={t.vizSmoothing}
+            smoothing={vizSmoothing}
             lyricsOverlayEnabled={t.lyricsOverlayEnabled}
             videoEnabled={t.videoEnabled}
             videoBookmarks={t.videoBookmarks}
@@ -1943,6 +1968,8 @@ export default function App() {
             // without a media session still moves it.
             paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen}
             onConfigure={() => setShowGallery(true)}
+            notice={vizNotice}
+            onNoticeAnswer={answerVizNotice}
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
             onOpenAudioSettings={isPhone ? undefined : () => setShowSettings(true)}
@@ -2457,6 +2484,8 @@ export default function App() {
           <Onboarding
             spectrumRef={spectrumRef}
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
+            reduceFlashing={t.vizReduceFlashing}
+            onReduceFlashing={(on) => setTweak('vizReduceFlashing', on)}
             accent={accent}
             profiles={t.profiles}
             onFinish={(result) => {
@@ -2528,7 +2557,7 @@ export default function App() {
               currentMode={t.vizMode}
               sensitivity={vizSensitivity}
             autoGain={t.vizAutoGain}
-              smoothing={t.vizSmoothing}
+              smoothing={vizSmoothing}
               onPick={(m) => setTweak('vizMode', m)}
               onClose={() => setShowGallery(false)}
               onGetMore={() => { setShowGallery(false); openMarket('visualizer'); }}

@@ -9,6 +9,8 @@ import { catalogCardTags } from '../state/catalogTags';
 import { permissionBadges } from '../state/permissionBadges';
 import { isCompatible } from '../state/appCompat';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { FLASHING_TAG, officialBundleFlashing } from '../state/contentRegistry';
+import { FlashingBadge } from '../components/FlashNotice';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -44,6 +46,7 @@ export function MarketCard({
   const [hovered, setHovered] = useState(false);
   const tags = catalogCardTags(item);
   const badges = permissionBadges(item.permissions, item.trust);
+  const flashing = item.kind === 'visualizer' && (item.tags.includes(FLASHING_TAG) || officialBundleFlashing(item.id));
   const compatible = isCompatible(item.minAppVersion, appVersion);
   const glyph = glyphFor(item, tileGlyph);
 
@@ -142,6 +145,7 @@ export function MarketCard({
             background: b.tone === 'warn' ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.05)',
           }}>{b.text}</span>
         ))}
+        {flashing && <FlashingBadge />}
         {!compatible && (
           <span title={`Requires app ${item.minAppVersion}`} style={{
             fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
