@@ -608,7 +608,7 @@ export function SettingsWindow({
         },
         {
           id: 'advanced-import', label: 'Import settings',
-          hint: 'Load settings from an exported JSON file — merges over current settings',
+          hint: 'Load settings from an exported JSON file. Only what the file contains is changed, and you see a summary first',
           control: <SettingsButton label="Import…" onClick={() => onImportSettings?.()} />,
         },
       ],

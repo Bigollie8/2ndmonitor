@@ -58,3 +58,24 @@ test('serialized saves preserve newest edit and expose recoverable save errors',
   assert.equal(writes.at(-1), 'retry-me'); assert.equal(state[4].error, null);
   await act(async () => tree.unmount());
 });
+
+test('an import keeps what the file omits; restore replaces everything', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  type S = { profiles: { id: string }[]; activeProfileId: string; todos: string[]; scale: number };
+  const defaults: S = { profiles: [], activeProfileId: '', todos: [], scale: 1 };
+  const mine: S = { profiles: [{ id: 'mine' }], activeProfileId: 'mine', todos: ['mine'], scale: 1 };
+  // First-launch seeding, as App's migration does it.
+  const migrate = (raw: Record<string, unknown>) => raw.profiles ? raw : { ...raw, profiles: [{ id: 'starter' }], activeProfileId: 'starter', todos: ['demo'] };
+  const store = { load: async () => mine, save: async () => {} };
+  let state!: ReturnType<typeof useTweaks<S>>;
+  function Probe() { state = useTweaks(defaults, { store, migrate }); return null; }
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Probe)); await settle(); });
+  const before = state[0];
+  await act(async () => state[2]({ scale: 2 }));
+  assert.deepEqual(state[0], { ...mine, scale: 2 });
+  assert.equal(state[0].profiles, before.profiles);
+  await act(async () => state[4].restore(before));
+  assert.deepEqual(state[0], mine);
+  await act(async () => tree.unmount());
+});

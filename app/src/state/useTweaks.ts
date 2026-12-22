@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { migrateImport } from './settingsImport';
 
 const STORAGE_KEY = 'hub:tweaks:v1'; // legacy localStorage key, used only for one-time migration
 const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
@@ -43,7 +44,7 @@ async function tauriSave(value: unknown): Promise<void> {
 export function useTweaks<T extends Record<string, unknown>>(
   defaults: T,
   opts?: { migrate?: (loaded: Record<string, unknown>) => Record<string, unknown>; store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> } },
-): [T, <K extends keyof T>(key: K, value: T[K]) => void, (raw: Record<string, unknown>) => void, boolean, { error: string | null; retry: () => void }] {
+): [T, <K extends keyof T>(key: K, value: T[K]) => void, (raw: Record<string, unknown>) => void, boolean, { error: string | null; retry: () => void; restore: (raw: Record<string, unknown> | null) => void }] {
   // Synchronous initial state from localStorage (browser dev + first-paint hint).
   const [values, setValues] = useState<T>(() => {
     try {
@@ -144,7 +145,9 @@ export function useTweaks<T extends Record<string, unknown>>(
   // it merges the imported payload over the *current* values, matching the
   // Settings UI's "merges over current settings" hint. Merging over `defaults`
   // instead would silently reset every setting the hand-trimmed import file
-  // omitted, which is surprising for a partial/curated import. Closes over
+  // omitted, which is surprising for a partial/curated import. migrateImport
+  // keeps the migration from seeding first-launch content into a file that has
+  // no profiles, which would replace the user's own. Closes over
   // `defaults`/`opts` the same way the hydrate effect above does — they
   // aren't expected to change across renders. Mirrors the hydrate effect's
   // isPlainObject guard: callers type-assert an untrusted JSON.parse result
@@ -155,9 +158,17 @@ export function useTweaks<T extends Record<string, unknown>>(
       console.warn('useTweaks: replaceAll ignored a non-object import payload', raw);
       return;
     }
-    let next: Record<string, unknown> = raw;
-    if (opts?.migrate) next = opts.migrate(next);
+    const next = migrateImport(raw, opts?.migrate);
     setValues((prev) => mergeTweaks(prev, next));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Replace everything: undoing an import, or going back to a backup. Unlike
+  // replaceAll this starts from the defaults, so nothing of the current state
+  // survives. null means start fresh.
+  const restore = useCallback((raw: Record<string, unknown> | null) => {
+    const copy = raw ? structuredClone(raw) : {};
+    setValues(mergeTweaks(defaults, raw && opts?.migrate ? opts.migrate(copy) : copy));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -165,5 +176,5 @@ export function useTweaks<T extends Record<string, unknown>>(
     if (!loadOk) setRetryCount(n => n + 1);
     else setValues(prev => ({ ...prev }));
   };
-  return [values, setTweak, replaceAll, hydrated, { error, retry }];
+  return [values, setTweak, replaceAll, hydrated, { error, retry, restore }];
 }

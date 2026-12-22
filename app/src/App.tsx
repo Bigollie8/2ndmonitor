@@ -49,6 +49,10 @@ import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
 import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
 import { useTweaks } from './state/useTweaks';
+import { planImport, type ImportPlan } from './state/settingsImport';
+import { createBackup } from './state/settingsBackups';
+import { mergeSetupTiles } from './state/profileIO';
+import { ImportDialog, UndoNotice } from './components/SettingsDialogs';
 import type { AudioSource } from './state/audioSource';
 import { describeAudioSource, effectiveSensitivity, migrateAudioSource, migrateSensitivity } from './state/audioSource';
 import { resolveHour12, type ClockFormatSetting } from './state/dateTime';
@@ -603,6 +607,9 @@ export default function App() {
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showGallery, setShowGallery] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
+  /** Everything as it was before the last import or restore, while its Undo is on offer. */
+  const [settingsUndo, setSettingsUndo] = useState<{ label: string; before: TweakState; at: number } | null>(null);
   const [showContentLibrary, setShowContentLibrary] = useState(false);
   // Market v2's full-bleed store. Deliberately one boolean beside the Content
   // Library's — the store is a sibling surface, not a mode of that modal.
@@ -1425,6 +1432,23 @@ export default function App() {
     updateActiveProfile({
       [orientation]: { ...activeOrientation, ...patch },
     } as Partial<Profile>);
+  };
+  // Settings → Import, after the user has read what it will change. Rejects,
+  // with nothing changed, when the current settings could not be copied first.
+  const applyImport = async (plan: ImportPlan) => {
+    if (plan.kind === 'error') return;
+    await createBackup('import');
+    if (plan.kind === 'settings') replaceTweaks(plan.values);
+    else if (plan.kind === 'profile') {
+      const created: Profile = { id: newId(), ...plan.profile };
+      setProfiles([...t.profiles, created]);
+      selectProfileManually(created.id);
+    } else {
+      const slot = plan.setup.orientation;
+      updateActiveProfile({ [slot]: { tiles: mergeSetupTiles(activeProfile[slot].tiles, plan.setup.tiles).tiles } });
+    }
+    setImportPlan(null);
+    setSettingsUndo({ label: plan.kind === 'settings' ? 'Settings imported.' : plan.kind === 'profile' ? 'Profile added.' : 'Tiles added.', before: t, at: Date.now() });
   };
   const removeTileByType = (type: TileType) => {
     const inst = findInstance(activeOrientation.tiles, type);
@@ -2270,12 +2294,23 @@ export default function App() {
             try {
               const { invoke } = await import('@tauri-apps/api/core');
               const text = await invoke<string | null>('tweaks_import');
-              if (text) replaceTweaks(JSON.parse(text) as Record<string, unknown>);
+              if (text) setImportPlan(planImport(JSON.parse(text), t, migrateTweaks));
             } catch (err) {
               console.warn('settings export/import failed:', err);
             }
           }}
           onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {importPlan && (
+        <ImportDialog plan={importPlan} accent={accent} onApply={() => applyImport(importPlan)} onClose={() => setImportPlan(null)} />
+      )}
+      {settingsUndo && (
+        <UndoNotice
+          key={settingsUndo.at} label={settingsUndo.label} accent={accent}
+          onUndo={() => { tweaksStorage.restore(settingsUndo.before); setSettingsUndo(null); }}
+          onClose={() => setSettingsUndo(null)}
         />
       )}
 
