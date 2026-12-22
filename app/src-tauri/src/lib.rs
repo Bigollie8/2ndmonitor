@@ -39,13 +39,13 @@ mod news;
 mod crash_log;
 mod mixer;
 mod nowplaying;
+mod platform;
 mod oauth;
 mod phone;
 mod marketplace;
 mod presets;
 mod presets_cloud;
 mod sandbox;
-mod platform;
 mod secrets;
 mod seed;
 mod session_store;
@@ -180,6 +180,7 @@ pub fn run() {
             market::fetch_tide_stations_near,
             market::fetch_aircraft_states,
             foreground::foreground_get,
+            platform::platform_capabilities,
             docker_tile::docker_list_containers,
             home_assistant::ha_states,
             home_assistant::ha_entities,
@@ -190,7 +191,6 @@ pub fn run() {
             spotify::spotify_disconnect,
             spotify::spotify_get_client_id,
             spotify::spotify_set_volume,
-            platform::platform_capabilities,
             spotify::spotify_play,
             spotify::spotify_skip_to_queued,
             spotify::spotify_sync_grid,
@@ -217,6 +217,7 @@ pub fn run() {
             audio::set_stereo_waveform_enabled,
             audio::audio_set_source,
             audio::audio_get_source,
+            audio::audio_open_privacy_settings,
             audio_source::audio_sources_list,
             presets::presets_list,
             presets::presets_read,

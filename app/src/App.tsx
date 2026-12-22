@@ -1202,15 +1202,21 @@ export default function App() {
   // store stays the single source of truth; Rust is a follower here — the
   // real outcome (fell back to mix, unsupported, etc.) comes back on the
   // `audio:source` event, not from this call, so failures are swallowed.
+  //
+  // On macOS the first push is what makes the system ask for audio access, so
+  // on a new install it waits for the setup step that explains it (or for
+  // setup to be over).
+  const [audioExplained, setAudioExplained] = useState(false);
+  const holdAudio = IS_MAC && !t.onboardingDone && !audioExplained;
   useEffect(() => {
-    if (isPhone || !tweaksHydrated) return;
+    if (isPhone || !tweaksHydrated || holdAudio) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('audio_set_source', { source: t.vizAudioSource });
       } catch { /* browser dev — no tauri, or capture not running yet */ }
     })();
-  }, [tweaksHydrated, t.vizAudioSource]);
+  }, [tweaksHydrated, holdAudio, t.vizAudioSource]);
 
   // Boot seeding (Critical 1 of the whole-branch review — see spec §5).
   // `seed_sync` installs every seed bundle shipped in resources that isn't
@@ -2448,6 +2454,7 @@ export default function App() {
           <Onboarding
             spectrumRef={spectrumRef}
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
+            onAllowAudio={holdAudio ? () => setAudioExplained(true) : undefined}
             accent={accent}
             profiles={t.profiles}
             onFinish={(result) => {
@@ -3327,6 +3334,7 @@ function BottomStatus({
   }, [app]);
   const cpuText = app ? `${app.cpu.toFixed(1)}%` : '—';
   const ramText = app ? (app.ram_mb >= 1024 ? `${(app.ram_mb / 1024).toFixed(2)} GB` : `${Math.round(app.ram_mb)} MB`) : '—';
+  const noAppGpu = whyMissing(useCapabilities(), 'appGpu');
   const gpuText = app && app.gpu != null ? `${app.gpu.toFixed(0)}%` : '—';
   // What the visualizer really drew. Nothing at all is the normal resting state
   // (silence, a panel open, no visualizer tile), not a failure to keep up.
@@ -3351,7 +3359,6 @@ function BottomStatus({
           background: `${accent}15`, border: `1px solid ${accent}44`,
         }}>streamer</span>
       )}
-  const noAppGpu = whyMissing(useCapabilities(), 'appGpu');
       <span title="App CPU usage">CPU {cpuText}</span>
       <span title="App resident memory">RAM {ramText}</span>
       {!noAppGpu && <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>}

@@ -6,7 +6,7 @@ import type { VizMode, AccentTheme, Density, WeatherLocation } from '../types';
 import type { AudioSource } from '../state/audioSource';
 import type { ClockFormatSetting } from '../state/dateTime';
 import type { TempUnitSetting, WindUnitSetting } from '../state/units';
-import { describeCaptureProblem, effectiveSensitivity, sourceKey } from '../state/audioSource';
+import { describeCaptureProblem, effectiveSensitivity, isAudioAccessProblem, sourceKey } from '../state/audioSource';
 import { AudioSourcePicker } from './AudioSourcePicker';
 import { useAudioSource } from '../state/useAudioSource';
 import type { AudioSourceState, SourceOption } from '../state/useAudioSource';
@@ -603,12 +603,12 @@ export function SettingsWindow({
         {
           id: 'system-tray', label: 'Close to tray',
           hint: 'The window close button hides to the system tray instead of quitting — quit from the tray menu',
-          control: <Toggle checked={v.closeToTray} onChange={(c) => set('closeToTray', c)} accent={accent} />,
-        },
           ...(IS_MAC ? {
             label: 'Keep running when the window is closed',
             hint: 'The red close button hides the window instead of quitting. Click the Dock or menu bar icon to bring it back; quit from either menu',
           } : {}),
+          control: <Toggle checked={v.closeToTray} onChange={(c) => set('closeToTray', c)} accent={accent} />,
+        },
         {
           id: 'system-rich-presence', label: 'Discord Rich Presence',
           hint: 'Show 2ndMonitor, and the song playing in your music app, on your Discord profile where other people can see it. Needs the Discord connection; off = nothing is published',
@@ -1066,19 +1066,29 @@ function AudioSourceStatusLine({ status, options }: {
         await invoke('audio_set_source', { source: status.requested });
       } catch (err) { console.error('audio_set_source retry failed', err); }
     };
+    const openPrivacy = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('audio_open_privacy_settings');
+      } catch (err) { console.error('audio_open_privacy_settings failed', err); }
+    };
     return (
       <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: 340, fontSize: 10.5, color: '#facc15', textAlign: 'right' }}>
         <span>{problem}</span>
-        {!isPhone && (
+        {!isPhone && [
+          ...(isAudioAccessProblem(status, IS_MAC) ? [{ label: 'Open System Settings', run: openPrivacy }] : []),
+          { label: 'Retry', run: retry },
+        ].map(({ label, run }) => (
           <button
-            onClick={() => void retry()}
+            key={label}
+            onClick={() => void run()}
             style={{
               flexShrink: 0, padding: '2px 8px', fontSize: 10.5, cursor: 'pointer',
               background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.8)',
               border: '1px solid var(--control-border, rgba(255,255,255,0.1))', borderRadius: 4,
             }}
-          >Retry</button>
-        )}
+          >{label}</button>
+        ))}
       </div>
     );
   }

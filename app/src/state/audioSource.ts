@@ -108,6 +108,11 @@ export function describeAudioSource(
     .join(' + ');
 }
 
+/** True when switching this app on in the macOS privacy settings is the fix. */
+export function isAudioAccessProblem(s: { capturing: boolean; reason: string | null }, isMac: boolean): boolean {
+  return isMac && !s.capturing && /capture permission/i.test(s.reason ?? '');
+}
+
 /** Why the visualizer cannot hear anything (or one of the picked apps), in
  *  words a user can act on. Null while capture is fine: silence and an app that
  *  isn't running are not problems. The raw `reason` from Rust is shown when the
@@ -128,8 +133,10 @@ export function describeCaptureProblem(
   if (/no longer available/i.test(reason)) {
     return 'Your audio device was disconnected or is restarting.';
   }
-  if (isMac && /capture permission/i.test(reason)) {
-    return 'macOS is blocking audio capture. Allow it under System Settings > Privacy & Security > Audio Recording, then retry.';
+  if (isAudioAccessProblem(s, isMac)) {
+    return /may be off/i.test(reason)
+      ? 'An app is playing but only silence arrives, which usually means audio access is off. Turn this app on under System Settings > Privacy & Security > Screen & System Audio Recording, then retry.'
+      : 'macOS is blocking audio capture. Turn this app on under System Settings > Privacy & Security > Screen & System Audio Recording, then retry.';
   }
   if (s.requested.mode === 'apps') {
     return s.reason ?? (isMac ? 'Per-app audio needs macOS 14.2 or newer' : 'Per-app audio needs Windows 11 (build 20348+)');

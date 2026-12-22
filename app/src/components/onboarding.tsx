@@ -4,7 +4,7 @@ import { STARTER_INFO, starterKindOf } from '../state/starterProfiles';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
 import type { Profile, WeatherLocation } from '../types';
-import { shortcutLabel } from '../state/platform';
+import { IS_MAC, shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
@@ -19,7 +19,9 @@ export interface OnboardingResult {
   weatherLocation?: WeatherLocation;
 }
 
-export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onFinish }: {
+export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onAllowAudio, onFinish }: {
+  /** Set while macOS has not been asked for audio access yet. */
+  onAllowAudio?: () => void;
   spectrumRef: React.MutableRefObject<SpectrumState>;
   audioSourceLabel: string;
   accent: string;
@@ -78,7 +80,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
       <div style={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
         {step === 0 && <OnbWelcome accent={accent} />}
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
-        {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
+        {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} onAllowAudio={onAllowAudio} integrations={integrations} setIntegrations={setIntegrations} />}
         {step === 3 && <OnbLocation accent={accent} value={location} setValue={setLocation} />}
         {step === 4 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
       </div>
@@ -209,7 +211,7 @@ function OnbWelcome({ accent }: { accent: string }) {
       </h1>
       <p style={{ fontSize: 18, color: 'rgba(255,255,255,0.6)', lineHeight: 1.5, margin: '0 0 40px 0' }}>
         Hub turns spare screens into a glanceable cockpit. Audio reactive visualizers, system monitor, your apps as tiles —
-        all themed to whatever's playing. Audio just works out of the box — and you can point the visualizer at a single app instead of the whole mix anytime in Settings.
+        all themed to whatever's playing. {IS_MAC ? 'macOS asks once for permission to hear your audio' : 'Audio just works out of the box'} — and you can point the visualizer at a single app instead of the whole mix anytime in Settings.
       </p>
       <div style={{ display: 'flex', gap: 24, justifyContent: 'center', marginTop: 48 }}>
         {[
@@ -322,7 +324,8 @@ function KbHint({ k, desc }: { k: string; desc: string }) {
   );
 }
 
-function OnbAudio({ accent, spectrumRef, source, integrations, setIntegrations }: {
+function OnbAudio({ accent, spectrumRef, source, onAllowAudio, integrations, setIntegrations }: {
+  onAllowAudio?: () => void;
   accent: string; spectrumRef: React.MutableRefObject<SpectrumState>; source: string;
   integrations: ('discord' | 'claude')[]; setIntegrations: (value: ('discord' | 'claude')[]) => void;
 }) {
@@ -339,7 +342,10 @@ function OnbAudio({ accent, spectrumRef, source, integrations, setIntegrations }
   }, [spectrumRef]);
   return <div style={{ maxWidth: 640, width: '100%' }}>
     <h2>Check your audio</h2>
-    <p>Play some music or a video. Listening to {source}.</p>
+    {onAllowAudio ? <>
+      <p>The visualizers react to what this Mac is playing, so macOS will ask whether the app may record its audio. Nothing is recorded, stored or sent anywhere.</p>
+      <button onClick={onAllowAudio} style={{ padding: '8px 16px', marginBottom: 14, fontSize: 13, fontWeight: 600, background: accent, color: '#000', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Allow audio access</button>
+    </> : <p>Play some music or a video. Listening to {source}.</p>}
     <meter aria-label="Audio input level" min={0} max={1} value={level} style={{ width: '100%', height: 24, accentColor: accent }} />
     <p role="status">{detected ? 'Audio activity detected ✓' : 'Waiting for audio activity. Silence is okay — you can continue and choose an audio source in Settings.'}</p>
     <h3>Optional connections</h3>

@@ -189,6 +189,7 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("tweaks_backup_read", BACKUPS),
     ("tweaks_set_aside_damaged", BACKUPS),
     ("tweaks_open_folder", BACKUPS),
+    ("audio_open_privacy_settings", "System Settings opens on the Mac itself"),
     // The crash log describes this PC's app; a phone's own errors would mislead.
     ("log_frontend_error", "The crash log only records errors on the PC"),
     ("crash_log_path", UNKNOWN),
