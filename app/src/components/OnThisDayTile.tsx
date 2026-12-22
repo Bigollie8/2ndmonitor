@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { HFTile } from './tiles';
-import { appActions } from '../state/tauri';
+import { openLink } from '../phone/openLink';
 import {
   type OnThisDayItem,
   type OnThisDayPayload,
@@ -81,7 +81,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
           {items.map((it, i) => (
             <div
               key={i}
-              onClick={() => { if (it.url) void appActions.openUrl(it.url); }}
+              onClick={() => { if (it.url) openLink(it.url); }}
               style={{
                 padding: '5px 6px', fontSize: 11.5, lineHeight: 1.45,
                 cursor: it.url ? 'pointer' : 'default',

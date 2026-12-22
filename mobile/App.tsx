@@ -14,6 +14,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { injectedConfig, pair, parsePairLink, pickHost, replacedBy, type Hub, type PairPayload } from './src/pairing';
+import { isExternalLink, isHubUrl } from './src/links';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
 
 const ACCENT = '#f59e0b';
@@ -276,7 +277,9 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
         onMessage={onMessage}
         style={{ flex: 1, backgroundColor: BG }}
         containerStyle={{ backgroundColor: BG }}
-        originWhitelist={[`http://${state.host}:${hub.port}`]}
+        // Everything reaches the check below. A narrower list would make the
+        // library open the rest itself, whatever the scheme.
+        originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
         allowsInlineMediaPlayback
@@ -288,9 +291,9 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
         onError={() => setState({ s: 'offline' })}
         // Links out of the hub (news, marketplace pages) open in the system browser.
         onShouldStartLoadWithRequest={(req) => {
-          if (req.url.startsWith(`http://${state.host}:${hub.port}`) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
-          if (req.isTopFrame === false) return true;
-          void Linking.openURL(req.url);
+          if (isHubUrl(req.url, state.host, hub.port) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
+          // A frame inside the hub never opens the browser (iOS; Android reports every load as top level).
+          if (req.isTopFrame !== false && isExternalLink(req.url)) void Linking.openURL(req.url).catch(() => {});
           return false;
         }}
       />

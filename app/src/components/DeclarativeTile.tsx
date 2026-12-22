@@ -4,13 +4,13 @@ import { TileEmpty, TileError, TileNeedsSetup, TileSkeleton } from './tileStates
 import { TileCredentialPanel } from './TileCredentialPanel';
 import { usePoll } from '../state/usePoll';
 import { bundleSecretKey, deleteSecret, getSecret } from '../state/secrets';
-import { appActions } from '../state/tauri';
 import type { ConfigDecl, SecretDecl } from '../sandbox/manifest';
 import { brokerDecide } from '../sandbox/broker';
 import type { ListRow, TileView, TileViewSpec } from '../tiles/viewSpec';
 import { resolvePath, substitute, type TemplateScope } from '../tiles/template';
 import { fetchTileHttp, loadTileBundle, redactSecrets, type LoadedBundle } from '../tiles/tileSource';
 import { isPhone } from '../phone/env';
+import { openLink } from '../phone/openLink';
 import { fetchTileViaPc } from '../phone/pcApi';
 import type { Density } from '../types';
 
@@ -116,8 +116,8 @@ function useSecretValues(
 /** A list row's `openUrl` comes from the substituted REMOTE HTTP RESPONSE,
  *  not from the bundle — the manifest/view.json only supplies the template,
  *  and the response's own field values fill it in. It must therefore be
- *  treated as fully untrusted input before it ever reaches `appActions.
- *  openUrl` (which shells out via `cmd /C start`, see actions.rs). `new
+ *  treated as fully untrusted input before it ever reaches `openLink` and
+ *  `app_open_url` (which shells out via `cmd /C start`, see actions.rs). `new
  *  URL(...)` is the parse; only `http:`/`https:` survive. A parse failure or
  *  any other scheme returns undefined — deliberately not "cleaned" or
  *  re-encoded, just refused (C3). */
@@ -409,7 +409,7 @@ function ListPrimitive({
         return (
           <div
             key={i}
-            onClick={openUrl ? () => { void appActions.openUrl(openUrl); } : undefined}
+            onClick={openUrl ? () => { openLink(openUrl); } : undefined}
             title={title}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,
