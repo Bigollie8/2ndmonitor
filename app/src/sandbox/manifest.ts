@@ -379,7 +379,7 @@ export interface DrawnMessage {
   seq: number;
   /** Milliseconds the bundle's frame handler ran. Not graphics card time. */
   ms: number;
-  /** How many frame handlers the bundle had to run, and how many of them threw. */
+  /** How many of the bundle's frame handlers were called, and how many of them threw. */
   ran: number;
   threw: number;
   /** 1 while the canvas has no WebGL context. Otherwise absent. */

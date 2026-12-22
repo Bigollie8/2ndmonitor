@@ -279,10 +279,10 @@ export function SandboxVizSurface({
   /** Identifies this surface in the perf log: the same visualizer can be on the
    *  dashboard and in a preview card at once. */
   const costKey = useRef({}).current;
-  useEffect(() => () => dropVizCost(costKey), [costKey, bundleId]);
   const costName = `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`;
   const costNameRef = useRef(costName);
   costNameRef.current = costName;
+  useEffect(() => () => dropVizCost(costKey, costName), [costKey, costName]);
   /** Canvas pixels asked for, for the perf log. A DOM surface has no canvas. */
   const canvasPx = (side: number, dpr = 1) => (surfaceRef.current === 'dom' ? 0 : Math.round(side * dpr));
 
@@ -609,8 +609,10 @@ export function SandboxVizSurface({
     let last = performance.now();
     // Returns false to park the loop. Woken by sendInit, a pause change, a
     // resize, returning audio, a cap change or the window coming back.
-    const tick = (): boolean => {
-      if (perfDebugOn()) recordVizTick(costKey, costNameRef.current);
+    // `frameAt` is the animation frame's own timestamp from the loop: when the
+    // display's frame began, not when this callback got to run.
+    const tick = (frameAt: number): boolean => {
+      if (perfDebugOn()) recordVizTick(costKey, costNameRef.current, frameAt);
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
       const now = performance.now();

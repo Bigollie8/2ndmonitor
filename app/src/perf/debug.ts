@@ -107,6 +107,10 @@ interface State {
   vizCosts: Map<object, VizCost>;
   /** Last rows of surfaces that went away since the last sample. */
   vizGone: VizCostSample[];
+  /** The number each surface has in the log, by the same key, and the last one
+   *  given out. A surface that goes and comes back has the one it had. */
+  vizIds: WeakMap<object, number>;
+  lastVizId: number;
 }
 
 interface Totals {
@@ -140,6 +144,8 @@ const state: State = {
   totals: freshTotals(),
   vizCosts: new Map(),
   vizGone: [],
+  vizIds: new WeakMap(),
+  lastVizId: 0,
 };
 
 // ─── Subscribers (HUD live updates) ───────────────────────────────────────────
@@ -296,6 +302,8 @@ export function disable(): void {
   state.totals = freshTotals();
   state.vizCosts.clear();
   state.vizGone = [];
+  state.vizIds = new WeakMap();
+  state.lastVizId = 0;
   notify();
 }
 
@@ -416,22 +424,33 @@ export function recordDraw(name: string): void {
   }
 }
 
+function endVizCost(key: object, cost: VizCost): void {
+  state.vizCosts.delete(key);
+  state.vizGone.push(takeRow(cost, performance.now(), true));
+}
+
 function vizCostOf(key: object, name: string, now: number): VizCost {
   let cost = state.vizCosts.get(key);
   if (cost && cost.name !== name) {
-    dropVizCost(key);
+    endVizCost(key, cost);
     cost = undefined;
   }
-  if (!cost) state.vizCosts.set(key, cost = createVizCost(name, now));
+  if (!cost) {
+    let id = state.vizIds.get(key);
+    if (id === undefined) state.vizIds.set(key, id = ++state.lastVizId);
+    state.vizCosts.set(key, cost = createVizCost(name, now, id));
+  }
   return cost;
 }
 
 /** Called for every animation callback of a sandboxed visualizer's frame loop.
- *  `key` is an object of the surface's own; `name` is what the log calls it. */
-export function recordVizTick(key: object, name: string): void {
+ *  `key` is an object of the surface's own; `name` is what the log calls it.
+ *  `frameAt` is the frame's timestamp, on the clock of performance.now(); a tick
+ *  whose value is not a number is only counted. */
+export function recordVizTick(key: object, name: string, frameAt: unknown): void {
   if (!state.enabled) return;
   const now = performance.now();
-  addTick(vizCostOf(key, name, now), now);
+  addTick(vizCostOf(key, name, now), now, typeof frameAt === 'number' && Number.isFinite(frameAt) ? frameAt : null);
 }
 
 /** Called for every frame sent to a sandboxed visualizer, with its number and
@@ -450,13 +469,12 @@ export function recordVizCost(key: object, name: string, msg: unknown): void {
   addDrawn(vizCostOf(key, name, now), msg, now);
 }
 
-/** The surface is gone, or shows something else now. Its last row goes into the
- *  next sample. */
-export function dropVizCost(key: object): void {
+/** The surface is gone, or no longer shows `name`. Its last row goes into the
+ *  next sample. Does nothing if the surface is already recording under another
+ *  name: React may run the cleanup of the old one after a tick of the new. */
+export function dropVizCost(key: object, name: string): void {
   const cost = state.vizCosts.get(key);
-  if (!cost) return;
-  state.vizCosts.delete(key);
-  state.vizGone.push(takeRow(cost, performance.now(), true));
+  if (cost?.name === name) endVizCost(key, cost);
 }
 
 /** Called by useRegisterSurface when a surface mounts. Returns an unregister fn. */
