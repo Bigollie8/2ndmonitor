@@ -6,6 +6,7 @@
  *  Reference: https://developers.home-assistant.io/docs/api/rest/ */
 
 import { isTauri } from './tauri';
+import { IS_MAC } from './platform';
 
 // The long-lived token lives in the encrypted secret store (see
 // state/secrets.ts, key "ha_token"; legacy localStorage key "2mh.ha.token"
@@ -65,7 +66,9 @@ const HA_ERROR_TEXT: Record<HaErrorKind, string> = {
   bad_url: 'That address is not valid. It should look like http://homeassistant.local:8123.',
   unauthorized: 'Home Assistant rejected the token. Create a new one under Profile → Security.',
   refused: 'Home Assistant refused this PC. It blocks addresses after repeated failed logins.',
-  unreachable: "Can't reach Home Assistant. Check that it is running and the address is right.",
+  unreachable: "Can't reach Home Assistant. Check that it is running and the address is right."
+    // macOS blocks devices on the home network until the app is allowed.
+    + (IS_MAC ? ' Also check that this app is on under System Settings > Privacy & Security > Local Network.' : ''),
   not_home_assistant: 'Something answered at that address, but it is not Home Assistant.',
   redirected: 'That address forwards to another one. Enter the final address, usually the https:// one.',
   server_error: 'Home Assistant reported an error of its own.',
