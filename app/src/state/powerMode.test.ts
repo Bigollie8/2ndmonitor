@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { easeFps, resolvePower, type PowerFacts, type PowerSettings } from './powerMode';
+import { easeFps, keepResumed, resolvePower, type PowerFacts, type PowerSettings } from './powerMode';
 
 const settings: PowerSettings = { gameMode: 'ease', gameModeIgnore: '', savePower: true };
 const facts = (over: Partial<PowerFacts> = {}): PowerFacts => ({ game: null, battery: false, away: false, ...over });
@@ -29,6 +29,11 @@ test('turning it off for one game keeps the way back and does not reach the next
   assert.deepEqual(resolvePower(playing('eldenring'), settings, 'eldenring'), { level: 'full', chip: { kind: 'resumed', app: 'eldenring' } });
   assert.equal(resolvePower(playing('hades'), settings, 'eldenring').level, 'ease');
   assert.equal(resolvePower({ ...playing('eldenring'), battery: true }, settings, 'eldenring').level, 'ease', 'still on battery');
+});
+
+test('turning it off for one game ends with that game', () => {
+  assert.equal(keepResumed('eldenring', playing('eldenring')), 'eldenring');
+  assert.equal(keepResumed('eldenring', facts({ battery: true })), null);
 });
 
 test('battery eases off only while the switch is on', () => {

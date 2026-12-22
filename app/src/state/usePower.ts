@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isPhone } from '../phone/env';
 import { setAppAway } from './framePace';
-import { NO_POWER_FACTS, resolvePower, type PowerFacts, type PowerSettings, type PowerView } from './powerMode';
+import { keepResumed, NO_POWER_FACTS, resolvePower, type PowerFacts, type PowerSettings, type PowerView } from './powerMode';
 import { isTauri } from './tauri';
 import { setVisualsResting } from './visualRest';
 
@@ -20,6 +20,7 @@ export function usePower(settings: PowerSettings): PowerView & { toggleGame: () 
       if (cancelled) return;
       setAppAway(next.away);
       setFacts(next);
+      setResumedApp((app) => keepResumed(app, next));
     };
     (async () => {
       const { listen } = await import('@tauri-apps/api/event');

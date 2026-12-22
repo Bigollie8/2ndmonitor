@@ -55,6 +55,12 @@ export function parseIgnoredApps(raw: unknown): string[] {
   return typeof raw === 'string' ? raw.split(/[,;\n]/).map(appName).filter(Boolean) : [];
 }
 
+/** "Off for this game" lasts until no app is fullscreen any more, so the next
+ *  time the same game starts it counts again. */
+export function keepResumed(resumedApp: string | null, facts: PowerFacts): string | null {
+  return facts.game ? resumedApp : null;
+}
+
 export function resolvePower(facts: PowerFacts, settings: PowerSettings, resumedApp: string | null): PowerView {
   const battery: PowerView = facts.battery && settings.savePower !== false
     ? { level: 'ease', chip: { kind: 'battery' } }
