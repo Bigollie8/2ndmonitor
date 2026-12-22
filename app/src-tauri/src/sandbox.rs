@@ -70,8 +70,14 @@ const SANDBOX_CSP: &str =
 
 /// The one document allowed to frame the sandbox in a packaged build: the app
 /// itself. Tauri serves the frontend from `http://tauri.localhost` on Windows
-/// (`use_https_scheme` is not set; observed live in the release exe).
-const EMBEDDER_ORIGIN: &str = "http://tauri.localhost";
+/// (`use_https_scheme` is not set; observed live in the release exe) and from
+/// `tauri://localhost` on macOS (`tauri-2.10.3/src/manager/mod.rs`).
+///
+/// WebKit on macOS 26.3 does not enforce `frame-ancestors` on custom-scheme
+/// responses at all (even `'none'` was framed in a WKWebView probe), so there
+/// it documents intent and the `ready` token plus the parent check do the work.
+const EMBEDDER_ORIGIN: &str =
+    if cfg!(target_os = "macos") { "tauri://localhost" } else { "http://tauri.localhost" };
 
 /// `frame-ancestors` does NOT fall back to `default-src`, so without this
 /// directive *anything* may frame the sandbox - and something can: `webtiles`
@@ -278,7 +284,7 @@ mod tests {
                 .split(';')
                 .map(str::trim)
                 .find(|d| d.starts_with("frame-ancestors")),
-            Some("frame-ancestors http://tauri.localhost"),
+            Some(format!("frame-ancestors {EMBEDDER_ORIGIN}").as_str()),
             "a packaged build must be framable only by the app document"
         );
         assert!(!packaged.contains('*'), "no wildcard ancestor");
@@ -286,7 +292,7 @@ mod tests {
 
         // Dev appends the dev-server origin, and only that.
         let dev = csp_with_ancestors(Some("http://localhost:1420"));
-        assert!(dev.ends_with("frame-ancestors http://tauri.localhost http://localhost:1420"));
+        assert!(dev.ends_with(&format!("frame-ancestors {EMBEDDER_ORIGIN} http://localhost:1420")));
     }
 
     #[test]
