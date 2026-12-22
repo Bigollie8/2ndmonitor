@@ -2321,7 +2321,7 @@ function drawGL(f, dt) {
   camUpdate(cam, aspect);
   // focus on the line between the LED bars and the processor
   m4Point(cTmp, cam.view, -0.6, 0.2, 1.3);
-  lens[0] = -cTmp[2]; lens[1] = dist * 0.115 * lerp(1, 0.55, tall); lens[2] = 0.8;
+  lens[0] = -cTmp[2]; lens[1] = dist * 0.045 * lerp(1, 0.55, tall); lens[2] = 0.8;
   var box = Math.tan(pitch) * 0.62;
 
   audTexUpdate(f);
