@@ -250,7 +250,8 @@ static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 /// explained the permission prompts. Now playing waits for it too, so its own
 /// prompt does not land on the welcome screen.
 #[cfg(target_os = "macos")]
-pub static PERMISSIONS_EXPLAINED: AtomicBool = AtomicBool::new(false);
+pub static PERMISSIONS_EXPLAINED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// Point the visualizer at the system mix or a strict include list of apps.
 /// Returns as soon as the request is queued — the swap itself happens on the
