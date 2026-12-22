@@ -272,6 +272,10 @@ pub struct AudioSourceState {
     /// missing from this list is contributing silence — it has no audio
     /// session ("not running" in the UI). Always empty in mix mode.
     pub live_exes: Vec<String>,
+    /// False when the capture could not be opened, so nothing can be heard
+    /// until that changes. Silence, and a selected app that simply isn't
+    /// running, both still count as capturing.
+    pub capturing: bool,
     /// False once a process activation has failed — usually a Windows build
     /// without process loopback. Not a permanent verdict: an explicit
     /// `audio_set_source`, or a watcher rebuild triggered by real change (a
@@ -317,6 +321,7 @@ pub async fn audio_get_source() -> AudioSourceState {
         requested: Source::Mix,
         active: "mix",
         live_exes: Vec::new(),
+        capturing: true,
         supported: true,
         reason: None,
     })
@@ -960,10 +965,16 @@ impl<R: Runtime> Supervisor<R> {
             Live::Apps(_) => ("apps", self.live_exes()),
             _ => ("mix", Vec::new()),
         };
+        let capturing = match &self.live {
+            Live::None => false,
+            Live::Mix(..) => true,
+            Live::Apps(_) => self.supported || !live_exes.is_empty(),
+        };
         let state = AudioSourceState {
             requested: self.requested.clone(),
             active,
             live_exes,
+            capturing,
             supported: self.supported,
             reason: self.reason.clone(),
         };

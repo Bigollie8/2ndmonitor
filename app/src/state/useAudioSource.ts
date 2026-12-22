@@ -22,6 +22,9 @@ export interface AudioSourceState {
   /** Selected exes with a live capture attached. A requested exe missing
    *  here is contributing silence — it isn't running / has no session. */
   live_exes: string[];
+  /** False when the capture could not be opened and nothing can be heard.
+   *  Plain silence is still `true`. */
+  capturing: boolean;
   supported: boolean;
   reason: string | null;
 }
@@ -32,7 +35,7 @@ export function useAudioSource(): {
   refresh: () => void;
 } {
   const [options, setOptions] = useState<SourceOption[]>([]);
-  const [status, setStatus] = useState<AudioSourceState | null>(null);
+  const status = useAudioSourceStatus();
 
   const refresh = useCallback(() => {
     if (!isTauri) return;
@@ -50,8 +53,16 @@ export function useAudioSource(): {
     refresh();
   }, [refresh]);
 
-  // Status: `audio_get_source` for the value at mount, then `audio:source`
-  // for updates. The backend emits `audio:source` once at startup, which
+  return { options, status, refresh };
+}
+
+/** Just the live status, for surfaces that don't need the app list. */
+export function useAudioSourceStatus(): AudioSourceState | null {
+  const [status, setStatus] = useState<AudioSourceState | null>(null);
+
+  // Status: `audio:source` for updates, plus `audio_get_source` for the value
+  // at mount. Listening first, so a change between the two is never missed
+  // (events only go out when something changes). The backend emits `audio:source` once at startup, which
   // almost certainly fires before this listener registers — `audio_get_source`
   // exists specifically to close that race (see LAST_STATE in audio.rs).
   useEffect(() => {
@@ -61,19 +72,21 @@ export function useAudioSource(): {
     (async () => {
       const { listen } = await import('@tauri-apps/api/event');
       const { invoke } = await import('@tauri-apps/api/core');
-      try {
-        const initial = await invoke<AudioSourceState>('audio_get_source');
-        if (!cancelled) setStatus(initial);
-      } catch { /* ignore */ }
+      let heard = false;
       const unlisten = await listen<AudioSourceState>('audio:source', (e) => {
         if (cancelled) return;
+        heard = true;
         setStatus(e.payload);
       });
       if (cancelled) { unlisten(); return; }
       cleanup = unlisten;
+      try {
+        const initial = await invoke<AudioSourceState>('audio_get_source');
+        if (!cancelled && !heard) setStatus(initial);
+      } catch { /* ignore */ }
     })().catch((err) => console.error('audio:source listen failed', err));
     return () => { cancelled = true; cleanup?.(); };
   }, []);
 
-  return { options, status, refresh };
+  return status;
 }

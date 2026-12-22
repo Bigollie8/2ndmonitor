@@ -6,7 +6,7 @@ import type { VizMode, AccentTheme, Density, WeatherLocation } from '../types';
 import type { AudioSource } from '../state/audioSource';
 import type { ClockFormatSetting } from '../state/dateTime';
 import type { TempUnitSetting, WindUnitSetting } from '../state/units';
-import { effectiveSensitivity, sourceKey } from '../state/audioSource';
+import { describeCaptureProblem, effectiveSensitivity, sourceKey } from '../state/audioSource';
 import { AudioSourcePicker } from './AudioSourcePicker';
 import { useAudioSource } from '../state/useAudioSource';
 import type { AudioSourceState, SourceOption } from '../state/useAudioSource';
@@ -919,14 +919,29 @@ function AudioSourceStatusLine({ status, options }: {
   options: SourceOption[];
 }) {
   if (!status) return null;
-  if (status.supported === false) {
-    // `reason` carries whatever `audio_loopback::start` actually failed
-    // with — often a transient activation error, not a missing OS feature.
-    // The build-number message is a fallback for when Rust didn't send one,
-    // not an assertion about the cause.
+  const problem = describeCaptureProblem(status, IS_MAC);
+  if (problem) {
+    // Asking for the same source again is what re-arms and rebuilds the
+    // capture. The outcome arrives as the next `audio:source` event.
+    const retry = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('audio_set_source', { source: status.requested });
+      } catch (err) { console.error('audio_set_source retry failed', err); }
+    };
     return (
-      <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right' }}>
-        {status.reason ?? (IS_MAC ? 'Per-app audio needs macOS 14.2 or newer' : 'Per-app audio needs Windows 11 (build 20348+)')}
+      <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: 340, fontSize: 10.5, color: '#facc15', textAlign: 'right' }}>
+        <span>{problem}</span>
+        {!isPhone && (
+          <button
+            onClick={() => void retry()}
+            style={{
+              flexShrink: 0, padding: '2px 8px', fontSize: 10.5, cursor: 'pointer',
+              background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.8)',
+              border: '1px solid var(--control-border, rgba(255,255,255,0.1))', borderRadius: 4,
+            }}
+          >Retry</button>
+        )}
       </div>
     );
   }

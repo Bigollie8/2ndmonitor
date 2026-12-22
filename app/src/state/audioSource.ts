@@ -108,6 +108,36 @@ export function describeAudioSource(
     .join(' + ');
 }
 
+/** Why the visualizer cannot hear anything (or one of the picked apps), in
+ *  words a user can act on. Null while capture is fine: silence and an app that
+ *  isn't running are not problems. The raw `reason` from Rust is shown when the
+ *  cause isn't one we recognize. */
+export function describeCaptureProblem(
+  s: { requested: AudioSource; capturing: boolean; supported: boolean; reason: string | null },
+  isMac: boolean,
+): string | null {
+  if (s.capturing && s.supported) return null;
+  const reason = s.reason ?? '';
+  if (/no default output device/i.test(reason)) {
+    return 'No audio output device found. Connect or enable one to bring the visualizer back.';
+  }
+  // AUDCLNT_E_DEVICE_IN_USE
+  if (/0x8889000a/i.test(reason)) {
+    return 'Another app has exclusive use of your audio device, so the visualizer cannot hear it.';
+  }
+  if (/no longer available/i.test(reason)) {
+    return 'Your audio device was disconnected or is restarting.';
+  }
+  if (isMac && /capture permission/i.test(reason)) {
+    return 'macOS is blocking audio capture. Allow it under System Settings > Privacy & Security > Audio Recording, then retry.';
+  }
+  if (s.requested.mode === 'apps') {
+    return s.reason ?? (isMac ? 'Per-app audio needs macOS 14.2 or newer' : 'Per-app audio needs Windows 11 (build 20348+)');
+  }
+  const detail = reason.replace(/^mix capture unavailable: /, '');
+  return detail ? `System audio could not be captured: ${detail}` : 'System audio could not be captured.';
+}
+
 /** Sensitivity-map migration, idempotent. `vizSensitivity` used to be one
  *  number for all audio — fold it into the per-source map as the `mix` entry
  *  so nobody's tuning resets on upgrade. 0.6.4 `only:` keys are respelled

@@ -1625,6 +1625,7 @@ export default function App() {
             onConfigure={() => setShowGallery(true)}
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
+            onOpenAudioSettings={isPhone ? undefined : () => setShowSettings(true)}
             onOpenLibrary={(rail) => {
               if (rail === 'preset:all') { setMarketPresets(true); setShowMarket(true); }
               else setShowContentLibrary(true);
