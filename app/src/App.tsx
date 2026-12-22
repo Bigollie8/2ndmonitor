@@ -47,7 +47,7 @@ import { useProfileAutomation } from './state/useProfileAutomation';
 import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
 import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
-import { useTweaks } from './state/useTweaks';
+import { flushTweaks, useTweaks } from './state/useTweaks';
 import type { AudioSource } from './state/audioSource';
 import { describeAudioSource, effectiveSensitivity, migrateAudioSource, migrateSensitivity } from './state/audioSource';
 import { resolveHour12, type ClockFormatSetting } from './state/dateTime';
@@ -62,6 +62,7 @@ import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { PhoneDashboard } from './phone/PhoneDashboard';
 import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
+import { CloseChoiceDialog } from './components/CloseChoiceDialog';
 import { UndoToast, type UndoOffer } from './components/UndoToast';
 import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
 import { withoutRemoval } from './state/removedContent';
@@ -211,6 +212,9 @@ interface TweakState extends Record<string, unknown> {
   /** When true, the window close button hides to the system tray instead of
    *  quitting the app. Quit is then only available from the tray menu. */
   closeToTray: boolean;
+  /** True once the user has said what closing the window should do — see
+   *  CloseChoiceDialog. */
+  closeChoiceMade: boolean;
   /** Discord Rich Presence (0.9.13): publish 2ndMonitor + now-playing on
    *  the user's Discord profile over the existing RPC session. */
   discordRichPresence: boolean;
@@ -312,6 +316,7 @@ const TWEAK_DEFAULTS: TweakState = {
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
+  closeChoiceMade: false,
   discordRichPresence: true,
   glassEnabled: false,
   glassStrength: DEFAULT_GLASS_STRENGTH,
@@ -756,6 +761,34 @@ export default function App() {
     else perfDebug.disable();
   }, [t.perfDebug]);
 
+  // The close-to-tray question, asked once. 'closing' holds up the X button;
+  // 'returned' explains a window that already hid itself.
+  const [closeChoice, setCloseChoice] = useState<'closing' | 'returned' | null>(null);
+  const cancelCloseChoice = useCallback(() => setCloseChoice(null), []);
+  const closeWindow = async () => {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      await getCurrentWindow().close();
+    } catch { /* browser dev */ }
+  };
+  const answerCloseChoice = async (keep: boolean) => {
+    const closing = closeChoice === 'closing';
+    setCloseChoice(null);
+    setTweak('closeToTray', keep);
+    setTweak('closeChoiceMade', true);
+    if (!closing) return;
+    if (!keep) {
+      // Quitting is an ordinary close with the tray flag off. Save first: the
+      // process is gone before the debounced write would run.
+      await flushTweaks();
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('set_close_to_tray', { enabled: false });
+      } catch { /* browser dev */ }
+    }
+    await closeWindow();
+  };
+
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
   useEffect(() => {
@@ -1156,7 +1189,13 @@ export default function App() {
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const off = await listen<boolean>('hub://window-visibility', (e) => setWindowHidden(!e.payload));
+        const off = await listen<boolean>('hub://window-visibility', (e) => {
+          setWindowHidden(!e.payload);
+          // Alt+F4 and the taskbar close without passing our own X button, so
+          // Rust hides the window unasked. Explain it once it is back.
+          const live = liveTweaksRef.current;
+          if (e.payload && !isPhone && live.closeToTray && !live.closeChoiceMade) setCloseChoice('returned');
+        });
         if (cancelled) { off(); return; }
         un = off;
       } catch { /* browser dev — no tauri */ }
@@ -1374,7 +1413,7 @@ export default function App() {
    *  new overlays HERE and every consumer stays correct. Distinct from
    *  `overlaysOpen` above, which is only the top-bar pin predicate. */
   const anyOverlayOpen = showGallery || editMode || showContentLibrary
-    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts;
+    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts || closeChoice !== null;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
@@ -1947,6 +1986,11 @@ export default function App() {
           onNotifications={() => setShowNotifications(true)}
           unread={unread}
           onShortcuts={() => setShowShortcuts(true)}
+          closeTitle={t.closeToTray ? 'Close to tray' : 'Quit'}
+          onCloseWindow={() => {
+            if (t.closeToTray && !t.closeChoiceMade) setCloseChoice('closing');
+            else void closeWindow();
+          }}
         />}
         {!isPhone && topBarHidden && (
           // 4px reveal strip (0.6.7 §3): invisible, sits at the very top edge
@@ -2293,6 +2337,7 @@ export default function App() {
               if (reclamped !== t.profiles) setProfiles(reclamped);
             }
             setTweak(key, value as unknown as TweakState[typeof key]);
+            if (key === 'closeToTray') setTweak('closeChoiceMade', true);
           }}
           accent={accent}
           accent2={accent2}
@@ -2347,13 +2392,22 @@ export default function App() {
       {t.perfDebug && <PerfDebugHUD />}
       {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={() => setF11Report(null)} />}
 
+      {closeChoice && (
+        <CloseChoiceDialog
+          accent={accent}
+          returned={closeChoice === 'returned'}
+          onKeep={() => void answerCloseChoice(true)}
+          onQuit={() => void answerCloseChoice(false)}
+          onCancel={cancelCloseChoice}
+        />
+      )}
       {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
       <UpdateToast accent={accent} />
     </div>
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onCommunity, onAdmin, onNotifications, unread, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
@@ -2393,6 +2447,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
    *  App omits it entirely when the auto-hide feature is off, since the
    *  pin decision is irrelevant then — see the call site in App(). */
   onMenuOpenChange?: (open: boolean) => void;
+  /** What the X will do, for its tooltip. */
+  closeTitle: string;
+  onCloseWindow: () => void;
 }) {
   const visibleProfiles = profiles.slice(0, 4);
   const overflow = Math.max(0, profiles.length - visibleProfiles.length);
@@ -2601,7 +2658,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           </div>
         )}
       </div>
-      {!IS_MAC && <WindowControls />}
+      {!IS_MAC && <WindowControls closeTitle={closeTitle} onClose={onCloseWindow} />}
     </div>
   );
 }
@@ -2611,7 +2668,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
  *  / close the OS used to draw, styled like the rest of the bar. Close goes
  *  through the normal close-request path, so close-to-tray keeps working.
  *  The maximize glyph tracks real window state via onResized. */
-function WindowControls() {
+function WindowControls({ closeTitle, onClose }: { closeTitle: string; onClose: () => void }) {
   const [maximized, setMaximized] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -2635,7 +2692,7 @@ function WindowControls() {
     return () => { cancelled = true; un?.(); };
   }, []);
 
-  const act = (fn: 'minimize' | 'toggleMaximize' | 'close') => async () => {
+  const act = (fn: 'minimize' | 'toggleMaximize') => async () => {
     try {
       const { getCurrentWindow } = await import('@tauri-apps/api/window');
       await getCurrentWindow()[fn]();
@@ -2668,8 +2725,8 @@ function WindowControls() {
         {...hover('rgba(255,255,255,0.08)', '#fff')}
       >{maximized ? '❐' : '☐'}</button>
       <button
-        title="Close"
-        onClick={act('close')}
+        title={closeTitle}
+        onClick={onClose}
         style={base}
         {...hover('rgba(239,68,68,0.85)', '#fff')}
       >✕</button>
