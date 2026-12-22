@@ -15,9 +15,9 @@ export interface GoldTileProps {
   accent: string;
 }
 
-/** 24K gold spot in both units the reporter asked for — USD per troy ounce
- *  straight from the quote, USD per gram derived (see state/gold.ts for why
- *  spot ÷ 31.1035 IS the 24K gram price). Rides the existing Yahoo proxy. */
+/** Gold in both units the reporter asked for — USD per troy ounce straight
+ *  from the quote, USD per gram derived (see state/gold.ts). The quote is the
+ *  front-month future, which trades close to spot but is not spot. Rides the existing Yahoo proxy. */
 function GoldTileImpl({ density, accent }: GoldTileProps) {
   const { data, loading } = usePoll(
     () => fetchStockQuotes([GOLD_SYMBOL]),
@@ -33,7 +33,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
 
   const headRight = (
     <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: MONO }}>
-      24K spot · USD
+      Gold futures · USD
     </span>
   );
 

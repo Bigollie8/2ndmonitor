@@ -3,7 +3,7 @@ import { HFTile } from './tiles';
 import { MapView, RecenterButton, type ProjectFn } from './map/MapView';
 import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
-import { type BlitzortungStatus, type LightningStrike, connectBlitzortung } from '../state/blitzortung';
+import { type BlitzortungStatus, type LightningStrike, connectBlitzortung, formatStrikeAge, nearestStrike } from '../state/blitzortung';
 import { distanceKm } from '../state/iss';
 import { redactLocation } from '../state/streamer';
 import { TileError } from './tileStates';
@@ -75,7 +75,8 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
   // dirty React on every tick — the timer above forces a re-render).
   // Memoised so drawStrikes' identity is stable between renders (0.7.3 P5).
   const fresh = useMemo(() => strikes.filter((s) => now - s.timeMs < FADE_MS), [strikes, now]);
-  const closest = fresh[0];
+  const nearest = nearestStrike(fresh);
+  const latest = fresh[0]; // new strikes are put at the front
 
   const { view, overridden, onViewChange, recenter } = useMapView({
     anchor: { lat: location.lat, lon: location.lon },
@@ -140,7 +141,7 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
             />
           )}
         </div>
-        {/* Closest stat row */}
+        {/* Nearest strike + how recent the last one was */}
         <div style={{
           padding: '6px 10px', flexShrink: 0,
           background: 'rgba(0,0,0,0.4)',
@@ -149,10 +150,10 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           display: 'flex', justifyContent: 'space-between',
         }}>
-          {closest ? (
+          {nearest && latest ? (
             <>
-              <span>closest <span style={{ color: '#facc15' }}>{redactLocation(`${Math.round(closest.distance)} km`, redacted)}</span></span>
-              <span>{Math.round((now - closest.timeMs) / 1000)}s ago</span>
+              <span>nearest <span style={{ color: '#facc15' }}>{redactLocation(`${Math.round(nearest.distance)} km`, redacted)}</span></span>
+              <span>last strike {formatStrikeAge(now - latest.timeMs)}</span>
             </>
           ) : (
             <span style={{ color: 'rgba(255,255,255,0.4)' }}>no recent strikes within {redactLocation(`${RADIUS_KM} km`, redacted)}</span>
