@@ -24,6 +24,7 @@ mod discord_rpc;
 mod docker_tile;
 mod foreground;
 mod glass;
+mod home_assistant;
 mod lyrics;
 mod market;
 mod news;
@@ -139,6 +140,9 @@ pub fn run() {
             market::fetch_aircraft_states,
             foreground::foreground_get,
             docker_tile::docker_list_containers,
+            home_assistant::ha_states,
+            home_assistant::ha_entities,
+            home_assistant::ha_call_service,
             spotify::spotify_status,
             spotify::spotify_connect,
             spotify::spotify_disconnect,

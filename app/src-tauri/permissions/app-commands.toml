@@ -107,6 +107,11 @@ commands.allow = [
   "foreground_get",
   "docker_list_containers",
 
+  # home_assistant — Smart home + Energy tiles (src/state/homeAssistant.ts).
+  "ha_states",
+  "ha_entities",
+  "ha_call_service",
+
   # spotify (src/state/tauri.ts).
   "spotify_status",
   "spotify_connect",
