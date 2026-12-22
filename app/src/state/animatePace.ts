@@ -5,6 +5,10 @@ import { idleFpsCap } from './idlePace';
  *  capped mode holds it still, when there is no sound. */
 export const INTRO_MS = 5_000;
 
+/** Start a cadence this much early. Display ticks wobble, and on a display that
+ *  runs at the cap a tick a hair before its deadline would cost a whole frame. */
+const SLACK_MS = 1;
+
 export function createAnimatePace(now: number) {
   return {
     nextDue: 0, lastLiveAt: now, blocked: true, live: false, interval: 0,
@@ -56,7 +60,8 @@ export function animateFrame(now: number, state: PaceStateOf,
   state.parked = false;
   if (state.owed > 0 && !hidden) {
     state.owed--;
-    state.nextDue = now;
+    // It counts as this interval's frame, so the next one is not a second extra.
+    state.nextDue = now + state.interval - SLACK_MS;
     return true;
   }
   if (off || (holdWhenQuiet && live === false && state.introMs <= 0)) {
@@ -66,7 +71,32 @@ export function animateFrame(now: number, state: PaceStateOf,
   const idleCap = live === false ? idleFpsCap(now - state.lastLiveAt) : null;
   const cap = Math.min(maxFps > 0 ? maxFps : Infinity, idleCap ?? Infinity);
   const interval = Number.isFinite(cap) ? 1000 / cap : 0;
-  if (resumed || audioReturned || interval !== state.interval) state.nextDue = now;
+  if (resumed || audioReturned || state.interval === 0) state.nextDue = now - SLACK_MS;
+  // A new cap counts from the last frame: neither an extra frame now nor a wait.
+  else if (interval !== state.interval) state.nextDue = Math.max(now - SLACK_MS, state.nextDue + interval - state.interval);
   state.interval = interval;
-  return interval === 0 || paceFrame(now, state, interval);
+  if (interval === 0) return true;
+  const late = now - state.nextDue;
+  if (!paceFrame(now, state, interval)) return false;
+  // paceFrame has started over from this frame.
+  if (late > interval) state.nextDue -= SLACK_MS;
+  return true;
+}
+
+/** What one surface asks of its gate. */
+export interface GateInputs {
+  paused?: boolean;
+  liveRef?: { current: { live: boolean } };
+  followSound?: boolean;
+  maxFps?: number;
+}
+
+/** The whole per-frame decision of `useAnimateGate` (components/viz.tsx): the
+ *  surface's own inputs together with the app-wide ones. */
+export function gateFrame(now: number, state: PaceStateOf, surface: GateInputs,
+  globalMaxFps: number, holdWhenQuiet: boolean, resting: boolean, hidden: boolean): boolean {
+  return animateFrame(now, state,
+    !!surface.paused || (!!surface.followSound && resting), surface.liveRef?.current.live,
+    lowerFpsCap(globalMaxFps, surface.maxFps),
+    !!surface.followSound && holdWhenQuiet, hidden);
 }

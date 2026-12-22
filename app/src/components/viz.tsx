@@ -7,7 +7,7 @@ import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
 import { useLyricTiming } from '../state/lyricsTiming';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
-import { animateFrame, createAnimatePace, lowerFpsCap, oweFrames, startIntro } from '../state/animatePace';
+import { createAnimatePace, gateFrame, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
 import { DUR, useReducedMotion } from '../state/motion';
 import { stageFaded, stageFor, stagePainted, steadyStage } from '../state/vizStage';
@@ -296,10 +296,8 @@ export function useAnimateGate(
   return {
     shouldDraw(): boolean {
       const current = inputs.current;
-      if (!animateFrame(performance.now(), pace.current,
-        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live,
-        lowerFpsCap(vizMaxFps, current.maxFps),
-        !!current.followSound && vizHoldWhenQuiet, isAppHidden())) return false;
+      if (!gateFrame(performance.now(), pace.current, current,
+        vizMaxFps, vizHoldWhenQuiet, visualsResting(), isAppHidden())) return false;
       if (name) recordDraw(name);
       if (current.followSound) countVizFrame(pace);
       return true;
