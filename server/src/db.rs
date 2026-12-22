@@ -15,6 +15,9 @@ pub fn init(conn: &Connection) {
     conn.execute_batch(
         r#"
         PRAGMA journal_mode = WAL;
+        -- Overwrite deleted and replaced content instead of leaving it in the
+        -- file's free space, so removing a secret or an account really does.
+        PRAGMA secure_delete = ON;
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY,
             email TEXT UNIQUE NOT NULL,
@@ -322,6 +325,37 @@ fn migrate(conn: &Connection) {
         [],
     )
     .expect("create users_handle_unique");
+    scrub_logged_passwords(conn);
+}
+
+/// Before this, resetting somebody's password wrote the new one into the audit
+/// log in the clear, where every moderator could read it. Take them out.
+///
+/// Those passwords have been seen, so the accounts are named at startup: an
+/// admin should reset them again. Not done automatically, because with no mail
+/// relay it would lock people out with no way back in.
+fn scrub_logged_passwords(conn: &Connection) {
+    const LEAKED: &str = "action = 'set-password' AND json_valid(args)
+                          AND json_type(args, '$.password') IS NOT NULL";
+    let handles: Vec<String> = conn
+        .prepare(&format!(
+            "SELECT DISTINCT COALESCE(json_extract(args, '$.handle'), '?') FROM audit WHERE {LEAKED}"
+        ))
+        .and_then(|mut s| s.query_map([], |r| r.get(0))?.collect())
+        .expect("read logged passwords");
+    if handles.is_empty() {
+        return;
+    }
+    conn.execute(
+        &format!("UPDATE audit SET args = json_remove(args, '$.password') WHERE {LEAKED}"),
+        [],
+    )
+    .expect("scrub logged passwords");
+    println!(
+        "[security] removed reset passwords from the audit log. They were readable by staff, \
+         so reset these accounts again: {}",
+        handles.join(", ")
+    );
 }
 
 pub fn now() -> i64 {
@@ -358,6 +392,30 @@ mod tests {
         for c in ["handle", "bio", "links", "avatar_seed", "suspended"] {
             assert!(cols.contains(&c.to_string()), "missing users.{c}");
         }
+    }
+
+    #[test]
+    fn passwords_already_in_the_audit_log_are_scrubbed_at_startup() {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn);
+        conn.execute(
+            r#"INSERT INTO audit (action, args, created_at) VALUES
+               ('set-password', '{"action":"set-password","handle":"bob","password":"reset-abc"}', 1),
+               ('set-role', '{"handle":"bob","role":"admin"}', 2)"#,
+            [],
+        )
+        .unwrap();
+        init(&conn);
+        let rows: Vec<String> = conn
+            .prepare("SELECT args FROM audit ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(rows[0], r#"{"action":"set-password","handle":"bob"}"#);
+        assert_eq!(rows[1], r#"{"handle":"bob","role":"admin"}"#, "other entries are untouched");
+        init(&conn);
     }
 
     // Uniqueness must be the DATABASE's job: two concurrent claims that both

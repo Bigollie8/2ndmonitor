@@ -438,6 +438,25 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
     Ok(())
 }
 
+/// What of a request is worth keeping in the log.
+///
+/// An allowlist, not a list of secrets to strip: the log is readable by every
+/// moderator, so a field nobody thought about has to be absent by default.
+/// These are the keys `inverse` and the log view read, plus the reason.
+fn loggable(body: &Value) -> Value {
+    const KEYS: &[&str] = &[
+        "id", "version", "versions", "bundleId", "handle", "newHandle", "badge", "role", "code",
+        "reason",
+    ];
+    let mut out = serde_json::Map::new();
+    for key in KEYS {
+        if let Some(v) = body.get(*key) {
+            out.insert((*key).to_string(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
 /// Write the action down. Best-effort by design: a successful moderation
 /// action must not be reported as a failure because the LOG write failed —
 /// the content is already hidden either way, and an error here would tell the
@@ -492,8 +511,9 @@ pub async fn act(
     let prior = capture_prior(&db, &action, &body);
     apply(&db, actor, &action, &body)?;
 
-    let undoable = inverse(&action, &body, &prior).is_some();
-    record(&db, actor, &action, &body, &prior, undoable);
+    let args = loggable(&body);
+    let undoable = inverse(&action, &args, &prior).is_some();
+    record(&db, actor, &action, &args, &prior, undoable);
     Ok(Json(json!({ "ok": true })))
 }
 

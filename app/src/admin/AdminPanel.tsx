@@ -121,7 +121,9 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
     if (!u.handle) return;
     // Generated rather than typed: an admin inventing a password on the spot
     // picks a weak one, and this is only ever a temporary credential.
-    const temp = `reset-${Math.random().toString(36).slice(2, 10)}`;
+    // crypto, not Math.random: this is a real password until they change it,
+    // and Math.random is predictable by design.
+    const temp = `reset-${Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => b.toString(16).padStart(2, '0')).join('')}`;
     setBusy(`pw-${u.id}`);
     setError('');
     setMinted('');

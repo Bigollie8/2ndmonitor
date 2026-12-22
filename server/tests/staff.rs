@@ -584,6 +584,9 @@ async fn a_password_reset_is_recorded_but_marked_unreversible() {
     let (_, log) = call(&app, "GET", "/admin/audit", Some(ADMIN), None).await;
     let entry = log["entries"].as_array().unwrap().iter()
         .find(|e| e["action"] == "set-password").unwrap();
+    // Every moderator can read this log, so the password must not be in it.
+    assert!(!log.to_string().contains("temporary123"), "{log}");
+    assert_eq!(entry["args"]["handle"], "logged2", "who it was done to still is");
     // Storing the old hash to enable an undo would mean keeping a way back
     // into somebody's account long after the reset.
     assert_eq!(entry["undoable"], false);
