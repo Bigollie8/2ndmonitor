@@ -148,6 +148,7 @@ pub fn run() {
             nowplaying::media_toggle,
             nowplaying::media_next,
             nowplaying::media_previous,
+            nowplaying::media_seek,
             discord::discord_connect,
             discord::discord_cancel_connect,
             discord::discord_disconnect,

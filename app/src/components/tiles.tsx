@@ -2,7 +2,10 @@ import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
 import { playbackPosition } from '../state/playbackProgress';
+import { playerLayout } from '../state/playerLayout';
 import { PlaybackProgress } from './playback-progress';
+import { ArtBackdrop } from './art-backdrop';
+import { FadeLayers } from './SkyScene';
 import { getVizMaxFps } from './viz';
 import React, { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
@@ -172,7 +175,7 @@ export function SpotifyTile({ density, accent, accent2, track, playback, sourceA
           {tab === 'now' && (
             <SpotifyNowView
               accent={accent} accent2={accent2} track={track}
-              playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef}
+              playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef} withLyrics
             />
           )}
           {tab === 'lyrics' && <SpotifyLyricsView accent={accent} track={track} playback={playback} />}
@@ -358,11 +361,13 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
  *  footer variant — "music controller should always be visible on tabs".
  *  GSMTC-backed, so it works for every media source the tile supports, not
  *  just Spotify. */
-function MediaTransportRow({ playback, compact, bare }: {
+function MediaTransportRow({ playback, compact, bare, playOnly }: {
   playback?: Playback | null;
   compact?: boolean;
   /** Inline in the sideways player: full-size play button, no row padding. */
   bare?: boolean;
+  /** Just play/pause, for a player too small for more. */
+  playOnly?: boolean;
 }) {
   const side = compact || bare ? 26 : 32;
   const main = compact ? 32 : bare ? 40 : 44;
@@ -372,14 +377,14 @@ function MediaTransportRow({ playback, compact, bare }: {
       padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
+      {!playOnly && <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>}
       <button
         title={playback?.playing ? 'Pause' : 'Play'}
         aria-label={playback?.playing ? 'Pause' : 'Play'}
         onClick={() => mediaControls.togglePlayPause()}
         style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
       >{playback?.playing ? '⏸' : '⏵'}</button>
-      <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      {!playOnly && <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>}
     </div>
   );
 }
@@ -401,17 +406,29 @@ export function useElementSize() {
   return [ref, size] as const;
 }
 
-/** Below this body height the stacked player squeezes its artwork to a sliver
- *  and pushes the play button out of view, so it turns sideways instead. */
-const PLAYER_STACKED_MIN_H = 260;
+/** Cover art that cross-fades when the song changes. Fills its parent. */
+function Artwork({ cover }: { cover: string }) {
+  return <FadeLayers background={cover} ms={400} animation="art-in" style={{ borderRadius: 'inherit' }} />;
+}
 
-function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef }: {
+const ellipsis: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+
+function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef, withLyrics = false }: {
   accent: string; accent2: string; track: Track | null;
   playback?: Playback | null;
   sourceKind: MediaSourceKind;
   spectrumRef?: MutableRefObject<SpectrumState>;
+  /** Show the lyrics beside the player when there is room for both. */
+  withLyrics?: boolean;
 }) {
   const [bodyRef, body] = useElementSize();
+  const layout = playerLayout(body.w, body.h);
+  const room = withLyrics && layout.kind === 'wide';
+  const lyricsState = lyricsViewState(useLyrics(room), trackKeyOf(track));
+  // Kept while the next song's lyrics load, so a skip does not re-lay the tile.
+  const hadLyrics = useRef(false);
+  const lyricsBeside = room && (lyricsState === 'found' || (lyricsState === 'loading' && hadLyrics.current));
+  useEffect(() => { hadLyrics.current = lyricsBeside; }, [lyricsBeside]);
   const fill: React.CSSProperties = { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' };
   if (!track) {
     return (
@@ -428,65 +445,117 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
       </div>
     );
   }
-  const sideways = body.h > 0 && body.h < PLAYER_STACKED_MIN_H;
+  // A new key replays the slide on every song.
+  const titleKey = `${track.title}\n${track.artist}`;
+  const slide = { animation: 'title-in 300ms ease' };
+
+  if (layout.kind === 'mini') {
+    return (
+      <div ref={bodyRef} style={{ ...fill, position: 'relative', isolation: 'isolate' }}>
+        <div style={{ position: 'absolute', inset: 0, zIndex: -1, opacity: 0.45 }}><Artwork cover={track.cover} /></div>
+        <div style={{ position: 'absolute', inset: 0, zIndex: -1, background: 'rgba(8,9,12,0.5)' }} />
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 var(--tile-pad)' }}>
+          <div data-ambient key={titleKey} style={{ flex: 1, minWidth: 0, ...slide }}>
+            <div title={track.title} style={{ fontSize: 13, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.8)', ...ellipsis }}>{track.artist}</div>
+          </div>
+          <MediaTransportRow playback={playback} bare playOnly={body.w < 260} />
+        </div>
+      </div>
+    );
+  }
+
+  const art = (size: React.CSSProperties) => (
+    <div style={{
+      aspectRatio: '1 / 1',
+      borderRadius: 12,
+      boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
+      position: 'relative', overflow: 'hidden', ...size,
+    }}>
+      <Artwork cover={track.cover} />
+      {!track.cover.startsWith('center') && (
+        <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
+      )}
+    </div>
+  );
+  const info = (
+    <div data-ambient key={titleKey} style={{ padding: '0 var(--tile-pad)', flexShrink: 0, textAlign: 'center', ...slide }}>
+      <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+      <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
+      {track.album && (
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, ...ellipsis }}>{track.album}</div>
+      )}
+    </div>
+  );
+  const progress = (
+    <div style={{ padding: '10px var(--tile-pad) 6px', flexShrink: 0 }}>
+      <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="stacked" />
+    </div>
+  );
+  const extras = <>
+    {/* Spotify Web API volume — only meaningful when Spotify is the source.
+     *  For Apple Music / browser playback / etc. the user adjusts volume
+     *  through the system mixer (or the audio mixer tile). */}
+    {sourceKind === 'spotify' && layout.volume && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
+    {/* Mini reactive visualizer */}
+    {spectrumRef && layout.meter && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+  </>;
+  const column = <>
+    {/* Big album art */}
+    <div style={{
+      flex: '1 1 auto',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
+    }}>
+      {art({ height: '100%', maxHeight: Math.min(230, body.w - 24) })}
+    </div>
+    {info}
+    {progress}
+    <MediaTransportRow playback={playback} />
+    {extras}
+  </>;
+
   return (
-    <div ref={bodyRef} style={fill}>
-      {sideways && (
+    <div ref={bodyRef} style={{ ...fill, position: 'relative', isolation: 'isolate' }}>
+      {/* Faint enough that muted text stays readable over a white cover. */}
+      <ArtBackdrop cover={track.cover} style={{ zIndex: -1, mixBlendMode: 'normal', opacity: 0.16 }} />
+      {layout.kind === 'row' && <>
         <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px var(--tile-pad) 0' }}>
           {body.w >= 320 && (
-            <div style={{
-              width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0,
-              background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
-            }} />
+            <div style={{ width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0, position: 'relative' }}>
+              <Artwork cover={track.cover} />
+            </div>
           )}
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+          <div data-ambient key={titleKey} style={{ flex: 1, minWidth: 0, ...slide }}>
+            <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
           </div>
           <MediaTransportRow playback={playback} bare />
         </div>
-      )}
-      {!sideways && <>
-      {/* Big album art */}
-      <div style={{
-        flex: '1 1 auto',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
-      }}>
-        <div style={{
-          aspectRatio: '1 / 1',
-          maxWidth: 'min(100%, 230px)', maxHeight: '100%', width: '100%',
-          borderRadius: 12,
-          background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
-          boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
-          position: 'relative', overflow: 'hidden',
-        }}>
-          {!track.cover.startsWith('center') && (
-            <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
-          )}
-        </div>
-      </div>
-      {/* Track info */}
-      <div style={{ padding: '0 var(--tile-pad)', flexShrink: 0, textAlign: 'center' }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-        <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
-        {track.album && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
-        )}
-      </div>
+        {progress}
+        {extras}
       </>}
-      {/* Progress + time */}
-      <div style={{ padding: '10px var(--tile-pad) 6px', flexShrink: 0 }}>
-        <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="stacked" />
-      </div>
-      {/* Controls */}
-      {!sideways && <MediaTransportRow playback={playback} />}
-      {/* Spotify Web API volume — only meaningful when Spotify is the source.
-       *  For Apple Music / browser playback / etc. the user adjusts volume
-       *  through the system mixer (or the audio mixer tile). */}
-      {sourceKind === 'spotify' && (!sideways || body.h >= 150) && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
-      {/* Mini reactive visualizer */}
-      {spectrumRef && (!sideways || body.h >= 190) && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+      {layout.kind === 'stacked' && column}
+      {layout.kind === 'wide' && (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {lyricsBeside ? <>
+            <div style={{ width: '42%', maxWidth: 380, display: 'flex', flexDirection: 'column', minHeight: 0 }}>{column}</div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--hairline, rgba(255,255,255,0.06))' }}>
+              <SpotifyLyricsView accent={accent} track={track} playback={playback} />
+            </div>
+          </> : <>
+            <div style={{ flex: '0 1 auto', maxWidth: '50%', padding: 'var(--tile-pad)', display: 'flex', alignItems: 'center' }}>
+              {art({ width: Math.min(body.h - 32, body.w * 0.5 - 32) })}
+            </div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              {info}
+              {progress}
+              <MediaTransportRow playback={playback} />
+              {extras}
+            </div>
+          </>}
+        </div>
+      )}
     </div>
   );
 }

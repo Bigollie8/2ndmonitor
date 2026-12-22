@@ -81,6 +81,7 @@ commands.allow = [
   "media_toggle",
   "media_next",
   "media_previous",
+  "media_seek",
 
   # discord / discord_rpc (src/state/tauri.ts).
   "discord_connect",

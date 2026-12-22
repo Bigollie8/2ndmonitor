@@ -71,6 +71,7 @@ const RELAYED: &[(&str, Class)] = &[
     ("media_toggle", Class::Control),
     ("media_next", Class::Control),
     ("media_previous", Class::Control),
+    ("media_seek", Class::Control),
     // discord
     ("discord_status", Class::View),
     ("discord_get_client_id", Class::View),

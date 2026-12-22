@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
-import { deriveNextPlayback, nextArt, tickSignature, type HeldArt } from './playbackDerive';
+import { deriveNextPlayback, nextArt, settleSeek, tickSignature, type HeldArt, type SeekHold } from './playbackDerive';
 import { wakeFrameLoops } from './frameLoop';
 import { UNKNOWN_ARTIST } from './lyrics';
 import { pollHealth } from './pollHealth';
@@ -136,6 +136,8 @@ interface NowPlayingPayload {
   playing: boolean;
   position: number;
   duration: number;
+  /** Absent from an older PC side. */
+  can_seek?: boolean;
   /** Pass to `nowplaying_art` for the image. Null when there is no cover, or
    *  not yet (`art_pending`). */
   art_id: string | null;
@@ -153,6 +155,8 @@ export interface Playback {
   playing: boolean;
   /** performance.now() timestamp when positionAtSync was set, for local tick interpolation. */
   syncedAt: number;
+  /** The player takes a new position (mediaControls.seek). */
+  canSeek?: boolean;
 }
 
 // Five accent palettes the GSMTC hash maps into. Used as
@@ -278,6 +282,9 @@ export interface NowPlayingState {
   sourceAppId: string;
 }
 
+/** Told about a seek before the player is; each returns how to undo it. */
+const seekListeners = new Set<(position: number) => () => void>();
+
 /**
  * Returns the currently-playing track AND timeline data from Windows GSMTC.
  * Both fields are null when nothing is playing / not in Tauri.
@@ -333,7 +340,34 @@ export function useNowPlaying(): NowPlayingState {
         .finally(() => { if (fetchingArt === id) fetchingArt = null; });
     };
 
-    const onTick = (p: NowPlayingPayload) => {
+    let hold: SeekHold | null = null;
+    let heldTrack = '';
+    let currentTrack = '';
+    // Move the bar at once; the returned function puts it back if the player refuses.
+    const onSeek = (position: number) => {
+      const at = performance.now();
+      hold = { position, at };
+      heldTrack = currentTrack;
+      let before: Playback | null = null;
+      setState((prev) => {
+        if (!prev.playback) return prev;
+        before = prev.playback;
+        return { ...prev, playback: { ...prev.playback, positionAtSync: position, syncedAt: at } };
+      });
+      return () => {
+        hold = null;
+        // Unless a tick has re-anchored it since.
+        setState((prev) => (before && prev.playback?.syncedAt === at ? { ...prev, playback: before } : prev));
+      };
+    };
+    seekListeners.add(onSeek);
+
+    const onTick = (raw: NowPlayingPayload) => {
+        currentTrack = `${raw.title}\n${raw.artist}`;
+        if (currentTrack !== heldTrack) hold = null;
+        const settled = settleSeek(raw, hold, performance.now());
+        hold = settled.hold;
+        const p = settled.tick;
         const art = nextArt(held, p);
         held = art.held;
         wantedArt = p.art_id;
@@ -400,6 +434,7 @@ export function useNowPlaying(): NowPlayingState {
 
     return () => {
       cancelled = true;
+      seekListeners.delete(onSeek);
       cleanup?.();
     };
   }, []);
@@ -570,6 +605,18 @@ export const mediaControls = {
   togglePlayPause: () => invokeMedia('media_toggle'),
   next: () => invokeMedia('media_next'),
   previous: () => invokeMedia('media_previous'),
+  /** Jump to `position` seconds in the current track. */
+  seek: async (position: number): Promise<void> => {
+    const undo = [...seekListeners].map((moveBar) => moveBar(position));
+    if (!isTauri) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('media_seek', { position });
+    } catch (err) {
+      console.error('media_seek failed', err);
+      for (const putBack of undo) putBack();
+    }
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
