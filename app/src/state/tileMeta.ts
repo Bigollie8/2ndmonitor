@@ -31,6 +31,8 @@ export interface TileMeta {
   category: TileCategory;
   /** Requires an API key / token before it shows anything useful. */
   needsKey?: boolean;
+  /** Needs a choice (a station, a channel) before it shows anything. */
+  needsConfig?: boolean;
   /** Ties to an external account (OAuth-style) rather than a pasted key. */
   account?: boolean;
 }
@@ -57,8 +59,8 @@ export const TILE_META: Record<BuiltinTileType, TileMeta> = {
   airQuality: { icon: '▒', label: 'Air quality', description: 'AQI, UV index, PM2.5/PM10 for your saved location', multiInstance: false, category: 'weather' },
   stocks: { icon: '▲', label: 'Stock ticker', description: 'Live quotes for your watchlist (configurable)', multiInstance: true, category: 'productivity' },
   news: { icon: '¶', label: 'News ticker', description: 'BBC + Guardian headlines by category — no API key', multiInstance: true, category: 'productivity' },
-  tides: { icon: '≈', label: 'Tide chart', description: 'Next high/low tides from NOAA station', multiInstance: false, category: 'weather' },
-  streamChat: { icon: '◱', label: 'Stream chat', description: 'Live Twitch chat scroll for any channel', multiInstance: true, category: 'integrations' },
+  tides: { icon: '≈', label: 'Tide chart', description: 'Next high and low tides, US coasts only (NOAA)', multiInstance: false, category: 'weather', needsConfig: true },
+  streamChat: { icon: '◱', label: 'Stream chat', description: 'Live Twitch chat scroll for any channel', multiInstance: true, category: 'integrations', needsConfig: true },
   homeAssistant: { icon: '⌂', label: 'Smart home', description: 'Home Assistant entities — toggle, status', multiInstance: false, category: 'integrations', needsKey: true },
   scratchpad: { icon: '✎', label: 'Scratchpad', description: 'Free-form notes that persist per tile', multiInstance: true, category: 'productivity' },
   onThisDay: { icon: '◴', label: 'On this day', description: 'Wikipedia events / births / deaths from history', multiInstance: false, category: 'ambient' },
@@ -71,7 +73,7 @@ export const TILE_META: Record<BuiltinTileType, TileMeta> = {
   docker: { icon: '◫', label: 'Docker', description: 'Local container list + running state', multiInstance: false, category: 'system' },
   energy: { icon: '⌁', label: 'Energy', description: 'Solar production + grid consumption from HA', multiInstance: false, category: 'system', needsKey: true },
   dateTime: { icon: '◔', label: 'Date & time', description: 'Large clock with a full date line, optional seconds', multiInstance: true, category: 'productivity' },
-  gold: { icon: '◉', label: 'Gold price', description: '24K spot gold, live — USD per gram and per troy ounce', multiInstance: false, category: 'productivity' },
+  gold: { icon: '◉', label: 'Gold price', description: 'Gold futures, live — USD per gram and per troy ounce', multiInstance: false, category: 'productivity' },
   lawsOfPower: { icon: '♟', label: '48 Laws of Power', description: 'One concisely-worded law at a time, rotating through the day', multiInstance: false, category: 'productivity' },
   pet: { icon: '◕', label: 'Pet', description: 'A small virtual companion — feed, play, and pet it through the day', multiInstance: false, category: 'ambient' },
 };

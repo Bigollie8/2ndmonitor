@@ -104,11 +104,17 @@ commands.allow = [
   "crash_log_path",
   "log_frontend_error",
   "fetch_tide_predictions",
+  "fetch_tide_stations_near",
   "fetch_aircraft_states",
 
   # foreground / docker (src/state/{foreground,docker}.ts).
   "foreground_get",
   "docker_list_containers",
+
+  # home_assistant — Smart home + Energy tiles (src/state/homeAssistant.ts).
+  "ha_states",
+  "ha_entities",
+  "ha_call_service",
 
   # spotify (src/state/tauri.ts).
   "spotify_status",
@@ -140,6 +146,11 @@ commands.allow = [
   "set_weather_location",
   # Replays the last forecast to a webview that attached after the emit.
   "weather_current",
+  # Retry button and network-back signal of the forecast tile.
+  "weather_refetch",
+  # Same replay for lyrics, and the Retry button (src/state/lyrics.ts).
+  "lyrics_current",
+  "lyrics_retry",
   "set_audio_emit_hz",
   "eq_status",
   "eq_apply",

@@ -14,6 +14,7 @@ import {
   type RadarSpeed,
 } from '../state/rainviewer';
 import { usePoll } from '../state/usePoll';
+import { TileError } from './tileStates';
 import { formatClock } from '../state/dateTime';
 import type { Density, WeatherLocation } from '../types';
 
@@ -47,7 +48,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
 
   // Manifest fetch: on mount + every 5 minutes. Returns null on failure —
   // throw so usePoll backs off and keeps the last good manifest visible.
-  const { data: manifest } = usePoll(
+  const poll = usePoll(
     async () => {
       const m = await fetchRainViewerManifest();
       if (m == null) throw new Error('fetch failed');
@@ -57,6 +58,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
     [],
     'Radar',
   );
+  const manifest = poll.data;
 
   /** The configured loop window of past frames, oldest → newest. */
   const frames: RainViewerFrame[] = useMemo(
@@ -163,7 +165,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
   );
 
   return (
-    <HFTile title="Weather radar" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Weather radar" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -195,7 +197,9 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
               fontSize: 11, color: 'rgba(255,255,255,0.55)',
               pointerEvents: 'none',
             }}>
-              Loading radar…
+              {poll.error
+                ? <TileError line="Can't reach the radar service." onRetry={poll.refresh} />
+                : 'Loading radar…'}
             </div>
           )}
           {manifest && !hasFrames && (

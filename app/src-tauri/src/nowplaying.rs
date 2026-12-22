@@ -467,26 +467,24 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
 
             // Track-change signal for the lyrics worker.
             if np.has_session {
-                let key = format!("{}\0{}\0{}", np.artist, np.title, np.album);
+                // Duration included: it can settle a poll or two after the title,
+                // and lyrics are matched on it.
+                let key = format!("{}\0{}\0{}\0{:.0}", np.artist, np.title, np.album, np.duration);
                 if last_track_key.as_deref() != Some(key.as_str()) {
                     last_track_key = Some(key);
-                    if let Some(tx) = crate::lyrics::track_sender() {
-                        let _ = tx.send(crate::lyrics::TrackInfo {
-                            title: np.title.clone(),
-                            artist: np.artist.clone(),
-                            album: np.album.clone(),
-                            duration_secs: np.duration,
-                        });
-                    }
+                    crate::lyrics::track_changed(crate::lyrics::TrackInfo {
+                        title: np.title.clone(),
+                        artist: np.artist.clone(),
+                        album: np.album.clone(),
+                        duration_secs: np.duration,
+                    });
                 }
             } else if last_track_key.is_some() {
                 last_track_key = None;
-                if let Some(tx) = crate::lyrics::track_sender() {
-                    let _ = tx.send(crate::lyrics::TrackInfo {
-                        title: String::new(), artist: String::new(),
-                        album: String::new(), duration_secs: 0.0,
-                    });
-                }
+                crate::lyrics::track_changed(crate::lyrics::TrackInfo {
+                    title: String::new(), artist: String::new(),
+                    album: String::new(), duration_secs: 0.0,
+                });
             }
 
             *CURRENT.lock() = np.clone();

@@ -1718,11 +1718,6 @@ export default function App() {
 
   const needsCity = isPlaceholderLocation(t.weatherLocation);
   const pickCity = useCallback((loc: WeatherLocation) => setTweak('weatherLocation', loc), [setTweak]);
-  // Pushing the same city again is what makes the Rust poller fetch now.
-  const retryForecast = useCallback(() => {
-    void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
-      pushLocationToRust(liveTweaksRef.current.weatherLocation));
-  }, []);
 
   const renderTile = (instance: TileInstance) => {
     // Hydration first: the saved city must not flash as missing at launch.
@@ -1743,7 +1738,7 @@ export default function App() {
       case 'musicQueue':
         return <MusicQueueTile density={t.density} accent={accent} playback={livePlayback} sourceAppId={liveSourceAppId} />;
       case 'musicLyrics':
-        return <MusicLyricsTile density={t.density} accent={accent} playback={livePlayback} sourceAppId={liveSourceAppId} />;
+        return <MusicLyricsTile density={t.density} accent={accent} liveTrack={livePlaying} playback={livePlayback} sourceAppId={liveSourceAppId} />;
       case 'claude':
         return <ClaudeCodeTile density={t.density} accent={accent} />;
       case 'mixer':
@@ -1763,7 +1758,7 @@ export default function App() {
       case 'sysmon':
         return <SysMonTile density={t.density} accent={accent} accent2={accent2} tempUnit={tempUnit} />;
       case 'clock':
-        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} needsCity={needsCity && tweaksHydrated} onPickCity={isPhone ? undefined : pickCity} onRetry={isPhone ? undefined : retryForecast} />;
+        return <NowAndForecastTile density={t.density} accent={accent} accent2={accent2} streamer={t.streamerMode} hour12={hour12} tempUnit={tempUnit} windUnit={windUnit} needsCity={needsCity && tweaksHydrated} onPickCity={isPhone ? undefined : pickCity} />;
       case 'viz':
         return (
           <VizHero
@@ -1928,6 +1923,7 @@ export default function App() {
             density={t.density}
             accent={accent}
             editing={editMode}
+            location={displayLocation}
             config={instance.config as Record<string, unknown> | undefined}
             setConfig={configSetterFor(instance.instanceId)}
             streamer={t.streamerMode}

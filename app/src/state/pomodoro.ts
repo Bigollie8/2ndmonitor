@@ -66,9 +66,4 @@ export function nextPhase(state: PomodoroState, settings: PomodoroSettings): { p
   return { phase: 'focus', cycleIndex: state.cycleIndex };
 }
 
-export function todayDateString(now: number): string {
-  const d = new Date(now);
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
-}
+export { localDay as todayDateString } from './clock';

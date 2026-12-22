@@ -2,14 +2,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { HFTile } from './tiles';
 import {
   type TidePredictions,
+  type TideStation,
+  type TidesConfig,
   fetchTidePredictions,
+  fetchTideStationsNear,
+  formatTideHeight,
   parseNoaaTime,
   parseTidesConfig,
+  tideErrorLine,
 } from '../state/tides';
 import { usePoll } from '../state/usePoll';
 import { formatClock } from '../state/dateTime';
-import type { Density } from '../types';
+import type { Density, WeatherLocation } from '../types';
 import { redactLocation } from '../state/streamer';
+import { TileBody, TileEmpty, TileError, TileNeedsSetup, TileSkeleton } from './tileStates';
 
 const REFRESH_MS = 30 * 60 * 1000; // tides are predicted, not live — half-hour refresh is plenty
 
@@ -17,6 +23,8 @@ export interface TidesTileProps {
   density: Density;
   accent: string;
   editing: boolean;
+  /** Saved place, for finding nearby stations. */
+  location: WeatherLocation;
   config: Record<string, unknown> | undefined;
   setConfig: (next: Record<string, unknown>) => void;
   /** Streamer mode (0.7.1 §2): masks the NOAA station label/id. */
@@ -24,11 +32,13 @@ export interface TidesTileProps {
   hour12: boolean;
 }
 
-function TidesTileImpl({ density, accent, editing, config, setConfig, streamer = false, hour12 }: TidesTileProps) {
+function TidesTileImpl({ density, accent, editing, location, config, setConfig, streamer = false, hour12 }: TidesTileProps) {
   const parsed = useMemo(() => parseTidesConfig(config), [config]);
   const [now, setNow] = useState<number>(() => Date.now());
 
-  const { data, error } = usePoll<TidePredictions | null>(
+  const [setupOpen, setSetupOpen] = useState(false);
+
+  const poll = usePoll<TidePredictions | null>(
     async () => {
       if (!parsed.stationId) return null;
       const next = await fetchTidePredictions(parsed.stationId);
@@ -43,6 +53,7 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
     'Tides',
     !parsed.stationId,
   );
+  const { data } = poll;
 
   // Tick "now" every minute so the next-tide countdown stays current.
   useEffect(() => {
@@ -60,6 +71,8 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
       .slice(0, 4);
   }, [data, now]);
 
+  const showSetup = setupOpen || (editing && !parsed.stationId);
+
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
@@ -70,35 +83,43 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
   );
 
   return (
-    <HFTile title="Tides" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile
+      title="Tides" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}
+      source={{ id: poll.healthId, staleAfterMs: 12 * 60 * 60 * 1000 }} // predictions, good for a day or more
+      onSettings={parsed.stationId ? () => setSetupOpen((v) => !v) : undefined}
+    >
       <div style={{
         position: 'absolute', inset: 0, padding: 10,
         display: 'flex', flexDirection: 'column', gap: 6,
         overflow: 'hidden',
       }}>
-        {!parsed.stationId && (
-          <UnconfiguredPanel
-            editing={editing}
+        {!showSetup && !parsed.stationId && (
+          <TileNeedsSetup
             accent={accent}
-            streamer={streamer}
-            onSave={(stationId, stationLabel) => setConfig({ stationId, stationLabel } as unknown as Record<string, unknown>)}
+            line="High and low tides for US coasts, from NOAA."
+            buttonLabel="Choose a station →"
+            onSetup={() => setSetupOpen(true)}
           />
         )}
-        {parsed.stationId && error && (
-          <div style={{
-            color: '#fca5a5', fontSize: 11, padding: 8,
-            background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
-            borderRadius: 5,
-          }}>
-            {streamer ? 'Request failed' : error}
-          </div>
+        {showSetup && (
+          <SetupPanel
+            accent={accent}
+            streamer={streamer}
+            location={location}
+            config={parsed}
+            onSave={(next) => { setConfig({ ...(config ?? {}), ...next }); setSetupOpen(false); }}
+            onUnit={(unit) => setConfig({ ...(config ?? {}), unit })}
+            onCancel={setupOpen ? () => setSetupOpen(false) : undefined}
+          />
         )}
-        {parsed.stationId && data && !error && upcoming.length === 0 && (
-          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 8 }}>
-            Loading predictions…
-          </div>
-        )}
-        {parsed.stationId && upcoming.length > 0 && (
+        {!showSetup && parsed.stationId && (
+          <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+          <TileBody
+            poll={poll}
+            errorLine={streamer ? 'The tides could not be fetched.' : tideErrorLine(poll.error)}
+            isEmpty={upcoming.length === 0}
+            empty={<TileEmpty icon="≈" line="No upcoming tides listed for this station." />}
+          >
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
             {upcoming.map((e, i) => {
               const dtMin = Math.round((e.ts - now) / 60000);
@@ -117,7 +138,7 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
                   <span style={{
                     color: 'rgba(255,255,255,0.7)',
                     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-                  }}>{e.v.toFixed(1)} ft</span>
+                  }}>{formatTideHeight(e.v, parsed.unit)}</span>
                   <span style={{
                     color: 'rgba(255,255,255,0.4)', minWidth: 50, textAlign: 'right',
                     fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -126,10 +147,12 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
               );
             })}
           </div>
+          </TileBody>
+          </div>
         )}
-        {parsed.stationId && editing && (
+        {parsed.stationId && editing && !showSetup && (
           <button
-            onClick={() => setConfig({ stationId: '', stationLabel: '' } as unknown as Record<string, unknown>)}
+            onClick={() => setSetupOpen(true)}
             style={{
               padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
               background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
@@ -143,83 +166,103 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
   );
 }
 
-function UnconfiguredPanel({
-  editing, accent, streamer, onSave,
-}: { editing: boolean; accent: string; streamer: boolean; onSave: (id: string, label: string) => void }) {
+function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCancel }: {
+  accent: string;
+  streamer: boolean;
+  location: WeatherLocation;
+  config: TidesConfig;
+  onSave: (next: Pick<TidesConfig, 'stationId' | 'stationLabel'>) => void;
+  onUnit: (unit: TidesConfig['unit']) => void;
+  onCancel?: () => void;
+}) {
+  const [near, setNear] = useState<TideStation[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [id, setId] = useState('');
-  const [label, setLabel] = useState('');
-  return (
-    <div style={{
-      flex: 1, minHeight: 0, padding: 10,
-      display: 'flex', flexDirection: 'column', gap: 8, justifyContent: 'center',
-    }}>
-      <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', lineHeight: 1.5 }}>
-        Tides need a NOAA station ID. Find one at{' '}
-        <span style={{ color: accent, fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
-          tidesandcurrents.noaa.gov
-        </span>
-        {' '}— pick a station near a coast.
-      </div>
-      {editing ? (
-        streamer ? (
-          <>
-            <input
-              value={id}
-              readOnly
-              disabled
-              placeholder="Station ID (e.g. 8443970)"
-              maxLength={16}
-              style={inputStyle}
-            />
-            <input
-              value={label}
-              readOnly
-              disabled
-              placeholder="Display name (optional)"
-              maxLength={64}
-              style={inputStyle}
-            />
-            <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
-              Turn off streamer mode to configure the station.
-            </div>
-          </>
-        ) : (
-          <>
-            <input
-              value={id}
-              onChange={(e) => setId(e.target.value)}
-              placeholder="Station ID (e.g. 8443970)"
-              maxLength={16}
-              style={inputStyle}
-            />
-            <input
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="Display name (optional)"
-              maxLength={64}
-              style={inputStyle}
-            />
-            <button
-              onClick={() => { if (id.trim()) onSave(id.trim(), label.trim()); }}
-              disabled={!id.trim()}
-              style={{
-                padding: '7px 12px', fontSize: 11, fontWeight: 700,
-                background: id.trim() ? accent : 'rgba(255,255,255,0.06)',
-                color: id.trim() ? '#000' : 'rgba(255,255,255,0.4)',
-                border: 'none', borderRadius: 5,
-                cursor: id.trim() ? 'pointer' : 'not-allowed',
-              }}
-            >Save station</button>
-          </>
-        )
-      ) : (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
-          Enter edit mode to configure.
+
+  useEffect(() => {
+    if (streamer) return;
+    let cancelled = false;
+    setFailed(false);
+    fetchTideStationsNear(location.lat, location.lon)
+      .then((list) => { if (!cancelled) setNear(list); })
+      .catch((err) => { console.warn('tide stations failed', err); if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; };
+  }, [streamer, location.lat, location.lon, attempt]);
+
+  // Station names give the viewer's whereabouts away.
+  if (streamer) {
+    return (
+      <>
+        <div style={{ flex: 1, position: 'relative' }}>
+          <TileEmpty icon="≈" line="Turn off streamer mode to choose a station." />
         </div>
-      )}
-    </div>
+        {onCancel && <button onClick={onCancel} style={{ ...smallBtnStyle, alignSelf: 'flex-start' }}>back</button>}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div style={{ flex: 1, minHeight: 60, position: 'relative', overflowY: 'auto' }}>
+        {!near && !failed && <TileSkeleton rows={4} />}
+        {failed && <TileError line="Can't reach NOAA for the station list." onRetry={() => setAttempt((n) => n + 1)} />}
+        {near?.length === 0 && (
+          <TileEmpty icon="≈" line="No US tide stations near your saved location. NOAA covers US coasts only." />
+        )}
+        {near?.map((s) => {
+          const on = s.id === config.stationId;
+          return (
+            <button
+              key={s.id}
+              onClick={() => onSave({ stationId: s.id, stationLabel: s.name })}
+              aria-pressed={on}
+              style={{
+                display: 'flex', alignItems: 'baseline', gap: 8, width: '100%', textAlign: 'left',
+                padding: '5px 6px', fontSize: 11, borderRadius: 4, cursor: 'pointer', border: 'none',
+                background: on ? `${accent}18` : 'transparent', color: on ? accent : 'rgba(255,255,255,0.8)',
+              }}
+            >
+              <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+              <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+                {Math.round(s.distance_km)} km
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div style={{ display: 'flex', gap: 6, flexShrink: 0, alignItems: 'center' }}>
+        {onCancel && <button onClick={onCancel} style={smallBtnStyle}>back</button>}
+        {(['ft', 'm'] as const).map((u) => (
+          <button
+            key={u}
+            onClick={() => onUnit(u)}
+            aria-pressed={config.unit === u}
+            style={{ ...smallBtnStyle, color: config.unit === u ? accent : smallBtnStyle.color }}
+          >{u}</button>
+        ))}
+        <input
+          value={id}
+          onChange={(e) => setId(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && id.trim()) onSave({ stationId: id.trim(), stationLabel: '' }); }}
+          placeholder="or a station ID"
+          aria-label="NOAA station ID"
+          maxLength={16}
+          style={{ ...inputStyle, flex: 1, minWidth: 0, padding: '4px 8px', fontSize: 10 }}
+        />
+        {id.trim() && (
+          <button onClick={() => onSave({ stationId: id.trim(), stationLabel: '' })} style={{ ...smallBtnStyle, color: accent }}>use</button>
+        )}
+      </div>
+    </>
   );
 }
+
+const smallBtnStyle: React.CSSProperties = {
+  padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4, flexShrink: 0,
+  background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
+  border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
+};
 
 const inputStyle: React.CSSProperties = {
   fontSize: 11, padding: '6px 10px', borderRadius: 4,

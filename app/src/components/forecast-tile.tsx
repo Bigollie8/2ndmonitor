@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
 import type { Density } from '../types';
+import { RetryButton } from './tileStates';
 import { type Weather, useWeather } from '../state/tauri';
-import { pollHealth } from '../state/pollHealth';
-import { weatherView, WEATHER_POLL_MS } from '../state/weatherView';
+import { weatherView } from '../state/weatherView';
 import { CityPrompt } from './CityPrompt';
 import type { WeatherLocation } from '../types';
 import { redactLocation } from '../state/streamer';
@@ -11,14 +11,12 @@ import { formatClockParts, formatHourLabel } from '../state/dateTime';
 import { formatTemp, type TempUnit, formatWind, type WindUnit } from '../state/units';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 
-function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity, onRetry }: {
+function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity }: {
   density: Density; accent: string; accent2: string; streamer?: boolean;
   /** No city chosen yet — ask for one instead of loading forever. */
   needsCity: boolean;
   /** Absent on the phone, where the forecast is for the PC's city. */
   onPickCity?: (loc: WeatherLocation) => void;
-  /** Fetches again now. Absent on the phone. */
-  onRetry?: () => void;
   /** Resolved platform clock format (0.7.2 §3) — resolveHour12 in App. */
   hour12: boolean;
   /** Resolved platform temperature unit — resolveTempUnit in App. */
@@ -26,20 +24,9 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
   /** Resolved platform wind-speed unit (0.8.1) — resolveWindUnit in App. */
   windUnit: WindUnit;
 }) {
-  const { weather, failures } = useWeather();
-  const failed = failures > 0;
+  const poll = useWeather(needsCity);
+  const weather = poll.data;
   const asking = !weather && needsCity;
-  const fetchedAt = weather?.fetched_at_ms ?? null;
-  // The forecast is polled in Rust, not through usePoll, so it reports itself
-  // to Settings → Data status.
-  useEffect(() => {
-    pollHealth.put({
-      id: 'forecast', label: 'Weather forecast', intervalMs: WEATHER_POLL_MS,
-      updatedAt: fetchedAt, failed, pending: false, needsSetup: asking,
-      retry: () => { if (onRetry && !asking) { pollHealth.patch('forecast', { pending: true }); onRetry(); } },
-    });
-    return () => pollHealth.remove('forecast');
-  }, [fetchedAt, failures, asking, onRetry]);
   // Phone card (src/phone/tileBox.tsx): stack time over conditions and let
   // the hourly strip scroll, instead of two big blocks colliding side by side.
   const box = useTileBox();
@@ -62,11 +49,11 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       density={density}
       headRight={
         <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
-          {view?.staleText && <span style={{ color: '#facc15' }}>{view.staleText} · </span>}
-          {weather ? redactLocation(weather.location, streamer) : ''}
+          {weather ? <span title={view?.staleText ?? undefined}>{redactLocation(weather.location, streamer)}</span> : ''}
         </span>
       }
       style={{ height: '100%' }}
+      source={{ id: poll.healthId }}
     >
       <div style={{
         position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
@@ -94,7 +81,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </div>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{asking ? '' : failed ? 'Forecast unavailable, retrying' : 'Loading forecast…'}</span>
+              asking ? null : <ForecastPending poll={poll} />
             )}
             {weather && (
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
@@ -170,7 +157,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>{asking ? '' : failed ? 'Forecast unavailable, retrying' : 'Loading forecast…'}</span>
+              asking ? null : <ForecastPending poll={poll} />
             )}
           </div>
         </div>
@@ -214,6 +201,17 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
         </div></>}
       </div>
     </HFTile>
+  );
+}
+
+/** Stands in for the conditions block; the clock beside it keeps working. */
+function ForecastPending({ poll }: { poll: { error: string | null; refresh: () => void } }) {
+  if (!poll.error) return <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, maxWidth: 170, textAlign: 'right' }}>
+      <span style={{ fontSize: 11, lineHeight: 1.4, color: '#fca5a5' }}>Can't reach the weather service.</span>
+      <RetryButton onRetry={poll.refresh} />
+    </div>
   );
 }
 

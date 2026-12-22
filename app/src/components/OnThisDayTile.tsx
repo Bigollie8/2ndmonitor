@@ -7,37 +7,41 @@ import {
   fetchOnThisDay,
 } from '../state/onThisDay';
 import { usePoll } from '../state/usePoll';
+import { useLocalDay } from '../state/clock';
+import { TileBody, TileEmpty } from './tileStates';
 import type { Density } from '../types';
 
 type Tab = 'events' | 'births' | 'deaths';
 const TAB_LABELS: Record<Tab, string> = { events: 'Events', births: 'Births', deaths: 'Deaths' };
 const TABS: Tab[] = ['events', 'births', 'deaths'];
 
-const REFRESH_MS = 6 * 60 * 60 * 1000; // 6h — date rolls naturally during the day
+const REFRESH_MS = 6 * 60 * 60 * 1000; // 6h; midnight refetches through the day dep
 
 function OnThisDayTileImpl({ density, accent }: { density: Density; accent: string }) {
   const [tab, setTab] = useState<Tab>('events');
-  const { data } = usePoll<OnThisDayPayload>(
+  const day = useLocalDay();
+  const poll = usePoll<OnThisDayPayload>(
     async () => {
-      const d = await fetchOnThisDay();
+      const d = await fetchOnThisDay(day);
       if (d == null) throw new Error('fetch failed');
       return d;
     },
     REFRESH_MS,
-    [],
+    [day],
     'On this day',
   );
+  const { data } = poll;
 
   const items: OnThisDayItem[] = data ? data[tab] : [];
   const headRight = (
     <span style={{
       fontSize: 10, color: 'rgba(255,255,255,0.45)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-    }}>{new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</span>
+    }}>{new Date(`${day}T12:00`).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</span>
   );
 
   return (
-    <HFTile title="On this day" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="On this day" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId, staleAfterMs: 24 * 60 * 60 * 1000 }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
@@ -65,19 +69,16 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
           })}
         </div>
         <div style={{
-          flex: 1, minHeight: 0, overflowY: 'auto',
+          flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto',
           padding: '6px 10px',
         }}>
-          {!data && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 8 }}>
-              Loading…
-            </div>
-          )}
-          {data && items.length === 0 && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 8 }}>
-              No items today.
-            </div>
-          )}
+          <TileBody
+            poll={poll}
+            skeletonRows={5}
+            errorLine="Can't reach Wikipedia."
+            isEmpty={items.length === 0}
+            empty={<TileEmpty icon="◴" line="Nothing listed for today." />}
+          >
           {items.map((it, i) => (
             <div
               key={i}
@@ -97,6 +98,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
               {it.text}
             </div>
           ))}
+          </TileBody>
         </div>
       </div>
     </HFTile>

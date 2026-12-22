@@ -28,7 +28,7 @@ export interface AircraftTileProps {
 }
 
 function AircraftTileImpl({ density, accent, location, config, setConfig, redacted = false }: AircraftTileProps) {
-  const { data, error, loading } = usePoll(
+  const { data, error, loading, healthId } = usePoll(
     async () => {
       const result = await fetchAircraftInBox(location.lat, location.lon, RADIUS_KM);
       // usePoll drives backoff off thrown errors; OpenSky rate-limit responses
@@ -40,6 +40,8 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
     AIRCRAFT_REFRESH_MS,
     [location.lat, location.lon],
     'Aircraft',
+    false,
+    { quota: true }, // OpenSky's daily allowance, see AIRCRAFT_REFRESH_MS
   );
   const planes = data ?? [];
   const errInfo = describeAircraftError(error);
@@ -98,7 +100,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
   );
 
   return (
-    <HFTile title="Aircraft overhead" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Aircraft overhead" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

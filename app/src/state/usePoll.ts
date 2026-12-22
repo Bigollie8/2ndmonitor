@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
-import { pollHealth } from './pollHealth';
+import { isRateLimited, pollHealth } from './pollHealth';
 import { startPollLoop } from './pollLoop';
 export { backoffDelay } from './pollLoop';
 
@@ -18,7 +18,9 @@ export interface PollState<T> {
  *  `let cancelled = false; setInterval(load, MS)` pattern with one that:
  *   - fetches immediately on mount and whenever `deps` change
  *   - keeps the last good `data` when a fetch throws, exposing `error`
- *   - backs off exponentially (up to 8x) on consecutive failures
+ *   - retries a failure soon, then less often (see backoffDelay), and at once
+ *     when the network comes back or the PC wakes; `options.quota` keeps the
+ *     long growing backoff for sources with a daily allowance
  *   - skips fetches while the document is hidden, catching up as soon as
  *     the window becomes visible again if a poll came due meanwhile.
  *
@@ -31,7 +33,8 @@ export function usePoll<T>(
   deps: unknown[] = [],
   healthLabel?: string,
   needsSetup = false,
-): PollState<T> & { refresh: () => void } {
+  options: { quota?: boolean } = {},
+): PollState<T> & { refresh: () => void; healthId: string } {
   const [state, setState] = useState<PollState<T>>({ data: null, error: null, loading: true, updatedAt: null });
   const healthId = useId();
   const fetcherRef = useRef(fetcher);
@@ -46,14 +49,16 @@ export function usePoll<T>(
       return data;
     },
     intervalMs,
+    quota: options.quota,
     onData: data => {
       const updatedAt = Date.now();
-      pollHealth.patch(healthId, { updatedAt, failed: false, pending: false });
+      pollHealth.patch(healthId, { updatedAt, failed: false, rateLimited: false, pending: false });
       setState({ data, error: null, loading: false, updatedAt });
     },
     onError: err => {
-      pollHealth.patch(healthId, { failed: true, pending: false });
-      setState(prev => ({ ...prev, error: err instanceof Error ? err.message : String(err), loading: false }));
+      const message = err instanceof Error ? err.message : String(err);
+      pollHealth.patch(healthId, { failed: true, rateLimited: isRateLimited(message), pending: false });
+      setState(prev => ({ ...prev, error: message, loading: false }));
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [intervalMs, needsSetup, ...deps]);
@@ -80,5 +85,5 @@ export function usePoll<T>(
   }, [run]);
 
   refreshRef.current = refresh;
-  return { ...state, refresh };
+  return { ...state, refresh, healthId };
 }

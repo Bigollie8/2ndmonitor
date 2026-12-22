@@ -42,6 +42,7 @@ test('a response from a stopped generation cannot overwrite its successor', asyn
 
 test('errors back off and successful polling restores the normal interval', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(Math, 'random', () => 0);
   let calls = 0;
   let errors = 0;
   const stop = startPollLoop({ fetcher: async () => { if (++calls === 1) throw new Error('offline'); return calls; },
@@ -58,4 +59,27 @@ test('errors back off and successful polling restores the normal interval', asyn
     await Promise.resolve();
     assert.equal(calls, 3);
   } finally { stop(); }
+});
+
+test('the network coming back retries a failed source, but not one that is limiting requests', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(Math, 'random', () => 0);
+  const page = new EventTarget();
+  (globalThis as { window?: unknown }).window = page;
+  const calls = { failed: 0, limited: 0, quota: 0, healthy: 0 };
+  const start = (key: keyof typeof calls, error: string | null, quota = false) => startPollLoop({
+    fetcher: async () => { calls[key]++; if (error) throw new Error(error); return 1; },
+    intervalMs: 30 * 60_000, quota, onData: () => {}, onError: () => {},
+  });
+  const stops = [start('failed', 'fetch failed'), start('limited', 'HTTP 429'), start('quota', 'timed out', true), start('healthy', null)];
+  try {
+    await Promise.resolve();
+    await Promise.resolve();
+    page.dispatchEvent(new Event('online'));
+    t.mock.timers.tick(1);
+    assert.deepEqual(calls, { failed: 2, limited: 1, quota: 1, healthy: 1 });
+  } finally {
+    for (const stop of stops) stop();
+    delete (globalThis as { window?: unknown }).window;
+  }
 });

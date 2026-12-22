@@ -1,7 +1,11 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
 import { deriveNextPlayback, nextArt, tickSignature, type HeldArt } from './playbackDerive';
 import { wakeFrameLoops } from './frameLoop';
+import { UNKNOWN_ARTIST } from './lyrics';
+import { pollHealth } from './pollHealth';
+import { subscribeWake } from './wake';
+import { WEATHER_POLL_MS } from './weatherView';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -179,7 +183,7 @@ function payloadToTrack(p: NowPlayingPayload, artUrl: string | null): Track | nu
     : palette.cover;
   return {
     title: p.title,
-    artist: p.artist || 'Unknown artist',
+    artist: p.artist || UNKNOWN_ARTIST,
     album: p.album || '',
     cover,
     accent: palette.accent,
@@ -464,10 +468,54 @@ export interface Weather {
   utc_offset_seconds?: number;
 }
 
-export function useWeather(): { weather: Weather | null; failures: number } {
+function refetchWeather(): void {
+  if (!isTauri) return;
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('weather_refetch'))
+    .catch((err) => console.warn('weather_refetch failed', err));
+}
+
+/** The forecast, shaped like a usePoll result. The native side does the
+ *  polling and retrying; this reports into the same health list, so the header
+ *  chip and Settings treat it like every other source. `needsCity`: nothing is
+ *  fetched until the user picks one, which is not a failure. */
+export function useWeather(needsCity = false) {
   const [weather, setWeather] = useState<Weather | null>(null);
   /** Consecutive failed fetches — a count, so a repeat failure is still a change. */
   const [failures, setFailures] = useState(0);
+  const failed = failures > 0;
+  const healthId = useId();
+  const refresh = useCallback(() => {
+    pollHealth.patch(healthId, { pending: true });
+    refetchWeather();
+  }, [healthId]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    pollHealth.put({
+      id: healthId, label: 'Weather forecast', intervalMs: WEATHER_POLL_MS,
+      updatedAt: null, failed: false, pending: true, retry: refresh,
+    });
+    return () => pollHealth.remove(healthId);
+  }, [healthId, refresh]);
+
+  const needsSetup = needsCity && !weather;
+  useEffect(() => { pollHealth.patch(healthId, { needsSetup }); }, [needsSetup, healthId]);
+
+  useEffect(() => {
+    if (!isTauri || !weather) return;
+    pollHealth.patch(healthId, { updatedAt: weather.fetched_at_ms ?? Date.now(), pending: false });
+  }, [weather, healthId]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    if (failures > 0) pollHealth.patch(healthId, { failed: true, pending: false });
+    else pollHealth.patch(healthId, { failed: false });
+  }, [failures, healthId]);
+
+  // The network is back or the PC woke up: don't wait out the retry delay.
+  useEffect(() => (failed ? subscribeWake(refetchWeather) : undefined), [failed]);
+
   useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
@@ -501,7 +549,7 @@ export function useWeather(): { weather: Weather | null; failures: number } {
       .catch((err) => console.error('weather listen failed', err));
     return () => { cancelled = true; cleanup?.(); };
   }, []);
-  return { weather, failures };
+  return { data: weather, error: failed ? 'The forecast could not be fetched.' : null, refresh, healthId };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

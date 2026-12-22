@@ -5,6 +5,7 @@ import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
 import { distanceKm, fetchIssPosition } from '../state/iss';
 import { usePoll } from '../state/usePoll';
+import { TileError } from './tileStates';
 import { redactLocation } from '../state/streamer';
 import type { Density, WeatherLocation } from '../types';
 
@@ -27,7 +28,7 @@ export interface IssTileProps {
 }
 
 function IssTileImpl({ density, accent, location, config, setConfig, redacted = false }: IssTileProps) {
-  const { data: pos } = usePoll(
+  const poll = usePoll(
     async () => {
       // fetchIssPosition returns null on failure; usePoll drives backoff off
       // thrown errors, so promote the null to a throw. Last good position is
@@ -40,6 +41,7 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
     [],
     'Space station',
   );
+  const pos = poll.data;
 
   // Ground track accumulated while the tile runs. A ref, not state — the tile
   // re-renders on every poll anyway, and the overlay reads it at draw time.
@@ -110,7 +112,7 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
   );
 
   return (
-    <HFTile title="ISS · live" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="ISS · live" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
@@ -130,6 +132,9 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
             redacted={redacted}
           />
           {overridden && <RecenterButton accent={accent} onClick={recenter} />}
+          {!pos && poll.error && (
+            <TileError line="Can't reach the station tracker." onRetry={poll.refresh} />
+          )}
         </div>
         {/* Stats row */}
         <div style={{
@@ -149,7 +154,7 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
               )}
             </>
           ) : (
-            <span style={{ color: 'rgba(255,255,255,0.45)' }}>fetching…</span>
+            <span style={{ color: 'rgba(255,255,255,0.45)' }}>{poll.error ? 'no position' : 'finding the station…'}</span>
           )}
         </div>
       </div>

@@ -1,17 +1,17 @@
-// Gold spot pricing (0.9.8) — pure helpers for the Gold tile.
+// Gold pricing (0.9.8) — pure helpers for the Gold tile.
 //
 // Source: the existing Rust-side Yahoo proxy (`fetch_stock_quotes`) with
-// COMEX gold futures `GC=F`, quoted in USD per TROY OUNCE. No new API or
-// key. Spot gold IS 24-karat fine gold by definition, so "24K per gram" is
-// exactly the per-ounce spot divided by grams-per-troy-ounce — there is no
-// separate '24K price' to fetch.
+// COMEX gold futures `GC=F`, quoted in USD per TROY OUNCE of fine gold. No
+// new API or key. This is the front-month future, not spot, so the tile says
+// "futures". The per-gram price is the per-ounce one divided by
+// grams-per-troy-ounce.
 
 import type { StockQuote } from './stocks';
 
 /** One troy ounce in grams (exact definition: 31.1034768 g). */
 export const TROY_OUNCE_GRAMS = 31.1034768;
 
-/** Yahoo symbol for gold spot (COMEX front-month futures, USD/oz t). */
+/** Yahoo symbol for COMEX front-month gold futures (USD/oz t). */
 export const GOLD_SYMBOL = 'GC=F';
 
 export interface GoldPricing {

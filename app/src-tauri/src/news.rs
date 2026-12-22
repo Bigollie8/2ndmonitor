@@ -149,7 +149,14 @@ fn fetch_feed(source: &str, url: &str) -> Result<Vec<Headline>, String> {
     body.take(BODY_CAP)
         .read_to_string(&mut text)
         .map_err(|e| format!("read: {e}"))?;
-    Ok(parse_rss_items(&text)
+    headlines_from(source, &text)
+}
+
+/// A live feed always has stories, so none means the publisher answered with
+/// something that isn't RSS (a consent page, a block page, a new format). That
+/// is a failure of this source, not "no headlines right now".
+fn headlines_from(source: &str, text: &str) -> Result<Vec<Headline>, String> {
+    let items: Vec<Headline> = parse_rss_items(text)
         .into_iter()
         .map(|(title, link, published)| Headline {
             title,
@@ -157,7 +164,11 @@ fn fetch_feed(source: &str, url: &str) -> Result<Vec<Headline>, String> {
             source: source.to_string(),
             published,
         })
-        .collect())
+        .collect();
+    if items.is_empty() {
+        return Err("no stories in the feed".into());
+    }
+    Ok(items)
 }
 
 /// Alternate sources item-by-item so the tile isn't one publisher's block
@@ -234,7 +245,7 @@ fn decode_entities(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_entities, interleave, parse_rss_items, Headline};
+    use super::{headlines_from, decode_entities, interleave, parse_rss_items, Headline};
 
     // Captured from the live BBC politics feed, 2026-08-05: CDATA title, link
     // with an escaped ampersand.
@@ -347,6 +358,13 @@ mod tests {
         assert!(parse_rss_items("<item><title>unclosed").is_empty());
         assert!(parse_rss_items("<item></item>").is_empty()); // no title/link
         assert!(parse_rss_items("not xml at all").is_empty());
+    }
+
+    #[test]
+    fn a_page_that_is_not_rss_is_an_error_for_that_source() {
+        assert!(headlines_from("BBC", "<html><body>Please accept cookies</body></html>").is_err());
+        let ok = headlines_from("BBC", "<item><title>A</title><link>https://x</link></item>").unwrap();
+        assert_eq!(ok[0].source, "BBC");
     }
 
     #[test]

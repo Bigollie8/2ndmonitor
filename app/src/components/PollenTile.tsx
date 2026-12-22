@@ -8,6 +8,7 @@ import {
 } from '../state/pollen';
 import { useSecret } from '../state/secrets';
 import { usePoll } from '../state/usePoll';
+import { TileBody, TileNeedsSetup } from './tileStates';
 import type { Density, WeatherLocation } from '../types';
 
 const REFRESH_MS = 30 * 60 * 1000;
@@ -25,15 +26,15 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
   const { value: token, loaded, save: saveToken, clear: clearToken } =
     useSecret('google_pollen_key', { legacyLocalStorageKey: '2mh.googlePollen.token' });
   const [tipIndex, setTipIndex] = useState(0);
+  const [setupOpen, setSetupOpen] = useState(false);
 
-  /* fetchPollenSample legitimately resolves to null (Open-Meteo down or no
-   * pollen coverage) — that is data, not an error, so it is NOT promoted to a
-   * throw. Real throws (e.g. Google rejecting the key) surface via `error`.
-   * `token` in the deps makes saving/clearing a key refetch immediately, as
-   * the old effect did. Until the secret store has loaded we don't know
-   * whether a Google key exists, so hold off (returning null = "no data yet")
-   * rather than firing a keyless fetch that would be redone immediately. */
-  const { data, error } = usePoll<PollenSample | null>(
+  /* Until the secret store has loaded we don't know whether a Google key
+   * exists, so hold off (needsSetup lets the poll return null without that
+   * counting as a failure) rather than firing a keyless fetch that would be
+   * redone immediately. `token` in the deps makes saving or clearing a key
+   * refetch at once. A problem with the Google key alone arrives as
+   * sample.pollenError; the smoke reading survives it. */
+  const poll = usePoll<PollenSample | null>(
     async () => {
       if (!loaded) return null;
       return fetchPollenSample(location.lat, location.lon, token);
@@ -41,8 +42,9 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
     REFRESH_MS,
     [loaded, token, location.lat, location.lon],
     'Pollen',
+    !loaded,
   );
-  const sample = data ?? null;
+  const sample = poll.data;
 
   // Cycle through health recommendations so the user sees all of them over
   // time without the tile growing tall enough to list them all.
@@ -78,12 +80,14 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
   );
 
   return (
-    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}
+      onSettings={token ? () => setSetupOpen((v) => !v) : undefined}>
       <div style={{
         position: 'absolute', inset: 0, padding: 12,
         display: 'flex', flexDirection: 'column', gap: 6,
         overflow: 'hidden',
       }}>
+        <TileBody poll={poll} errorLine="Can't reach the air quality service.">
         {/* Wildfire smoke is universal — always rendered when we have a PM2.5
          *  reading, even before pollen is configured. */}
         {sample && sample.pm25 != null && (
@@ -117,13 +121,13 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
           </div>
         )}
 
-        {error && (
+        {sample?.pollenError && (
           <div style={{
             color: '#fca5a5', fontSize: 11, padding: 8,
             background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
             borderRadius: 5,
           }}>
-            {error}
+            {sample.pollenError}
           </div>
         )}
 
@@ -184,16 +188,26 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
         )}
 
         {/* No pollen data: the user is in a region Open-Meteo doesn't cover
-         *  AND hasn't set up a Google Pollen key yet. Walk them through it. */}
-        {loaded && sample && !hasPollenData && !token && (
+         *  AND hasn't set up a Google Pollen key yet. */}
+        {loaded && sample && !hasPollenData && !token && !(editing || setupOpen) && (
+          <div style={{ flex: 1, minHeight: 90, position: 'relative' }}>
+            <TileNeedsSetup
+              accent={accent}
+              line="Pollen counts for your area need a free Google key."
+              buttonLabel="Add a key →"
+              onSetup={() => setSetupOpen(true)}
+            />
+          </div>
+        )}
+        {loaded && ((sample && !hasPollenData && !token && (editing || setupOpen)) || (token && setupOpen)) && (
           <ConnectPanel
-            editing={editing}
             accent={accent}
-            onSave={(t) => { void saveToken(t); }}
+            onSave={(t) => { void saveToken(t); setSetupOpen(false); }}
+            onCancel={setupOpen ? () => setSetupOpen(false) : undefined}
           />
         )}
 
-        {sample && !hasPollenData && token && (
+        {sample && !hasPollenData && token && !sample.pollenError && (
           <div style={{
             color: 'rgba(255,255,255,0.6)', fontSize: 11, padding: 8,
             background: 'rgba(255,255,255,0.02)',
@@ -205,6 +219,8 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
             forecast — try moving the saved location to the nearest city.
           </div>
         )}
+
+        </TileBody>
 
         {token && editing && (
           <button
@@ -255,8 +271,8 @@ function PollenCell({ label, value, inSeason }: { label: string; value: number |
 }
 
 function ConnectPanel({
-  editing, accent, onSave,
-}: { editing: boolean; accent: string; onSave: (token: string) => void }) {
+  accent, onSave, onCancel,
+}: { accent: string; onSave: (token: string) => void; onCancel?: () => void }) {
   const [token, setToken] = useState('');
   return (
     <div style={{
@@ -271,31 +287,29 @@ function ConnectPanel({
         <span style={{ color: accent, fontFamily: 'monospace' }}>console.cloud.google.com</span>
         , create credentials, paste below.
       </div>
-      {editing ? (
-        <>
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="AIza…"
-            style={inputStyle}
-          />
-          <button
-            onClick={() => { if (token.trim()) onSave(token.trim()); }}
-            disabled={!token.trim()}
-            style={{
-              padding: '7px 12px', fontSize: 11, fontWeight: 700,
-              background: token.trim() ? accent : 'rgba(255,255,255,0.06)',
-              color: token.trim() ? '#000' : 'rgba(255,255,255,0.4)',
-              border: 'none', borderRadius: 5,
-              cursor: token.trim() ? 'pointer' : 'not-allowed',
-            }}
-          >Connect</button>
-        </>
-      ) : (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
-          Enter edit mode to configure.
-        </div>
+      <input
+        type="password"
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+        placeholder="AIza…"
+        style={inputStyle}
+      />
+      <button
+        onClick={() => { if (token.trim()) onSave(token.trim()); }}
+        disabled={!token.trim()}
+        style={{
+          padding: '7px 12px', fontSize: 11, fontWeight: 700,
+          background: token.trim() ? accent : 'rgba(255,255,255,0.06)',
+          color: token.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+          border: 'none', borderRadius: 5,
+          cursor: token.trim() ? 'pointer' : 'not-allowed',
+        }}
+      >Connect</button>
+      {onCancel && (
+        <button onClick={onCancel} style={{
+          background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+          fontSize: 10, color: 'rgba(255,255,255,0.5)',
+        }}>Not now</button>
       )}
     </div>
   );

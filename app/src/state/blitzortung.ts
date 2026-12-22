@@ -118,3 +118,15 @@ export function decodeLZW(input: string): string {
   }
   return out.join('');
 }
+
+/** The strike closest to the user, wherever it sits in the list. */
+export function nearestStrike<T extends { distance: number }>(strikes: T[]): T | null {
+  return strikes.reduce<T | null>((best, s) => (!best || s.distance < best.distance ? s : best), null);
+}
+
+/** "8s ago" / "12m ago". Strike times come from the feed's clock, which can run
+ *  slightly ahead of ours, so a negative age reads as zero. */
+export function formatStrikeAge(ms: number): string {
+  const secs = Math.max(0, Math.round(ms / 1000));
+  return secs < 60 ? `${secs}s ago` : `${Math.floor(secs / 60)}m ago`;
+}

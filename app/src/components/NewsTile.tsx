@@ -1,11 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { HFTile } from './tiles';
 import {
   type Headline, type NewsCategory, type NewsRegion,
   NEWS_CATEGORIES, NEWS_REGIONS, fetchNewsHeadlines, parseNewsConfig, headlineAge, sourceBadge,
 } from '../state/news';
 import { usePoll } from '../state/usePoll';
-import { TileSkeleton } from './tileStates';
+import { useNow } from '../state/clock';
+import { TileBody, TileEmpty } from './tileStates';
 import { appActions } from '../state/tauri';
 import type { Density } from '../types';
 
@@ -25,15 +26,14 @@ export interface NewsTileProps {
 
 function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileProps) {
   const parsed = useMemo(() => parseNewsConfig(config), [config]);
-  const { data, error, loading } = usePoll(
+  const poll = usePoll(
     () => fetchNewsHeadlines(parsed.category, parsed.region),
     REFRESH_MS,
     [parsed.category, parsed.region],
     'News',
   );
-  const headlines: Headline[] = data?.headlines ?? [];
-  const feedError = error ?? data?.error ?? null;
-  const [now] = useState(() => Date.now()); // ages re-derive on each poll render
+  const headlines: Headline[] = poll.data?.headlines ?? [];
+  const now = useNow(60_000);
 
   const setCategory = (category: NewsCategory) => {
     // Spread the existing blob — instance.config is shared storage, and
@@ -76,7 +76,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
   );
 
   return (
-    <HFTile title={`News · ${label}`} headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title={`News · ${label}`} headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
         {/* Category strip — always visible, not gated on edit mode: switching
             what you read is daily use, not layout configuration. */}
@@ -103,15 +103,14 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
           })}
         </div>
 
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 0' }}>
-          {loading && headlines.length === 0 && <TileSkeleton rows={5} />}
-          {!loading && headlines.length === 0 && (
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)', padding: 12, lineHeight: 1.5 }}>
-              {feedError
-                ? <>Couldn’t reach the news feeds — {feedError}. The tile keeps retrying.</>
-                : 'No headlines right now.'}
-            </div>
-          )}
+        <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', padding: '4px 0' }}>
+          <TileBody
+            poll={poll}
+            skeletonRows={5}
+            errorLine="Can't reach the news feeds."
+            isEmpty={headlines.length === 0}
+            empty={<TileEmpty icon="¶" line="No headlines right now." />}
+          >
           {headlines.map((h, i) => {
             const age = headlineAge(h.published, now);
             return (
@@ -143,6 +142,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
               </button>
             );
           })}
+          </TileBody>
         </div>
       </div>
     </HFTile>

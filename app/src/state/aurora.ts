@@ -27,56 +27,57 @@ export type AuroraVisibility = 'unlikely' | 'horizon' | 'overhead';
 const KP_RECENT_URL = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json';
 const KP_FORECAST_URL = 'https://services.swpc.noaa.gov/products/noaa-planetary-k-index-forecast.json';
 
+async function fetchKp(url: string): Promise<KpEntry[]> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`NOAA answered ${res.status}`);
+  const entries = parseKpResponse(await res.json());
+  // A good answer always has rows, so none means NOAA changed the format.
+  // Throwing keeps that visible instead of reading as "no aurora".
+  if (entries.length === 0) throw new Error('NOAA sent data in an unknown format');
+  return entries;
+}
+
 /** Fetch the most recent observed KP entries (~last 7 days, 3-hour cadence).
- *  Returns oldest-to-newest. */
-export async function fetchKpRecent(): Promise<KpEntry[]> {
-  try {
-    const res = await fetch(KP_RECENT_URL);
-    if (!res.ok) return [];
-    const data: unknown = await res.json();
-    return parseKpResponse(data);
-  } catch (err) {
-    console.warn('aurora KP recent fetch failed', err);
-    return [];
-  }
+ *  Returns oldest-to-newest. Throws on network, status and format errors. */
+export function fetchKpRecent(): Promise<KpEntry[]> {
+  return fetchKp(KP_RECENT_URL);
 }
 
-/** Fetch the 3-day KP forecast. Returns oldest-to-newest. */
-export async function fetchKpForecast(): Promise<KpEntry[]> {
-  try {
-    const res = await fetch(KP_FORECAST_URL);
-    if (!res.ok) return [];
-    const data: unknown = await res.json();
-    return parseKpForecastResponse(data);
-  } catch (err) {
-    console.warn('aurora KP forecast fetch failed', err);
-    return [];
-  }
+/** Fetch the KP forecast. Returns oldest-to-newest, starting with about a week
+ *  of rows that are already in the past (see `upcomingKp`). Throws like
+ *  `fetchKpRecent`. */
+export function fetchKpForecast(): Promise<KpEntry[]> {
+  return fetchKp(KP_FORECAST_URL);
 }
 
-/** Parse the NOAA recent KP response (array-of-arrays with header row). */
+/** Parse either NOAA KP feed. Rows are objects now (`Kp` in the recent feed,
+ *  `kp` in the forecast); they used to be arrays under a header row, which
+ *  drops out here because its values are not a time and a number. */
 export function parseKpResponse(data: unknown): KpEntry[] {
-  if (!Array.isArray(data) || data.length < 2) return [];
+  if (!Array.isArray(data)) return [];
   const out: KpEntry[] = [];
-  for (let i = 1; i < data.length; i++) {
-    const row = data[i];
-    if (!Array.isArray(row) || row.length < 2) continue;
-    const timeStr = row[0];
-    const kpStr = row[1];
-    if (typeof timeStr !== 'string' || (typeof kpStr !== 'string' && typeof kpStr !== 'number')) continue;
-    const time = Date.parse(timeStr.replace(' ', 'T') + 'Z') / 1000;
-    const kp = typeof kpStr === 'number' ? kpStr : parseFloat(kpStr);
-    if (Number.isFinite(time) && Number.isFinite(kp)) {
-      out.push({ time, kp });
-    }
+  for (const row of data) {
+    if (!row || typeof row !== 'object') continue;
+    const r = row as Record<string, unknown>;
+    const [timeStr, kpRaw] = Array.isArray(row) ? row : [r.time_tag, r.Kp ?? r.kp];
+    if (typeof timeStr !== 'string' || (typeof kpRaw !== 'string' && typeof kpRaw !== 'number')) continue;
+    const time = Date.parse(timeStr.replace(' ', 'T').replace(/Z$/, '') + 'Z') / 1000;
+    const kp = typeof kpRaw === 'number' ? kpRaw : parseFloat(kpRaw);
+    if (Number.isFinite(time) && Number.isFinite(kp)) out.push({ time, kp });
   }
   return out;
 }
 
-/** Parse the NOAA forecast KP response (array-of-arrays with header row). */
-export function parseKpForecastResponse(data: unknown): KpEntry[] {
-  // Same shape as recent — first row is headers, subsequent rows are data.
-  return parseKpResponse(data);
+const KP_WINDOW_SECS = 3 * 60 * 60;
+
+/** The next `count` 3-hour windows, starting with the one in progress. */
+export function upcomingKp(entries: KpEntry[], nowSecs: number, count = 8): KpEntry[] {
+  return entries.filter((e) => e.time + KP_WINDOW_SECS > nowSecs).slice(0, count);
+}
+
+/** The highest window; the earliest one on a tie. */
+export function peakKp(entries: KpEntry[]): KpEntry | null {
+  return entries.reduce<KpEntry | null>((best, e) => (!best || e.kp > best.kp ? e : best), null);
 }
 
 /** Estimate aurora visibility for a latitude given current KP.

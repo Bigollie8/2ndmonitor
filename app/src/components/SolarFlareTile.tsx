@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import { HFTile } from './tiles';
 import {
   SUN_IMAGE_URL,
@@ -6,12 +6,13 @@ import {
   flareSeverity,
 } from '../state/solarFlare';
 import { usePoll } from '../state/usePoll';
+import { TileBody } from './tileStates';
 import type { Density } from '../types';
 
 const REFRESH_MS = 5 * 60 * 1000;
 
 function SolarFlareTileImpl({ density, accent }: { density: Density; accent: string }) {
-  const { data } = usePoll(
+  const poll = usePoll(
     async () => {
       const r = await fetchSolarXray();
       if (r == null) throw new Error('fetch failed');
@@ -22,11 +23,15 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
     [],
     'Solar activity',
   );
+  const { data } = poll;
   /* Bust value for the initial render, before the first reading lands, so the
    * image URL stays stable across re-renders instead of reloading each time. */
   const initialBust = useRef(Date.now());
   const reading = data?.reading ?? null;
   const imageBust = data?.imageBust ?? initialBust.current;
+
+  /** The image URL that failed, so the next refresh tries again by itself. */
+  const [failedBust, setFailedBust] = useState<number | null>(null);
 
   const severity = reading ? flareSeverity(reading.classLetter) : null;
 
@@ -38,7 +43,7 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
   );
 
   return (
-    <HFTile title="Sun · X-ray" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Sun · X-ray" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
@@ -49,27 +54,35 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
           flex: 1, minHeight: 0, position: 'relative',
           background: '#000',
         }}>
-          <img
-            src={`${SUN_IMAGE_URL}?ts=${imageBust}`}
-            alt="SDO AIA 304Å"
-            style={{
-              position: 'absolute', inset: 0, margin: 'auto',
-              maxWidth: '100%', maxHeight: '100%',
-              objectFit: 'contain',
-              display: 'block',
-              imageRendering: 'auto',
-            }}
-            onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
-          />
+          {failedBust === imageBust ? (
+            <div style={{
+              position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              fontSize: 11, color: 'rgba(255,255,255,0.45)',
+            }}>Sun image unavailable</div>
+          ) : (
+            <img
+              src={`${SUN_IMAGE_URL}?ts=${imageBust}`}
+              alt="SDO AIA 304Å"
+              style={{
+                position: 'absolute', inset: 0, margin: 'auto',
+                maxWidth: '100%', maxHeight: '100%',
+                objectFit: 'contain',
+                display: 'block',
+                imageRendering: 'auto',
+              }}
+              onError={() => setFailedBust(imageBust)}
+            />
+          )}
         </div>
         {/* Class + severity */}
         <div style={{
-          padding: '8px 12px', flexShrink: 0,
+          padding: '8px 12px', flexShrink: 0, position: 'relative', minHeight: data ? undefined : 72,
           display: 'flex', alignItems: 'baseline', gap: 10,
           borderTop: '1px solid rgba(255,255,255,0.06)',
           background: 'rgba(0,0,0,0.4)',
         }}>
-          {reading && severity ? (
+          <TileBody poll={poll} skeletonRows={1} errorLine="Can't reach NOAA for the flare reading.">
+          {reading && severity && (
             <>
               <span style={{
                 fontSize: 22, fontWeight: 700, color: severity.color,
@@ -83,9 +96,8 @@ function SolarFlareTileImpl({ density, accent }: { density: Density; accent: str
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{reading.flux.toExponential(1)} W/m²</span>
             </>
-          ) : (
-            <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>Loading flux…</span>
           )}
+          </TileBody>
         </div>
       </div>
     </HFTile>

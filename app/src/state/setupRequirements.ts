@@ -8,7 +8,7 @@ export function setupRequirements(tiles: TileInstance[], available: string[] | n
   }));
   const connections = types.flatMap(type => {
     const meta = TILE_META[type as BuiltinTileType];
-    return meta && (meta.needsKey || meta.account || type === 'claude' || type === 'docker' || type === 'streamChat' || type === 'musicQueue') ? [meta.label] : [];
+    return meta && (meta.needsKey || meta.account || meta.needsConfig || type === 'claude' || type === 'docker' || type === 'musicQueue') ? [meta.label] : [];
   });
   const unknown = types.filter(type => !type.startsWith('bundle:') && !Object.prototype.hasOwnProperty.call(TILE_META, type));
   return { bundles, connections, unknown };

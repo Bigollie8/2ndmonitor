@@ -36,6 +36,9 @@ export function catalogCardTags(item: CatalogItem): CatalogTag[] {
   if (item.installed && item.needsSetup) {
     tags.push({ text: 'needs key', color: '#fbbf24', bg: 'rgba(245,158,11,0.12)' });
   }
+  if (item.setupFirst) {
+    tags.push({ text: 'needs setup', color: '#fbbf24', bg: 'rgba(245,158,11,0.12)' });
+  }
   if (item.source === 'first-party') {
     tags.push({ text: 'core', color: 'rgba(255,255,255,0.55)', bg: 'rgba(255,255,255,0.06)' });
   }

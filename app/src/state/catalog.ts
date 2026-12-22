@@ -91,6 +91,9 @@ export interface CatalogItem {
 
   permissions: string[];
   needsSetup: boolean;
+  /** A built-in that shows nothing until it is given a key or a choice. Known
+   *  up front, unlike `needsSetup`, which is about what is missing now. */
+  setupFirst?: boolean;
   downloads: number | null;
   brokenReason: string | null;
   /** True when `key` is in the caller's removal list. A removed item still
@@ -196,7 +199,8 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       name: meta.label, description: meta.description, category: meta.category,
       source: isFirstParty('tile', id) ? 'first-party' : 'bundle',
       installed: true, installedVersion: null, availableVersion: null, updateAvailable: false,
-      permissions: [], needsSetup: needsSetup.has(key), downloads: null, brokenReason: null,
+      permissions: [], needsSetup: needsSetup.has(key), setupFirst: !!(meta.needsKey || meta.needsConfig),
+      downloads: null, brokenReason: null,
       removed: false, hasPreview: false, rating: null,
       summary: null, tags: [], icon: null, changelog: null, minAppVersion: null,
       featured: false, approvedAt: null, mediaCount: 0, authorDisplay: null, authorHandle: null,

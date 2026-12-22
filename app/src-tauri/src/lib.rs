@@ -26,6 +26,7 @@ mod docker_tile;
 mod external_url;
 mod foreground;
 mod glass;
+mod home_assistant;
 mod lyrics;
 mod market;
 mod news;
@@ -163,9 +164,13 @@ pub fn run() {
             crash_log::crash_log_path,
             crash_log::log_frontend_error,
             market::fetch_tide_predictions,
+            market::fetch_tide_stations_near,
             market::fetch_aircraft_states,
             foreground::foreground_get,
             docker_tile::docker_list_containers,
+            home_assistant::ha_states,
+            home_assistant::ha_entities,
+            home_assistant::ha_call_service,
             spotify::spotify_status,
             spotify::spotify_connect,
             spotify::spotify_disconnect,
@@ -187,6 +192,9 @@ pub fn run() {
             tweaks_backup::tweaks_backup_read,
             weather::set_weather_location,
             weather::weather_current,
+            weather::weather_refetch,
+            lyrics::lyrics_current,
+            lyrics::lyrics_retry,
             audio::set_audio_emit_hz,
             audio::set_waveform_enabled,
             eq::eq_status,

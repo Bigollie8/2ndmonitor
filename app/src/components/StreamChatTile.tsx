@@ -7,6 +7,7 @@ import {
   parseTwitchChatConfig,
 } from '../state/twitchChat';
 import type { Density } from '../types';
+import { TileNeedsSetup } from './tileStates';
 
 const MAX_MESSAGES = 200;
 
@@ -22,6 +23,7 @@ export interface StreamChatTileProps {
 export function StreamChatTile({ density, accent, editing, config, setConfig }: StreamChatTileProps) {
   const parsed = useMemo(() => parseTwitchChatConfig(config), [config]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [setupOpen, setSetupOpen] = useState(false);
   const [status, setStatus] = useState<ChatStatus>({ kind: 'disconnected' });
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stuckToBottomRef = useRef<boolean>(true);
@@ -61,6 +63,8 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
     el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  const showSetup = setupOpen || (editing && !parsed.channel);
+
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
@@ -74,17 +78,28 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
   );
 
   return (
-    <HFTile title="Stream chat" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile
+      title="Stream chat" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}
+      onSettings={parsed.channel ? () => setSetupOpen((v) => !v) : undefined}
+    >
       <div style={{
         position: 'absolute', inset: 0, padding: 0,
         display: 'flex', flexDirection: 'column',
         overflow: 'hidden',
       }}>
-        {!parsed.channel && (
-          <ConfigPanel editing={editing} accent={accent} initial={parsed.channel}
-            onSave={(channel) => setConfig({ channel } as unknown as Record<string, unknown>)} />
+        {!showSetup && !parsed.channel && (
+          <TileNeedsSetup
+            accent={accent}
+            line="Follow any Twitch channel's chat. Read-only, no account needed."
+            buttonLabel="Choose a channel →"
+            onSetup={() => setSetupOpen(true)}
+          />
         )}
-        {parsed.channel && (
+        {showSetup && (
+          <ConfigPanel accent={accent} initial={parsed.channel}
+            onSave={(channel) => { setConfig({ ...(config ?? {}), channel }); setSetupOpen(false); }} />
+        )}
+        {parsed.channel && !showSetup && (
           <div
             ref={scrollerRef}
             onScroll={onScroll}
@@ -111,12 +126,12 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
             ))}
           </div>
         )}
-        {parsed.channel && editing && (
+        {parsed.channel && editing && !showSetup && (
           <div style={{
             padding: 8, borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0,
           }}>
             <button
-              onClick={() => setConfig({ channel: '' } as unknown as Record<string, unknown>)}
+              onClick={() => setSetupOpen(true)}
               style={{
                 padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
                 background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
@@ -140,8 +155,8 @@ function StatusDot({ status }: { status: ChatStatus }) {
 }
 
 function ConfigPanel({
-  editing, accent, initial, onSave,
-}: { editing: boolean; accent: string; initial: string; onSave: (channel: string) => void }) {
+  accent, initial, onSave,
+}: { accent: string; initial: string; onSave: (channel: string) => void }) {
   const [draft, setDraft] = useState<string>(initial);
   return (
     <div style={{
@@ -151,33 +166,25 @@ function ConfigPanel({
       <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', lineHeight: 1.5 }}>
         Connect to a Twitch channel to mirror chat. Read-only — no auth required.
       </div>
-      {editing ? (
-        <>
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && draft.trim()) onSave(draft.trim()); }}
-            placeholder="channel name (e.g. shroud)"
-            maxLength={32}
-            style={inputStyle}
-          />
-          <button
-            onClick={() => { if (draft.trim()) onSave(draft.trim()); }}
-            disabled={!draft.trim()}
-            style={{
-              padding: '7px 12px', fontSize: 11, fontWeight: 700,
-              background: draft.trim() ? accent : 'rgba(255,255,255,0.06)',
-              color: draft.trim() ? '#000' : 'rgba(255,255,255,0.4)',
-              border: 'none', borderRadius: 5,
-              cursor: draft.trim() ? 'pointer' : 'not-allowed',
-            }}
-          >Connect</button>
-        </>
-      ) : (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
-          Enter edit mode to configure.
-        </div>
-      )}
+      <input
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && draft.trim()) onSave(draft.trim()); }}
+        placeholder="channel name (e.g. shroud)"
+        maxLength={32}
+        style={inputStyle}
+      />
+      <button
+        onClick={() => { if (draft.trim()) onSave(draft.trim()); }}
+        disabled={!draft.trim()}
+        style={{
+          padding: '7px 12px', fontSize: 11, fontWeight: 700,
+          background: draft.trim() ? accent : 'rgba(255,255,255,0.06)',
+          color: draft.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+          border: 'none', borderRadius: 5,
+          cursor: draft.trim() ? 'pointer' : 'not-allowed',
+        }}
+      >Connect</button>
     </div>
   );
 }
