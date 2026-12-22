@@ -14,7 +14,7 @@ import {
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { injectedConfig, pair, parsePairLink, pickHost, replacedBy, type Hub, type PairPayload } from './src/pairing';
-import { isExternalLink, isHubUrl } from './src/links';
+import { isExternalLink, isHubUrl, onOpenedLink } from './src/links';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
 
 const ACCENT = '#f59e0b';
@@ -31,9 +31,8 @@ export default function App() {
   // A pairing link opened from the system camera, or from any web page or
   // message, so it asks first. Scanning or pasting inside the app does not:
   // there the person already chose to pair.
-  const url = Linking.useURL();
-  useEffect(() => {
-    const p = url ? parsePairLink(url) : null;
+  useEffect(() => onOpenedLink(Linking, (url) => {
+    const p = parsePairLink(url);
     if (!p) return;
     Alert.alert(
       `Pair with ${p.n.slice(0, 40)}?`,
@@ -43,7 +42,7 @@ export default function App() {
         { text: 'Pair', onPress: () => setScreen({ name: 'pair', payload: p }) },
       ],
     );
-  }, [url]);
+  }), []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
