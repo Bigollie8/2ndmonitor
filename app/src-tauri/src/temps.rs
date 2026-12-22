@@ -241,7 +241,50 @@ fn read_now(
             return (Some(temps), lhm_watts.or(nvml_gpu_watts));
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        let components = sysinfo::Components::new_with_refreshed_list();
+        let temps = reduce_mac_sensors(components.iter().map(|c| (c.label(), c.temperature())));
+        if temps.is_some() {
+            return (temps, nvml_gpu_watts);
+        }
+    }
     (read_fallback(nvml_gpu_celsius), nvml_gpu_watts)
+}
+
+/// Hottest reading per part. Recent Apple chips only report numbered points on
+/// one die ("PMU tdie7") that CPU and GPU share, so those become "Chip"; older
+/// ones and Intel Macs name the part.
+#[cfg(any(test, target_os = "macos"))]
+fn reduce_mac_sensors<'a>(sensors: impl Iterator<Item = (&'a str, f32)>) -> Option<Vec<TempReading>> {
+    const PARTS: [&str; 4] = ["CPU", "GPU", "Chip", "SSD"];
+    let mut hottest = [None::<f32>; 4];
+    for (label, celsius) in sensors {
+        let part = if label.starts_with("pACC") || label.starts_with("eACC") || label.contains("CPU") {
+            0
+        } else if label.contains("GPU") {
+            1
+        } else if label.contains("tdie") {
+            2
+        } else if label.starts_with("NAND") {
+            3
+        } else {
+            continue;
+        };
+        // An absent sensor reads 0 or a nonsense value.
+        if celsius > 0.0 && celsius < 130.0 {
+            hottest[part] = Some(hottest[part].map_or(celsius, |h| h.max(celsius)));
+        }
+    }
+    if hottest[0].is_some() {
+        hottest[2] = None;
+    }
+    let out: Vec<_> = PARTS
+        .iter()
+        .zip(hottest)
+        .filter_map(|(label, c)| c.map(|celsius| TempReading { label: label.to_string(), celsius }))
+        .collect();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Reader 2: ACPI thermal zone (CPU-adjacent) + the NVML GPU temp.
@@ -370,6 +413,23 @@ mod windows_impl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_sensors_reduce_to_the_hottest_of_each_part() {
+        let read = |rows: &[(&'static str, f32)]| {
+            reduce_mac_sensors(rows.iter().copied())
+                .unwrap_or_default()
+                .into_iter()
+                .map(|t| (t.label, t.celsius))
+                .collect::<Vec<_>>()
+        };
+        // An M4: no sensor is named after the CPU or GPU.
+        let m4 = [("PMU tdie1", 57.0), ("PMU2 tdie8", 60.0), ("PMU tdev2", 90.0), ("PMU tcal", 52.0), ("NAND CH0 temp", 49.0)];
+        assert_eq!(read(&m4), [("Chip".to_string(), 60.0), ("SSD".to_string(), 49.0)]);
+        let m1 = [("pACC MTR Temp Sensor2", 61.0), ("eACC MTR Temp Sensor0", 55.0), ("GPU MTR Temp Sensor1", 58.0), ("PMU tdie1", 70.0)];
+        assert_eq!(read(&m1), [("CPU".to_string(), 61.0), ("GPU".to_string(), 58.0)]);
+        assert!(read(&[("PMU tdie1", 0.0), ("PMU tdie2", 400.0), ("Battery", 30.0)]).is_empty());
+    }
 
     fn row(name: &str, value: f32, parent: &str) -> SensorRow {
         SensorRow { name: name.into(), value, parent: parent.into() }

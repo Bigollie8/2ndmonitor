@@ -54,7 +54,7 @@ export function useProfileAutomation(options: {
             setStatus(`Recalled display: ${recalled}`); apps.reset(); return;
           }
         }
-        const candidate = matchingProfile(o.settings.rules, foreground?.process_name ?? '', o.profileIds);
+        const candidate = matchingProfile(o.settings.rules, [foreground?.process_name ?? '', foreground?.bundle_id ?? ''], o.profileIds);
         const matched = apps.update(candidate, Date.now());
         if (matched && matched !== o.activeProfileId) {
           o.select(matched); setStatus(`Matched app: ${foreground?.process_name}`);

@@ -2,7 +2,10 @@ import { localDay } from './clock';
 import { isTauri } from './tauri';
 
 export interface ForegroundInfo {
+  /** Executable name on Windows ("Code.exe"), display name on macOS ("Code"). */
   process_name: string;
+  /** macOS only, e.g. "com.microsoft.VSCode"; empty or absent elsewhere. */
+  bundle_id?: string;
   window_title: string;
   pid: number;
   /** Seconds since the last keyboard or mouse input; 0 when unknown. */
@@ -68,13 +71,7 @@ export function accumulateUsage(
 }
 
 /** Best-guess display name from an executable name. Strips `.exe`, capitalizes.
- *  On macOS `foreground_get`'s `process_name` is a bundle identifier (e.g.
- *  "com.spotify.client"), not a Windows executable name — the `.exe` strip
- *  and the KNOWN map below are both harmless no-ops there (neither matches),
- *  so this falls through to the generic capitalize-the-string case. That's a
- *  known, accepted rough edge (shows "Com.spotify.client" rather than
- *  "Spotify") rather than something this function tries to fix: it has no
- *  general way to turn an arbitrary bundle id into its marketing name. */
+ *  On macOS `process_name` already is the display name. */
 export function appDisplayName(processName: string): string {
   if (!processName) return 'unknown';
   const stripped = processName.replace(/\.exe$/i, '');

@@ -407,6 +407,27 @@ export function useNowPlaying(): NowPlayingState {
   return state;
 }
 
+/** What to do when macOS refuses to say what is playing; null otherwise. */
+export function useNowPlayingBlocked(): string | null {
+  const [blocked, setBlocked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    const take = (p: { blocked?: string | null } | null) => { if (!cancelled) setBlocked(p?.blocked ?? null); };
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const { invoke } = await import('@tauri-apps/api/core');
+      const unlisten = await listen<{ blocked?: string | null }>('nowplaying:tick', (e) => take(e.payload));
+      if (cancelled) { unlisten(); return; }
+      cleanup = unlisten;
+      take(await invoke<{ blocked?: string | null } | null>('nowplaying_current'));
+    })().catch((err) => console.warn('nowplaying status failed', err));
+    return () => { cancelled = true; cleanup?.(); };
+  }, []);
+  return blocked;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Claude Code sessions
 // ─────────────────────────────────────────────────────────────────────────────
@@ -556,13 +577,16 @@ export function useWeather(needsCity = false) {
 // Media controls — wraps the Rust `media_*` commands which drive GSMTC.
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function invokeMedia(cmd: 'media_toggle' | 'media_next' | 'media_previous'): Promise<void> {
-  if (!isTauri) return;
+/** Resolves to what went wrong, or null. */
+async function invokeMedia(cmd: 'media_toggle' | 'media_next' | 'media_previous'): Promise<string | null> {
+  if (!isTauri) return null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke(cmd);
+    return null;
   } catch (err) {
     console.error(`${cmd} failed`, err);
+    return String(err);
   }
 }
 

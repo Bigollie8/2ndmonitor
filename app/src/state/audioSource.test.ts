@@ -243,6 +243,9 @@ test('describeCaptureProblem: the permission advice is macOS only', () => {
   const s = failedMix('mix capture unavailable: This is what a denied audio capture permission looks like');
   assert.match(describeCaptureProblem(s, true)!, /Privacy & Security/);
   assert.doesNotMatch(describeCaptureProblem(s, false)!, /Privacy & Security/);
+  // ONLY_SILENCE in audio.rs: the tap works but macOS feeds it zeros.
+  const silent = failedMix('only silence arrives while an app is playing: audio capture permission may be off');
+  assert.match(describeCaptureProblem(silent, true)!, /only silence/);
 });
 
 test('describeCaptureProblem: quiet or not-running apps are not a problem, a failed activation is', () => {

@@ -9,6 +9,7 @@ import {
 } from '../state/actions';
 import type { Profile } from '../types';
 import { ModalPanel } from './ModalPanel';
+import { useCapabilities, whyMissing } from '../state/capabilities';
 
 const KIND_LABELS: Record<ActionConfig['kind'], string> = {
   spotifyPlayPause: '🎵 Spotify play/pause',
@@ -59,6 +60,7 @@ export interface StreamDeckActionPickerProps {
 export function StreamDeckActionPicker({
   initial, profiles, accent, onSave, onDelete, onClose,
 }: StreamDeckActionPickerProps) {
+  const noHotkeys = whyMissing(useCapabilities(), 'hotkeys');
   // Form state
   const initialKind: ActionConfig['kind'] = initial?.action.kind ?? 'spotifyPlayPause';
   const [kind, setKind] = useState<ActionConfig['kind']>(initialKind);
@@ -197,7 +199,8 @@ export function StreamDeckActionPicker({
               onChange={(e) => setKind(e.target.value as ActionConfig['kind'])}
               style={inputStyle}
             >
-              {KIND_ORDER.map((k) => (
+              {/* Still offered while editing a button that already uses it. */}
+              {KIND_ORDER.filter((k) => k !== 'sendHotkey' || !noHotkeys || initialKind === k).map((k) => (
                 <option key={k} value={k} style={optionStyle}>{KIND_LABELS[k]}</option>
               ))}
             </select>
@@ -275,9 +278,11 @@ export function StreamDeckActionPicker({
                   ))}
                 </select>
               </div>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
-                Sent globally — works in any focused application.
-              </span>
+              {noHotkeys ? <FieldError>{noHotkeys} This button will do nothing here.</FieldError> : (
+                <span style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+                  Sent globally — works in any focused application.
+                </span>
+              )}
             </Field>
           )}
 

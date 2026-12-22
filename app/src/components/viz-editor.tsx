@@ -3,6 +3,7 @@ import { EditorView, basicSetup } from 'codemirror';
 import { keymap } from '@codemirror/view';
 import { javascript } from '@codemirror/lang-javascript';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { shortcutLabel } from '../state/platform';
 
 /** In-app code editor for a scripted visualizer's main.js. Saving writes via
  *  the Rust store; the folder watcher then hot-reloads the running iframe, so
@@ -60,7 +61,7 @@ export function VizEditor({ id, accent, liveError, onClose }: {
             javascript(),
             oneDark,
             keymap.of([{
-              key: 'Ctrl-s',
+              key: 'Mod-s',
               preventDefault: true,
               run: () => { void saveRef.current(); return true; },
             }]),
@@ -117,7 +118,7 @@ export function VizEditor({ id, accent, liveError, onClose }: {
         </span>
         <div style={{ flex: 1 }} />
         <button style={{ ...btn, color: accent, borderColor: `${accent}55` }} onClick={() => void save()} disabled={status !== 'ready'}>
-          {status === 'saving' ? 'Saving…' : 'Save (Ctrl+S)'}
+          {status === 'saving' ? 'Saving…' : `Save (${shortcutLabel('mod+S')})`}
         </button>
         <button style={btn} onClick={tryClose}>Close</button>
       </div>

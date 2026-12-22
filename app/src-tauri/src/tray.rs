@@ -27,10 +27,7 @@ fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
         // check a left-click on a minimized window would hit the `Ok(true)` arm
         // below and hide it instead of restoring it.
         if win.is_minimized().unwrap_or(false) {
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
-            crate::set_window_visible(app, true);
+            crate::show_main(app);
             return;
         }
         match win.is_visible() {
@@ -38,12 +35,7 @@ fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
                 let _ = win.hide();
                 crate::set_window_visible(app, false);
             }
-            _ => {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-                crate::set_window_visible(app, true);
-            }
+            _ => crate::show_main(app),
         }
     }
 }

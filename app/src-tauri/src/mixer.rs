@@ -1,6 +1,6 @@
-//! Audio mixer — master volume, output-device picker, per-app sessions on
-//! Windows; output-device picker only on macOS (see `macimpl` below for why
-//! master volume and per-app sessions aren't there).
+//! Audio mixer — master volume and output-device picker, plus per-app sessions
+//! with their own volume on Windows. macOS lists the apps that are playing, but
+//! Core Audio has no per-app volume to offer for them.
 //!
 //! On Windows, all COM work runs on a single apartment-threaded worker
 //! thread. The frontend posts setter commands via a static mpsc Sender (kept
@@ -140,12 +140,10 @@ fn worker<R: Runtime>(_app: AppHandle<R>, _rx: Receiver<MixerCmd>) -> Result<(),
 }
 
 /// Same shape as the Windows worker above, minus the COM apartment dance —
-/// Core Audio's `AudioObject*` calls need no per-thread initialization. Only
-/// `SetDefaultOutput` is handled; master/session volume commands are no-ops
-/// on macOS (no public per-app or master-volume API — see module docs), so
-/// `MixerSnapshot.master` stays `None` and `.sessions` stays empty. The
-/// frontend already renders that combination correctly (master row disabled,
-/// no per-app rows, device rows populated).
+/// Core Audio's `AudioObject*` calls need no per-thread initialization.
+/// Session volume commands are no-ops (see module docs), and
+/// `MixerSnapshot.master` is `None` for an output without a volume control of
+/// its own, such as most HDMI displays.
 #[cfg(target_os = "macos")]
 fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), String> {
     loop {
@@ -323,6 +321,8 @@ pub struct AudioApp {
     pub bundle_id: String,
     pub name: String,
     pub pid: u32,
+    /// Making sound (or holding an output stream open) right now.
+    pub playing: bool,
 }
 
 /// Apps with a Core Audio process object, deduped by bundle id. Drives both
@@ -935,7 +935,7 @@ mod winimpl {
 /// for this module; `MixerSnapshot.master` is always `None` on macOS today).
 #[cfg(target_os = "macos")]
 mod macimpl {
-    use super::{AudioApp, MixerCmd, MixerSnapshot, OutputDevice};
+    use super::{AppSession, AudioApp, MasterState, MixerCmd, MixerSnapshot, OutputDevice};
     use core_foundation_sys::base::CFRelease;
     use core_foundation_sys::string::{
         kCFStringEncodingUTF8, CFStringGetCString, CFStringGetCStringPtr, CFStringRef,
@@ -947,11 +947,11 @@ mod macimpl {
         kAudioObjectPropertyElementMaster, kAudioObjectPropertyName,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
         AudioBuffer, AudioBufferList, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize,
-        AudioObjectID, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
+        AudioObjectID, AudioObjectIsPropertySettable, AudioObjectPropertyAddress,
+        AudioObjectSetPropertyData,
     };
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSRunningApplication;
-    use std::collections::HashSet;
     use std::ffi::{c_void, CStr};
     use std::mem;
     use std::ptr::null;
@@ -970,6 +970,13 @@ mod macimpl {
     const K_AUDIO_HARDWARE_PROPERTY_PROCESS_OBJECT_LIST: u32 = fourcc(b"prol");
     /// `kAudioProcessPropertyPID` on one of those process objects.
     const K_AUDIO_PROCESS_PROPERTY_PID: u32 = fourcc(b"ppid");
+    /// `kAudioProcessPropertyIsRunningOutput`, likewise.
+    const K_AUDIO_PROCESS_PROPERTY_IS_RUNNING_OUTPUT: u32 = fourcc(b"piro");
+    /// `kAudioHardwareServiceDeviceProperty_VirtualMainVolume`: the one volume
+    /// the menu bar slider shows, whatever channels the device has.
+    const K_VIRTUAL_MAIN_VOLUME: u32 = fourcc(b"vmvc");
+    /// `kAudioDevicePropertyMute`.
+    const K_DEVICE_MUTE: u32 = fourcc(b"mute");
 
     fn check(status: i32) -> Result<(), String> {
         if status != kAudioHardwareNoError as i32 {
@@ -1205,6 +1212,59 @@ mod macimpl {
         }
     }
 
+    fn output_address(selector: u32) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress { mScope: kAudioObjectPropertyScopeOutput, ..global_address(selector) }
+    }
+
+    /// Has the property AND lets us change it. False for the volume of most
+    /// HDMI displays and some DACs, which leave it to their own knob.
+    fn settable(device: AudioObjectID, selector: u32) -> bool {
+        let addr = output_address(selector);
+        let mut yes: u8 = 0;
+        // SAFETY: both pointers outlive the call; a missing property is a status.
+        let status =
+            unsafe { AudioObjectIsPropertySettable(device, &addr as *const _, &mut yes as *mut _ as *mut _) };
+        status == kAudioHardwareNoError as i32 && yes != 0
+    }
+
+    /// Volume and mute of the default output, or `None` when it has no volume
+    /// we can set. An output without a mute control reads as not muted.
+    pub fn master_state() -> Option<MasterState> {
+        let id = default_output_device_id().ok().filter(|id| *id != 0)?;
+        if !settable(id, K_VIRTUAL_MAIN_VOLUME) {
+            return None;
+        }
+        unsafe {
+            let volume: f32 = get_scalar(id, &output_address(K_VIRTUAL_MAIN_VOLUME), 0.0).ok()?;
+            let mute: u32 = get_scalar(id, &output_address(K_DEVICE_MUTE), 0).unwrap_or(0);
+            Some(MasterState {
+                volume: volume.clamp(0.0, 1.0),
+                mute: mute != 0,
+                device_id: id.to_string(),
+                device_name: read_device_name(id).unwrap_or_else(|| "Unknown".to_string()),
+            })
+        }
+    }
+
+    fn set_on_default_output<T: Copy>(selector: u32, value: T) -> Result<(), String> {
+        let id = default_output_device_id()?;
+        if !settable(id, selector) {
+            return Err("this output has no such control".into());
+        }
+        let addr = output_address(selector);
+        // SAFETY: `value` lives across the call and its size is passed with it.
+        check(unsafe {
+            AudioObjectSetPropertyData(
+                id,
+                &addr as *const _,
+                0,
+                null(),
+                mem::size_of::<T>() as u32,
+                &value as *const T as *const c_void,
+            )
+        })
+    }
+
     /// Every Core Audio process object the HAL currently knows about.
     ///
     /// Two-call sizing like `devices_snapshot` above, with one difference that
@@ -1264,8 +1324,7 @@ mod macimpl {
     /// macOS counterpart of the Windows side skipping the system-sounds session.
     pub fn audio_process_apps() -> Result<Vec<AudioApp>, String> {
         let objects = unsafe { process_object_list()? };
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut out = Vec::new();
+        let mut out: Vec<AudioApp> = Vec::new();
         // The lookups below hand back autoreleased temporaries; this thread is
         // the mixer/audio-supervisor worker, not an AppKit run loop, so nothing
         // else would ever drain them.
@@ -1289,41 +1348,81 @@ mod macimpl {
                     continue;
                 };
                 let bundle_id = bundle.to_string().to_lowercase();
-                if bundle_id.is_empty() || !seen.insert(bundle_id.clone()) {
+                if bundle_id.is_empty() {
+                    continue;
+                }
+                let addr = global_address(K_AUDIO_PROCESS_PROPERTY_IS_RUNNING_OUTPUT);
+                let playing = unsafe { get_scalar(object, &addr, 0u32) }.unwrap_or(0) != 0;
+                if let Some(known) = out.iter_mut().find(|a| a.bundle_id == bundle_id) {
+                    known.playing |= playing;
                     continue;
                 }
                 let name = unsafe { app.localizedName() }
                     .map(|n| n.to_string())
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| bundle_id.clone());
-                out.push(AudioApp { bundle_id, name, pid: pid as u32 });
+                out.push(AudioApp { bundle_id, name, pid: pid as u32, playing });
             }
         });
         Ok(out)
     }
 
-    /// Applies one queued mixer command. Only `SetDefaultOutput` does
-    /// anything on macOS; the rest are master/session-volume commands with
-    /// no Core Audio path wired up here (see module docs), so they're
-    /// intentionally no-ops rather than errors — matching how the Windows
-    /// worker just logs-and-continues on a failed command.
+    /// The apps making sound right now, in the shape of a Windows session but
+    /// with nothing to adjust. Our own capture keeps an output stream open, so
+    /// this process always looks busy and is left out.
+    fn playing_sessions() -> Vec<AppSession> {
+        audio_process_apps()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| a.playing && a.pid != std::process::id())
+            .map(|a| AppSession {
+                pid: a.pid,
+                name: a.name,
+                volume: 1.0,
+                mute: false,
+                is_system_sounds: false,
+                icon: None,
+                exe: Some(a.bundle_id),
+            })
+            .collect()
+    }
+
+    /// Applies one queued mixer command. The per-app ones have nothing to act
+    /// on here (see module docs).
     pub fn apply_cmd(cmd: MixerCmd) {
         let result = match cmd {
             MixerCmd::SetDefaultOutput(id) => set_default_output(&id),
-            MixerCmd::SetMasterVolume(_)
-            | MixerCmd::SetMasterMute(_)
-            | MixerCmd::SetSessionVolume(_, _)
-            | MixerCmd::SetSessionMute(_, _)
-            | MixerCmd::Refresh => Ok(()),
+            MixerCmd::SetMasterVolume(v) => set_on_default_output(K_VIRTUAL_MAIN_VOLUME, v),
+            MixerCmd::SetMasterMute(m) => set_on_default_output(K_DEVICE_MUTE, u32::from(m)),
+            MixerCmd::SetSessionVolume(_, _) | MixerCmd::SetSessionMute(_, _) | MixerCmd::Refresh => Ok(()),
         };
         if let Err(e) = result {
             eprintln!("mixer cmd: {e}");
         }
     }
 
-    /// One snapshot for the worker's periodic emit: real devices, no master
-    /// state, no sessions (see module docs for why).
+    /// One snapshot for the worker's periodic emit.
     pub fn capture() -> Result<MixerSnapshot, String> {
-        Ok(MixerSnapshot { master: None, devices: devices_snapshot()?, sessions: vec![] })
+        Ok(MixerSnapshot {
+            master: master_state(),
+            devices: devices_snapshot()?,
+            sessions: playing_sessions(),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// Reads only: nothing here changes the machine's volume. A runner
+        /// without an audio device has nothing to check.
+        #[test]
+        fn a_snapshot_reads_the_real_output() {
+            let Ok(snap) = super::capture() else { return };
+            println!("{snap:?}");
+            if let Some(m) = &snap.master {
+                assert!((0.0..=1.0).contains(&m.volume));
+                assert!(snap.devices.iter().any(|d| d.is_default && d.id == m.device_id));
+            }
+            assert!(snap.sessions.iter().all(|s| s.pid != std::process::id()));
+        }
     }
 }

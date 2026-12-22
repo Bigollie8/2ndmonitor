@@ -59,6 +59,16 @@ jobs:
         run: |
           cargo check --locked --all-targets
           cargo test --locked
+      # Bundling problems otherwise first appear on a release tag. Without a
+      # sealed signature macOS calls a downloaded copy damaged and offers no
+      # way to open it. createUpdaterArtifacts is off because it needs the
+      # release signing key.
+      - name: macOS app bundle builds and its signature is sealed
+        if: matrix.platform == 'macos-latest'
+        working-directory: app
+        run: |
+          npx tauri build --debug --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          codesign --verify --deep --strict --verbose=2 src-tauri/target/debug/bundle/macos/*.app
       - name: Third-party licence notices are current
         run: node scripts/gen-third-party-licenses.mjs --check
 

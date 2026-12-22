@@ -4,5 +4,16 @@
 <dict>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Second-Monitor Hub listens to audio you're already playing so the visualizer can react to it. Nothing is recorded, stored, or sent anywhere.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Second-Monitor Hub asks Music and Spotify what is playing, so it can show the song and lyrics and offer play, pause and skip buttons.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Second-Monitor Hub connects to devices you set up, such as Home Assistant and your phone.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

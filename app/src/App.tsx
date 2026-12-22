@@ -89,6 +89,7 @@ import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
 import { IS_MAC, shortcutLabel } from './state/platform';
+import { useCapabilities, whyMissing } from './state/capabilities';
 import { SHORTCUTS, matchesShortcut } from './state/shortcuts';
 import { setBrowserPlayerZoom } from './state/browserWebview';
 import { F11DiagnosticCard } from './components/F11DiagnosticCard';
@@ -908,8 +909,13 @@ export default function App() {
   // hydration flips glassEnabled — acceptable, it matches today's boot frame).
   // Live glass settings, readable from callbacks (the F11 handler) without
   // making them depend on the tweak values.
-  const glassRef = useRef({ enabled: t.glassEnabled, strength: t.glassStrength });
-  glassRef.current = { enabled: t.glassEnabled, strength: t.glassStrength };
+  // Off wherever the window cannot be made transparent, even if a saved or
+  // imported setting has it on: the see-through surfaces would sit on the web
+  // view's blank backing instead of the desktop.
+  const caps = useCapabilities();
+  const glassOn = t.glassEnabled && caps !== null && !caps.glass;
+  const glassRef = useRef({ enabled: glassOn, strength: t.glassStrength });
+  glassRef.current = { enabled: glassOn, strength: t.glassStrength };
 
   /** Push the current glass state to the OS. Shared by the settings effect
    *  below and the F11 handler, which must re-apply because Windows drops the
@@ -930,13 +936,13 @@ export default function App() {
     // then the theme — which fills the surface vars only when glass isn't
     // holding them, and always contributes --hairline/--font-display. One
     // effect for both, so the two writers can never interleave stale.
-    const glassSurfaces = computeSurfaces(t.glassEnabled, t.glassStrength);
+    const glassSurfaces = computeSurfaces(glassOn, t.glassStrength);
     applySurfaces(glassSurfaces);
     applySurfaceTheme(resolveSurfaceTheme(t.surfaceTheme), glassSurfaces !== null);
     if (!tweaksHydrated) return;
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
-  }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+  }, [tweaksHydrated, glassOn, t.glassStrength, t.surfaceTheme, applyGlassNow]);
 
   // Layout effect: decided before the first paint, so nothing animates once at launch.
   useLayoutEffect(() => { applyMotionSetting(resolveMotionSetting(t.motion)); }, [t.motion]);
@@ -1004,6 +1010,9 @@ export default function App() {
     try {
       const { getCurrentWindow, currentMonitor, availableMonitors, PhysicalSize, PhysicalPosition } = await import('@tauri-apps/api/window');
       const win = getCurrentWindow();
+      // macOS keeps the menu bar and Dock above a borderless window, so it
+      // gets the real thing. The resize listener below records the result.
+      if (IS_MAC) { await win.setFullscreen(!(await win.isFullscreen())); return; }
       const prev = preFullscreenRef.current;
 
       if (prev) {
@@ -1015,8 +1024,7 @@ export default function App() {
         await win.setResizable(true);
         // Integrated titlebar (0.9.6): Windows lives undecorated for life —
         // re-adding decorations here would bring the double bar back after
-        // one F11 round trip. macOS still round-trips its native chrome.
-        if (IS_MAC) await win.setDecorations(true);
+        // one F11 round trip.
         await win.setSize(new PhysicalSize(prev.w, prev.h));
         await win.setPosition(new PhysicalPosition(prev.x, prev.y));
         // Position first, so a re-maximize happens on the monitor the
@@ -1156,6 +1164,21 @@ export default function App() {
     }
   }, [applyGlassNow]);
 
+  // On macOS the green button and View > Toggle Full Screen change it too.
+  useEffect(() => {
+    if (!IS_MAC || !isTauri || isPhone) return;
+    let cancelled = false;
+    let unlisten: (() => void) | null = null;
+    void import('@tauri-apps/api/window').then(async ({ getCurrentWindow }) => {
+      const win = getCurrentWindow();
+      const sync = () => void win.isFullscreen().then((on) => { if (!cancelled) setIsFullscreen(on); });
+      sync();
+      unlisten = await win.onResized(sync);
+      if (cancelled) unlisten();
+    }).catch((err) => console.warn('fullscreen tracking failed:', err));
+    return () => { cancelled = true; unlisten?.(); };
+  }, []);
+
   // Interface scale: webview zoom, applied at boot and on change. Clamped
   // defensively — a corrupted tweak must not zoom the UI into unusability
   // with the Settings control itself unreachable.
@@ -1216,15 +1239,21 @@ export default function App() {
   // store stays the single source of truth; Rust is a follower here — the
   // real outcome (fell back to mix, unsupported, etc.) comes back on the
   // `audio:source` event, not from this call, so failures are swallowed.
+  //
+  // On macOS the first push is what makes the system ask for audio access, so
+  // on a new install it waits for the setup step that explains it (or for
+  // setup to be over).
+  const [audioExplained, setAudioExplained] = useState(false);
+  const holdAudio = IS_MAC && !t.onboardingDone && !audioExplained;
   useEffect(() => {
-    if (isPhone || !tweaksHydrated) return;
+    if (isPhone || !tweaksHydrated || holdAudio) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('audio_set_source', { source: t.vizAudioSource });
       } catch { /* browser dev — no tauri, or capture not running yet */ }
     })();
-  }, [tweaksHydrated, t.vizAudioSource]);
+  }, [tweaksHydrated, holdAudio, t.vizAudioSource]);
 
   // Boot seeding (Critical 1 of the whole-branch review — see spec §5).
   // `seed_sync` installs every seed bundle shipped in resources that isn't
@@ -2328,7 +2357,7 @@ export default function App() {
           // TileFrame). Tiles overlapping a viz rect drop their glass blur;
           // everything else keeps the exact look. Glass mode is exempt on
           // purpose: translucency is its whole point and the user opted in.
-          const overViz = !t.glassEnabled
+          const overViz = !glassOn
             && instance.type !== 'viz'
             && activeOrientation.tiles.some((v) => v.type === 'viz' && rectsOverlap(v.rect, instance.rect));
           return (
@@ -2487,6 +2516,7 @@ export default function App() {
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
             reduceFlashing={t.vizReduceFlashing}
             onReduceFlashing={(on) => setTweak('vizReduceFlashing', on)}
+            onAllowAudio={holdAudio ? () => setAudioExplained(true) : undefined}
             accent={accent}
             profiles={t.profiles}
             onFinish={(result) => {
@@ -3297,7 +3327,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
               color: 'rgba(255,255,255,0.85)',
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
               borderRadius: 5, padding: '3px 8px',
-            }}>{shortcutLabel(combos[0])}</span>
+            }}>{id === 'fullscreen' && IS_MAC ? '⌃⌘F' /* the app menu's own shortcut */ : shortcutLabel(combos[0])}</span>
             <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)' }}>{desc}</span>
           </div>
           ))}
@@ -3396,6 +3426,7 @@ function BottomStatus({
   }, [app]);
   const cpuText = app ? `${app.cpu.toFixed(1)}%` : '—';
   const ramText = app ? (app.ram_mb >= 1024 ? `${(app.ram_mb / 1024).toFixed(2)} GB` : `${Math.round(app.ram_mb)} MB`) : '—';
+  const noAppGpu = whyMissing(useCapabilities(), 'appGpu');
   const gpuText = app && app.gpu != null ? `${app.gpu.toFixed(0)}%` : '—';
   // What the visualizer really drew. Nothing at all is the normal resting state
   // (silence, a panel open, no visualizer tile), not a failure to keep up.
@@ -3422,7 +3453,7 @@ function BottomStatus({
       )}
       <span title="App CPU usage">CPU {cpuText}</span>
       <span title="App resident memory">RAM {ramText}</span>
-      <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
+      {!noAppGpu && <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>}
       <span title="Visualizer frame rate" style={{ color: fpsColor }}>{fpsText}</span>
       <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />

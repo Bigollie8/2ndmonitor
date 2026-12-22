@@ -2,8 +2,16 @@
 # updater artifacts, as a GitHub Release whenever a v* tag is pushed. Both
 # platforms are signed with the same minisign key (the two TAURI_SIGNING_*
 # secrets) — minisign is cross-platform and the app's pinned pubkey does not
-# change, so no Apple codesigning/notarization secrets are used and builds are
-# deliberately unsigned on the Apple side.
+# change.
+#
+# Apple side: tauri.conf.json sets signingIdentity "-", an ad hoc signature. It
+# seals the bundle, so a downloaded copy can be allowed under System Settings >
+# Privacy & Security, but it is not notarised and macOS still warns. Moving to a
+# Developer ID means passing APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
+# APPLE_SIGNING_IDENTITY (overrides the config) and the notarisation secrets to
+# the build step, turning hardenedRuntime on, and adding an entitlements file
+# with com.apple.security.automation.apple-events (now playing). Check on a real
+# Mac that audio capture still works under the hardened runtime before shipping.
 #
 # Why a third job: tauri-action can generate `latest.json` itself
 # (includeUpdaterJson: true, the default), but with two platform legs on the
@@ -168,6 +176,14 @@ jobs:
           prerelease: false
           includeUpdaterJson: false
           args: ${{ matrix.args }}
+
+      # check.yml already proved the host-arch bundle seals before anything was
+      # published; this covers the universal one that ships.
+      - name: Assert the macOS bundle signature is sealed
+        if: matrix.platform == 'macos-latest'
+        working-directory: app
+        shell: bash
+        run: codesign --verify --deep --strict --verbose=2 src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
 
       # Carry-forward from Task 3: __SANDBOX_ORIGIN__ (vite.config.ts `define`)
       # must resolve to 'vizsandbox://localhost' on macOS / WKWebView, vs.

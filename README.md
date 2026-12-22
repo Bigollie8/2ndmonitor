@@ -9,10 +9,10 @@ Built with Tauri 2 (Rust + platform WebView) and React, with native audio captur
 - **17 built-in audio visualizers**, plus 12 more from the shop, driven by WASAPI loopback capture — they react to whatever is playing through your default output, including Spotify, YouTube, games, anything. Cycle styles with **V**. Includes **MilkDrop** (classic MilkDrop 2 presets via Butterchurn, WebGL) with 100 bundled presets, auto-cycling, and a preset picker.
 - **Code your own visualizer** — the **Scripted** style runs your JavaScript (sandboxed: audio data in, pixels out, no network/app access) with folder hot-reload and a built-in editor. See [docs/scripted-visualizers.md](docs/scripted-visualizers.md).
 - **Marketplace** — the Tile Library connects to a marketplace server (defaults to the official self-hosted instance) to browse and install community presets, visualizers, and permission-manifest tiles. Everything is ed25519-signed and checksum-verified; installed tiles get exactly the network/command permissions they declare, shown to you at install. Point it at your own server instead — see [`server/README.md`](server/README.md).
-- **Now-playing + lyrics** via Windows GSMTC (no service required) and LRCLIB for line-synced lyrics. Optional Spotify connection unlocks "Up next" queue.
+- **Now-playing + lyrics** via Windows GSMTC (no service required), or from the Music and Spotify apps on macOS, and LRCLIB for line-synced lyrics. Optional Spotify connection unlocks "Up next" queue.
 - **Discord voice tile** — see who's in your call, who's speaking, mute/deafen status. Uses Discord's local RPC over WebSocket; you provide your own application ID. Showing your music on your Discord profile is off until you say yes.
 - **System monitor** — CPU/RAM/GPU live, with NVML for per-process GPU% on NVIDIA cards.
-- **Audio mixer tile** — master volume, output-device picker, and per-app session control (Windows Core Audio).
+- **Audio mixer tile** — master volume, output-device picker, and on Windows per-app volume.
 - **Weather, todos, clock**.
 - **Edit mode** (Ctrl+E): drag, resize, hide tiles. Three saved profiles (Ctrl+1/2/3).
 - **Performance modes**: battery (30 fps + low DPR), balanced (60 fps), 120 fps, and uncapped — pick based on whether the second monitor matters more than your laptop battery.
@@ -22,6 +22,24 @@ Built with Tauri 2 (Rust + platform WebView) and React, with native audio captur
 Download the latest `Second-Monitor Hub_<version>_x64-setup.exe` from [Releases](../../releases) and run it. The installer fetches the WebView2 bootstrapper if you don't already have it.
 
 Installers: Windows x64 and universal macOS. See the latest release for artifacts.
+
+## What works on macOS
+
+macOS 14.2 or newer. The app hides or explains what is missing; the list it reads is `app/src-tauri/src/platform.rs`.
+
+| | Windows | macOS |
+|---|---|---|
+| Visualizers, whole system or picked apps | Yes | Yes, after you allow audio access |
+| Now playing, lyrics, play and skip | Any app that reports to Windows | Music and Spotify, after you allow Automation; not browsers |
+| Master volume, output picker | Yes | Yes, when the output has a volume control |
+| Per-app volume | Yes | No |
+| System equalizer | With Equalizer APO | No |
+| GPU use | NVIDIA, or with LibreHardwareMonitor | Yes, but not per app |
+| Temperatures | With LibreHardwareMonitor | Chip and drive |
+| Stream Deck hotkey buttons | Yes | No |
+| Liquid glass | Yes | No |
+
+The macOS build is not notarized, so macOS blocks the first launch. Open System Settings > Privacy & Security and choose Open Anyway.
 
 ## Build from source
 

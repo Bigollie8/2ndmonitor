@@ -12,9 +12,11 @@ use windows::Win32::{
 
 #[derive(serde::Serialize, Default)]
 pub struct ForegroundInfo {
-    /// Process executable name without path (e.g. "chrome.exe"). Empty when
-    /// unavailable.
+    /// Process executable name without path (e.g. "chrome.exe"); on macOS the
+    /// app's display name (e.g. "Google Chrome"). Empty when unavailable.
     pub process_name: String,
+    /// macOS bundle identifier (e.g. "com.microsoft.VSCode"). Empty elsewhere.
+    pub bundle_id: String,
     /// Title of the foreground window. May be empty for some chromeless apps.
     pub window_title: String,
     /// PID of the foreground process — useful for the frontend to dedupe rapid
@@ -78,7 +80,7 @@ pub fn foreground_get() -> ForegroundInfo {
             String::new()
         };
 
-        ForegroundInfo { process_name, window_title: title, pid, idle_secs: idle_secs() }
+        ForegroundInfo { process_name, window_title: title, pid, idle_secs: idle_secs(), ..Default::default() }
     }
     #[cfg(target_os = "macos")]
     {
@@ -126,8 +128,8 @@ mod macos {
     }
 
     pub fn foreground_get() -> ForegroundInfo {
-        // SAFETY: `sharedWorkspace`, `frontmostApplication`, `localizedName`
-        // and `processIdentifier` are simple read-only Objective-C message
+        // SAFETY: `sharedWorkspace`, `frontmostApplication`, `localizedName`,
+        // `bundleIdentifier` and `processIdentifier` are simple read-only Objective-C message
         // sends with no additional preconditions; the returned `Retained`
         // values manage their own reference counts.
         unsafe {
@@ -140,10 +142,12 @@ mod macos {
                 .localizedName()
                 .map(|name| name.to_string())
                 .unwrap_or_default();
+            let bundle_id = app.bundleIdentifier().map(|id| id.to_string()).unwrap_or_default();
             let pid = app.processIdentifier();
 
             ForegroundInfo {
                 process_name,
+                bundle_id,
                 // Window title requires `CGWindowListCopyWindowInfo` plus a
                 // user-granted Accessibility permission, which is out of
                 // scope here. The frontend already tolerates an empty title.

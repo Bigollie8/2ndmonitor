@@ -123,7 +123,7 @@ test('the served policy restricts who may frame the sandbox', () => {
   const rs = readApp('src-tauri', 'src', 'sandbox.rs');
   assert.ok(/frame-ancestors \{EMBEDDER_ORIGIN\}/.test(rs),
     'the response CSP must carry a frame-ancestors directive');
-  assert.ok(rs.includes('const EMBEDDER_ORIGIN: &str = "http://tauri.localhost"'),
+  assert.ok(rs.includes('if cfg!(target_os = "macos") { "tauri://localhost" } else { "http://tauri.localhost" }'),
     'the packaged embedder origin must be named explicitly, not \'self\' (which names the sandbox scheme) and not a wildcard');
   // The dev-server origin is allowed only in a debug build.
   assert.ok(/fn dev_origin[\s\S]*?if !cfg!\(debug_assertions\) \{\s*return None;/.test(rs),

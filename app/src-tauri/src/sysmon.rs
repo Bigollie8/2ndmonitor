@@ -415,9 +415,21 @@ fn sample_gpu(nvml: Option<&GpuHandle>) -> (f32, String, String) {
     (norm, pct_text, sub)
 }
 
-/// Off Windows, `nvml` is always `None` (see `GpuHandle`) — report "n/a" the
-/// same way a non-NVIDIA Windows box does.
-#[cfg(not(windows))]
+/// Whole-GPU use from the graphics driver's own statistics in the IO registry.
+/// Readable without root on both Apple Silicon and Intel Macs.
+#[cfg(target_os = "macos")]
+fn sample_gpu(_nvml: Option<&GpuHandle>) -> (f32, String, String) {
+    match crate::mac_gpu::read() {
+        Some(gpu) => (
+            (gpu.percent / 100.0).clamp(0.0, 1.0),
+            format!("{:.0}%", gpu.percent),
+            gpu.model.unwrap_or_else(|| "GPU".into()),
+        ),
+        None => (0.0, "n/a".into(), "no GPU data".into()),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn sample_gpu(_nvml: Option<&GpuHandle>) -> (f32, String, String) {
     (0.0, "n/a".into(), "no NVIDIA GPU".into())
 }

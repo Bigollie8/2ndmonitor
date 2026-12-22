@@ -112,6 +112,8 @@ commands.allow = [
 
   # foreground / docker (src/state/{foreground,docker}.ts).
   "foreground_get",
+  # What works on this platform (src/state/capabilities.ts).
+  "platform_capabilities",
   "docker_list_containers",
 
   # home_assistant — Smart home + Energy tiles (src/state/homeAssistant.ts).
@@ -167,6 +169,8 @@ commands.allow = [
   "audio_sources_list",
   "audio_set_source",
   "audio_get_source",
+  # Opens the macOS pane for the audio permission (src/components/settings.tsx).
+  "audio_open_privacy_settings",
 
   # milkdrop presets (src/components/viz-milkdrop.tsx).
   "presets_list",

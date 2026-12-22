@@ -246,6 +246,13 @@ enum CaptureCmd {
 /// process-lifetime static, so it never goes back to `None`).
 static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 
+/// Set by the first `audio_set_source`, which App.tsx holds back until setup has
+/// explained the permission prompts. Now playing waits for it too, so its own
+/// prompt does not land on the welcome screen.
+#[cfg(target_os = "macos")]
+pub static PERMISSIONS_EXPLAINED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Point the visualizer at the system mix or a strict include list of apps.
 /// Returns as soon as the request is queued — the swap itself happens on the
 /// supervisor thread and its outcome (which selected apps actually have live
@@ -253,6 +260,8 @@ static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 /// new/changed commands: never block the main thread from a command.
 #[tauri::command]
 pub async fn audio_set_source(source: Source) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    PERMISSIONS_EXPLAINED.store(true, Ordering::Relaxed);
     let guard = CMD_TX.lock();
     let tx = guard.as_ref().ok_or("audio capture not running")?;
     tx.send(CaptureCmd::SetSource(source))
@@ -311,10 +320,29 @@ static LAST_STATE: Mutex<Option<AudioSourceState>> = Mutex::new(None);
 ///   spectrum decaying to zero rather than freezing) when nothing is playing.
 static APP_RINGS: Mutex<Vec<Arc<Mutex<AudioRing>>>> = Mutex::new(Vec::new());
 
+/// Show the pane where audio access is switched back on.
+#[tauri::command]
+pub async fn audio_open_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Fixed address: app_open_url only takes web and mail links.
+        std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("could not open System Settings: {e}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("only macOS has an audio capture permission".into())
+    }
+}
+
 /// Current capture state. Pure read — never touches the capture.
 ///
-/// Before the supervisor's first swap (a window of a few ms at startup) this
-/// reports the state it is about to establish: the system mix, nothing wrong.
+/// Before the supervisor's first swap (a window of a few ms at startup, or on
+/// macOS until setup has asked for audio access) this reports the state it is
+/// about to establish: the system mix, nothing wrong.
 #[tauri::command]
 pub async fn audio_get_source() -> AudioSourceState {
     LAST_STATE.lock().clone().unwrap_or(AudioSourceState {
@@ -395,7 +423,7 @@ enum Live {
     #[cfg(not(target_os = "macos"))]
     Mix(cpal::Stream, Arc<AtomicBool>),
     /// The macOS mix: a global tap that excludes nothing. `TapCapture` carries
-    /// its own liveness (callback progress), so there is no separate flag.
+    /// its own liveness, so there is no separate flag.
     #[cfg(target_os = "macos")]
     Mix(crate::audio_tap::TapCapture),
     /// One entry per selected exe, in request order, capped at
@@ -435,7 +463,126 @@ struct Supervisor<R: Runtime> {
     /// source changes are NOT gated by this.
     #[cfg(target_os = "macos")]
     last_stale_rebuild: Option<std::time::Instant>,
+    #[cfg(target_os = "macos")]
+    watch: TapWatch,
 }
+
+/// What the supervisor sees of the live tap on each tick.
+#[cfg(any(test, target_os = "macos"))]
+struct TapSigns {
+    /// The IO cycle has turned since the last tick.
+    progressed: bool,
+    /// Any sound has arrived since the tap was built.
+    heard: bool,
+    /// Another app the tap covers is producing output.
+    playing: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Debug, PartialEq)]
+enum TapAction {
+    None,
+    /// Stop and start the existing tap.
+    Restart,
+    /// Restarting did not help; build a new one.
+    Rebuild,
+    /// Something is playing and only silence arrives: access is probably off.
+    SuspectDenied,
+    /// Sound arrived after all.
+    ClearSuspicion,
+}
+
+/// Tells a tap that has stalled, or that macOS feeds only silence, from one
+/// that is simply quiet. Both need another app to be playing at the time: the
+/// IO cycle stops by itself in quiet periods. Rebuilding is the last resort and
+/// happens once per stall, because creating a tap can show the permission
+/// prompt again. Silence is only suspicious until sound has been heard once
+/// since the app started: after that access is on, and an app that holds an
+/// output open without playing is the likelier reason.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default)]
+struct TapWatch {
+    stalled: u32,
+    restarts: u32,
+    rebuilt: bool,
+    /// Ticks in a row with a callback.
+    flowing: u32,
+    silent: u32,
+    suspect: bool,
+    ever_heard: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl TapWatch {
+    /// Ticks (2 s each) without a callback before acting.
+    const STALL_TICKS: u32 = 3;
+    const MAX_RESTARTS: u32 = 2;
+    /// Ticks of nothing but zeros before access is suspected.
+    const SILENT_TICKS: u32 = 5;
+    /// Ticks of steady callbacks that end a stall. A short burst must not
+    /// allow another rebuild.
+    const RECOVERED_TICKS: u32 = 5;
+
+    fn observe(&mut self, signs: TapSigns) -> TapAction {
+        if signs.heard {
+            self.ever_heard = true;
+            self.silent = 0;
+            if std::mem::take(&mut self.suspect) {
+                return TapAction::ClearSuspicion;
+            }
+        }
+        if signs.progressed {
+            (self.stalled, self.restarts) = (0, 0);
+            self.flowing += 1;
+            if self.flowing >= Self::RECOVERED_TICKS {
+                self.rebuilt = false;
+            }
+            if !self.ever_heard {
+                self.silent = if signs.playing { self.silent + 1 } else { 0 };
+                if self.silent == Self::SILENT_TICKS && !self.suspect {
+                    self.suspect = true;
+                    return TapAction::SuspectDenied;
+                }
+            }
+            return TapAction::None;
+        }
+        self.flowing = 0;
+        if !signs.playing {
+            self.stalled = 0;
+            return TapAction::None;
+        }
+        self.stalled += 1;
+        if self.stalled < Self::STALL_TICKS {
+            return TapAction::None;
+        }
+        self.stalled = 0;
+        if self.restarts < Self::MAX_RESTARTS {
+            self.restarts += 1;
+            TapAction::Restart
+        } else if !self.rebuilt {
+            self.rebuilt = true;
+            TapAction::Rebuild
+        } else {
+            TapAction::None
+        }
+    }
+
+    /// The tap could not be restarted. True when a rebuild is still allowed,
+    /// which this uses up.
+    fn restart_failed(&mut self) -> bool {
+        !std::mem::replace(&mut self.rebuilt, true)
+    }
+
+    /// Carry on with a new tap: only the once-per-stall limit and having heard
+    /// sound survive.
+    fn for_new_tap(&self) -> Self {
+        Self { rebuilt: self.rebuilt, ever_heard: self.ever_heard, ..Default::default() }
+    }
+}
+
+/// Matched by `describeCaptureProblem` in state/audioSource.ts.
+#[cfg(target_os = "macos")]
+const ONLY_SILENCE: &str = "only silence arrives while an app is playing: audio capture permission may be off";
 
 /// How often the watcher looks for an app to (re)attach to, a dead backend to
 /// rebuild, or a new default endpoint. Also the supervisor's `recv` timeout, so
@@ -477,10 +624,17 @@ fn supervisor<R: Runtime>(
         mix_failed_at: std::time::Instant::now(),
         #[cfg(target_os = "macos")]
         last_stale_rebuild: None,
+        #[cfg(target_os = "macos")]
+        watch: TapWatch::default(),
     };
     // Startup goes through the same path as any later change, so the frontend
-    // has a state event before it asks for anything.
+    // has a state event before it asks for anything. Not on macOS: opening the
+    // mix is what makes it ask for audio access, so that waits for the first
+    // `audio_set_source`, which App.tsx holds back until setup has explained it.
+    #[cfg(not(target_os = "macos"))]
     sup.apply(Source::Mix);
+    #[cfg(target_os = "macos")]
+    let mut asked_for = false;
 
     loop {
         match rx.recv_timeout(WATCH_INTERVAL) {
@@ -496,8 +650,15 @@ fn supervisor<R: Runtime>(
                 // here would re-arm the flag every two seconds and retry
                 // activation forever on a machine that cannot do it.
                 sup.supported = true;
+                #[cfg(target_os = "macos")]
+                {
+                    asked_for = true;
+                    sup.watch.rebuilt = false;
+                }
                 sup.apply(s);
             }
+            #[cfg(target_os = "macos")]
+            Err(mpsc::RecvTimeoutError::Timeout) if !asked_for => {}
             Err(mpsc::RecvTimeoutError::Timeout) => sup.tick(),
             // Every sender lives in a process-lifetime static, so this only
             // happens at shutdown. Stop rather than spin.
@@ -516,6 +677,10 @@ impl<R: Runtime> Supervisor<R> {
     fn apply(&mut self, requested: Source) {
         self.requested = requested;
         self.reason = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.watch = self.watch.for_new_tap();
+        }
         #[cfg(not(target_os = "macos"))]
         {
             self.mix_failures = 0;
@@ -776,6 +941,8 @@ impl<R: Runtime> Supervisor<R> {
     /// happens only on real evidence of change (a dead capture, a session
     /// appearing or moving) — see the `stale` handling below.
     fn tick(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.check_tap();
         let stale = if matches!(self.live, Live::Apps(_)) {
             self.apps_stale()
         } else {
@@ -831,9 +998,55 @@ impl<R: Runtime> Supervisor<R> {
         }
     }
 
+    /// Look after the live tap without replacing it: follow a rate change,
+    /// restart a stalled IO cycle, and notice when only silence comes through.
+    #[cfg(target_os = "macos")]
+    fn check_tap(&mut self) {
+        let (tap, only) = match &self.live {
+            Live::Mix(tap) => (tap, None),
+            Live::Apps(TapApps { tap: Some(tap), .. }) => (tap, Some(tap.included_pids())),
+            _ => return,
+        };
+        if let Some(rate) = tap.rate_change() {
+            eprintln!("audio: the output now runs at {rate} Hz");
+            SAMPLE_RATE.store(rate, Ordering::Relaxed);
+        }
+        let (progressed, heard) = (tap.progressed(), tap.heard());
+        // The app list is only worth reading when something looks wrong. Our
+        // own capture holds an output stream open, so this process never counts.
+        let playing = !(progressed && heard)
+            && crate::mixer::audio_process_apps().unwrap_or_default().iter().any(|a| {
+                a.playing
+                    && a.pid != std::process::id()
+                    && only.map_or(true, |pids| pids.contains(&(a.pid as i32)))
+            });
+        match self.watch.observe(TapSigns { progressed, heard, playing }) {
+            TapAction::None => {}
+            TapAction::Restart => {
+                eprintln!("audio: the tap stalled while an app is playing, restarting it");
+                if let Err(e) = tap.restart() {
+                    eprintln!("audio: {e}");
+                    if self.watch.restart_failed() {
+                        tap.mark_dead();
+                    }
+                }
+            }
+            TapAction::Rebuild => tap.mark_dead(),
+            TapAction::SuspectDenied => {
+                eprintln!("audio: {ONLY_SILENCE}");
+                self.reason = Some(ONLY_SILENCE.into());
+                self.emit();
+            }
+            TapAction::ClearSuspicion => {
+                self.reason = None;
+                self.emit();
+            }
+        }
+    }
+
     /// Is a live mix backend dead? cpal keeps handing back a `Stream` object
     /// that feeds nothing, so on Windows the answer is the `err_fn` flag; on
-    /// macOS it is the tap's own callback-progress liveness. `Live::None`
+    /// macOS it is the tap's own `is_alive`. `Live::None`
     /// (nothing opened at all) answers `false` on both — see the guard's
     /// rationale in `tick`.
     #[cfg(not(target_os = "macos"))]
@@ -970,6 +1183,8 @@ impl<R: Runtime> Supervisor<R> {
             Live::Mix(..) => true,
             Live::Apps(_) => self.supported || !live_exes.is_empty(),
         };
+        #[cfg(target_os = "macos")]
+        let capturing = capturing && !self.watch.suspect;
         let state = AudioSourceState {
             requested: self.requested.clone(),
             active,
@@ -1579,7 +1794,7 @@ fn append_hop(buf: &mut AudioRing, mixed: &[f32], silence_frames: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{mix_rings, sample_to_byte, AudioRing};
+    use super::{mix_rings, sample_to_byte, AudioRing, TapAction, TapSigns, TapWatch};
 
     #[test]
     fn circular_ring_wraps_without_growing_and_keeps_channel_order() {
@@ -1640,6 +1855,87 @@ mod tests {
         assert_eq!(sample_to_byte(-1.5), 1);
         assert_eq!(sample_to_byte(1.0), 255);
         assert_eq!(sample_to_byte(-1.0), 1);
+    }
+
+    fn signs(progressed: bool, heard: bool, playing: bool) -> TapSigns {
+        TapSigns { progressed, heard, playing }
+    }
+
+    #[test]
+    fn a_quiet_tap_is_left_alone() {
+        let mut w = TapWatch::default();
+        for i in 0..200 {
+            // Nothing playing, callbacks coming and going.
+            assert_eq!(w.observe(signs(i % 7 == 0, i > 50, false)), TapAction::None);
+        }
+    }
+
+    #[test]
+    fn a_stalled_tap_is_restarted_and_rebuilt_only_once() {
+        let mut w = TapWatch::default();
+        let mut actions = Vec::new();
+        for _ in 0..100 {
+            match w.observe(signs(false, true, true)) {
+                TapAction::None => {}
+                TapAction::Rebuild => {
+                    actions.push(TapAction::Rebuild);
+                    w = w.for_new_tap();
+                }
+                other => actions.push(other),
+            }
+        }
+        use TapAction::{Rebuild, Restart};
+        assert_eq!(actions, [Restart, Restart, Rebuild, Restart, Restart]);
+        // A burst of callbacks earns new restarts, but not another rebuild.
+        let stall = |w: &mut TapWatch| -> Vec<_> {
+            (0..20).map(|_| w.observe(signs(false, true, true))).filter(|a| *a != TapAction::None).collect()
+        };
+        for _ in 0..4 {
+            w.observe(signs(true, true, true));
+        }
+        assert_eq!(stall(&mut w), [Restart, Restart]);
+        // Working steadily again re-arms it for the next stall.
+        for _ in 0..5 {
+            w.observe(signs(true, true, true));
+        }
+        assert_eq!(stall(&mut w), [Restart, Restart, Rebuild]);
+    }
+
+    #[test]
+    fn a_failed_restart_uses_up_the_rebuild() {
+        let mut w = TapWatch::default();
+        assert!(w.restart_failed());
+        w = w.for_new_tap();
+        assert!(!w.restart_failed());
+        for _ in 0..50 {
+            assert_ne!(w.observe(signs(false, true, true)), TapAction::Rebuild);
+        }
+    }
+
+    #[test]
+    fn silence_is_not_suspicious_once_sound_has_been_heard() {
+        let mut w = TapWatch::default();
+        w.observe(signs(true, true, true));
+        // The output device changes while an app holds a silent stream open.
+        w = w.for_new_tap();
+        for _ in 0..100 {
+            assert_eq!(w.observe(signs(true, false, true)), TapAction::None);
+        }
+    }
+
+    #[test]
+    fn silence_while_an_app_plays_is_reported_once_and_cleared_by_sound() {
+        let mut w = TapWatch::default();
+        for _ in 0..4 {
+            assert_eq!(w.observe(signs(true, false, true)), TapAction::None);
+        }
+        // A pause in between starts the count over.
+        w.observe(signs(true, false, false));
+        let seen: Vec<_> = (0..10).map(|_| w.observe(signs(true, false, true))).collect();
+        assert_eq!(seen.iter().filter(|a| **a == TapAction::SuspectDenied).count(), 1);
+        assert_eq!(seen[4], TapAction::SuspectDenied);
+        assert_eq!(w.observe(signs(true, true, true)), TapAction::ClearSuspicion);
+        assert_eq!(w.observe(signs(true, true, true)), TapAction::None);
     }
 
     #[test]

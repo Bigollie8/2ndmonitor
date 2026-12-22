@@ -56,8 +56,8 @@ export const NETWORK_SERVICES: NetworkService[] = [
     id: 'spotify', name: 'Spotify', hosts: ['accounts.spotify.com', 'api.spotify.com', 'i.scdn.co'],
     purpose: 'Your queue, search, volume and playback controls',
     sends: 'Your Spotify sign-in, your searches and the controls you press',
-    when: 'Only after you connect Spotify: every 5 seconds while the app runs',
-    stop: 'Sign out on the Up next tab',
+    when: 'Only after you connect Spotify: every 5 seconds while the app runs. On a Mac, also the album cover of each song you play in the Spotify app, connected or not',
+    stop: 'Sign out on the Up next tab. On a Mac, turning Spotify off for this app under System Settings > Privacy & Security > Automation stops the covers',
     tiles: ['spotify', 'musicPlayer', 'musicQueue'],
   },
   {
