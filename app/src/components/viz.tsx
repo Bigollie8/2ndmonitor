@@ -8,6 +8,8 @@ import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
 import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
+import { EASE, easeFps } from '../state/powerMode';
+import { visualsResting } from '../state/visualRest';
 import { countVizFrame } from '../state/vizFrames';
 import { ArtBackdrop } from './art-backdrop';
 import { PlaybackProgress } from './playback-progress';
@@ -45,6 +47,15 @@ export function getVizMaxFps(): number { return vizMaxFps; }
 let vizHoldWhenQuiet = false;
 export function setVizHoldWhenQuiet(hold: boolean) { vizHoldWhenQuiet = hold; wakeFrameLoops(); }
 export function getVizHoldWhenQuiet(): boolean { return vizHoldWhenQuiet; }
+
+/** Step back for a game or the battery. Call after the setters above: it only
+ *  lowers what the performance mode allows. */
+export function easeViz() {
+  vizDprCap = Math.min(vizDprCap, EASE.dpr);
+  vizMaxFps = easeFps(vizMaxFps);
+  vizHoldWhenQuiet = true;
+  wakeFrameLoops();
+}
 
 /** Reads N values from spectrumRef.current.bands by resampling, applies
  *  sensitivity, and per-bin smooths. Falls back to a procedural fake
@@ -261,7 +272,7 @@ export function useAnimateGate(
     shouldDraw(): boolean {
       const current = inputs.current;
       if (!animateFrame(performance.now(), pace.current,
-        !!current.paused, current.liveRef?.current.live, vizMaxFps,
+        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live, vizMaxFps,
         !!current.followSound && vizHoldWhenQuiet, isAppHidden())) return false;
       if (name) recordDraw(name);
       if (current.followSound) countVizFrame(pace);

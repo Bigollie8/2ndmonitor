@@ -6,6 +6,7 @@ import type { VizMode, AccentTheme, Density, WeatherLocation } from '../types';
 import type { AudioSource } from '../state/audioSource';
 import type { ClockFormatSetting } from '../state/dateTime';
 import type { TempUnitSetting, WindUnitSetting } from '../state/units';
+import type { GameMode } from '../state/powerMode';
 import { describeCaptureProblem, effectiveSensitivity, sourceKey } from '../state/audioSource';
 import { AudioSourcePicker } from './AudioSourcePicker';
 import { useAudioSource } from '../state/useAudioSource';
@@ -74,6 +75,9 @@ export interface SettingsValues {
   perfCustomFps: number;
   perfCustomDpr: number;
   perfCustomAudioHz: number;
+  gameMode: GameMode;
+  gameModeIgnore: string;
+  savePower: boolean;
   perfDebug: boolean;
   audioDebug: boolean;
   videoEnabled: boolean;
@@ -569,6 +573,32 @@ export function SettingsWindow({
             ),
           },
         ] : []),
+        // The detector is Windows-only (src-tauri/src/power.rs).
+        ...(IS_MAC ? [] : [
+          {
+            id: 'performance-game-mode', label: 'While a game is fullscreen',
+            hint: GAME_MODE_HINTS[v.gameMode],
+            control: (
+              <Segmented<GameMode>
+                value={v.gameMode}
+                options={['off', 'ease', 'pause']}
+                labels={{ off: 'Keep going', ease: 'Ease off', pause: 'Pause visuals' }}
+                onChange={(x) => set('gameMode', x)}
+                accent={accent}
+              />
+            ),
+          },
+          ...(v.gameMode !== 'off' ? [{
+            id: 'performance-game-ignore', label: 'Apps that are not games',
+            hint: 'Separate names with commas, such as photoshop, blender. Web browsers and video players are already left out',
+            control: <AppNamesInput value={v.gameModeIgnore} onChange={(x) => set('gameModeIgnore', x)} />,
+          }] : []),
+          {
+            id: 'performance-save-power', label: 'Save power on battery',
+            hint: 'Eases off while the PC is unplugged or its battery saver is on. Your performance mode comes back by itself',
+            control: <Toggle checked={v.savePower} onChange={(c) => set('savePower', c)} accent={accent} />,
+          },
+        ]),
       ],
     },
     {
@@ -850,6 +880,23 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
   custom:   'Tune each knob yourself — the presets above set these same three',
 };
 
+const GAME_MODE_HINTS: Record<GameMode, string> = {
+  off:   'The dashboard ignores games and keeps your performance mode',
+  ease:  'Up to 30 fps · 15 Hz audio, so the game gets more of the PC. Your performance mode comes back when it ends',
+  pause: 'The visualizer and sound meters hold still until the game ends. Other tiles keep updating',
+};
+
+function AppNamesInput({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  const naming = useRowNaming();
+  return (
+    <input
+      {...naming} type="text" value={value} maxLength={500} spellCheck={false}
+      placeholder="none" onChange={(e) => onChange(e.target.value)}
+      style={{ ...fieldInputStyle, width: 220, marginTop: 0 }}
+    />
+  );
+}
+
 /** Rows that configure the PC itself (its window, OS integration, global
  *  audio/weather state) — on the phone they would either do nothing or change
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
@@ -858,6 +905,7 @@ const PC_ONLY_ROWS = new Set([
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
+  'performance-game-mode', 'performance-game-ignore', 'performance-save-power',
   'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
