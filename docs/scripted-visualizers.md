@@ -57,8 +57,8 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 | `level` | `number` | overall loudness, 0..1 |
 | `gain` | `number` | the user's sensitivity times adaptive gain; already applied to `spectrum` and `bands`, not to `waveform` |
 | `dt` | `number` | seconds since previous frame (capped at 0.25) |
-| `size` | `{ width, height }` | canvas size in pixels (canvas is auto-resized); CSS pixels with `hidpi`, see below |
-| `dpr` | `number` | canvas pixels per unit of `size`; always 1 without `hidpi` |
+| `size` | `{ width, height }` | canvas size in pixels (canvas is auto-resized, and can be smaller than the tile); CSS pixels with `hidpi`, see below |
+| `dpr` | `number` | canvas pixels per unit of `size`; always 1 without `hidpi`. Can be below 1 |
 | `pixelSize` | `{ width, height }` | the canvas's real pixel size |
 | `theme` | `{ accent, accent2, palette }` | current colors, hex strings. `palette` is five of them: main, contrasting, supporting, highlight, near-black background. They follow the album cover unless you picked a fixed theme, and fade over about a second when the song changes |
 | `track` | `{ title, artist, album, art } \| null` | now-playing metadata; `art` needs `"art": true`, see below |
@@ -68,6 +68,23 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 `track` and `playback` are both `null` when nothing is playing.
 
 The frame rate depends on the display and the performance mode, so multiply anything that moves by `dt`. `const k = dt * 60` is 1 at 60 fps: use `position += speed * k` and `value *= Math.pow(decay, k)`.
+
+### When frames stop
+
+The app calls your handler when it wants a new picture, not on every animation frame. 30 calls a second is normal, not a sign of trouble. Calls stop altogether:
+
+- shortly after the sound does, in every performance mode except Uncapped, which slows down instead. The last picture stays up
+- while the tile or the window is hidden, minimized or covered, or the PC is locked
+- while visuals rest for a game (game mode)
+
+Never run your own `requestAnimationFrame` or timer loop to fill the gaps: it would keep drawing when the app has stopped you to leave the computer to something else. `dt` is capped at 0.25, so the first frame back does not jump.
+
+### What a frame may cost
+
+The host limits the size of the canvas, so always draw to `size` and `pixelSize` and never assume the tile's own resolution. Two properties of `viz` are about cost:
+
+- `viz.perf` is `null`, or `{ budgetMs, minLevel }` while the app wants cheaper frames, for example beside a game. `budgetMs` is the GPU time one frame should stay under (0: use your own budget). `minLevel` is the best quality step to use, from 0 (full) to 4 (lowest). It is set before each call of your handler and can change at any time. It is advice: ignoring it breaks nothing, and the viz kit's governor honours it for you.
+- `viz.stats` is yours to set: `viz.stats = { gpuMs, level, scale }`, any of them, as numbers. The app shows them beside its own timing in the performance debug panel and does nothing else with them. Set the object once and update its fields. Older versions of the app do not have it, and strict-mode code gets an error for setting it there, so check `'stats' in viz` first.
 
 API v1 is frozen — future fields will be added, never changed or removed.
 

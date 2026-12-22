@@ -1825,7 +1825,8 @@ function simForces(first) {
   }
 }
 
-function fluidStep(dt, iters, first) {
+// ease: below 1 on long steps only, see drawGL.
+function fluidStep(dt, iters, first, ease) {
   var p, i, v = ping.v, d = ping.d;
   simForces(first);
   gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE);
@@ -1833,7 +1834,7 @@ function fluidStep(dt, iters, first) {
   useSim(p = G.pVel); into(G.vel[1 - v]);
   glBindTex(1, G.curl.tex); glBindTex(2, G.dye[d].tex);
   gl.uniform1i(p.u.uVel, 0); gl.uniform1i(p.u.uCurl, 1); gl.uniform1i(p.u.uDye, 2);
-  gl.uniform1f(p.u.uDt, dt); gl.uniform1f(p.u.uBuoy, 0.95); gl.uniform1f(p.u.uVort, 3 + S.drive[2] * 8);
+  gl.uniform1f(p.u.uDt, dt); gl.uniform1f(p.u.uBuoy, 0.95); gl.uniform1f(p.u.uVort, (3 + S.drive[2] * 8) * ease);
   gl.uniform4fv(p.u.uEm, em); gl.uniform4fv(p.u.uEm2, em2);
   gl.uniform4f(p.u.uGust, first ? S.gustImp * S.gustDir * 0.2 : 0, S.gustY, 0, 0);
   glDrawFullscreen(); v = 1 - v;
@@ -1898,7 +1899,7 @@ function sheetStep(dt, reset) {
   glDrawFullscreen();
   ping.s = 1 - ping.s;
 }
-function simStepAll(dt, iters, first) { fluidStep(dt, iters, first); sheetStep(dt, false); }
+function simStepAll(dt, iters, first, ease) { fluidStep(dt, iters, first, ease); sheetStep(dt, false); }
 
 // ---------------------------------------------------------------------------
 // WebGL2: one frame
@@ -2062,10 +2063,12 @@ function drawGL(f, dt) {
   var lift = colours();
   govBegin(gov);
 
-  // Simulate in short, equal steps, so slow frames do not tear the flow.
-  var left = Math.min(dt, 0.1), n = Math.max(1, Math.ceil(left / 0.0251)), h = left / n;
-  if (warm > 0) { warm--; for (i = 0; i < WARM_STEPS; i++) simStepAll(0.04, 8, false); }
-  for (i = 0; i < n; i++) simStepAll(h, Q_JACOBI[gov.level], i === 0);
+  // One step down to 20 fps and two after a stall: a slow frame often means the card is
+  // busy, so it must not ask for more passes. The push that keeps the fine curls alive is
+  // eased off on steps over 0.0251 s, or it would leave grain in the flow.
+  var left = Math.min(dt, 0.1), n = left > 0.0505 ? 2 : 1, h = left / n, ease = h > 0.0251 ? Math.sqrt(0.0251 / h) : 1;
+  if (warm > 0) { warm--; for (i = 0; i < WARM_STEPS; i++) simStepAll(0.04, 8, false, 1); }
+  for (i = 0; i < n; i++) simStepAll(h, Q_JACOBI[gov.level], i === 0, ease);
   stepSparks(dt);
   for (i = 0; i < NP; i++) {
     var br = 0.5 + 0.5 * Math.sin(S.t * (0.9 + i * 0.17) + i * 2.2);

@@ -1579,8 +1579,11 @@ function setSky(u) {
   gl.uniform3fv(u.uZen, C.zen); gl.uniform3fv(u.uMid, C.mid); gl.uniform3fv(u.uHor, C.hor); gl.uniform3fv(u.uSun, C.sun); gl.uniform3fv(u.uInk, C.ink);
 }
 
+// One pass down to 20 frames a second, so easing to 30 for a game does not double the work.
+// Below that, two: no pass is ever longer than 0.05 s, the longest this simulation took before,
+// which is what keeps a hard kick from throwing a bird past the top of the sky.
 function stepFlock(n, dt) {
-  var fl = G.flock, u = G.sim.u, steps = dt > 0.034 ? 2 : 1, h = Math.min(dt, 0.1) / steps;
+  var fl = G.flock, u = G.sim.u, steps = dt > 0.05 ? 2 : 1, h = Math.min(dt, 0.1) / steps;
   gl.useProgram(G.sim.prog);
   gl.uniform4fv(u.uSp, spine);
   gl.uniform4fv(u.uKick, kicks); gl.uniform1fv(u.uPow, kickPow);

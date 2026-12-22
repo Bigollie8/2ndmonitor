@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { easeFps, keepResumed, resolvePower, type PowerFacts, type PowerSettings } from './powerMode';
+import { EASE, easeFps, easeVizBudget, keepResumed, resolvePower, type PowerFacts, type PowerSettings } from './powerMode';
+import { VIZ_BUDGETS } from './vizBudget';
 
 const settings: PowerSettings = { gameMode: 'ease', gameModeIgnore: '', savePower: true };
 const facts = (over: Partial<PowerFacts> = {}): PowerFacts => ({ game: null, battery: false, away: false, ...over });
@@ -45,4 +46,21 @@ test('easing never raises a frame cap', () => {
   assert.equal(easeFps(0), 30, 'uncapped');
   assert.equal(easeFps(120), 30);
   assert.equal(easeFps(20), 20, 'a lower custom cap stays');
+});
+
+test('easing brings every mode down to the battery budget', () => {
+  for (const [mode, budget] of Object.entries(VIZ_BUDGETS)) {
+    assert.deepEqual(easeVizBudget(budget), VIZ_BUDGETS.battery, mode);
+  }
+});
+
+test('easing never raises a stricter budget', () => {
+  const strict = { maxPixels: 500_000, budgetMs: 1, minLevel: 4 };
+  assert.deepEqual(easeVizBudget(strict), strict);
+  assert.deepEqual(easeVizBudget({ maxPixels: 500_000, budgetMs: 0, minLevel: 0 }),
+    { maxPixels: 500_000, budgetMs: EASE.budgetMs, minLevel: EASE.minLevel }, 'each limit on its own');
+});
+
+test('easing keeps its frame rate, pixel ratio and audio rate', () => {
+  assert.deepEqual([EASE.fps, EASE.dpr, EASE.audioHz], [30, 1, 15]);
 });

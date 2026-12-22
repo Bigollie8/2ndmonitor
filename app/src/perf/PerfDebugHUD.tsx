@@ -83,8 +83,9 @@ export function PerfDebugHUD() {
         overflowY: 'auto',
         zIndex: 9999,
         padding: 10,
-        background: 'var(--surface-chrome, rgba(8,9,12,0.92))',
-        backdropFilter: 'blur(8px)',
+        // No backdrop blur, and so not the theme's glassy surface either: over a
+        // moving canvas a blur costs a compositing pass on every frame.
+        background: 'rgba(8,9,12,0.92)',
         border: '1px solid rgba(255,255,255,0.12)',
         borderRadius: 8,
         color: 'rgba(255,255,255,0.85)',
@@ -165,6 +166,43 @@ export function PerfDebugHUD() {
             )}
           </Section>
 
+          {/* The session log's own rows, unlike the sections above: what it did
+              not keep is not here either. VIZ_NOTES in perfLog.ts explains them. */}
+          <Section title="Viz (newest log sample)">
+            {!snap.newest?.viz?.length && (
+              <div style={{ color: 'var(--text-muted)' }}>{snap.newest ? 'no visualizer' : 'no sample yet'}</div>
+            )}
+            {snap.newest?.viz?.map((c, i) => (
+              <div key={i} style={{ marginBottom: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'rgba(255,255,255,0.7)' }}>{c.name}</span>
+                  <span>{c.answeredPerSec?.toFixed(1) ?? '—'}/s of {c.sentPerSec?.toFixed(1) ?? '—'} sent</span>
+                </div>
+                <div style={{ color: 'rgba(255,255,255,0.55)' }}>
+                  {[
+                    c.width > 0 && `${c.width}×${c.height} (${(c.width * c.height / 1e6).toFixed(1)}MP)`,
+                    c.tickGap ? `tick ${c.tickGap.p50.toFixed(1)}ms` : `${c.ticks} ticks`,
+                    c.longestWaitMs != null && `wait max ${c.longestWaitMs.toFixed(0)}ms`,
+                    c.oldestWaitingMs != null && `${c.waitingAtEnd} waiting, ${c.oldestWaitingMs.toFixed(0)}ms`,
+                    c.slices.minAnswered != null && `${c.slices.minAnswered}–${c.slices.maxAnswered} per ${c.slices.ms}ms`,
+                    c.handled < c.answered && `handled ${c.handled} of ${c.answered}, ${c.errors} threw, ${c.noHandler} no handler`,
+                    c.handled === c.answered && c.errors > 0 && `${c.errors} threw`,
+                    c.contextLost > 0 && `${c.contextLost} without WebGL context`,
+                    c.ms != null && `js ${c.ms.toFixed(1)}ms`,
+                    c.gpuMs != null && `gpu ${c.gpuMs.toFixed(1)}ms`,
+                    c.removed && 'removed',
+                  ].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+            ))}
+            {!!snap.newest?.vizCut && (
+              <div style={{ color: 'var(--text-muted)' }}>
+                {snap.newest.vizCut} more left out: sent {snap.newest.vizCutSent ?? 0}, answered {snap.newest.vizCutAnswered ?? 0}
+                {snap.newest.vizCutLongestWaitMs != null && `, wait max ${snap.newest.vizCutLongestWaitMs.toFixed(0)}ms`}
+              </div>
+            )}
+          </Section>
+
           <Section
             title={`Spikes (${snap.spikes.length})`}
             right={
@@ -195,7 +233,8 @@ export function PerfDebugHUD() {
 }
 
 /** Long-running session log: one-line summary + export controls. Reads the
- *  log on every HUD refresh (~2 Hz); summarising ≤3600 samples is sub-ms. */
+ *  log on every HUD refresh; the log sums up its ≤3600 samples once for each new
+ *  one. */
 function SessionLogSection() {
   const [flash, setFlash] = useState<string | null>(null);
   const log = getSessionLog();

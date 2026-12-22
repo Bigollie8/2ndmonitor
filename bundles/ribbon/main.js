@@ -1673,20 +1673,6 @@ function drawGL(f, dt) {
   gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.DEPTH_TEST);
   gl.depthMask(true); gl.clearDepth(1); gl.clear(gl.DEPTH_BUFFER_BIT);
 
-  glBindTex(1, G.plaster);
-  u = G.wall.u;
-  gl.useProgram(G.wall.prog);
-  gl.uniform1i(u.uPlaster, 1);
-  ribUniforms(u);
-  gl.uniformMatrix4fv(u.uInvViewProj, false, cam.invViewProj);
-  gl.uniform3fv(u.uCamPos, cam.eye);
-  gl.uniform3fv(u.uBg, colT.bg);
-  gl.uniform3fv(u.uEdgeCol, cEdge);
-  gl.uniform3fv(u.uCoreCol, cCore);
-  gl.uniform3fv(u.uSideCol, cSide);
-  gl.uniform4f(u.uW, 0.135 * lamp, 6.0 - 3.6 * clamp01(level * 1.4), face, -0.95);
-  glDrawFullscreen();
-
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
   u = G.paper.u;
   gl.useProgram(G.paper.prog);
@@ -1706,6 +1692,22 @@ function drawGL(f, dt) {
   gl.uniform4f(u.uLamp, 0.58 * lamp, (0.42 + 0.5 * level) * (small ? 0.55 : 1), 0.22 + 0.75 * level, hat.pulse * (S.reduced ? 0.6 : 4.2));
   gl.uniform4f(u.uMisc, S.glint, treble, dist, snare.pulse);
   glDraw(G.mesh);
+
+  // The wall lies at far depth: drawn after the paper, only where it shows, and
+  // before the dust that glows over both.
+  glBindTex(1, G.plaster);
+  u = G.wall.u;
+  gl.useProgram(G.wall.prog);
+  gl.uniform1i(u.uPlaster, 1);
+  ribUniforms(u);
+  gl.uniformMatrix4fv(u.uInvViewProj, false, cam.invViewProj);
+  gl.uniform3fv(u.uCamPos, cam.eye);
+  gl.uniform3fv(u.uBg, colT.bg);
+  gl.uniform3fv(u.uEdgeCol, cEdge);
+  gl.uniform3fv(u.uCoreCol, cCore);
+  gl.uniform3fv(u.uSideCol, cSide);
+  gl.uniform4f(u.uW, 0.135 * lamp, 6.0 - 3.6 * clamp01(level * 1.4), face, -0.95);
+  glDrawFullscreen();
 
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
   u = G.dustP.u;

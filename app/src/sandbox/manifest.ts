@@ -256,13 +256,14 @@ export function validateManifest(
 // Host → sandbox:
 //   { type: 'init', code, settings, size, theme, surface }
 //   { type: 'art', bitmap }    (once per cover, only for manifests with "art")
-//   { type: 'frame', spectrum, waveform, bands, onset, level, dt, size, theme, track, playback }
+//   { type: 'frame', spectrum, waveform, bands, onset, level, dt, size, theme, track, playback, perf? }
 // Sandbox → host:
 //   { type: 'ready', token }   (repeated until an 'init' arrives)
 //   { type: 'error', message, line }
 //   { type: 'settings:set', key, value }
 //   { type: 'context-lost' }
-//   { type: 'drawn', seq }     (the newest frame drawn; older ones were merged into it)
+//   { type: 'drawn', seq, ms, ran, threw, lost?, gpuMs?, level?, scale? }
+//                              (the newest frame drawn; older ones were merged into it)
 //   { type: 'data', payload }   (both directions; first-party surfaces only —
 //                                delivered to viz.on('data') / posted by viz.post)
 
@@ -347,6 +348,9 @@ export interface FrameMessage {
   /** The user asked for less motion (the system switch, or Settings). Bundles
    *  should drop flashes, shakes and fast travel; ignoring it is allowed. */
   reducedMotion?: boolean;
+  /** What a frame may cost while the app is easing off; bundles read it as
+   *  `viz.perf`. Advice only. Absent when there is none. See vizBudget.ts. */
+  perf?: { budgetMs: number; minLevel: number };
 }
 
 /** Re-posted on a short interval until the host answers with `init`, so the
@@ -368,6 +372,22 @@ export interface ContextLostMessage { type: 'context-lost' }
 
 /** The first frame since `init` has been drawn. */
 export interface PaintedMessage { type: 'painted' }
-export interface DrawnMessage { type: 'drawn'; seq: number }
+/** Everything after `seq` is for the perf log only (perf/vizCost.ts). A bundle
+ *  can post this message itself, so never decide anything on it. */
+export interface DrawnMessage {
+  type: 'drawn';
+  seq: number;
+  /** Milliseconds the bundle's frame handler ran. Not graphics card time. */
+  ms: number;
+  /** How many of the bundle's frame handlers were called, and how many of them threw. */
+  ran: number;
+  threw: number;
+  /** 1 while the canvas has no WebGL context. Otherwise absent. */
+  lost?: 1;
+  /** The bundle's own figures, from `viz.stats`. */
+  gpuMs?: number;
+  level?: number;
+  scale?: number;
+}
 
 export type SandboxToHost = DrawnMessage | PaintedMessage | ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;

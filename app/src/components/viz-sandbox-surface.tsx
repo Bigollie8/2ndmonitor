@@ -4,9 +4,10 @@ import { Icon } from './Icon';
 import { useWaveformRef } from '../state/waveform';
 import { useSpectrumDemand } from '../state/spectrumDemand';
 import { useVizSync } from '../state/vizSync';
-import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
 import { prefersReducedMotion } from '../state/motion';
+import { getVizMaxPixels, getVizPerfHint, onVizBudgetChange } from '../state/vizBudget';
+import { dropVizCost, isEnabled as perfDebugOn, recordVizCost, recordVizSent, recordVizTick } from '../perf/debug';
 import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
@@ -156,7 +157,9 @@ export function SandboxVizSurface({
   // bucket in the perf HUD.
   // The gate rides the spectrum ref: full rate while real audio flows; in
   // silence it holds or stages down (state/animatePace.ts, state/idlePace.ts).
-  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef, followSound);
+  // A replaced surface only has to look alive for the length of a fade.
+  const fpsLimit = retired ? Math.min(maxFps || 30, 30) : maxFps;
+  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef, followSound, fpsLimit);
   const sizeRef = useRef({ width: 0, height: 0 });
   /** Restarts the frame pump after it parked (paused, silent, not ready). */
   const wakePumpRef = useRef<() => void>(() => {});
@@ -176,14 +179,17 @@ export function SandboxVizSurface({
         && !(e instanceof Event)) return;
       sizeRef.current = { width, height };
       // A held or paused picture would just be stretched to the new shape.
-      gate.redraw();
-      wakePumpRef.current();
+      nudge();
     };
+    const nudge = () => { gate.redraw(); wakePumpRef.current(); };
     measure();
     const observer = new ResizeObserver(() => measure());
     observer.observe(host);
     window.addEventListener('resize', measure);
-    return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+    // Every frame carries its size, so a running picture picks up a new pixel
+    // limit by itself. A held or paused one has no next frame.
+    const stopBudget = onVizBudgetChange(nudge);
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure); stopBudget(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, []);
   const [wantsStereo, setWantsStereo] = useState(false);
@@ -206,8 +212,6 @@ export function SandboxVizSurface({
   onFirstPaintRef.current = onFirstPaint;
   const retiredRef = useRef(retired);
   retiredRef.current = retired;
-  /** A replaced surface only has to look alive for the length of a fade. */
-  const fpsLimit = retired ? Math.min(maxFps || 30, 30) : maxFps;
   const setScriptError = useCallback((e: ScriptError) => {
     setScriptErrorState(e);
     if (e) onFirstPaintRef.current?.(); // the message is what there is to see
@@ -268,10 +272,19 @@ export function SandboxVizSurface({
   const resolution = () => frameResolution(
     sizeRef.current,
     followSound ? getVizDpr() : Math.min(1, getVizDpr()),
-    { hidpi: hidpiRef.current, dom: surfaceRef.current === 'dom' },
+    { hidpi: hidpiRef.current, dom: surfaceRef.current === 'dom', maxPixels: getVizMaxPixels() },
   );
   const resolutionRef = useRef(resolution);
   resolutionRef.current = resolution;
+  /** Identifies this surface in the perf log: the same visualizer can be on the
+   *  dashboard and in a preview card at once. */
+  const costKey = useRef({}).current;
+  const costName = `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`;
+  const costNameRef = useRef(costName);
+  costNameRef.current = costName;
+  useEffect(() => () => dropVizCost(costKey, costName), [costKey, costName]);
+  /** Canvas pixels asked for, for the perf log. A DOM surface has no canvas. */
+  const canvasPx = (side: number, dpr = 1) => (surfaceRef.current === 'dom' ? 0 : Math.round(side * dpr));
 
   // Replacing the iframe (its key carries the epoch) is how a lost WebGL
   // context is recovered: the new frame pings `ready` and is inited as usual.
@@ -563,6 +576,7 @@ export function SandboxVizSurface({
       } else if (msg?.type === 'drawn') {
         ledger.drawn(msg.seq);
         onDrawnRef.current?.();
+        if (perfDebugOn()) recordVizCost(costKey, costNameRef.current, msg);
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
       } else if (msg?.type === 'context-lost') {
@@ -593,19 +607,18 @@ export function SandboxVizSurface({
     const reader = makeSpectrumReader(64, spectrumRef, sensitivity, smoothing, autoGain);
     const calmWave = createCalmWave();
     let last = performance.now();
-    const paceState: PaceState = { nextDue: 0 };
     // Returns false to park the loop. Woken by sendInit, a pause change, a
     // resize, returning audio, a cap change or the window coming back.
-    const tick = (): boolean => {
+    // `frameAt` is the animation frame's own timestamp from the loop: when the
+    // display's frame began, not when this callback got to run.
+    const tick = (frameAt: number): boolean => {
+      if (perfDebugOn()) recordVizTick(costKey, costNameRef.current, frameAt);
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
       const now = performance.now();
       // Still drawing the last ones: skip before the gate counts this as drawn.
       if (ledger.full(now)) return true;
       if (!gate.shouldDraw()) return !gate.parked();
-      // Per-instance reduced budget (e.g. card previews), on top of — not
-      // instead of — the global cap `gate.shouldDraw()` already applied.
-      if (fpsLimit && !paceFrame(now, paceState, 1000 / fpsLimit)) return true;
       const dtMs = now - last;
       last = now;
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
@@ -630,9 +643,11 @@ export function SandboxVizSurface({
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist, album: trackRef.current.album } : null,
         playback: toVizPlayback(playbackRef.current, now),
         reducedMotion: prefersReducedMotion() || calm,
+        perf: getVizPerfHint(),
       });
       msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');
+      if (perfDebugOn()) recordVizSent(costKey, costNameRef.current, msg.seq, canvasPx(msg.size.width, msg.dpr), canvasPx(msg.size.height, msg.dpr));
       return true;
     };
     const loop = startFrameLoop(tick);
@@ -641,7 +656,7 @@ export function SandboxVizSurface({
     // bundleId is a dep so `gate` (whose perf-debug label is derived from it)
     // is re-captured by this closure on every bundle switch, not just at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, fpsLimit]);
+  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId]);
 
   useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
   // Fade to new colours. A held or paused picture gets no frames of its own, so

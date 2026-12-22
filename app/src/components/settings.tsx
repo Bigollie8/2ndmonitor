@@ -997,10 +997,10 @@ export function SettingsWindow({
 
 const PERF_MODE_HINTS: Record<PerfMode, string> = {
   uncapped: 'Native DPR · uncapped fps · 60 Hz audio · keeps animating in silence',
-  high:     'DPR cap 1.5× · 120 fps · 60 Hz audio · holds still in silence',
-  balanced: 'DPR cap 1× · 60 fps · 30 Hz audio · holds still in silence',
-  battery:  'DPR cap 1× · 30 fps · 15 Hz audio · holds still in silence',
-  custom:   'Tune each knob yourself — the presets above set these same three',
+  high:     'DPR cap 1.5× · up to 3840×2160 worth of pixels · 120 fps · 60 Hz audio · holds still in silence',
+  balanced: 'DPR cap 1× · up to 2560×1440 worth of pixels · 60 fps · 30 Hz audio · holds still in silence',
+  battery:  'DPR cap 1× · up to 1920×1080 worth of pixels · 30 fps · 15 Hz audio · holds still in silence',
+  custom:   'Tune three knobs yourself, without the pixel limit that Battery, Balanced and High add',
 };
 
 const GAME_MODE_HINTS: Record<GameMode, string> = {

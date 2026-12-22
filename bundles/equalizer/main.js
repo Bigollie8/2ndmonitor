@@ -1887,36 +1887,23 @@ function drawGL(f, dt) {
   gl.clearColor(colT.bg[0] * 0.4, colT.bg[1] * 0.4, colT.bg[2] * 0.4, 1);
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-  // 1. The panel. It writes no depth, so things may sit in its recesses.
-  u = G.pPanel.u; gl.useProgram(G.pPanel.prog);
-  deskUniforms(u);
-  glBindTex(0, PR.tex); gl.uniform1i(u.uPrint, 0);
-  gl.uniform4f(u.uPanel, L.hw, L.hz, 1, L.trims ? 1 : 0);
-  gl.uniform4f(u.uMaster, L.mx, L.mzb, L.master ? L.mlen : 0, lvl);
-  gl.uniform4f(u.uKA, L.k1x, L.k1z, L.kr, bassV);
-  gl.uniform4f(u.uKB, L.k2x, L.k2z, L.kr, trebV);
-  gl.uniform4f(u.uPow, L.ledX, L.ledZ, lerp(0.35 + lvl * 0.9, S.reduced ? 0.6 : 0.6 + 0.4 * Math.sin(S.time * 1.2566), S.idle), L.tz);
-  gl.uniform3fv(u.uBg, colT.bg);
-  gl.bindVertexArray(glEmptyVao());
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
   gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
 
-  // 2. 480 LEDs.
+  // 1. 480 LEDs.
   var rowH = L.len / ROWS * 0.5;
   u = G.pLed.u; gl.useProgram(G.pLed.prog);
   deskUniforms(u);
   gl.uniform4f(u.uLed, LED_W, rowH * 0.76, Math.min(rowH * 0.42, 0.085), 0.085);
   glDraw(G.led, BANDS * ROWS);
 
-  // 3. Fader caps, the master's last.
+  // 2. Fader caps, the master's last.
   u = G.pCap.u; gl.useProgram(G.pCap.prog);
   deskUniforms(u);
   gl.uniform4f(u.uMaster, L.mx, L.mzb, L.mlen, lvl);
   glDraw(G.cap, L.master ? BANDS + 1 : BANDS);
 
-  // 4. Knobs and screws.
+  // 3. Knobs and screws.
   u = G.pKnob.u; gl.useProgram(G.pKnob.prog);
   deskUniforms(u);
   gl.uniform4fv(u.uKnob, knobs);
@@ -1929,6 +1916,22 @@ function drawGL(f, dt) {
   gl.uniform4fv(u.uKnob, screws);
   gl.uniform1f(u.uScrew, 1);
   glDraw(G.screw, 4);
+
+  // 4. The panel, last and only where nothing covers it. depthRange pins it to
+  // the far plane, so things may still sit in its recesses.
+  gl.disable(gl.CULL_FACE); gl.depthRange(1, 1);
+  u = G.pPanel.u; gl.useProgram(G.pPanel.prog);
+  deskUniforms(u);
+  glBindTex(0, PR.tex); gl.uniform1i(u.uPrint, 0);
+  gl.uniform4f(u.uPanel, L.hw, L.hz, 1, L.trims ? 1 : 0);
+  gl.uniform4f(u.uMaster, L.mx, L.mzb, L.master ? L.mlen : 0, lvl);
+  gl.uniform4f(u.uKA, L.k1x, L.k1z, L.kr, bassV);
+  gl.uniform4f(u.uKB, L.k2x, L.k2z, L.kr, trebV);
+  gl.uniform4f(u.uPow, L.ledX, L.ledZ, lerp(0.35 + lvl * 0.9, S.reduced ? 0.6 : 0.6 + 0.4 * Math.sin(S.time * 1.2566), S.idle), L.tz);
+  gl.uniform3fv(u.uBg, colT.bg);
+  gl.bindVertexArray(glEmptyVao());
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.depthRange(0, 1);
 
   POST.time = S.time;
   POST.exposure = 0.95 + lvl * 0.12;

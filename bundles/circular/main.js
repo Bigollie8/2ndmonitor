@@ -1353,11 +1353,12 @@ function drawGL(f,dt){
  var aspect=glW/glH;fitSpeaker(aspect);
  glBindTex(0,G.bins);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,96,1,gl.RED,gl.UNSIGNED_BYTE,binBytes);
  postBegin();gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.depthMask(true);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT);
- var u=G.bg.u;gl.useProgram(G.bg.prog);gl.uniformMatrix4fv(u.uInvViewProj,false,cam.invViewProj);gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uA,colT.accent);gl.uniform3fv(u.uB,colT.accent2);gl.uniform3fv(u.uBG,colT.bg);gl.uniform4f(u.uParams,aspect,level.v,kickAge,reduced?0:kick.strength);glDrawFullscreen();
  gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
- u=G.body.u;gl.useProgram(G.body.prog);gl.uniformMatrix4fv(u.uVP,false,cam.viewProj);gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uA,colT.accent);gl.uniform3fv(u.uB,colT.accent2);gl.uniform3fv(u.uHot,colT.hot);gl.uniform3fv(u.uBG,colT.bg);gl.uniform4f(u.uAudio,bassSm,mid.v,treble.v,level.v);gl.uniform4f(u.uDynamics,snareAge,snare.strength,reduced?1:0,0);gl.uniform1f(u.uExc,cone.x);gl.uniform1f(u.uTime,T);gl.uniform1i(u.uBins,0);
+ var u=G.body.u;gl.useProgram(G.body.prog);gl.uniformMatrix4fv(u.uVP,false,cam.viewProj);gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uA,colT.accent);gl.uniform3fv(u.uB,colT.accent2);gl.uniform3fv(u.uHot,colT.hot);gl.uniform3fv(u.uBG,colT.bg);gl.uniform4f(u.uAudio,bassSm,mid.v,treble.v,level.v);gl.uniform4f(u.uDynamics,snareAge,snare.strength,reduced?1:0,0);gl.uniform1f(u.uExc,cone.x);gl.uniform1f(u.uTime,T);gl.uniform1i(u.uBins,0);
  drawBody(G.rim,2,0);drawBody(G.surround,1,1);drawBody(G.cone,0,1);drawBody(G.cap,3,1);
  for(var i=0;i<8;i++){var a=i/8*TAU;drawBody(G.screw,4,0,Math.cos(a)*1.903,0,Math.sin(a)*1.903);}
+ // The studio lies at far depth: after the opaque speaker, before the blended layers.
+ u=G.bg.u;gl.useProgram(G.bg.prog);gl.uniformMatrix4fv(u.uInvViewProj,false,cam.invViewProj);gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uA,colT.accent);gl.uniform3fv(u.uB,colT.accent2);gl.uniform3fv(u.uBG,colT.bg);gl.uniform4f(u.uParams,aspect,level.v,kickAge,reduced?0:kick.strength);glDrawFullscreen();
  u=G.line.u;gl.useProgram(G.line.prog);gl.uniformMatrix4fv(u.uVP,false,cam.viewProj);gl.uniform2f(u.uViewport,post.scene.w,post.scene.h);
  var traceLight=0.55+(reduced?0:snare.pulse*1.3);gl.uniform3f(u.uColour,colT.accent[0]*traceLight,colT.accent[1]*traceLight,colT.accent[2]*traceLight);
  gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.bindVertexArray(G.trace.vao);gl.bindBuffer(gl.ARRAY_BUFFER,G.trace.buf);gl.bufferSubData(gl.ARRAY_BUFFER,0,waveRibbon);gl.drawArrays(gl.TRIANGLE_STRIP,0,514);gl.disable(gl.BLEND);gl.depthMask(true);

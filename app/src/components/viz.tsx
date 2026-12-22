@@ -7,11 +7,12 @@ import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
 import { useLyricTiming } from '../state/lyricsTiming';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
-import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
+import { animateFrame, createAnimatePace, lowerFpsCap, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
 import { DUR, useReducedMotion } from '../state/motion';
 import { stageFaded, stageFor, stagePainted, steadyStage } from '../state/vizStage';
-import { EASE, easeFps } from '../state/powerMode';
+import { EASE, easeFps, easeVizBudget } from '../state/powerMode';
+import { getVizBudget, setVizBudget } from '../state/vizBudget';
 import { visualsResting } from '../state/visualRest';
 import { countVizFrame } from '../state/vizFrames';
 import { ArtBackdrop } from './art-backdrop';
@@ -56,11 +57,12 @@ let vizHoldWhenQuiet = false;
 export function setVizHoldWhenQuiet(hold: boolean) { vizHoldWhenQuiet = hold; wakeFrameLoops(); }
 export function getVizHoldWhenQuiet(): boolean { return vizHoldWhenQuiet; }
 
-/** Step back for a game or the battery. Call after the setters above: it only
- *  lowers what the performance mode allows. */
+/** Step back for a game or the battery. Call after the setters above and
+ *  setVizBudget: it only lowers what the performance mode allows. */
 export function easeViz() {
   vizDprCap = Math.min(vizDprCap, EASE.dpr);
   vizMaxFps = easeFps(vizMaxFps);
+  setVizBudget(easeVizBudget(getVizBudget()));
   vizHoldWhenQuiet = true;
   wakeFrameLoops();
 }
@@ -231,6 +233,9 @@ export interface VizProps {
    *  until there is sound again. Set for the dashboard's own visualizer;
    *  previews leave it out and keep animating. */
   followSound?: boolean;
+  /** Frame-rate ceiling for this surface alone, on top of the performance
+   *  mode's cap. Set for previews; the dashboard's own visualizer omits it. */
+  maxFps?: number;
   /** Currently playing track. Visualizers that surface album art (e.g. vinyl)
    *  read `track.cover` — a CSS background string that's either a gradient
    *  fallback or `center / cover no-repeat url("...")` when GSMTC has art. */
@@ -258,7 +263,8 @@ export interface VizProps {
 /** Combined visibility + frame-rate gate. Each viz calls `shouldDraw()` once
  *  per rAF; returns true only when (a) not paused, (b) document not hidden,
  *  and (c) enough time has elapsed since the last successful draw to honour
- *  the global FPS cap. `parked()` then tells the caller whether the last refusal
+ *  the global FPS cap and the surface's own. A true answer has been counted as a
+ *  draw, so the caller must draw. `parked()` then tells the caller whether the last refusal
  *  can only be lifted from outside, so its loop may stop until it is woken (see
  *  state/frameLoop.ts).
  *
@@ -273,6 +279,8 @@ export function useAnimateGate(
   liveRef?: { current: { live: boolean } },
   /** See VizProps.followSound. */
   followSound?: boolean,
+  /** See VizProps.maxFps. The lower of this and the global cap applies. */
+  maxFps?: number,
 ): {
   shouldDraw(): boolean;
   parked(): boolean;
@@ -282,14 +290,15 @@ export function useAnimateGate(
   intro(): void;
 } {
   // Frame pumps retain their original closure; read changing inputs via refs.
-  const inputs = useRef({ paused, liveRef, followSound });
-  inputs.current = { paused, liveRef, followSound };
+  const inputs = useRef({ paused, liveRef, followSound, maxFps });
+  inputs.current = { paused, liveRef, followSound, maxFps };
   const pace = useRef(createAnimatePace(performance.now()));
   return {
     shouldDraw(): boolean {
       const current = inputs.current;
       if (!animateFrame(performance.now(), pace.current,
-        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live, vizMaxFps,
+        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live,
+        lowerFpsCap(vizMaxFps, current.maxFps),
         !!current.followSound && vizHoldWhenQuiet, isAppHidden())) return false;
       if (name) recordDraw(name);
       if (current.followSound) countVizFrame(pace);
@@ -301,7 +310,7 @@ export function useAnimateGate(
   };
 }
 
-export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, track, playback, preview, catalogRemoved, onOpenLibrary }: { mode: VizMode; catalogRemoved: string[] } & VizProps) {
+export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, maxFps, track, playback, preview, catalogRemoved, onOpenLibrary }: { mode: VizMode; catalogRemoved: string[] } & VizProps) {
   // `catalogRemoved` is a prop, not read from the tweaks store here — useTweaks
   // is instantiated exactly once (App.tsx) and threaded down as props.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -319,7 +328,7 @@ export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity
   // and silently dropped here before, so MilkDrop's gallery card allocated a
   // real context; with only two built-in cards left that is now MilkDrop's
   // card and Scripted's, and the placeholder is the whole point of the flag.
-  const props = { accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, track, playback, preview, onOpenLibrary };
+  const props = { accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, maxFps, track, playback, preview, onOpenLibrary };
   // `target` (resolved above) is the whole decision. `resolveVizSurface`
   // (state/contentRegistry.ts) owns it and is node-tested; it never returns a
   // hardcoded id, only something present in `vizStyles` — or 'pending'/'empty'.

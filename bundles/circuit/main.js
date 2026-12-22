@@ -1970,6 +1970,7 @@ var pulseTex = null, pulseData = null;
 var kindCol = new Float32Array(12), cMask = new Float32Array(3), cMaskCu = new Float32Array(3), cSilk = new Float32Array(3), cLow = new Float32Array(3), cHigh = new Float32Array(3),
     cKey = new Float32Array(3), cFill = new Float32Array(3), cHeat = new Float32Array(3), cLedA = new Float32Array(3), cLedB = new Float32Array(3), cInd = new Float32Array(3), cHot = new Float32Array(3), cTmp = new Float32Array(3), cTop = new Float32Array(3), cDieC = new Float32Array(3);
 var rtLight = null, rtMirror = null, rtDof = null, rtHalf = null;
+var mirrorBlank = null;   // the mirror texture whose every mip is already black
 
 // Corner-sign box: see VS_PART. Each face is a 5 x 5 patch of quads whose outer
 // two rings are the rounded edge.
@@ -2370,7 +2371,12 @@ function drawGL(f, dt) {
     drawParts(G.pMirror, -1, box, lens);
     gl.cullFace(gl.BACK);
   }
-  gl.bindTexture(gl.TEXTURE_2D, rtMirror.tex); gl.generateMipmap(gl.TEXTURE_2D);
+  // The board always samples these mips, so when the mirror switches off (or its
+  // texture is remade) they must go black once; after that they stay black.
+  if (gov.level < 3 || mirrorBlank !== rtMirror.tex) {
+    gl.bindTexture(gl.TEXTURE_2D, rtMirror.tex); gl.generateMipmap(gl.TEXTURE_2D);
+    mirrorBlank = gov.level < 3 ? null : rtMirror.tex;
+  }
 
   // 3. The picture.
   postBegin();

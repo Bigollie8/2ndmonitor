@@ -1323,14 +1323,10 @@ function drawGL(f,dt) {
   }
   camOrbit(cam,yaw,pitch,dist);camUpdate(cam,aspect);
   postBegin();gl.clearColor(.01,.01,.01,1);gl.clearDepth(1);gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
-  gl.useProgram(G.bg.prog);gl.uniform3fv(G.bg.u.uAccent,colT.accent);gl.uniform3fv(G.bg.u.uSecond,colT.accent2);gl.uniform1f(G.bg.u.uAspect,aspect);glDrawFullscreen();
   gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.enable(gl.CULL_FACE);gl.cullFace(gl.BACK);
   gl.useProgram(G.p.prog);var u=G.p.u;gl.uniformMatrix4fv(u.uVP,false,cam.viewProj);gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uAccent,colT.accent);gl.uniform3fv(u.uSecond,colT.accent2);gl.uniform4f(u.uAudio,levelEnv.v,S.reduced?0:kick.pulse,S.reduced?0:hatEnv.v,S.reduced?0:snareEnv.v);gl.uniform4f(u.uLayout,S.cy,S.wide?1:0,S.tall?1:0,S.tall?1.95:1);gl.uniform4f(u.uMeters,S.wide?-7.55:S.tall?0:-2.3,S.wide?0:S.tall?-1.35:-3.35,S.wide?7.55:S.tall?0:2.3,S.wide?0:S.tall?-6.35:-3.35);gl.uniform1f(u.uTime,S.time);
   gl.uniform2f(u.uRadii,S.rA,S.rB);audSpec.set(spectrum);audTexUpdate(f);glBindTex(1,audTex.wave);
   glBindTex(2,G.label);glBindTex(3,G.dial);glBindTex(4,G.type);gl.uniform1i(u.uType,4);gl.uniform1i(u.uLabel,2);gl.uniform1i(u.uDial,3);gl.uniform1i(u.uWave,1);gl.uniform4f(u.uMotion,S.time,snareEnv.v,hatEnv.v,S.reduced?1:0);
-  // Broad brushed deck plate and nested black well form real contact depth.
-  drawAt(G.plate,0,S.tall?-.75:0,-.6,deckW,deckH,1);
-  drawAt(G.plate,0,S.cy,-.35,10.5,6.5,1);
   var cy=S.cy+(S.reduced?0:bump.x),cz=.12+(S.reduced?0:bump.x*.45);
   drawAt(G.shell,0,cy,cz);
   drawAt(G.pack,-2.25,cy-.45,cz+.51,S.rA,S.rA,1,S.a);
@@ -1361,6 +1357,15 @@ function drawGL(f,dt) {
   else {drawAt(G.vent,3.5,4.6,-.49);
     for(var row=0;row<3;row++){drawAt(G.vent,-6.8,2.4-row*2.4,-.49,.7,1,1);drawAt(G.vent,6.8,2.4-row*2.4,-.49,.7,1,1);}
   }
+  // Broad brushed deck plate and nested black well form real contact depth. They
+  // are the dearest material, so they come after everything standing on them, the
+  // nearer well first, and only the parts that show are shaded.
+  drawAt(G.plate,0,S.cy,-.35,10.5,6.5,1);
+  drawAt(G.plate,0,S.tall?-.75:0,-.6,deckW,deckH,1);
+  // The studio behind the deck, pinned to the far plane.
+  gl.disable(gl.CULL_FACE);gl.depthRange(1,1);
+  gl.useProgram(G.bg.prog);gl.uniform3fv(G.bg.u.uAccent,colT.accent);gl.uniform3fv(G.bg.u.uSecond,colT.accent2);gl.uniform1f(G.bg.u.uAspect,aspect);glDrawFullscreen();
+  gl.depthRange(0,1);
   POST.time=S.time;postEnd(POST);govEnd(gov,dt);
 }
 

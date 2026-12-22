@@ -1190,7 +1190,7 @@ var bass=envNew(.06,.5),mid=envNew(.06,.35),treble=envNew(.025,.2),level=envNew(
 var kick=beatNew(),snare=beatNew(),hat=beatNew(.12,.07),reduced=false;
 var camera=camNew(38,.1,120),governor=govNew({budgetMs:5}),built=-1,scene=null,failed=false;
 var POST={exposure:1.05,bloom:.65,threshold:.8,knee:.55,radius:1,vignette:.28,grain:.011,aberration:0,saturation:1,time:0};
-var waveData=new Float32Array(128);
+var waveData=new Float32Array(128),shafts=new Float32Array(24),shaftPoint=new Float32Array(3);
 energy.fill(.28);historyData.fill(.28);
 function audioStep(f,dt){
  var b=f.bands||{},o=f.onset||{};reduced=!!f.reducedMotion;
@@ -1234,14 +1234,14 @@ precision highp float;
 in vec2 vUv;in vec3 vRay;out vec4 o;
 uniform vec3 uBg;
 uniform sampler2D uWave;
+uniform vec2 uShaft[12]; // each uplight's centre in vUv: constant for the frame
 `+COMMON+`
 void main(){
  vec3 ray=normalize(vRay);vec3 base=uBg*.48+mix(uA,uB,vUv.x)*.006;vec3 c=base;
  float haze=exp(-pow((vUv.y-.46)*3.3,2.));c+=mix(uA,uB,vUv.x)*haze*(.015+uAudio.w*.025);
  // Broad, overlapping uplight shafts give the dark air depth without a backdrop image.
  for(int j=0;j<12;j++){
-  vec4 clip=uViewProj*vec4(nozzle(float(j))+vec3(0,1.4,0),1);
-  vec2 q=vUv-(clip.xy/clip.w*.5+.5);
+  vec2 q=vUv-uShaft[j];
   c+=ink(float(j))*exp(-q.x*q.x*950.-q.y*q.y*7.)*(.0015+.004*uEnergy[j]);
  }
  if(ray.y<-.001){
@@ -1298,7 +1298,9 @@ void main(){
  if(body>.5){radius*=5.;streak*=.6;}
  vec2 off=vec2(-dir.y,dir.x)*q.x*radius+dir*q.y*(radius+streak);
  if(uReflect>.5){off.x*=3.5;off.y*=.65;brightness*=.45+.55*pow(.5+.5*sin(pos.y*29.+uPhase[3]),3.);}
- clip.xy+=off*uPixel*clip.w;vQ=q;vCol=vec4(col,alive*brightness);gl_Position=clip;
+ clip.xy+=off*uPixel*clip.w;vQ=q;vCol=vec4(col,alive*brightness);
+ // Additive with zero brightness adds nothing: clip the quad, do not rasterise it.
+ gl_Position=vCol.a<=0.?vec4(2.,2.,2.,1.):clip;
 }`;
 var DROP_FS=`#version 300 es
 precision highp float;in vec2 vQ;in vec4 vCol;out vec4 o;
@@ -1378,6 +1380,14 @@ function uniforms(p,span,height,reflect){
  gl.uniform4f(u.uAudio,bass.v,mid.v,treble.v,level.v);gl.uniform1f(u.uKickAge,kickAge);gl.uniform1f(u.uSnareAge,snareAge);gl.uniform1f(u.uHatAge,hatAge);gl.uniform3f(u.uHits,reduced?0:kick.pulse,reduced?0:snare.pulse,reduced?0:hat.pulse);gl.uniform1fv(u.uEnergy,energy);
  gl.uniform1i(u.uHistory,0);gl.uniform1i(u.uTick,historyTick);gl.uniform1f(u.uFraction,historyFrac);gl.uniform1i(u.uWave,1);return u;
 }
+// Same point as nozzle(j)+(0,1.4,0) in COMMON, projected once per frame.
+function projectShafts(span){
+ for(var j=0;j<12;j++){
+  var side=j/5.5-1;m4Point(shaftPoint,camera.viewProj,(j/11-.5)*span,1.4,.7*side*side-.5);
+  shafts[j*2]=shaftPoint[0]*.5+.5;shafts[j*2+1]=shaftPoint[1]*.5+.5;
+ }
+ return shafts;
+}
 function drawGL(f,dt){
  if(built!==glGen){try{scene=build();built=glGen;}catch(e){if(gl.isContextLost())return;failed=true;console.error('fountain: '+e.message);return;}}
  colTheme(f.theme);colLift(colT.accent,.18);colLift(colT.accent2,.18);govBegin(governor);
@@ -1388,7 +1398,7 @@ function drawGL(f,dt){
  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,scene.history);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,256,12,gl.RED,gl.FLOAT,historyData);
  gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,scene.wave);gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,1,gl.RED,gl.FLOAT,waveData);
  postBegin();gl.disable(gl.DEPTH_TEST);gl.disable(gl.CULL_FACE);gl.disable(gl.BLEND);gl.depthMask(true);gl.clear(gl.DEPTH_BUFFER_BIT);
- var u=uniforms(scene.water,span,height,0);gl.uniformMatrix4fv(u.uInvViewProj,false,camera.invViewProj);gl.uniform3fv(u.uBg,colT.bg);glDrawFullscreen();
+ var u=uniforms(scene.water,span,height,0);gl.uniformMatrix4fv(u.uInvViewProj,false,camera.invViewProj);gl.uniform3fv(u.uBg,colT.bg);gl.uniform2fv(u.uShaft,projectShafts(span));glDrawFullscreen();
  gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.depthMask(false);
  for(var mirror=1;mirror>=0;mirror--){
   u=uniforms(scene.core,span,height,mirror);gl.bindVertexArray(glEmptyVao());gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,160,12);

@@ -6,6 +6,8 @@
 // chosen performance mode, and never changes the saved mode. Pure module.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { VIZ_BUDGETS, type VizBudget } from './vizBudget';
+
 /** Mirrors `PowerFacts` in src-tauri/src/power.rs. */
 export interface PowerFacts {
   /** The app filling a monitor, by lowercased name without `.exe`. */
@@ -34,11 +36,23 @@ export interface PowerView {
 }
 
 /** The caps while easing off: the Battery preset's own values. */
-export const EASE = { fps: 30, dpr: 1, audioHz: 15 };
+export const EASE = { fps: 30, dpr: 1, audioHz: 15, ...VIZ_BUDGETS.battery };
 
-/** Lower a frame cap to the easing one. 0 means no cap at all. */
+/** Lower a cap to the easing one. 0 means no cap at all, on either side: an
+ *  easing value of 0 leaves the cap as it is rather than lifting it. */
+const easeCap = (cap: number, eased: number) => !(eased > 0) ? cap : cap > 0 ? Math.min(cap, eased) : eased;
+
 export function easeFps(fps: number): number {
-  return fps > 0 ? Math.min(fps, EASE.fps) : EASE.fps;
+  return easeCap(fps, EASE.fps);
+}
+
+/** A higher `minLevel` is the stricter one: it is a quality step, 0 the best. */
+export function easeVizBudget(budget: VizBudget): VizBudget {
+  return {
+    maxPixels: easeCap(budget.maxPixels, EASE.maxPixels),
+    budgetMs: easeCap(budget.budgetMs, EASE.budgetMs),
+    minLevel: Math.max(budget.minLevel, EASE.minLevel),
+  };
 }
 
 /** Fullscreen in these is a video or a slideshow. */

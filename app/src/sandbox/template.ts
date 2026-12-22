@@ -11,7 +11,10 @@ export function newVizManifest(id: string): string {
 
 export const NEW_VIZ_CODE = `// Second-Monitor Hub scripted visualizer (API v1).
 //
-// viz.on('frame', cb)  — cb runs every animation frame with:
+// viz.on('frame', cb)  — the app calls cb when it wants a new picture. That is
+// not every animation frame: the rate is capped (30 a second is normal), and
+// calls stop while nothing is playing, while the tile is hidden and while a game
+// has the computer. Draw only in here; never start a loop of your own. cb gets:
 //   ctx       CanvasRenderingContext2D (or use viz.canvas.getContext('webgl2') yourself)
 //   spectrum  Float32Array(64), 0..1, log-spaced 30Hz-16kHz
 //   waveform  Uint8Array(1024), raw time-domain, 128 = silence
@@ -19,7 +22,10 @@ export const NEW_VIZ_CODE = `// Second-Monitor Hub scripted visualizer (API v1).
 //   onset     { kick, snare, hat }           transient envelopes, 0..1
 //   level     overall loudness 0..1
 //   dt        seconds since last frame
-//   size      { width, height } of the canvas in device pixels
+//   size      { width, height } to draw in. These are the canvas's pixels, which
+//             can be fewer than the tile's. With "hidpi": true in manifest.json
+//             they are CSS pixels, and the canvas holds pixelSize real ones, dpr
+//             for each of them
 //   theme     { accent, accent2, palette } current colors (hex strings); palette
 //             is five: main, contrast, support, highlight, near-black background
 //   track     { title, artist, album, art } or null; art is the album cover as an
@@ -27,6 +33,7 @@ export const NEW_VIZ_CODE = `// Second-Monitor Hub scripted visualizer (API v1).
 //   playback  { playing, position, duration } or null (null when nothing is playing)
 //
 // viz.settings.get(key) / viz.settings.set(key, value) — persisted per-visualizer.
+// viz.perf — { budgetMs, minLevel } while the app asks for cheaper frames, else null.
 // viz.bins(n) — resample the 64 host spectrum bins to n bins (nearest-neighbour).
 //   Use this instead of rolling your own resample when you want a bin count
 //   other than 64 — it's the same formula every built-in style uses, so your
@@ -36,7 +43,7 @@ viz.on('frame', ({ ctx, spectrum, bands, onset, dt, size, theme }) => {
   if (!ctx) return;
   const { width: w, height: h } = size;
 
-  // Frames arrive at 12 to 240 per second depending on the display and the
+  // Frames arrive at anything up to 240 per second depending on the display and the
   // performance mode, so scale anything that moves or fades. k is 1 at 60 fps:
   //   position += speed * k;    value *= Math.pow(decay, k);
   const k = dt * 60;

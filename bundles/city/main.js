@@ -1084,6 +1084,11 @@ function box(x,y,z,w,h,d,seed,bin,type,yaw,row){parts.push(x,y,z,seed,w,h,d,bin,
       for(var k=1;k<4;k++)box(x,h*k/4,z,w*1.015,.09,d*1.015,s,bin,4,yaw,row);
     }
   }
+  // Nearest row first, so the rows behind it are rejected before shading. Rows
+  // never touch (over 3 units apart), and order inside a row is unchanged.
+  var sorted=[];
+  for(row=0;row<3;row++)for(i=0;i<parts.length;i+=12)if(parts[i+10]===row)for(k=0;k<12;k++)sorted.push(parts[i+k]);
+  parts=sorted;
   // A long inhabited waterfront: masonry, railing, lamps and low warehouses.
   box(0,-.6,-10,400,1.2,43,.2,0,4,0,0);
   box(0,-.55,10,400,1.1,3,.2,0,4,0,0);
@@ -1305,6 +1310,8 @@ function drawCity(mirror,shore){
  gl.uniform4f(u.uBeat,sweepAge,reduced?0:kick.strength,reduced?0:snare.pulse,reduced?0:hat.pulse);
  glDraw(G.mesh,instanceCount);
 }
+// Sky and water go last at far depth, only where no building covers them.
+function backdrop(on){gl.depthMask(!on);if(on)gl.depthRange(1,1);else gl.depthRange(0,1);}
 function drawGL(f,dt){
  if(builtGen!==glGen){try{G=buildGL();builtGen=glGen;}catch(e){if(gl.isContextLost())return;glFailed=true;console.error('city: '+e.message);return;}}
  sceneColours(f.theme);govBegin(gov);
@@ -1317,14 +1324,17 @@ function drawGL(f,dt){
  cam.target[0]=cam.eye[0];cam.target[1]=8;cam.target[2]=0;camUpdate(cam,aspect);
  var m=cam.viewProj,shore=.5+.5*(m[9]*11.5+m[13])/(m[11]*11.5+m[15]);
  gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);gl.depthMask(true);
- rtBind(G.reflection);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);
- uniforms(G.sky,shore,-1);glDrawFullscreen();drawCity(-1,shore);
+ rtBind(G.reflection);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT);
+ drawCity(-1,shore);backdrop(true);uniforms(G.sky,shore,-1);glDrawFullscreen();backdrop(false);
  rtBind(G.softReflection);gl.disable(gl.DEPTH_TEST);gl.useProgram(G.soften.prog);
  glBindTex(0,G.reflection.tex);gl.uniform1i(G.soften.u.uSource,0);gl.uniform2f(G.soften.u.uTexel,1/G.reflection.w,1/G.reflection.h);glDrawFullscreen();
- postBegin();gl.clear(gl.DEPTH_BUFFER_BIT);gl.disable(gl.DEPTH_TEST);
- uniforms(G.sky,shore,1);glDrawFullscreen();
- var u=uniforms(G.water,shore,1);glBindTex(0,G.softReflection.tex);gl.uniform1i(u.uReflection,0);gl.uniform1f(u.uSnare,reduced?0:snare.pulse);glDrawFullscreen();
- drawCity(1,shore);
+ postBegin();gl.clear(gl.DEPTH_BUFFER_BIT);
+ drawCity(1,shore);backdrop(true);
+ // The opaque water replaces every sky pixel below the shore: skip those rows (two spare).
+ var skyRow=Math.max(0,Math.min(post.scene.h,Math.floor(shore*post.scene.h)-2));
+ gl.enable(gl.SCISSOR_TEST);gl.scissor(0,skyRow,post.scene.w,post.scene.h-skyRow);
+ uniforms(G.sky,shore,1);glDrawFullscreen();gl.disable(gl.SCISSOR_TEST);
+ var u=uniforms(G.water,shore,1);glBindTex(0,G.softReflection.tex);gl.uniform1i(u.uReflection,0);gl.uniform1f(u.uSnare,reduced?0:snare.pulse);glDrawFullscreen();backdrop(false);
  POST.time=T;postEnd(POST);govEnd(gov,dt);
 }
 // A stable layered harbour is also available without a GPU. Geometry is in CSS pixels.

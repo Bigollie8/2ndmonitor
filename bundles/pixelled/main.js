@@ -1807,7 +1807,17 @@ function meshScrew() {         // a low button head, turned to face +z
   for (var i = 0; i < p.length; i += 3) { var y = p[i + 1]; p[i + 1] = -p[i + 2]; p[i + 2] = y; y = n[i + 1]; n[i + 1] = -n[i + 2]; n[i + 2] = y; }
   return m;
 }
-function freeMesh(m) { if (m) gl.deleteVertexArray(m.vao); }
+// glMesh gives every mesh its own buffers and only the vertex array remembers
+// them, so read them back from it (0..3 are the attributes glMesh can set).
+function freeMesh(m) {
+  if (!m) return;
+  gl.bindVertexArray(m.vao);
+  var bufs = [gl.getParameter(gl.ELEMENT_ARRAY_BUFFER_BINDING)], i;
+  for (i = 0; i < 4; i++) bufs.push(gl.getVertexAttrib(i, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING));
+  gl.bindVertexArray(null);
+  gl.deleteVertexArray(m.vao);
+  for (i = 0; i < bufs.length; i++) if (bufs[i]) gl.deleteBuffer(bufs[i]);
+}
 function buildGrid() {
   if (meshC === COLS && meshR === ROWS) return;
   meshC = COLS; meshR = ROWS;

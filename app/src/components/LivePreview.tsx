@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from 'react';
 import type { SpectrumState } from '../state/tauri';
 import { SandboxVizSurface, type ScriptError } from './viz-sandbox-surface';
 import { isVizHeld } from '../state/calmViz';
+import { subscribeVisualRest, visualsResting } from '../state/visualRest';
 import { previewBudget } from './previewBudget';
 
 /** How long a card must stay in the viewport before it claims a preview slot.
@@ -53,8 +54,8 @@ export function LivePreview({
   accent: string;
   accent2: string;
   spectrumRef?: MutableRefObject<SpectrumState>;
-  /** What renders instead of the sandbox: off-screen, budget exhausted, or
-   *  errored. Passed in by `CatalogCard`, which already computes this glyph/
+  /** What renders instead of the sandbox: off-screen, budget exhausted,
+   *  errored, or paused for a game. Passed in by `CatalogCard`, which already computes this glyph/
    *  letter block for the other three preview treatments. */
   fallback: ReactNode;
 }) {
@@ -146,7 +147,11 @@ export function LivePreview({
     }
   }, [key]);
 
-  const showLive = intersecting && hasSlot && !errored && !isVizHeld();
+  // "Pause visuals" for a game covers previews as well, as in the gallery. The
+  // slot is kept, so the preview comes straight back when the game ends.
+  const resting = useSyncExternalStore(subscribeVisualRest, visualsResting);
+
+  const showLive = intersecting && hasSlot && !errored && !resting && !isVizHeld();
 
   return (
     <div ref={hostRef} style={{ position: 'relative', width: '100%', height: '100%' }}>
