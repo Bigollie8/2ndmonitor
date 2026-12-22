@@ -119,7 +119,7 @@ import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
 import { TileFrame } from './components/TileFrame';
-import { EXIT_MS, PendingScrim, Presence } from './components/Presence';
+import { panelExitMs, PendingScrim, Presence } from './components/Presence';
 import { useTileMotion } from './components/useTileMotion';
 import { useLinger } from './state/useLinger';
 import { SettingsWindow } from './components/settings';
@@ -1579,7 +1579,7 @@ export default function App() {
    *  is only the top-bar pin predicate.
    *
    *  Held through a panel's closing fade, or the video would cover the end of it. */
-  const anyOverlayOpen = useLinger(openPanel !== null, EXIT_MS) || editMode;
+  const anyOverlayOpen = useLinger(openPanel !== null, panelExitMs()) || editMode;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,

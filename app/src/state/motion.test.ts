@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DUR, EASE, isReduced, reduceKeyframes, resolveMotionSetting } from './motion';
+import { DUR, EASE, exitMs, isReduced, playedMs, reduceKeyframes, resolveMotionSetting, setMotionPace } from './motion';
 
 test('the explicit setting beats the operating system, both ways', () => {
   assert.equal(isReduced('system', true), true);
@@ -41,4 +41,13 @@ test('nothing outside styles.css and the pet types its own transition timing', (
     const src = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /transition: [^\n]*['"`][^'"`\n]*\d(ms|s)\b/, file);
   }
+});
+
+test('an exit is unmounted after its animation, at every theme pace', () => {
+  for (const pace of [0.7, 1, 1.25]) {
+    setMotionPace(pace);
+    assert.equal(playedMs(120), 120 * pace);
+    assert.ok(exitMs(120) > playedMs(120));
+  }
+  setMotionPace(1);
 });

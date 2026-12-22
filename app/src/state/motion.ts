@@ -87,6 +87,14 @@ export function useReducedMotion(): boolean {
   );
 }
 
+/** How long `animate` really takes for a duration of `ms`. */
+export function playedMs(ms: number): number {
+  return prefersReducedMotion() ? Math.min(ms, REDUCED_FADE_MS) : ms * paceScale;
+}
+
+/** When to unmount something whose exit animation lasts `ms`: just after it. */
+export const exitMs = (ms: number): number => playedMs(ms) + 10;
+
 /** `element.animate` with the app's rules applied. Null when nothing plays. */
 export function animate(
   el: Element | null | undefined,
@@ -94,7 +102,8 @@ export function animate(
   options: Omit<KeyframeAnimationOptions, 'duration'> & { duration: number },
 ): Animation | null {
   if (!el || typeof el.animate !== 'function') return null;
-  if (!prefersReducedMotion()) return el.animate(frames, { ...options, duration: options.duration * paceScale });
+  const duration = playedMs(options.duration);
+  if (!prefersReducedMotion()) return el.animate(frames, { ...options, duration });
   const fade = reduceKeyframes(frames);
-  return fade && el.animate(fade, { ...options, delay: 0, duration: Math.min(options.duration, REDUCED_FADE_MS) });
+  return fade && el.animate(fade, { ...options, delay: 0, duration });
 }

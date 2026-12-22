@@ -1,9 +1,8 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { Rect, TileInstance } from '../state/layout';
-import { animate, DUR, EASE } from '../state/motion';
+import { animate, DUR, EASE, exitMs } from '../state/motion';
 import { planTileMotion, withLeaving, type LeavingTile } from '../state/tileMotion';
 
-const LEAVE_MS = 140;
 const LEAVE_ANIM_MS = 130;
 /** A hand-made change is committed right after `hold`; this only stops an old
  *  one from swallowing a later movement. */
@@ -85,7 +84,7 @@ export function useTileMotion({ tiles, rectOf, canvas, scope, accent, off, snaps
       animate(el, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(.94)' }], { duration: LEAVE_ANIM_MS, easing: EASE.in, fill: 'forwards' });
     }
     setLeaving((l) => [...l, ...gone]);
-    setTimeout(() => setLeaving((l) => l.filter((x) => !gone.includes(x))), LEAVE_MS);
+    setTimeout(() => setLeaving((l) => l.filter((x) => !gone.includes(x))), exitMs(LEAVE_ANIM_MS));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a changed layout moves tiles
   }, [tiles, scope, off]);
 

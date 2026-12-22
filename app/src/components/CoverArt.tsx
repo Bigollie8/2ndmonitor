@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { animate, DUR, EASE } from '../state/motion';
+import { animate, DUR, EASE, exitMs } from '../state/motion';
 import { skippedBack } from '../state/tauri';
 import { coverUrl } from './art-backdrop';
 
@@ -70,7 +70,7 @@ export function TrackText({ song, children }: { song: string; children: ReactNod
     away.current = skippedBack() ? 1 : -1;
     const out = animate(ref.current, [{ opacity: 1, translate: '0 0' }, { opacity: 0, translate: `${away.current * 8}px 0` }],
       { duration: OUT_MS, easing: EASE.in, fill: 'forwards' });
-    const id = setTimeout(() => setShown(song), OUT_MS);
+    const id = setTimeout(() => setShown(song), exitMs(OUT_MS));
     return () => { clearTimeout(id); out?.cancel(); };
   }, [song, shown]);
 

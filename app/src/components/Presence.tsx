@@ -1,10 +1,9 @@
 import { createContext, Fragment, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { animate, EASE } from '../state/motion';
+import { animate, EASE, exitMs } from '../state/motion';
 
-/** How long a closing panel stays mounted. Its fade is a little shorter, so the
- *  last frame is never seen at full strength. */
-export const EXIT_MS = 130;
 const EXIT_ANIM_MS = 120;
+/** How long a closing panel stays mounted, at the current theme's pace. */
+export const panelExitMs = (): number => exitMs(EXIT_ANIM_MS);
 
 const LeavingContext = createContext(false);
 /** True while the surrounding Presence is playing its exit. */
@@ -37,7 +36,7 @@ export function Presence({ children }: { children: ReactNode }) {
     const fade = animate(root, [{ opacity: 1 }, { opacity: 0 }], exit);
     const panel = root?.matches('[data-modal-panel]') ? root : root?.querySelector('[data-modal-panel]');
     const drop = animate(panel, [{ translate: '0 0' }, { translate: '0 6px' }], exit);
-    const id = setTimeout(() => { lastRef.current = null; setLeaving(false); }, EXIT_MS);
+    const id = setTimeout(() => { lastRef.current = null; setLeaving(false); }, panelExitMs());
     return () => { clearTimeout(id); box?.toggleAttribute('inert', false); fade?.cancel(); drop?.cancel(); };
   }, [leaving]);
 
