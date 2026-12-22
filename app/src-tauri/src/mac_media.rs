@@ -13,7 +13,7 @@
 // Off macOS this only compiles for its tests.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Player {
@@ -54,18 +54,102 @@ pub enum Failure {
     Other(String),
 }
 
+/// How long a player gets to answer.
+const ANSWER: Duration = Duration::from_secs(5);
+/// The first question to a player opens the permission prompt, and the time the
+/// user takes over it counts against the script's own deadline.
+const FIRST_ANSWER: Duration = Duration::from_secs(125);
+
+/// What is known about one player: whether it answers, when to ask again, and
+/// what it said last.
+#[derive(Default)]
+pub struct Access {
+    answered: bool,
+    denied: bool,
+    /// Failures in a row since the last answer.
+    failures: u32,
+    retry_at: Option<Instant>,
+    last: Option<(State, Instant)>,
+}
+
+impl Access {
+    /// Failures in a row that are bridged with the last answer.
+    const BRIDGED: u32 = 2;
+
+    pub fn denied(&self) -> bool {
+        self.denied
+    }
+
+    pub fn due(&self, now: Instant) -> bool {
+        self.retry_at.map_or(true, |at| now >= at)
+    }
+
+    pub fn timeout(&self) -> Duration {
+        if self.answered { ANSWER } else { FIRST_ANSWER }
+    }
+
+    /// The player is not running: nothing it said still holds.
+    pub fn closed(&mut self) {
+        self.failures = 0;
+        self.last = None;
+    }
+
+    /// Takes in a reply and returns what to show for this player.
+    pub fn settle(&mut self, reply: Result<Option<State>, Failure>, now: Instant) -> Option<State> {
+        let failure = match reply {
+            Ok(state) => {
+                *self = Access { answered: true, ..Default::default() };
+                self.last = state.clone().map(|s| (s, now));
+                return state;
+            }
+            Err(failure) => failure,
+        };
+        self.denied = failure == Failure::Denied;
+        if self.denied {
+            // Asking again does not prompt; it is how a permission granted
+            // later is noticed.
+            self.last = None;
+            self.retry_at = Some(now + Duration::from_secs(60));
+            return None;
+        }
+        // Any other error is still an answer, just not with a track.
+        self.answered |= matches!(failure, Failure::Other(_));
+        if !self.answered {
+            // The prompt may be answered at any moment.
+            self.retry_at = Some(now + Duration::from_secs(5));
+            return None;
+        }
+        self.failures += 1;
+        if self.failures > Self::BRIDGED {
+            self.last = None;
+            self.retry_at = Some(now + Duration::from_secs(10));
+            return None;
+        }
+        self.retry_at = None;
+        let (mut state, at) = self.last.clone()?;
+        if state.playing {
+            state.position += now.saturating_duration_since(at).as_secs_f64();
+            if state.duration > 0.0 {
+                state.position = state.position.min(state.duration);
+            }
+        }
+        Some(state)
+    }
+}
+
 /// Times travel as whole milliseconds, because AppleScript writes a decimal
 /// with the user's own separator. Spotify already counts in milliseconds.
-fn state_script(player: Player) -> String {
+fn state_script(player: Player, timeout: Duration) -> String {
     let (duration, art) = match player {
         Player::Spotify => ("(duration of t)", "artwork url of t"),
         Player::Music => ("(duration of t) * 1000", "\"\""),
     };
     let id = player.bundle_id();
+    let timeout = timeout.as_secs();
     format!(
         r#"if application id "{id}" is not running then return ""
 set sep to character id 31
-with timeout of 5 seconds
+with timeout of {timeout} seconds
 tell application id "{id}"
 if player state is stopped then return ""
 set s to "paused"
@@ -160,7 +244,8 @@ fn run(script: &str, timeout: Duration) -> Result<String, Failure> {
 }
 
 pub fn state(player: Player, timeout: Duration) -> Result<Option<State>, Failure> {
-    run(&state_script(player), timeout).map(|out| parse_state(&out))
+    // The child gets a little longer, so the script reports its own timeout.
+    run(&state_script(player, timeout), timeout + Duration::from_secs(3)).map(|out| parse_state(&out))
 }
 
 pub fn command(player: Player, command: &str) -> Result<(), Failure> {
@@ -233,6 +318,57 @@ mod tests {
         assert!(matches!(classify("execution error: Can't get current track. (-1728)"), Failure::Other(_)));
     }
 
+    fn song() -> State {
+        State { playing: true, title: "Naïve".into(), position: 60.0, duration: 65.0, ..Default::default() }
+    }
+
+    #[test]
+    fn the_first_question_waits_for_the_permission_prompt() {
+        let mut access = Access::default();
+        let now = Instant::now();
+        assert!(state_script(Player::Music, access.timeout()).contains("with timeout of 125 seconds"));
+        // Still unanswered: ask again soon, and wait as long.
+        assert_eq!(access.settle(Err(Failure::TimedOut), now), None);
+        assert!(!access.due(now) && access.due(now + Duration::from_secs(5)));
+        assert_eq!(access.timeout(), FIRST_ANSWER);
+        access.settle(Ok(None), now);
+        assert!(state_script(Player::Music, access.timeout()).contains("with timeout of 5 seconds"));
+    }
+
+    #[test]
+    fn a_refusal_is_asked_about_once_a_minute() {
+        let mut access = Access::default();
+        let now = Instant::now();
+        access.settle(Ok(Some(song())), now);
+        assert_eq!(access.settle(Err(Failure::Denied), now), None);
+        assert!(access.denied());
+        assert!(!access.due(now + Duration::from_secs(59)) && access.due(now + Duration::from_secs(60)));
+        assert_eq!(access.settle(Ok(Some(song())), now), Some(song()));
+        assert!(!access.denied() && access.due(now));
+    }
+
+    #[test]
+    fn a_failed_poll_or_two_keeps_the_song_on_screen() {
+        for failure in [|| Failure::TimedOut, || Failure::Other("Can't get current track.".into())] {
+            let mut access = Access::default();
+            let start = Instant::now();
+            let at = |secs| start + Duration::from_secs(secs);
+            access.settle(Ok(Some(song())), start);
+            // The song plays on meanwhile, but not past its end.
+            assert_eq!(access.settle(Err(failure()), at(2)).unwrap().position, 62.0);
+            assert!(access.due(at(2)));
+            assert_eq!(access.settle(Err(failure()), at(9)).unwrap().position, 65.0);
+            assert_eq!(access.settle(Err(failure()), at(11)), None);
+            assert!(!access.due(at(11)) && access.due(at(21)));
+            // An answer starts the count over.
+            access.settle(Ok(Some(song())), at(21));
+            assert!(access.settle(Err(failure()), at(23)).is_some());
+            // A song from before the player was closed is not brought back.
+            access.closed();
+            assert_eq!(access.settle(Err(failure()), at(25)), None);
+        }
+    }
+
     #[test]
     fn covers_are_only_fetched_from_spotify() {
         assert!(is_spotify_image("https://i.scdn.co/image/ab67616d"));
@@ -254,7 +390,7 @@ mod tests {
             if !std::path::Path::new(app).exists() {
                 continue;
             }
-            let mut scripts = vec![state_script(player)];
+            let mut scripts = vec![state_script(player, FIRST_ANSWER)];
             scripts.extend(["playpause", "next track", "previous track"].map(|c| command_script(player, c)));
             if player == Player::Music {
                 scripts.push(art_script());

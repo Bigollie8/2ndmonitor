@@ -445,20 +445,12 @@ mod backend {
 #[cfg(target_os = "macos")]
 mod backend {
     use super::{image_data_url, NowPlaying, Polled, ThumbnailGate};
-    use crate::mac_media::{self, Failure, Player, State};
+    use crate::mac_media::{self, Access, Failure, Player, State};
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSRunningApplication;
     use objc2_foundation::NSString;
     use parking_lot::Mutex;
-    use std::time::{Duration, Instant};
-
-    /// The first question to a player opens the permission prompt and waits
-    /// for the user, so it gets longer than AppleScript's own two minutes.
-    const FIRST_ANSWER: Duration = Duration::from_secs(130);
-    const ANSWER: Duration = Duration::from_secs(8);
-    /// Pause after a refusal or no answer. Asking again after a refusal does
-    /// not prompt; it is how a permission granted later is noticed.
-    const BACKOFF: Duration = Duration::from_secs(60);
+    use std::time::Instant;
 
     const BLOCKED: &str = "macOS is not letting this app see what is playing. Turn on Music and \
         Spotify for it under System Settings > Privacy & Security > Automation.";
@@ -472,13 +464,6 @@ mod backend {
             // SAFETY: a read-only class method, safe from any thread.
             unsafe { !NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).is_empty() }
         })
-    }
-
-    #[derive(Default)]
-    struct Access {
-        answered: bool,
-        retry_at: Option<Instant>,
-        denied: bool,
     }
 
     pub struct Poller {
@@ -505,6 +490,7 @@ mod backend {
             let mut blocked = false;
             for player in players {
                 if !is_running(player) {
+                    self.access[player as usize].closed();
                     continue;
                 }
                 if let Some(state) = self.ask(player) {
@@ -516,7 +502,7 @@ mod backend {
                         }
                     }
                 }
-                blocked |= self.access[player as usize].denied;
+                blocked |= self.access[player as usize].denied();
             }
             let Some((player, state)) = found else {
                 *SHOWN.lock() = None;
@@ -546,30 +532,14 @@ mod backend {
 
         fn ask(&mut self, player: Player) -> Option<State> {
             let access = &mut self.access[player as usize];
-            if access.retry_at.is_some_and(|at| Instant::now() < at) {
+            if !access.due(Instant::now()) {
                 return None;
             }
-            let timeout = if access.answered { ANSWER } else { FIRST_ANSWER };
-            match mac_media::state(player, timeout) {
-                Ok(state) => {
-                    *access = Access { answered: true, retry_at: None, denied: false };
-                    state
-                }
-                Err(Failure::Other(e)) => {
-                    // The app did answer, just not with a track.
-                    access.answered = true;
-                    access.denied = false;
-                    access.retry_at = Some(Instant::now() + Duration::from_secs(10));
-                    eprintln!("nowplaying: {} could not say what is playing: {e}", player.bundle_id());
-                    None
-                }
-                Err(failure) => {
-                    access.denied = failure == Failure::Denied;
-                    access.retry_at = Some(Instant::now() + BACKOFF);
-                    eprintln!("nowplaying: {} did not answer: {failure:?}", player.bundle_id());
-                    None
-                }
+            let reply = mac_media::state(player, access.timeout());
+            if let Err(failure) = &reply {
+                eprintln!("nowplaying: {} did not say what is playing: {failure:?}", player.bundle_id());
             }
+            access.settle(reply, Instant::now())
         }
     }
 
