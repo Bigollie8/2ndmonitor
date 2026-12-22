@@ -25,8 +25,11 @@ import { CollectionDetail } from './CollectionDetail';
 import { AuthorPage } from './AuthorPage';
 import { CreatorProfile } from './CreatorProfile';
 import { MultiInstallDialog } from './MultiInstallDialog';
-import { ConsentDialog } from './ConsentDialog';
+import { ConsentDialog, UpdateConsentDialog } from './ConsentDialog';
 import { isDialogOpen } from './Dialog';
+import { SetupDialog } from '../library/SetupDialog';
+import { permissionDelta, planUpdates, type UpdateEntry } from '../state/permissionDelta';
+import type { LibrarySection } from '../state/libraryRows';
 import { authorIndexOf } from '../state/authorIndex';
 import { planMultiInstall, type InstallPlan } from '../state/installPlan';
 import { fetchFeedIds } from '../state/social';
@@ -39,6 +42,10 @@ const isEditableTarget = (t: EventTarget | null): boolean => {
   return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
 };
 
+/** Longer than the watcher ever takes. Past this the content is on disk but the
+ *  dashboard will not have it, so stop promising. */
+const SETTLE_MS = 5000;
+
 /** The full-bleed store.
  *
  *  Owns a `browseReducer` and renders one of its views over the shared
@@ -47,7 +54,7 @@ const isEditableTarget = (t: EventTarget | null): boolean => {
  *  (state/storeLayout.ts, state/catalogFilter.ts, state/gridWindow.ts); what
  *  is here is composition and effects. */
 export function MarketView({
-  accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary,
+  accent, accent2, spectrumRef, catalogRemoved, setCatalogRemoved, onClose, onOpenLibrary, useLabelFor, onUse,
   onOpenProfile, onOpenCommunity, initialCreator, onCreatorConsumed, initialFacets,
 }: {
   accent: string;
@@ -56,7 +63,12 @@ export function MarketView({
   catalogRemoved: string[];
   setCatalogRemoved: (next: string[]) => void;
   onClose: () => void;
-  onOpenLibrary: () => void;
+  onOpenLibrary: (section?: LibrarySection) => void;
+  /** What "use this" would do right now, or null while there is nothing to
+   *  offer. App answers because it owns the layout and the visualizer mode. */
+  useLabelFor: (item: CatalogItem) => string | null;
+  /** Does it, closing the store on the way. */
+  onUse: (item: CatalogItem) => void;
   /** Opens the profile popout. The store closes itself first (App owns
    *  both), so the popout never has to fight this view's capture-phase Esc
    *  handler. */
@@ -92,6 +104,17 @@ export function MarketView({
   const [ratingBusy, setRatingBusy] = useState<string | null>(null);
   const [votedStars, setVotedStars] = useState<Record<string, number>>({});
   const [confirming, setConfirming] = useState<{ item: CatalogItem; bundle: IndexBundle } | null>(null);
+  /** Updates waiting on the user because they ask for something new. */
+  const [askingFor, setAskingFor] = useState<UpdateEntry[] | null>(null);
+  const [setupFor, setSetupFor] = useState<CatalogItem | null>(null);
+  /** Just installed. The dashboard hears about new content from a watcher up
+   *  to about a second later, so "use" waits for it instead of failing. */
+  const [settlingKey, setSettlingKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (settlingKey === null) return;
+    const timer = setTimeout(() => setSettlingKey(null), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [settlingKey]);
   const [notice, setNotice] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const [columns, setColumns] = useState(1);
@@ -243,6 +266,7 @@ export function MarketView({
   const runInstall = useCallback(async (item: CatalogItem, bundle: IndexBundle) => {
     setConfirming(null);
     setBusyKey(item.key);
+    setSettlingKey(null);
     try {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('marketplace_install', {
@@ -254,7 +278,8 @@ export function MarketView({
       setCatalogRemoved(withoutRemoval(catalogRemoved, item.key));
       await data.refreshInstalled();
       if (item.kind === 'preset') window.dispatchEvent(new Event('market-presets:changed'));
-      flash(`Installed ${item.name}`);
+      setSettlingKey(item.key);
+      flash(`${item.updateAvailable ? 'Updated' : 'Installed'} ${item.name}`);
     } catch (e) {
       flash(String(e));
     } finally {
@@ -265,12 +290,29 @@ export function MarketView({
   const handleInstall = useCallback((item: CatalogItem) => {
     const bundle = data.indexByKey.get(item.key);
     if (!bundle) { flash('Not available from the marketplace right now.'); return; }
+    if (item.updateAvailable) {
+      const delta = permissionDelta(item.installedPermissions, bundle.permissions);
+      if (delta.added.length > 0) setAskingFor([{ item, bundle, delta }]);
+      else void runInstall(item, bundle);
+      return;
+    }
     // A preset's `IndexBundle.permissions` is always `[]` — it's data, not
     // sandboxed code — so every preset takes the direct path, same as any
     // bundle that happens to declare nothing.
     if (bundle.permissions.length > 0) setConfirming({ item, bundle });
     else void runInstall(item, bundle);
   }, [data.indexByKey, runInstall, flash]);
+
+  // One at a time, for the reason runMultiInstall gives below. The quiet ones
+  // go straight in; the rest are put to the user in one question at the end.
+  const runUpdates = useCallback(async (entries: UpdateEntry[]) => {
+    for (const e of entries) await runInstall(e.item, e.bundle);
+  }, [runInstall]);
+  const updateAll = useCallback(async () => {
+    const { quiet, needsOk } = planUpdates(data.items, data.indexByKey, data.appVersion);
+    await runUpdates(quiet);
+    if (needsOk.length > 0) setAskingFor(needsOk);
+  }, [data.items, data.indexByKey, data.appVersion, runUpdates]);
 
   // ── multi-install ─────────────────────────────────────────────────────────
 
@@ -442,6 +484,9 @@ export function MarketView({
           key={s.id}
           shelf={s}
           cardMin={layout.cardMin}
+          action={s.id === 'updates'
+            ? { label: busyKey ? 'Updating…' : 'Update all', disabled: busyKey != null, onClick: () => void updateAll() }
+            : undefined}
           onSeeAll={() => {
             // A collection shelf opens its curated PAGE, not a facet grid —
             // its membership is a hand-picked list, which no facet can
@@ -469,12 +514,16 @@ export function MarketView({
       appVersion={data.appVersion}
       glyph={glyphOf(selected)}
       busy={busyKey === selected.key}
+      settling={settlingKey === selected.key}
       disabled={busyKey != null}
+      useLabel={useLabelFor(selected)}
       signedIn={data.signedIn}
       ratingBusy={ratingBusy === selected.id}
       onRate={(stars) => void handleRate(selected, stars)}
       onInstall={() => handleInstall(selected)}
-      onOpenLibrary={onOpenLibrary}
+      onUse={() => onUse(selected)}
+      onSetup={() => setSetupFor(selected)}
+      onOpenLibrary={() => onOpenLibrary(selected.updateAvailable ? 'updates' : undefined)}
       onTag={(tag) => dispatch({ type: 'toggle-tag', tag })}
       onAuthor={(author) => dispatch({ type: 'open-author', author })}
       onReviewError={flash}
@@ -627,6 +676,23 @@ export function MarketView({
           progress={multiProgress}
           onCancel={() => setMultiPlan(null)}
           onConfirm={() => void runMultiInstall(multiPlan)}
+        />
+      )}
+
+      {askingFor && (
+        <UpdateConsentDialog
+          entries={askingFor}
+          accent={accent}
+          onCancel={() => setAskingFor(null)}
+          onConfirm={() => { setAskingFor(null); void runUpdates(askingFor); }}
+        />
+      )}
+      {setupFor && (
+        <SetupDialog
+          item={setupFor}
+          accent={accent}
+          onClose={() => setSetupFor(null)}
+          onSaved={() => { setSetupFor(null); void data.refreshInstalled(); }}
         />
       )}
 

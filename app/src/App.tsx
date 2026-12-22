@@ -82,7 +82,9 @@ import {
   isBundleMode as isVizBundleMode,
 } from './state/contentRegistry';
 import { markSeedSettled } from './state/seedStatus';
-import { catalogKey } from './state/catalog';
+import { catalogKey, type CatalogItem } from './state/catalog';
+import { usePlanFor } from './state/useItem';
+import type { LibrarySection } from './state/libraryRows';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
   SpotifyTile, MusicPlayerTile, MusicQueueTile, MusicLyricsTile, NotesTile,
@@ -653,6 +655,10 @@ export default function App() {
   // catalog modal because that modal was also the browser. Reset on close so
   // the next plain open starts at Discover.
   const [marketPresets, setMarketPresets] = useState(false);
+  // Which section the next Library opens on. Cleared when it closes, so a
+  // plain open starts at Installed.
+  const [librarySection, setLibrarySection] = useState<LibrarySection | undefined>();
+  useEffect(() => { if (!showContentLibrary) setLibrarySection(undefined); }, [showContentLibrary]);
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Auto-hide top bar (0.6.7 §3). `topBarRevealed` is true while the pointer
   // is holding the bar open — set on reveal-strip or bar pointerenter,
@@ -1457,14 +1463,47 @@ export default function App() {
   // addTileByType above, this allows a second instance of a multi-instance
   // type rather than no-op'ing — it backs ContentLibrary's "+ Add" button,
   // the catalog's restored counterpart to placing a tile outside edit mode.
-  const addTileInstance = (type: TileType) => {
-    if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId: newId(), type })); return; }
+  const addTileInstance = (type: TileType): string => {
+    const instanceId = newId();
+    if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId, type })); return instanceId; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
     const preferred = isBundleTile(type) ? DEFAULT_BUNDLE_TILE_RECT[orientation] : defaults[type];
     const rect = findEmptyRect(occupiedRects(activeOrientation.tiles), preferred, canvas, topInsetPx);
     updateActiveOrientation({
-      tiles: addInstance(activeOrientation.tiles, { instanceId: newId(), type, rect }),
+      tiles: addInstance(activeOrientation.tiles, { instanceId, type, rect }),
     });
+    return instanceId;
+  };
+  // "Use now" / "Add to dashboard" from the Store and the Library. The decision
+  // is usePlanFor's (state/useItem.ts); this is only the doing.
+  const placedTiles = isPhone ? phoneTiles : activeOrientation.tiles;
+  const planUse = (item: CatalogItem) => usePlanFor(item, {
+    vizMode: t.vizMode, vizStyles, tileCatalog, placed: placedTiles.map((p) => p.type),
+  });
+  const [spotlightId, setSpotlightId] = useState<string | null>(null);
+  useEffect(() => {
+    if (spotlightId === null) return;
+    const timer = setTimeout(() => setSpotlightId(null), 2500);
+    return () => clearTimeout(timer);
+  }, [spotlightId]);
+  const performUse = (item: CatalogItem): boolean => {
+    const plan = planUse(item);
+    if (!plan) return false;
+    const type: TileType = plan.kind === 'tile' ? plan.type : 'viz';
+    if (plan.kind === 'viz') setTweak('vizMode', plan.mode);
+    if (plan.kind === 'preset') {
+      // MilkDrop restores this key when it mounts; the event covers it already
+      // being on screen.
+      try { localStorage.setItem('milkdrop.preset', `m:${item.id}`); } catch { /* storage off */ }
+      setTweak('vizMode', 'milkdrop');
+      window.dispatchEvent(new Event('market-presets:use'));
+    }
+    // Choosing a visualizer shows nothing on a layout without a visualizer
+    // tile, so one is added.
+    const existing = placedTiles.find((p) => p.type === type)?.instanceId;
+    const add = plan.kind === 'tile' ? plan.add : existing === undefined;
+    setSpotlightId(add ? addTileInstance(type) : existing ?? null);
+    return true;
   };
   // Called by ContentLibrary after a visualizer is actually removed
   // (uninstall done, tombstone written), with its catalog key
@@ -1974,6 +2013,7 @@ export default function App() {
               snap={t.editSnap}
               topInsetPx={topInsetPx}
               selected={selectedInstanceId === instance.instanceId}
+              highlight={spotlightId === instance.instanceId}
               onSelect={() => setSelectedInstanceId(instance.instanceId)}
               onChange={(r) => updateActiveOrientation({
                 tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { rect: r }),
@@ -2140,7 +2180,13 @@ export default function App() {
               ...(p.phone ? { phone: { tiles: p.phone.tiles.filter((pt) => pt.type !== type) } } : {}),
             })))}
             onAddTileInstance={addTileInstance}
+            onUse={(item) => {
+              if (!performUse(item)) return false;
+              setShowContentLibrary(false);
+              return true;
+            }}
             onVisualizerRemoved={onVisualizerRemoved}
+            initialSection={librarySection}
             onClose={() => setShowContentLibrary(false)}
           />
         )}
@@ -2158,7 +2204,9 @@ export default function App() {
               setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
               initialFacets={marketPresets ? { tags: [], kind: 'preset' } : undefined}
               onClose={() => { setShowMarket(false); setMarketPresets(false); }}
-              onOpenLibrary={() => { setShowMarket(false); setMarketPresets(false); setShowContentLibrary(true); }}
+              onOpenLibrary={(section) => { setShowMarket(false); setMarketPresets(false); setLibrarySection(section); setShowContentLibrary(true); }}
+              useLabelFor={(item) => planUse(item)?.label ?? null}
+              onUse={(item) => { if (performUse(item)) { setShowMarket(false); setMarketPresets(false); } }}
               onOpenProfile={() => { setShowMarket(false); setMarketPresets(false); setShowProfile(true); }}
               onOpenCommunity={() => { setShowMarket(false); setMarketPresets(false); setShowCommunity(true); }}
               initialCreator={marketCreator}

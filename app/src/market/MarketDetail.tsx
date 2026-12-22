@@ -38,7 +38,7 @@ const dateOf = (sec: number | null): string =>
  *  single preview, shown large. */
 export function MarketDetail({
   item, history, accent, accent2, spectrumRef, appVersion, glyph: tileGlyph,
-  busy, disabled, signedIn, ratingBusy, onRate, onInstall, onOpenLibrary, onTag,
+  busy, settling, disabled, useLabel, signedIn, ratingBusy, onRate, onInstall, onUse, onSetup, onOpenLibrary, onTag,
   onAuthor, onReviewError,
 }: {
   item: CatalogItem;
@@ -49,11 +49,15 @@ export function MarketDetail({
   appVersion: string;
   glyph: string | null;
   busy: boolean;
+  settling: boolean;
   disabled: boolean;
+  useLabel: string | null;
   signedIn: boolean;
   ratingBusy: boolean;
   onRate: (stars: number) => void;
   onInstall: () => void;
+  onUse: () => void;
+  onSetup: () => void;
   onOpenLibrary: () => void;
   onTag: (tag: string) => void;
   onAuthor: (author: string) => void;
@@ -132,14 +136,24 @@ export function MarketDetail({
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
+      {item.updateAvailable && item.changelog && (
+        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.55)', marginTop: 10, lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+          New in v{item.availableVersion}: {item.changelog}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
         <InstallButton
           item={item}
           accent={accent}
           appVersion={appVersion}
           busy={busy}
+          settling={settling}
           disabled={disabled}
+          useLabel={useLabel}
           onInstall={onInstall}
+          onUse={onUse}
+          onSetup={onSetup}
           onOpenLibrary={onOpenLibrary}
         />
         <StarRating

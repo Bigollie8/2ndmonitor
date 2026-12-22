@@ -7,11 +7,9 @@ import { useCatalogData } from '../state/useCatalogData';
 import { filterItems } from '../state/catalogFilter';
 import { searchItems } from '../components/catalogSearch';
 import { rowPlanFor, sectionFacets, type LibrarySection, type RowAction } from '../state/libraryRows';
-import { parsePermission } from '../sandbox/manifest';
-import { getSecret, bundleSecretKey } from '../state/secrets';
-import { TileCredentialPanel } from '../components/TileCredentialPanel';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
+import { SetupDialog } from './SetupDialog';
 import { permissionDelta, planUpdates, type UpdateEntry } from '../state/permissionDelta';
 import { UpdateConsentDialog } from '../market/ConsentDialog';
 
@@ -42,13 +40,15 @@ const SECTIONS: { id: LibrarySection; label: string }[] = [
  *  served both. Discovery lives in the Store now; this surface only manages. */
 export function LibraryView({
   accent, catalogRemoved, setCatalogRemoved,
-  onRemoveTileInstances, onAddTileInstance, onVisualizerRemoved, onClose, initialSection,
+  onRemoveTileInstances, onAddTileInstance, onUse, onVisualizerRemoved, onClose, initialSection,
 }: {
   accent: string;
   catalogRemoved: string[];
   setCatalogRemoved: (next: string[]) => void;
   onRemoveTileInstances: (type: TileType) => void;
   onAddTileInstance: (type: TileType) => void;
+  /** Switches to a visualizer or preset and closes this view. */
+  onUse: (item: CatalogItem) => boolean;
   onVisualizerRemoved: (key: string) => void;
   onClose: () => void;
   initialSection?: LibrarySection;
@@ -64,7 +64,6 @@ export function LibraryView({
   /** Updates waiting on the user because they ask for something new. */
   const [askingFor, setAskingFor] = useState<UpdateEntry[] | null>(null);
   const [setupFor, setSetupFor] = useState<CatalogItem | null>(null);
-  const [storedSecretKeys, setStoredSecretKeys] = useState<string[]>([]);
 
   const counts = useMemo(() => {
     const out: Record<LibrarySection, number> = {
@@ -111,17 +110,6 @@ export function LibraryView({
       : null
   ), []);
 
-  const openSetup = useCallback(async (item: CatalogItem) => {
-    const declared = item.permissions
-      .map((p) => parsePermission(p))
-      .flatMap((r) => (r.ok && r.perm.kind === 'secret' ? [r.perm.key] : []));
-    const stored = await Promise.all(
-      declared.map(async (k) => ((await getSecret(bundleSecretKey(item.id, k))) != null ? k : null)),
-    );
-    setStoredSecretKeys(stored.filter((k): k is string => k != null));
-    setSetupFor(item);
-  }, []);
-
   const handleAction = useCallback((item: CatalogItem, action: RowAction) => {
     switch (action) {
       case 'add': {
@@ -130,7 +118,11 @@ export function LibraryView({
         return;
       }
       case 'setup':
-        void openSetup(item);
+        setSetupFor(item);
+        return;
+      case 'use':
+        // False when the dashboard has not picked the content up yet.
+        if (!onUse(item)) mutations.flash(`${item.name} is not ready yet. Try again in a moment.`);
         return;
       case 'update': {
         const bundle = data.indexByKey.get(item.key);
@@ -147,7 +139,7 @@ export function LibraryView({
       case 'restore':
         void mutations.restore(item);
     }
-  }, [data.indexByKey, mutations, onAddTileInstance, openSetup]);
+  }, [data.indexByKey, mutations, onAddTileInstance, onUse]);
 
   // Sequentially, NOT concurrently: the busy lock exists to serialize
   // tombstone writes (each handler computes its next list from state captured
@@ -168,14 +160,6 @@ export function LibraryView({
     await installEntries(quiet);
     if (needsOk.length > 0) setAskingFor(needsOk);
   }, [data.items, data.appVersion, data.indexByKey, installEntries]);
-
-  const setupSecrets = setupFor
-    ? setupFor.permissions
-      .map((p) => parsePermission(p))
-      .flatMap((r) => (r.ok && r.perm.kind === 'secret'
-        ? [{ key: r.perm.key, label: r.perm.key, kind: 'password' as const }]
-        : []))
-    : [];
 
   return (
     <div style={{
@@ -393,41 +377,13 @@ export function LibraryView({
         />
       )}
 
-      {/* The existing credential surface, unchanged. Config is per PLACED
-          INSTANCE (see state/catalog.ts) so this catalog-level use passes an
-          empty config list — secrets are namespaced per bundle and are
-          exactly what `needsSetup` measures. */}
       {setupFor && (
-        <div
-          onClick={(e) => { e.stopPropagation(); setSetupFor(null); }}
-          style={{
-            position: 'fixed', inset: 0, zIndex: 70,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            background: 'rgba(0,0,0,0.55)',
-          }}
-        >
-          <div onClick={(e) => e.stopPropagation()} style={{
-            width: 'min(420px, 92vw)', padding: 18, borderRadius: 12,
-            background: 'rgba(18,20,26,0.98)', border: '1px solid rgba(255,255,255,0.1)',
-          }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.92)', marginBottom: 10 }}>
-              {setupFor.name}
-            </div>
-            <TileCredentialPanel
-              bundleId={setupFor.id}
-              accent={accent}
-              secrets={setupSecrets}
-              config={[]}
-              storedSecretKeys={storedSecretKeys}
-              initialConfig={{}}
-              onSaveConfig={() => {}}
-              onSecretsSaved={() => {
-                setSetupFor(null);
-                void data.refreshInstalled();
-              }}
-            />
-          </div>
-        </div>
+        <SetupDialog
+          item={setupFor}
+          accent={accent}
+          onClose={() => setSetupFor(null)}
+          onSaved={() => { setSetupFor(null); void data.refreshInstalled(); }}
+        />
       )}
     </div>
   );
