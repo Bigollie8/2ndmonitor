@@ -68,7 +68,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
       }}>{location.label}</span>
       {sample?.source === 'google' && (
         <span style={{
-          fontSize: 9, color: 'rgba(255,255,255,0.45)', padding: '1px 5px',
+          fontSize: 9, color: 'var(--text-muted)', padding: '1px 5px',
           borderRadius: 3, background: 'rgba(255,255,255,0.04)',
           border: '1px solid rgba(255,255,255,0.08)',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -97,7 +97,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
             <span style={{ fontSize: 22 }}>🔥</span>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{
-                fontSize: 9, color: 'rgba(255,255,255,0.45)',
+                fontSize: 9, color: 'var(--text-muted)',
                 textTransform: 'uppercase', letterSpacing: '.08em',
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>Wildfire smoke</div>
@@ -108,7 +108,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
                 }}>
                   {sample.pm25.toFixed(1)}
                 </span>
-                <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)' }}>µg/m³ PM2.5</span>
+                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>µg/m³ PM2.5</span>
                 <span style={{ fontSize: 10, color: smoke.color, fontWeight: 600, marginLeft: 'auto' }}>
                   {smoke.label}
                 </span>
@@ -156,7 +156,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
                 display: 'flex', flexDirection: 'column', gap: 2,
               }}>
                 <div style={{
-                  fontSize: 9, color: 'rgba(255,255,255,0.45)',
+                  fontSize: 9, color: 'var(--text-muted)',
                   textTransform: 'uppercase', letterSpacing: '.06em',
                   fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                   paddingLeft: 4, marginTop: 2,
@@ -237,7 +237,7 @@ function PollenCell({ label, value, inSeason }: { label: string; value: number |
       display: 'flex', flexDirection: 'column', gap: 2,
     }}>
       <div style={{
-        fontSize: 9, color: 'rgba(255,255,255,0.5)',
+        fontSize: 9, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         textTransform: 'uppercase', letterSpacing: '.05em',
       }}>{label}</div>
@@ -247,7 +247,7 @@ function PollenCell({ label, value, inSeason }: { label: string; value: number |
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           lineHeight: 1,
         }}>{value != null ? value.toFixed(0) : '—'}</span>
-        <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.5)' }}>/5</span>
+        <span style={{ fontSize: 9, color: 'var(--text-muted)' }}>/5</span>
       </div>
       <span style={{ fontSize: 10, color: lvl.color, fontWeight: 600 }}>{labelText}</span>
     </div>
@@ -286,14 +286,14 @@ function ConnectPanel({
             style={{
               padding: '7px 12px', fontSize: 11, fontWeight: 700,
               background: token.trim() ? accent : 'rgba(255,255,255,0.06)',
-              color: token.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+              color: token.trim() ? '#000' : 'var(--text-disabled)',
               border: 'none', borderRadius: 5,
               cursor: token.trim() ? 'pointer' : 'not-allowed',
             }}
           >Connect</button>
         </>
       ) : (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           Enter edit mode to configure.
         </div>
       )}

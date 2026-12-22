@@ -175,7 +175,7 @@ function ButtonCell({
       {editing && (
         <span style={{
           position: 'absolute', top: 4, right: 6,
-          fontSize: 10, color: 'rgba(255,255,255,0.5)',
+          fontSize: 10, color: 'var(--text-muted)',
         }}>✏</span>
       )}
       <span style={{ fontSize: 22, lineHeight: 1 }}>{button.icon}</span>
@@ -211,7 +211,7 @@ function PlaceholderCell({
         background: 'rgba(255,255,255,0.02)',
         border: `1px dashed ${accent}33`,
         borderRadius: 8, cursor: 'pointer',
-        color: 'rgba(255,255,255,0.3)',
+        color: 'var(--text-muted)',
       }}
     >
       <span style={{ fontSize: 22 }}>+</span>

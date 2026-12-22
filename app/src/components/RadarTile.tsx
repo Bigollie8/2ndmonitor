@@ -310,7 +310,7 @@ function FooterSeg<T extends string>({ value, options, labels, onChange, accent,
               fontWeight: active ? 600 : 400,
               background: active ? `${accent}22` : 'transparent',
               border: active ? `1px solid ${accent}44` : '1px solid transparent',
-              color: active ? accent : 'rgba(255,255,255,0.5)',
+              color: active ? accent : 'var(--text-muted)',
               cursor: 'pointer',
             }}
           >{labels[o]}</button>

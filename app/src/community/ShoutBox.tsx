@@ -98,14 +98,14 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
       <div style={{
         padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)',
         fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase',
-        fontFamily: MONO, color: 'rgba(255,255,255,0.4)',
+        fontFamily: MONO, color: 'var(--text-muted)',
       }}>Shoutbox</div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '10px 14px', minHeight: 0 }}>
         {shouts == null ? (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading…</div>
         ) : shouts.length === 0 ? (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
             Nothing shouted yet.
           </div>
         ) : (
@@ -147,7 +147,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
       </div>
 
       {error && <div style={{ fontSize: 10.5, color: '#fb7185', padding: '0 14px 6px' }}>{error}</div>}
-      {note && <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.5)', padding: '0 14px 6px' }}>{note}</div>}
+      {note && <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '0 14px 6px' }}>{note}</div>}
 
       <div style={{ padding: '10px 14px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
         {signedIn ? (
@@ -177,7 +177,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
             >Shout</button>
           </div>
         ) : (
-          <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
+          <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
             Sign in to shout.
           </div>
         )}
@@ -188,5 +188,5 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
 
 const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-  fontSize: 9, fontFamily: MONO, color: 'rgba(255,255,255,0.28)',
+  fontSize: 9, fontFamily: MONO, color: 'var(--text-muted)',
 };

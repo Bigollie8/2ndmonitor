@@ -22,7 +22,7 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
   <div style={{ marginTop: 18 }}>
     <div style={{
       fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-      color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', marginBottom: 7,
+      color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 7,
     }}>{title}</div>
     {children}
   </div>
@@ -100,7 +100,7 @@ export function MarketDetail({
         <span style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
           {item.name}
         </span>
-        <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+        <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {item.kind} · v{item.installed ? item.installedVersion : item.availableVersion ?? '—'}
         </span>
       </div>
@@ -121,7 +121,7 @@ export function MarketDetail({
           }}
         >by {item.authorHandle ? `@${item.authorHandle}` : authorLabel} ›</button>
       ) : item.authorDisplay ? (
-        <div style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.4)', marginTop: 3 }}>
+        <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
           by {item.authorDisplay}
         </div>
       ) : null}
@@ -193,7 +193,7 @@ export function MarketDetail({
                   <span style={{ fontSize: 11.5, fontFamily: MONO, color: 'rgba(255,255,255,0.75)' }}>
                     v{v.version}
                   </span>
-                  <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+                  <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                     {dateOf(v.approvedAt)}
                   </span>
                 </div>
@@ -206,7 +206,7 @@ export function MarketDetail({
             ))}
           </div>
         ) : (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)' }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
             No published version history.
           </div>
         )}
@@ -250,19 +250,19 @@ export function MarketDetail({
           display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 14px',
           fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.55)',
         }}>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>installs</span>
+          <span style={{ color: 'var(--text-muted)' }}>installs</span>
           <span>{item.downloads ?? '—'}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>rating</span>
+          <span style={{ color: 'var(--text-muted)' }}>rating</span>
           <span>{item.rating ? `${item.rating.avg} (${item.rating.count})` : 'unrated'}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>published</span>
+          <span style={{ color: 'var(--text-muted)' }}>published</span>
           <span>{dateOf(history?.publishedAt ?? null)}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>updated</span>
+          <span style={{ color: 'var(--text-muted)' }}>updated</span>
           <span>{dateOf(history?.updatedAt ?? null)}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>category</span>
+          <span style={{ color: 'var(--text-muted)' }}>category</span>
           <span>{item.category}</span>
           {item.minAppVersion && (
             <>
-              <span style={{ color: 'rgba(255,255,255,0.32)' }}>needs app</span>
+              <span style={{ color: 'var(--text-muted)' }}>needs app</span>
               <span>{item.minAppVersion}</span>
             </>
           )}

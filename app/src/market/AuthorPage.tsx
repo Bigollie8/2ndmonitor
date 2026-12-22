@@ -31,7 +31,7 @@ export function AuthorPage({
 }) {
   if (!summary) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         That author has nothing in the catalog right now.
       </div>
     );
@@ -44,7 +44,7 @@ export function AuthorPage({
       <div style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
         {summary.author}
       </div>
-      <div style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.4)', marginTop: 4 }}>
+      <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 4 }}>
         {items.length} bundle{items.length === 1 ? '' : 's'} · {summary.totalDownloads} installs
       </div>
 

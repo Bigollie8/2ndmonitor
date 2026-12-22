@@ -235,7 +235,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
           borderRadius: 2, minHeight: value === 0 ? 0 : 2,
         }} />
       </div>
-      <div style={{ fontSize: 8.5, textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
+      <div style={{ fontSize: 8.5, textAlign: 'center', color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
     </div>
   );
 }
@@ -243,7 +243,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
 function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accent: string }) {
   const current = devices.find((d) => d.is_default);
   if (devices.length === 0) {
-    return <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>—</span>;
+    return <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>—</span>;
   }
   return (
     <select
@@ -365,7 +365,7 @@ function SessionList({
     return (
       <div style={{
         flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: 'rgba(255,255,255,0.4)', fontSize: 11, padding: 16, textAlign: 'center',
+        color: 'var(--text-muted)', fontSize: 11, padding: 16, textAlign: 'center',
       }}>
         No apps playing audio
       </div>
@@ -413,14 +413,14 @@ function SessionRow({
         }}>
           <span title={displayName} style={{
             fontSize: 11.5,
-            color: session.mute ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.9)',
+            color: session.mute ? 'var(--text-muted)' : 'rgba(255,255,255,0.9)',
             fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             paddingRight: 8,
           }}>
             {displayName}
           </span>
           <span style={{
-            fontSize: 10, color: 'rgba(255,255,255,0.5)',
+            fontSize: 10, color: 'var(--text-muted)',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0,
           }}>
             {Math.round((session.mute ? 0 : session.volume) * 100)}%

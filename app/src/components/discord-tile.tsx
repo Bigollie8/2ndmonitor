@@ -74,7 +74,7 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
           }}>● AUTHORIZING</span>
         ) : (
           <span style={{
-            fontSize: 9, color: 'rgba(255,255,255,0.5)', padding: '2px 6px', borderRadius: 4,
+            fontSize: 9, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
             letterSpacing: '.05em',
           }}>NOT CONNECTED</span>
@@ -85,7 +85,7 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
           <button
             onClick={() => disconnect()}
             style={{
-              fontSize: 10, color: 'rgba(255,255,255,0.4)',
+              fontSize: 10, color: 'var(--text-muted)',
               background: 'transparent', border: 'none', cursor: 'pointer',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             }}
@@ -150,7 +150,7 @@ function ConnectedView({ user, guilds, accent, hasData, onReconnect, clientId }:
         />
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayName}</div>
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>@{user.username}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>@{user.username}</div>
         </div>
         <RpcStatusDot connected={rpc.connected} error={rpc.error} />
       </div>
@@ -205,17 +205,17 @@ function ConnectedView({ user, guilds, accent, hasData, onReconnect, clientId }:
         borderTop: (inVoice || rpc.notifications.length > 0) ? '1px solid rgba(255,255,255,0.06)' : 'none',
       }}>
         {!hasData ? (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'rgba(255,255,255,0.4)', fontSize: 11 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: 11 }}>
             Loading servers…
           </div>
         ) : guilds.length === 0 ? (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'rgba(255,255,255,0.4)', fontSize: 11 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-muted)', fontSize: 11 }}>
             No servers visible.
           </div>
         ) : (
           <>
             <div style={{
-              fontSize: 9, color: 'rgba(255,255,255,0.4)',
+              fontSize: 9, color: 'var(--text-muted)',
               textTransform: 'uppercase', letterSpacing: '.08em',
               marginBottom: 8, fontWeight: 600,
               display: 'flex', justifyContent: 'space-between',
@@ -250,7 +250,7 @@ function RpcStatusDot({ connected, error }: { connected: boolean; error: string 
         boxShadow: connected ? `0 0 8px ${color}` : 'none',
       }} />
       <span style={{
-        fontSize: 8, color: 'rgba(255,255,255,0.4)', letterSpacing: '.1em',
+        fontSize: 8, color: 'var(--text-muted)', letterSpacing: '.1em',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>RPC</span>
     </div>
@@ -304,7 +304,7 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
         }}>{voice.channel_name || '#unknown'}</span>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           {voice.members.length} {voice.members.length === 1 ? 'person' : 'people'}
         </span>
       </div>
@@ -433,7 +433,7 @@ function NotificationsSection({ notifications, accent }: { notifications: RpcNot
       overflow: 'auto',
     }}>
       <div style={{
-        fontSize: 9, color: 'rgba(255,255,255,0.45)',
+        fontSize: 9, color: 'var(--text-muted)',
         textTransform: 'uppercase', letterSpacing: '.08em',
         marginBottom: 6, fontWeight: 600,
         display: 'flex', justifyContent: 'space-between',
@@ -471,7 +471,7 @@ function NotificationRow({ n, accent }: { n: RpcNotification; accent: string }) 
           <span style={{ fontSize: 11, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {n.title || n.author || 'Notification'}
           </span>
-          <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>{ago}</span>
+          <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>{ago}</span>
         </div>
         <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {n.body}
@@ -566,7 +566,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <label htmlFor={clientIdField} style={{ fontSize: 9, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 }}>
+        <label htmlFor={clientIdField} style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 }}>
           Discord Application ID
         </label>
         <input
@@ -603,7 +603,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
             flex: 1,
             padding: '7px 12px', fontSize: 12, fontWeight: 700,
             background: clientId.trim() && !connecting ? accent : 'rgba(255,255,255,0.06)',
-            color: clientId.trim() && !connecting ? '#000' : 'rgba(255,255,255,0.4)',
+            color: clientId.trim() && !connecting ? '#000' : 'var(--text-disabled)',
             border: 'none', borderRadius: 6,
             cursor: clientId.trim() && !connecting ? 'pointer' : 'not-allowed',
             transition: 'background 0.15s',
@@ -643,7 +643,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
         </button>
       </div>
       {connecting && (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', lineHeight: 1.4 }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
           Waiting for the browser — finish authorizing there, or Cancel to try a different ID.
         </div>
       )}

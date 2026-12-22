@@ -94,7 +94,7 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
           </div>
         )}
         {parsed.stationId && data && !error && upcoming.length === 0 && (
-          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 8 }}>
+          <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 8 }}>
             Loading predictions…
           </div>
         )}
@@ -119,7 +119,7 @@ function TidesTileImpl({ density, accent, editing, config, setConfig, streamer =
                     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                   }}>{e.v.toFixed(1)} ft</span>
                   <span style={{
-                    color: 'rgba(255,255,255,0.4)', minWidth: 50, textAlign: 'right',
+                    color: 'var(--text-muted)', minWidth: 50, textAlign: 'right',
                     fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                   }}>{formatRelative(dtMin)}</span>
                 </div>
@@ -179,7 +179,7 @@ function UnconfiguredPanel({
               maxLength={64}
               style={inputStyle}
             />
-            <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
+            <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
               Turn off streamer mode to configure the station.
             </div>
           </>
@@ -205,7 +205,7 @@ function UnconfiguredPanel({
               style={{
                 padding: '7px 12px', fontSize: 11, fontWeight: 700,
                 background: id.trim() ? accent : 'rgba(255,255,255,0.06)',
-                color: id.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+                color: id.trim() ? '#000' : 'var(--text-disabled)',
                 border: 'none', borderRadius: 5,
                 cursor: id.trim() ? 'pointer' : 'not-allowed',
               }}
@@ -213,7 +213,7 @@ function UnconfiguredPanel({
           </>
         )
       ) : (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           Enter edit mode to configure.
         </div>
       )}

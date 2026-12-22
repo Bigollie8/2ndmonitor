@@ -318,7 +318,7 @@ function VizEmptyState({ accent }: { accent: string }) {
       <div style={{ fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
         No visualizers installed
       </div>
-      <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', maxWidth: 420, lineHeight: 1.5 }}>
+      <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 420, lineHeight: 1.5 }}>
         Every visualizer has been removed. Open the content library and install
         one — or use Restore defaults to bring the originals back.
       </div>
@@ -445,7 +445,7 @@ export function VizOverlay({
               ...overlayBtn,
               background: videoEnabled ? `${accent}33` : overlayBtn.background,
               borderColor: videoEnabled ? `${accent}99` : (overlayBtn.borderColor as string | undefined),
-              color: videoEnabled ? accent : (videoAvailable ? overlayBtn.color : 'rgba(255,255,255,0.3)'),
+              color: videoEnabled ? accent : (videoAvailable ? overlayBtn.color : 'var(--text-disabled)'),
               cursor: videoAvailable ? 'pointer' : 'not-allowed',
             }}
           >📺</button>
@@ -480,7 +480,7 @@ export function VizOverlay({
             <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{positionLabel}</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{positionLabel}</span>
             <div style={{ flex: 1, height: 3, background: 'rgba(255,255,255,0.15)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
               <div style={{
                 position: 'absolute', left: 0, top: 0, bottom: 0,
@@ -490,7 +490,7 @@ export function VizOverlay({
                 transition: havePlayback ? 'width 0.25s linear' : 'none',
               }} />
             </div>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{durationLabel}</span>
+            <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{durationLabel}</span>
           </div>
         </div>
       </div>

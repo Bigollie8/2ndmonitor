@@ -69,7 +69,7 @@ export function FollowButton({ handle, accent, signedIn }: {
         }}
       >{following ? 'Following' : 'Follow'}</button>
       {followers != null && (
-        <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.4)' }}>
+        <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {followers} follower{followers === 1 ? '' : 's'}
         </span>
       )}

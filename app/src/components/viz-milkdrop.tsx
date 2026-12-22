@@ -412,7 +412,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
       {presetLabel && (
         <div style={{
           position: 'absolute', left: 10, bottom: 8, fontSize: 10, zIndex: 2,
-          color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
         }}>{presetLabel}</div>
@@ -505,7 +505,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
       <div key={source}>
         <div style={{
           padding: '8px 12px 4px', fontSize: 10, fontWeight: 600, letterSpacing: '0.06em',
-          textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)',
+          textTransform: 'uppercase', color: 'var(--text-muted)',
         }}>{title}</div>
         {items.map(({ entry, index }) => {
           const failure = failures.get(entry.key);
@@ -517,7 +517,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
               onClick={() => onPick(index)}
               style={{
                 padding: '5px 12px', fontSize: 12, cursor: 'pointer',
-                color: failure ? 'rgba(255,255,255,0.35)' : active ? accent : 'rgba(255,255,255,0.8)',
+                color: failure ? 'var(--text-muted)' : active ? accent : 'rgba(255,255,255,0.8)',
                 background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
@@ -547,7 +547,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
         {renderGroup('bundled', `Bundled · ${bundledCount}`)}
         {renderGroup('user', `Your presets — ${USER_PRESETS_HINT}`)}
         <div style={{
-          padding: '8px 12px', fontSize: 10, color: 'rgba(255,255,255,0.35)',
+          padding: '8px 12px', fontSize: 10, color: 'var(--text-muted)',
           borderTop: '1px solid rgba(255,255,255,0.06)',
         }}>
           Drop Butterchurn .json presets in the folder above. MilkDrop 2 presets only — .milk2 (MilkDrop 3) is not supported.
@@ -556,7 +556,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
           padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8,
         }}>
-          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)', paddingTop: 5 }}>Cloud</div>
+          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', paddingTop: 5 }}>Cloud</div>
           <PresetCloudSync accent={accent} />
         </div>
         <div style={{
@@ -589,7 +589,7 @@ function MilkdropPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         }}>
           MilkDrop
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
           MilkDrop 2 presets · WebGL — renders live outside the gallery
         </div>
       </div>

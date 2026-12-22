@@ -91,7 +91,7 @@ export function PetTile({ density, accent, editing, state, setState }: PetTilePr
   };
 
   const headRight = (
-    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: MONO }}>
+    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
       {ageDays === 0 ? 'new' : `${ageDays}d`}
     </span>
   );
@@ -195,7 +195,7 @@ function NameLine({ name, mood, editing, onRename }: {
         />
       )}
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.5)',
+        fontSize: 10, color: 'var(--text-muted)',
         textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600,
       }}>{MOOD_LABELS[mood]}</span>
     </div>
@@ -208,7 +208,7 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
     <div style={{ flex: 1, minWidth: 0 }} title={`${label} ${pct}%`}>
       <div style={{
         display: 'flex', justifyContent: 'space-between', fontSize: 9, marginBottom: 2,
-        color: 'rgba(255,255,255,0.5)', fontFamily: MONO, letterSpacing: '0.06em',
+        color: 'var(--text-muted)', fontFamily: MONO, letterSpacing: '0.06em',
       }}>
         <span>{label.toUpperCase()}</span><span>{pct}</span>
       </div>

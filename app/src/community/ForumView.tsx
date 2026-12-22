@@ -145,7 +145,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
           <Author {...open} fallbackAccent={accent} />
-          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {when(open.createdAt)}
           </span>
         </div>
@@ -160,16 +160,16 @@ export function ForumView({ accent, signedIn, bundleId }: {
         {note && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 8 }}>{note}</div>}
 
         {replies == null ? (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading replies…</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading replies…</div>
         ) : replies.length === 0 ? (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>No replies yet.</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No replies yet.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {replies.map((r) => (
               <div key={r.id}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Author {...r} fallbackAccent={accent} />
-                  <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+                  <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
                     {when(r.createdAt)}
                   </span>
                   <div style={{ flex: 1 }} />
@@ -207,7 +207,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
             Sign in to reply.
           </div>
         )}
@@ -272,9 +272,9 @@ export function ForumView({ accent, signedIn, bundleId }: {
       )}
 
       {topics == null ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)', marginTop: 16 }}>Loading…</div>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>Loading…</div>
       ) : topics.length === 0 ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
           {search
             ? `No topics match “${search}”.`
             : signedIn ? 'Nothing here yet — start the first topic.' : 'Nothing here yet.'}
@@ -296,7 +296,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 }}>
                 <Author {...t} fallbackAccent={accent} />
-                <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+                <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   {t.replyCount} {t.replyCount === 1 ? 'reply' : 'replies'} · {when(t.lastAt)}
                 </span>
               </div>
@@ -310,7 +310,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
 
 const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-  fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)',
+  fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
 };
 
 const primaryBtn = (accent: string, disabled: boolean): React.CSSProperties => ({

@@ -62,16 +62,16 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
                   background: i < step ? accent : 'transparent',
                   border: i === step ? `2px solid ${accent}` : (i < step ? 'none' : '2px solid rgba(255,255,255,0.15)'),
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 10, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'rgba(255,255,255,0.3)'),
+                  fontSize: 10, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'var(--text-muted)'),
                 }}>{i < step ? '✓' : i + 1}</div>
-                <span style={{ fontSize: 12, color: i <= step ? '#fff' : 'rgba(255,255,255,0.3)', fontWeight: i === step ? 600 : 400 }}>{s}</span>
+                <span style={{ fontSize: 12, color: i <= step ? '#fff' : 'var(--text-muted)', fontWeight: i === step ? 600 : 400 }}>{s}</span>
               </div>
               {i < STEPS.length - 1 && <div style={{ width: 24, height: 1, background: i < step ? accent : 'rgba(255,255,255,0.1)' }} />}
             </React.Fragment>
           ))}
         </div>
         <div style={{ flex: 1 }} />
-        <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
+        <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
       </div>
       <div style={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
         {step === 0 && <OnbWelcome accent={accent} />}
@@ -83,12 +83,12 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
       <div style={{ position: 'relative', zIndex: 2, padding: '24px 48px', display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(255,255,255,0.04)' }}>
         <button onClick={() => step > 0 && setStep(step - 1)} disabled={step === 0} style={{
           padding: '10px 18px', fontSize: 13, fontWeight: 500,
-          background: 'transparent', color: step === 0 ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.7)',
+          background: 'transparent', color: step === 0 ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
           border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8,
           cursor: step === 0 ? 'default' : 'pointer',
         }}>← Back</button>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>Step {step + 1} of {STEPS.length}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>Step {step + 1} of {STEPS.length}</span>
         <div style={{ flex: 1 }} />
         {step < STEPS.length - 1 ? (
           <button onClick={() => setStep(step + 1)} style={{
@@ -161,7 +161,7 @@ function OnbLocation({ accent, value, setValue }: {
         <div style={{ marginTop: 10, fontSize: 12, color: '#fca5a5' }}>{error}</div>
       )}
       <div style={{ marginTop: 10, textAlign: 'left', maxHeight: 220, overflowY: 'auto' }}>
-        {searching && <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', padding: 8 }}>Searching…</div>}
+        {searching && <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: 8 }}>Searching…</div>}
         {!searching && results.map((r) => {
           const selected = value?.label === r.label;
           return (
@@ -218,7 +218,7 @@ function OnbWelcome({ accent }: { accent: string }) {
         ].map((f) => (
           <div key={f.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
             <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}>{f.i}</div>
-            <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>{f.label}</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</span>
           </div>
         ))}
       </div>
@@ -249,7 +249,7 @@ function OnbProfile({ accent, profiles, value, setValue }: {
   return (
     <div style={{ maxWidth: 1200, width: '100%' }}>
       <h1 style={{ fontSize: 40, fontWeight: 700, margin: '0 0 8px 0', letterSpacing: '-0.02em', textAlign: 'center' }}>Pick a starter layout</h1>
-      <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.5)', margin: '0 0 36px 0', textAlign: 'center' }}>You can have multiple profiles and switch with ⌘1/2/3. Customize anytime.</p>
+      <p style={{ fontSize: 15, color: 'var(--text-muted)', margin: '0 0 36px 0', textAlign: 'center' }}>You can have multiple profiles and switch with ⌘1/2/3. Customize anytime.</p>
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, cards.length)}, 1fr)`, gap: 18 }}>
         {cards.map((p) => (
           <button key={p.id} onClick={() => setValue(p.id)} style={{

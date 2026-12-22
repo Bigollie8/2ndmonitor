@@ -317,7 +317,7 @@ function MapViewImpl({
       <div style={{
         position: 'absolute', right: 3, bottom: 2, maxWidth: '85%',
         fontSize: 8, lineHeight: 1.4, letterSpacing: 0.2, textAlign: 'right',
-        color: 'rgba(255,255,255,0.45)',
+        color: 'var(--text-muted)',
         background: 'rgba(0,0,0,0.35)',
         padding: '0 4px', borderRadius: 3,
         pointerEvents: 'none', userSelect: 'none',
@@ -332,7 +332,7 @@ function MapViewImpl({
         }}>
           <span style={{
             fontSize: 11, lineHeight: 1.4, letterSpacing: 0.2,
-            color: 'rgba(255,255,255,0.45)',
+            color: 'var(--text-muted)',
             background: 'rgba(0,0,0,0.35)',
             padding: '2px 8px', borderRadius: 3,
           }}>

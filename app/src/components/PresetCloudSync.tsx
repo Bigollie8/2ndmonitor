@@ -104,7 +104,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
 
 function Hint({ text }: { text: string }) {
   return (
-    <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right', maxWidth: 240 }}>
+    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right', maxWidth: 240 }}>
       {text}
     </div>
   );

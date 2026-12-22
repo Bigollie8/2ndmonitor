@@ -53,7 +53,7 @@ export function UpdateCheckRow({ accent }: { accent: string }) {
     >{label}</button>
   );
 
-  const status = (text: string, color = 'rgba(255,255,255,0.45)') => (
+  const status = (text: string, color = 'var(--text-muted)') => (
     <span style={{ fontSize: 10.5, fontFamily: MONO, color, textAlign: 'right' }}>{text}</span>
   );
 

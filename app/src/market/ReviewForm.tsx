@@ -26,7 +26,7 @@ export function ReviewForm({ bundleId, accent, signedIn, onPosted, onError }: {
 
   if (!signedIn) {
     return (
-      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
         Sign in under Settings → Marketplace to leave a review.
       </div>
     );
@@ -68,7 +68,7 @@ export function ReviewForm({ bundleId, accent, signedIn, onPosted, onError }: {
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <span style={{
           fontSize: 10, fontFamily: MONO,
-          color: over ? '#ff9b9b' : 'rgba(255,255,255,0.3)',
+          color: over ? '#ff9b9b' : 'var(--text-muted)',
         }}>{body.length}/{MAX_BODY}</span>
         <div style={{ flex: 1 }} />
         {/* Posting REPLACES any earlier review by the same account -- the

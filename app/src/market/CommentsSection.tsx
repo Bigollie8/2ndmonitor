@@ -103,7 +103,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{
               fontSize: 10, fontFamily: MONO,
-              color: over ? '#ff9b9b' : 'rgba(255,255,255,0.3)',
+              color: over ? '#ff9b9b' : 'var(--text-muted)',
             }}>{draft.length}/{MAX_BODY}</span>
             <div style={{ flex: 1 }} />
             <button
@@ -119,7 +119,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
           </div>
         </div>
       ) : (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           Sign in to join the conversation.
         </div>
       )}
@@ -128,9 +128,9 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
       {note && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)' }}>{note}</div>}
 
       {comments == null ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading comments…</div>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading comments…</div>
       ) : comments.length === 0 ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
           No comments yet.
         </div>
       ) : (
@@ -141,7 +141,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                 <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>
                   {c.handle ? `@${c.handle}` : c.displayName ?? 'someone'}
                 </span>
-                <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+                <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   {new Date(c.createdAt * 1000).toLocaleDateString()}
                 </span>
                 <div style={{ flex: 1 }} />
@@ -153,7 +153,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                     onClick={() => void doDelete(c)}
                     style={{
                       background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                      fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)',
+                      fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
                     }}
                   >delete</button>
                 ) : signedIn && (
@@ -162,7 +162,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                       onClick={() => void doReport(c)}
                       style={{
                         background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                        fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)',
+                        fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
                       }}
                     >report</button>
                     {c.handle && (
@@ -170,7 +170,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                         onClick={() => void doBlock(c)}
                         style={{
                           background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                          fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)',
+                          fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
                         }}
                       >block</button>
                     )}

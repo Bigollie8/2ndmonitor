@@ -184,7 +184,7 @@ export function ProfileSwitcher({
       }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginBottom: 8 }}>
           <h2 style={{ fontSize: 28, margin: 0, fontWeight: 700, letterSpacing: '-0.02em' }}>Switch profile</h2>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>⌘ + 1 / 2 / 3</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>⌘ + 1 / 2 / 3</span>
         </div>
         <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.55)', margin: '0 0 32px 0' }}>
           Each profile owns its own tile layout and visibility. Other settings (todos, weather, viz) stay shared across profiles.
@@ -216,7 +216,7 @@ export function ProfileSwitcher({
           </button>
         </div>
         <div style={{ marginTop: 24, display: 'flex', gap: 12, alignItems: 'center' }}>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', flex: 1 }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', flex: 1 }}>
             Click a card name to rename. Click the swatch to recolor.
           </span>
           {importError && (
@@ -247,7 +247,7 @@ export function ProfileSwitcher({
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Import profile…</button>
           <button onClick={onClose} style={{
-            padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '10px 16px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Esc</button>
@@ -260,7 +260,7 @@ export function ProfileSwitcher({
           }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
               <span style={{ fontSize: 13, fontWeight: 600 }}>Export setup — {orientation}</span>
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 All tiles selected = the whole arrangement. Untick to share just a subset.
               </span>
             </div>
@@ -285,7 +285,7 @@ export function ProfileSwitcher({
                 );
               })}
               {activeTiles.length === 0 && (
-                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>This orientation has no tiles.</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>This orientation has no tiles.</span>
               )}
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
@@ -295,7 +295,7 @@ export function ProfileSwitcher({
                 style={{
                   padding: '8px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
                   background: setupPicker.size > 0 ? accent : 'rgba(255,255,255,0.06)',
-                  color: setupPicker.size > 0 ? '#000' : 'rgba(255,255,255,0.4)',
+                  color: setupPicker.size > 0 ? '#000' : 'var(--text-disabled)',
                   border: 'none', cursor: setupPicker.size > 0 ? 'pointer' : 'not-allowed',
                 }}
               >Export {setupPicker.size} tile{setupPicker.size === 1 ? '' : 's'}</button>
@@ -427,7 +427,7 @@ function ProfileCard({
             style={{
               fontSize: 13, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
-              color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
+              color: 'var(--text-muted)', cursor: 'pointer',
             }}
           >⇩</button>
           <button
@@ -438,12 +438,12 @@ function ProfileCard({
             style={{
               fontSize: 14, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
-              color: canDelete ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.15)',
+              color: canDelete ? 'var(--text-muted)' : 'var(--text-disabled)',
               cursor: canDelete ? 'pointer' : 'not-allowed',
             }}
           >🗑</button>
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}
         </div>
       </div>
@@ -498,7 +498,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
         ))}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
           <button onClick={onCancel} style={{
-            padding: '8px 14px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '8px 14px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Cancel</button>

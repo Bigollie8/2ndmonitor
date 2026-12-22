@@ -22,7 +22,7 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
           </span>
         ) : (
           <span style={{
-            fontSize: 9, color: 'rgba(255,255,255,0.5)', padding: '2px 6px', borderRadius: 4,
+            fontSize: 9, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
             letterSpacing: '.05em',
           }}>
@@ -30,12 +30,12 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
           </span>
         )
       }
-      headRight={<span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
+      headRight={<span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, padding: 8, display: 'flex', flexDirection: 'column', gap: 4, overflow: 'hidden' }}>
         {sessions.length === 0 ? (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.4)', fontSize: 11, textAlign: 'center', padding: 16 }}>
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11, textAlign: 'center', padding: 16 }}>
             No active Claude Code sessions in the last 24 h.
           </div>
         ) : (
@@ -68,13 +68,13 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
           <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.project}</span>
-          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
+          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
         </div>
         <div style={{ fontSize: 10.5, color: sty.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {session.status_detail}
         </div>
         {session.last_user_msg && (
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <div style={{ fontSize: 10, color: 'var(--text-muted)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             "{session.last_user_msg}"
           </div>
         )}
@@ -130,7 +130,7 @@ function statusStyle(status: ClaudeStatus, accent: string): {
         dot: 'rgba(255,255,255,0.25)',
         bg: 'rgba(255,255,255,0.02)',
         border: 'rgba(255,255,255,0.05)',
-        text: 'rgba(255,255,255,0.4)',
+        text: 'var(--text-muted)',
         glow: false,
         pulse: false,
       };

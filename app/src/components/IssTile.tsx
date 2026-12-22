@@ -140,16 +140,16 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
         }}>
           {pos ? (
             <>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>lat </span>{pos.lat.toFixed(2)}°</span>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>lon </span>{pos.lon.toFixed(2)}°</span>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>v </span>{Math.round(pos.velocity)} km/h</span>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>alt </span>{pos.altitude.toFixed(0)} km</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>lat </span>{pos.lat.toFixed(2)}°</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>lon </span>{pos.lon.toFixed(2)}°</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>v </span>{Math.round(pos.velocity)} km/h</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>alt </span>{pos.altitude.toFixed(0)} km</span>
               {distance != null && (
-                <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>Δ </span>{redactLocation(`${Math.round(distance)} km`, redacted)}</span>
+                <span><span style={{ color: 'var(--text-muted)' }}>Δ </span>{redactLocation(`${Math.round(distance)} km`, redacted)}</span>
               )}
             </>
           ) : (
-            <span style={{ color: 'rgba(255,255,255,0.45)' }}>fetching…</span>
+            <span style={{ color: 'var(--text-muted)' }}>fetching…</span>
           )}
         </div>
       </div>

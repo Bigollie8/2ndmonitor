@@ -100,7 +100,7 @@ export function UpdateToast({ accent }: { accent: string }) {
       <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
         Update available
       </div>
-      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
+      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
         v{offered.version} is ready to install.
       </div>
       {error && (

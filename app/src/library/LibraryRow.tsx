@@ -82,7 +82,7 @@ export function LibraryRow({
               }}>{t.text}</span>
             ))}
           </div>
-          <div style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.38)' }}>
+          <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {item.kind} · v{version ?? '—'}
             {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
             {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
@@ -114,7 +114,7 @@ export function LibraryRow({
           update rather than hiding behind a click. */}
       {item.updateAvailable && item.changelog && (
         <div style={{
-          fontSize: 11, color: 'rgba(255,255,255,0.5)', lineHeight: 1.4,
+          fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4,
           paddingLeft: 40, whiteSpace: 'pre-wrap',
         }}>{item.changelog}</div>
       )}

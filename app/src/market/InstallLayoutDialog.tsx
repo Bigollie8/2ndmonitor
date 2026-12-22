@@ -10,7 +10,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const Head = ({ children }: { children: React.ReactNode }) => (
   <div style={{
     fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-    color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', margin: '14px 0 6px',
+    color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 6px',
   }}>{children}</div>
 );
 
@@ -85,7 +85,7 @@ export function InstallLayoutDialog({
               {plan.grants.map((g) => (
                 <li key={g.permission} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.75)' }}>
                   · {g.description}
-                  <span style={{ color: 'rgba(255,255,255,0.4)', fontFamily: MONO, fontSize: 10 }}>
+                  <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 10 }}>
                     {' '}— for {g.wantedBy.join(', ')}
                   </span>
                 </li>
@@ -97,7 +97,7 @@ export function InstallLayoutDialog({
         {resolution.alreadyInstalled.length > 0 && (
           <>
             <Head>Already installed</Head>
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
               {resolution.alreadyInstalled.map((i) => i.name).join(', ')}
             </div>
           </>
@@ -112,7 +112,7 @@ export function InstallLayoutDialog({
             <div style={{ fontSize: 11.5, color: '#fbbf24' }}>
               {resolution.unavailable.join(', ')}
             </div>
-            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', marginTop: 3 }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>
               These keep their place in the layout and show as missing, so the arrangement stays
               intact and you can fill the gaps later.
             </div>
@@ -121,7 +121,7 @@ export function InstallLayoutDialog({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 18 }}>
           {busy && progress && (
-            <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>{progress}</span>
+            <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>{progress}</span>
           )}
           <div style={{ flex: 1 }} />
           <button
@@ -145,7 +145,7 @@ export function InstallLayoutDialog({
           >{busy ? 'Installing…' : `Add layout${plan.toInstall.length ? ` + ${plan.toInstall.length}` : ''}`}</button>
         </div>
 
-        <div style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.3)', marginTop: 8 }}>
+        <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
           saves as “{existingNames.includes(layoutName) ? `${layoutName} 2` : layoutName}”
         </div>
       </ModalPanel>

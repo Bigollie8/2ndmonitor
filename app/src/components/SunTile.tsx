@@ -90,11 +90,11 @@ function Row({
     }}>
       <span style={{
         width: 14, textAlign: 'center', flexShrink: 0,
-        color: subtle ? 'rgba(255,255,255,0.4)' : (accent ?? 'rgba(255,255,255,0.6)'),
+        color: subtle ? 'var(--text-muted)' : (accent ?? 'rgba(255,255,255,0.6)'),
       }}>{icon}</span>
       <span style={{
         flex: 1,
-        color: subtle ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.7)',
+        color: subtle ? 'var(--text-muted)' : 'rgba(255,255,255,0.7)',
       }}>{label}</span>
       <span style={{
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',

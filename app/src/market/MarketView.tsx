@@ -402,7 +402,7 @@ export function MarketView({
       </div>
       {noMatches ? (
         <div style={{ padding: '28px 18px', display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-start' }}>
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
             No matches for "{browse.query.trim()}"{hasFacets ? ' in the current filters' : ''}.
           </div>
           {hasFacets && (
@@ -432,7 +432,7 @@ export function MarketView({
   const discoverBody = (
     <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 18px' }}>
       {shelves.length === 0 ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '28px 0' }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '28px 0' }}>
           Nothing to show yet — the marketplace has no approved bundles this app can see.
         </div>
       ) : shelves.map((s) => (
@@ -478,7 +478,7 @@ export function MarketView({
       onReviewError={flash}
     />
   ) : (
-    <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+    <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
       That item is no longer in the catalog.
     </div>
   );
@@ -651,7 +651,7 @@ export function MarketView({
             )}
             <div style={{
               fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-              color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', margin: '14px 0 7px',
+              color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 7px',
             }}>It will be able to</div>
             <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 5 }}>
               {confirming.bundle.permissions.map((p) => (

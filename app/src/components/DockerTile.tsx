@@ -46,16 +46,16 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
             borderRadius: 5, lineHeight: 1.5,
           }}>
             {error || result?.error}
-            <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 4 }}>
+            <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
               Start Docker Desktop or expose `docker` in PATH.
             </div>
           </div>
         )}
         {!result && (
-          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 4 }}>Loading…</div>
+          <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>Loading…</div>
         )}
         {result && !result.error && result.containers.length === 0 && (
-          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 4 }}>
+          <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>
             No containers.
           </div>
         )}
@@ -70,7 +70,7 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
 function ContainerRow({ c, accent }: { c: DockerContainer; accent: string }) {
   const isRunning = c.state === 'running';
   const stateColor = isRunning ? '#22c55e'
-    : c.state === 'exited' ? 'rgba(255,255,255,0.45)'
+    : c.state === 'exited' ? 'var(--text-muted)'
     : c.state === 'paused' ? '#facc15' : '#ef4444';
   return (
     <div style={{
@@ -91,7 +91,7 @@ function ContainerRow({ c, accent }: { c: DockerContainer; accent: string }) {
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }} title={c.names}>{c.names}</span>
       <span style={{
-        fontSize: 9.5, color: 'rgba(255,255,255,0.45)',
+        fontSize: 9.5, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         flexShrink: 0, maxWidth: 120,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',

@@ -174,7 +174,7 @@ function EditToolbar({
       <ToolToggle label="Grid" active={showGrid} onClick={() => setShowGrid(!showGrid)} accent={accent} />
       <ToolToggle label="Guides" active={showGuides} onClick={() => setShowGuides(!showGuides)} accent={accent} />
       <Divider />
-      <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', padding: '0 8px' }}>
+      <span style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', padding: '0 8px' }}>
         Editing · "{profileName}"
       </span>
       <Divider />
@@ -204,7 +204,7 @@ function ToolToggle({ label, active, onClick, accent }: { label: string; active:
     <button onClick={onClick} aria-pressed={active} style={{
       padding: '6px 10px', fontSize: 10.5, fontWeight: 500, borderRadius: 6,
       background: active ? `${accent}20` : 'transparent',
-      color: active ? accent : 'rgba(255,255,255,0.5)',
+      color: active ? accent : 'var(--text-muted)',
       border: active ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.06)',
       cursor: 'pointer',
     }}>{label}</button>
@@ -299,7 +299,7 @@ function PropertiesPanel({
       <div {...drag.handleProps} style={{ padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: 8, ...drag.handleProps.style }}>
         <div style={{ width: 8, height: 8, background: accent, borderRadius: 2 }} />
         <span style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{tile.label}</span>
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tile.kind} · {selectedInstanceId.slice(0, 8)}</span>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tile.kind} · {selectedInstanceId.slice(0, 8)}</span>
       </div>
       <div style={{ overflow: 'auto', padding: '4px 0' }}>
         <PropSection title="Position & size">
@@ -340,7 +340,7 @@ function PropertiesPanel({
 function PropSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div style={{ padding: '8px 14px', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-      <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8, fontWeight: 600 }}>{title}</div>
+      <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8, fontWeight: 600 }}>{title}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{children}</div>
     </div>
   );
@@ -349,7 +349,7 @@ function PropSection({ title, children }: { title: string; children: React.React
 function PropRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <span style={{ width: 70, fontSize: 10.5, color: 'rgba(255,255,255,0.45)' }}>{label}</span>
+      <span style={{ width: 70, fontSize: 10.5, color: 'var(--text-muted)' }}>{label}</span>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>{children}</div>
     </div>
   );
@@ -397,7 +397,7 @@ function LayersPanel({ accent, selectedInstanceId, setSelectedInstanceId, tiles,
     }}>
       <div {...drag.handleProps} style={{ padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: 8, ...drag.handleProps.style }}>
         <span style={{ fontSize: 11, fontWeight: 600, color: '#fff' }}>Layers</span>
-        <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tiles.length} tiles</span>
+        <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tiles.length} tiles</span>
       </div>
       <div style={{ padding: 6 }}>
         {tiles.map((inst) => {
@@ -412,7 +412,7 @@ function LayersPanel({ accent, selectedInstanceId, setSelectedInstanceId, tiles,
             }}>
               <span style={{ fontSize: 11 }}>{kindIcon(inst.type)}</span>
               <span style={{ fontSize: 11, flex: 1 }}>{inst.name ?? labelFor(inst.type)}</span>
-              <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.3)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+              <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
                 {Math.round(inst.rect.w * canvas.w)}×{Math.round(inst.rect.h * canvas.h)}
               </span>
             </button>

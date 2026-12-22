@@ -35,6 +35,8 @@ const stage = document.createElement('div');
 stage.style.cssText =
   `width:${W}px;height:${H}px;position:relative;overflow:hidden;background:#0b0c10;`
   + 'display:flex;flex-direction:column;padding:10px;box-sizing:border-box;'
+  // The capture is a standalone SVG: styles.css and its tokens don't reach it.
+  + '--text-muted:rgba(255,255,255,0.56);--text-disabled:rgba(255,255,255,0.38);'
   + 'font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#e8e8ea';
 document.body.appendChild(stage);
 

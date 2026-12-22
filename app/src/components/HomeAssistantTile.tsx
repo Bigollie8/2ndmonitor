@@ -58,7 +58,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.45)',
+      fontSize: 10, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{configured ? `${entities.length} entities` : 'not connected'}</span>
   );
@@ -213,7 +213,7 @@ function EntityEditor({
           <span style={{ flex: 1, color: 'rgba(255,255,255,0.7)' }}>{id}</span>
           <button onClick={() => remove(id)} aria-label={`Remove ${id}`} style={{
             background: 'transparent', border: 'none', cursor: 'pointer',
-            color: 'rgba(255,255,255,0.5)', fontSize: 13, lineHeight: 1, padding: '0 4px',
+            color: 'var(--text-muted)', fontSize: 13, lineHeight: 1, padding: '0 4px',
           }}>×</button>
         </div>
       ))}
@@ -236,7 +236,7 @@ function EntityEditor({
           style={{
             padding: '5px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
             background: draft.trim() && draft.includes('.') ? accent : 'rgba(255,255,255,0.06)',
-            color: draft.trim() && draft.includes('.') ? '#000' : 'rgba(255,255,255,0.4)',
+            color: draft.trim() && draft.includes('.') ? '#000' : 'var(--text-disabled)',
             border: 'none', cursor: draft.trim() && draft.includes('.') ? 'pointer' : 'not-allowed',
           }}
         >Add</button>
@@ -280,7 +280,7 @@ function ConnectPanel({
         style={{
           padding: '7px 12px', fontSize: 11, fontWeight: 700,
           background: u.trim() && tok.trim() ? accent : 'rgba(255,255,255,0.06)',
-          color: u.trim() && tok.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+          color: u.trim() && tok.trim() ? '#000' : 'var(--text-disabled)',
           border: 'none', borderRadius: 5,
           cursor: u.trim() && tok.trim() ? 'pointer' : 'not-allowed',
         }}

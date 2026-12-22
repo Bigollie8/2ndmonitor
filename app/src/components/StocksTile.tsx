@@ -54,7 +54,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.45)',
+        fontSize: 10, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{parsed.symbols.length} {parsed.symbols.length === 1 ? 'ticker' : 'tickers'}</span>
       {editing && (
@@ -127,7 +127,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
               style={{
                 padding: '5px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
                 background: draft.trim() ? accent : 'rgba(255,255,255,0.06)',
-                color: draft.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+                color: draft.trim() ? '#000' : 'var(--text-disabled)',
                 border: 'none', cursor: draft.trim() ? 'pointer' : 'not-allowed',
               }}
             >Add</button>
@@ -154,7 +154,7 @@ function Row({
   const change = (price != null && prev != null && prev !== 0)
     ? ((price - prev) / prev) * 100
     : null;
-  const changeColor = change == null ? 'rgba(255,255,255,0.4)'
+  const changeColor = change == null ? 'var(--text-muted)'
     : change > 0 ? '#22c55e' : (change < 0 ? '#ef4444' : 'rgba(255,255,255,0.7)');
 
   return (
@@ -192,7 +192,7 @@ function Row({
           aria-label={`Remove ${symbol}`}
           style={{
             background: 'transparent', border: 'none', cursor: 'pointer',
-            color: 'rgba(255,255,255,0.5)', fontSize: 13, padding: '0 2px', lineHeight: 1,
+            color: 'var(--text-muted)', fontSize: 13, padding: '0 2px', lineHeight: 1,
           }}
         >×</button>
       )}

@@ -264,7 +264,7 @@ export function StreamDeckActionPicker({
                   label="Win" active={!!hotkey.meta}
                   onClick={() => setHotkey({ ...hotkey, meta: !hotkey.meta })}
                 />
-                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>+</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>+</span>
                 <select
                   value={hotkey.key}
                   onChange={(e) => setHotkey({ ...hotkey, key: e.target.value })}
@@ -275,7 +275,7 @@ export function StreamDeckActionPicker({
                   ))}
                 </select>
               </div>
-              <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 4 }}>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
                 Sent globally — works in any focused application.
               </span>
             </Field>
@@ -355,7 +355,7 @@ export function StreamDeckActionPicker({
             style={{
               padding: '8px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
               background: canSave ? accent : 'rgba(255,255,255,0.08)',
-              color: canSave ? '#000' : 'rgba(255,255,255,0.4)',
+              color: canSave ? '#000' : 'var(--text-disabled)',
               border: 'none', cursor: canSave ? 'pointer' : 'not-allowed',
             }}
           >Save</button>
@@ -384,7 +384,7 @@ const optionStyle: React.CSSProperties = {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{label}</span>
       {children}
     </label>
   );

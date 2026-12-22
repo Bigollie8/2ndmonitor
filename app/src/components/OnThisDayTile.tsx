@@ -31,7 +31,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
   const items: OnThisDayItem[] = data ? data[tab] : [];
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.45)',
+      fontSize: 10, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{new Date().toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}</span>
   );
@@ -69,12 +69,12 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
           padding: '6px 10px',
         }}>
           {!data && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 8 }}>
+            <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 8 }}>
               Loading…
             </div>
           )}
           {data && items.length === 0 && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 8 }}>
+            <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 8 }}>
               No items today.
             </div>
           )}

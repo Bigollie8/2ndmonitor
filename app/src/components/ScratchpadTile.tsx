@@ -31,7 +31,7 @@ export function ScratchpadTile({ instanceId, density, accent }: ScratchpadTilePr
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.45)',
+      fontSize: 10, color: 'var(--text-muted)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{wordCount} w · {charCount} c</span>
   );

@@ -157,7 +157,7 @@ function SuppressedNotice() {
     <div style={{
       position: 'absolute', inset: 0,
       display: 'flex', alignItems: 'center', justifyContent: 'center',
-      color: 'rgba(255,255,255,0.5)', fontSize: 12,
+      color: 'var(--text-muted)', fontSize: 12,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>
       Browser hidden while overlay is open

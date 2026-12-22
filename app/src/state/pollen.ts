@@ -260,8 +260,8 @@ export interface PollenLevel {
 
 /** Universal Pollen Index 0..5 → label + color. Matches Google's UPI scheme. */
 export function pollenLevel(upi: number | null): PollenLevel {
-  if (upi == null) return { label: '—', color: 'rgba(255,255,255,0.3)' };
-  if (upi <= 0) return { label: 'none',      color: 'rgba(255,255,255,0.4)' };
+  if (upi == null) return { label: '—', color: 'var(--text-muted)' };
+  if (upi <= 0) return { label: 'none',      color: 'var(--text-muted)' };
   if (upi <= 1) return { label: 'very low',  color: '#22c55e' };
   if (upi <= 2) return { label: 'low',       color: '#84cc16' };
   if (upi <= 3) return { label: 'moderate',  color: '#facc15' };
@@ -271,7 +271,7 @@ export function pollenLevel(upi: number | null): PollenLevel {
 
 /** PM2.5 → smoke risk band. EPA/AirNow-aligned thresholds. */
 export function smokeLevel(pm25: number | null): PollenLevel {
-  if (pm25 == null) return { label: '—', color: 'rgba(255,255,255,0.3)' };
+  if (pm25 == null) return { label: '—', color: 'var(--text-muted)' };
   if (pm25 < 12)   return { label: 'clean',    color: '#22c55e' };
   if (pm25 < 35)   return { label: 'moderate', color: '#facc15' };
   if (pm25 < 55)   return { label: 'unhealthy (sensitive)', color: '#fb923c' };

@@ -224,18 +224,18 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
         aria-label="Close staff panel"
         style={{
           background: 'transparent', border: 'none', cursor: 'pointer',
-          color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+          color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
         }}
       >×</button>
     </div>
   );
 
   if (caps === 'loading') {
-    return shell(<>{header}<div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Checking…</div></>);
+    return shell(<>{header}<div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>Checking…</div></>);
   }
   if (!caps) {
     return shell(<>{header}
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         You do not have staff access on this marketplace.
       </div>
     </>);
@@ -257,7 +257,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
               <button disabled={!!busy} onClick={() => void mint(5)} style={smallBtn(true)}>
                 New code (5 uses)
               </button>
-              <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+              <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                 a code lets somebody register with no email at all
               </span>
             </div>
@@ -267,7 +267,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                 marginTop: 12, padding: '10px 12px', borderRadius: 9,
                 background: `${accent}14`, border: `1px solid ${accent}44`,
               }}>
-                <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
+                <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   Send this to whoever you are inviting
                 </div>
                 <div style={{
@@ -278,9 +278,9 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
             )}
 
             {invites == null ? (
-              <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)', marginTop: 14 }}>Loading…</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 14 }}>Loading…</div>
             ) : invites.length === 0 ? (
-              <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 14 }}>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 14 }}>
                 No codes yet.
               </div>
             ) : (
@@ -298,11 +298,11 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     }}>
                       <span style={{
                         fontSize: 12, fontFamily: MONO, fontWeight: 700,
-                        color: dead ? 'rgba(255,255,255,0.4)' : accent,
+                        color: dead ? 'var(--text-muted)' : accent,
                         letterSpacing: '0.05em', userSelect: 'all',
                         textDecoration: inv.revoked ? 'line-through' : 'none',
                       }}>{inv.code}</span>
-                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
                         {inv.uses}/{inv.maxUses} used
                         {inv.createdBy ? ` · by @${inv.createdBy}` : ' · by shared token'}
                         {inv.revoked ? ' · revoked' : spent ? ' · spent' : ''}
@@ -323,9 +323,9 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
           </>
         ) : tab === 'log' ? (
           log == null ? (
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading…</div>
           ) : log.length === 0 ? (
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
               Nothing has been moderated yet.
             </div>
           ) : (
@@ -355,17 +355,17 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                           </span>
                         )}
                         {e.args.badge != null && (
-                          <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.45)' }}>
+                          <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                             {String(e.args.badge)}
                           </span>
                         )}
                         {e.args.role != null && (
-                          <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.45)' }}>
+                          <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
                             → {String(e.args.role)}
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)', marginTop: 2 }}>
+                      <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 2 }}>
                         {/* No name means the shared token, which belongs to
                             whoever holds it. Said plainly rather than
                             invented. */}
@@ -375,7 +375,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     </div>
 
                     {e.undoneAt ? (
-                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>undone</span>
+                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>undone</span>
                     ) : e.undoable ? (
                       <button
                         disabled={!!busy}
@@ -385,7 +385,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     ) : (
                       // No button rather than one that would fail — the log
                       // is honest about what cannot be reversed.
-                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.25)' }}>
+                      <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
                         not reversible
                       </span>
                     )}
@@ -409,9 +409,9 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
             />
 
             {users == null ? (
-              <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)', marginTop: 14 }}>Loading…</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 14 }}>Loading…</div>
             ) : users.length === 0 ? (
-              <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 14 }}>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 14 }}>
                 {query ? `Nobody matches “${query}”.` : 'No accounts.'}
               </div>
             ) : (
@@ -463,7 +463,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                           )}
                           <BadgeChips badges={u.badges} size="small" />
                         </div>
-                        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.32)', marginTop: 3 }}>
+                        <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
                           {u.email} · {u.published} published · {u.reportsFiled} reports filed
                           {!u.verified && ' · unverified'}
                         </div>
@@ -555,9 +555,9 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
           </>
         ) : (
           reports == null ? (
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading…</div>
           ) : reports.length === 0 ? (
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
               Nothing reported. Quiet is good.
             </div>
           ) : (
@@ -580,7 +580,7 @@ export function AdminPanel({ accent, onClose, onOpenCreator }: {
                     <div style={{ flex: 1 }} />
                     {/* Never anonymous — somebody filing hundreds is itself
                         visible from this column. */}
-                    <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+                    <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
                       by {r.reportedBy ? `@${r.reportedBy}` : 'unknown'} · {new Date(r.createdAt * 1000).toLocaleDateString()}
                     </span>
                   </div>

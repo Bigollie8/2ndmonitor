@@ -54,7 +54,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
         color: accent, textTransform: 'uppercase',
       }}>Market</span>
 
-      <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+      <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
         {totalCount} item{totalCount === 1 ? '' : 's'}
       </span>
 
@@ -77,7 +77,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
             style={{
               position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 13, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         )}
@@ -129,7 +129,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
         aria-label="Close the market"
         style={{
           background: 'transparent', border: 'none', cursor: 'pointer',
-          color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+          color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
         }}
       >×</button>
     </div>

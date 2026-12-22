@@ -134,7 +134,7 @@ export function TileCredentialPanel({
         style={{
           padding: '7px 12px', fontSize: 11, fontWeight: 700,
           background: canSave && !saving ? accent : 'rgba(255,255,255,0.06)',
-          color: canSave && !saving ? '#000' : 'rgba(255,255,255,0.4)',
+          color: canSave && !saving ? '#000' : 'var(--text-disabled)',
           border: 'none', borderRadius: 5,
           cursor: canSave && !saving ? 'pointer' : 'not-allowed',
         }}
@@ -149,7 +149,7 @@ const labelStyle: React.CSSProperties = {
 };
 
 const helpStyle: React.CSSProperties = {
-  fontSize: 10, color: 'rgba(255,255,255,0.4)', lineHeight: 1.4,
+  fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4,
 };
 
 const savedBadgeStyle: React.CSSProperties = {

@@ -193,7 +193,7 @@ export function LibraryView({
             aria-label="Close the library"
             style={{
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         </div>
@@ -212,7 +212,7 @@ export function LibraryView({
                   border: on ? `1px solid ${accent}44` : '1px solid rgba(255,255,255,0.08)',
                   cursor: 'pointer',
                 }}
-              >{s.label} <span style={{ fontFamily: MONO, fontSize: 9.5, opacity: 0.6 }}>{counts[s.id]}</span></button>
+              >{s.label} <span style={{ fontFamily: MONO, fontSize: 9.5 }}>{counts[s.id]}</span></button>
             );
           })}
         </div>
@@ -269,7 +269,7 @@ export function LibraryView({
               never-seen bundle still cannot be classified, so this section can
               under-report. It never over-reports. */}
           {section === 'needs-setup' && (
-            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.35)', marginBottom: 10 }}>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 10 }}>
               Only bundles the marketplace index describes can be classified here.
             </div>
           )}
@@ -300,7 +300,7 @@ export function LibraryView({
                   style={{
                     position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
                     background: 'transparent', border: 'none', cursor: 'pointer',
-                    color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1, padding: '0 4px',
+                    color: 'var(--text-muted)', fontSize: 13, lineHeight: 1, padding: '0 4px',
                   }}
                 >×</button>
               )}
@@ -330,13 +330,13 @@ export function LibraryView({
             // every removed item (flagged, not dropped) and always emits the
             // compile-time tables, so `items` is empty only if TILE_META and
             // BUILTIN_VIZ_STYLES were both empty.
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '24px 0' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '24px 0' }}>
               The catalog is empty.
             </div>
           ) : rows.length === 0 ? (
             // Distinguish "this section is empty" from "your filters hid
             // everything" — otherwise a stale search box reads as data loss.
-            <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '24px 0' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '24px 0' }}>
               {query.trim() !== '' || kind !== 'all' ? (
                 <>
                   No matches{query.trim() !== '' ? ` for “${query.trim()}”` : ''}

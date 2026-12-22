@@ -95,7 +95,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
           />
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', margin: '4px 2px' }} />
           {rows.length === 0 && (
-            <div style={{ padding: '8px 10px', fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
+            <div style={{ padding: '8px 10px', fontSize: 10.5, color: 'var(--text-muted)' }}>
               No apps are playing audio
             </div>
           )}
@@ -117,7 +117,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
             );
           })}
           {atCap && (
-            <div style={{ padding: '6px 10px 4px', fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: MONO }}>
+            <div style={{ padding: '6px 10px 4px', fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
               up to {MAX_AUDIO_APPS} apps
             </div>
           )}
@@ -148,7 +148,7 @@ function PickerRow({ checked, disabled, accent, label, icon, exclusive, onClick 
         display: 'flex', alignItems: 'center', gap: 8, width: '100%',
         padding: '6px 8px', borderRadius: 6, border: 'none',
         background: checked ? `${accent}18` : 'transparent',
-        color: disabled ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.9)',
+        color: disabled ? 'var(--text-disabled)' : 'rgba(255,255,255,0.9)',
         fontSize: 11.5, textAlign: 'left',
         cursor: disabled ? 'not-allowed' : 'pointer',
       }}

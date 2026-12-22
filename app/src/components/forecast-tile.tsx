@@ -37,7 +37,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       title="Now & forecast"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           {redactLocation(weather?.location ?? 'Knoxville, TN', streamer)}
         </span>
       }
@@ -69,7 +69,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </div>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading forecast…</span>
             )}
             {weather && (
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
@@ -145,7 +145,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 </div>
               </>
             ) : (
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>Loading forecast…</span>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading forecast…</span>
             )}
           </div>
         </div>
@@ -239,7 +239,7 @@ function Stat({ icon, label, value }: { icon: string; label: string; value: stri
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: label ? 6 : 4, fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: 'nowrap' }}>
       <span style={{ opacity: 0.7 }}>{icon}</span>
-      {label && <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
+      {label && <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
       <span style={{ color: '#fff' }}>{value}</span>
     </div>
   );
@@ -273,7 +273,7 @@ function ForecastDay({
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}
         </span>
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>
+        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
           {day ? formatTemp(day.low_f, 'f', tempUnit) : ''}
         </span>
       </div>

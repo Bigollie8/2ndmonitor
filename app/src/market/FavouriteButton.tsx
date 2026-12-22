@@ -63,12 +63,12 @@ export function FavouriteButton({ bundleId, accent, signedIn }: {
           background: 'transparent', border: 'none', padding: 0,
           cursor: signedIn && !busy ? 'pointer' : 'not-allowed',
           fontSize: 15, lineHeight: 1,
-          color: mine ? accent : 'rgba(255,255,255,0.35)',
+          color: mine ? accent : 'var(--text-muted)',
           opacity: signedIn ? 1 : 0.55,
         }}
       >{mine ? '★' : '☆'}</button>
       {count != null && (
-        <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.4)' }}>{count}</span>
+        <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>{count}</span>
       )}
       {error && <span style={{ fontSize: 10, color: '#fb7185' }}>{error}</span>}
     </div>

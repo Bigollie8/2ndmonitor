@@ -72,7 +72,7 @@ function LawsOfPowerTileImpl({ instanceId, density, accent, editing, config, set
       ))}
     </select>
   ) : (
-    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: MONO }}>
+    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
       {intervalHours === 24 ? 'daily' : `${intervalHours}h`}
     </span>
   );

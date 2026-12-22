@@ -37,7 +37,7 @@ const fieldInputStyle: React.CSSProperties = {
   borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 10.5, color: 'rgba(255,255,255,0.45)',
+  fontSize: 10.5, color: 'var(--text-muted)',
 };
 
 export type PerfMode = 'uncapped' | 'high' | 'balanced' | 'battery' | 'custom';
@@ -675,7 +675,7 @@ export function SettingsWindow({
         }}>
           <div style={{ width: 8, height: 8, borderRadius: 2, background: accent }} />
           <h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Settings</h1>
-          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: MONO }}>⌘,</span>
+          <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>⌘,</span>
           <div style={{ flex: 1 }} />
           <input
             type="text" value={query}
@@ -695,7 +695,7 @@ export function SettingsWindow({
             onClick={onClose} title="Close (Esc)" aria-label="Close settings"
             style={{
               width: 24, height: 24, borderRadius: 6, border: 'none',
-              background: 'transparent', color: 'rgba(255,255,255,0.5)',
+              background: 'transparent', color: 'var(--text-muted)',
               fontSize: 14, lineHeight: 1, cursor: 'pointer',
             }}
           >×</button>
@@ -736,7 +736,7 @@ export function SettingsWindow({
           <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflowY: 'auto' }}>
             {searching ? (
               filtered.length === 0 ? (
-                <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)', padding: '20px 0' }}>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '20px 0' }}>
                   No settings match "{query.trim()}"
                 </div>
               ) : (
@@ -792,7 +792,7 @@ function PaneHeading({ icon, title }: { icon: string; title: string }) {
     <h2 style={{
       display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 4px',
       fontSize: 10, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
-      color: 'rgba(255,255,255,0.4)',
+      color: 'var(--text-muted)',
     }}>
       <span aria-hidden style={{ fontSize: 11 }}>{icon}</span>
       {title}
@@ -826,7 +826,7 @@ function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
       <div style={{ minWidth: 0 }}>
         <div id={labelId} style={{ fontSize: 12.5, fontWeight: 600, color: '#fff' }}>{row.label}</div>
         {row.hint && (
-          <div id={hintId} style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 2, lineHeight: 1.45 }}>
+          <div id={hintId} style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.45 }}>
             {row.hint}
           </div>
         )}
@@ -947,7 +947,7 @@ function AudioSourceStatusLine({ status, options }: {
     // The build-number message is a fallback for when Rust didn't send one,
     // not an assertion about the cause.
     return (
-      <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right' }}>
+      <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right' }}>
         {status.reason ?? (IS_MAC ? 'Per-app audio needs macOS 14.2 or newer' : 'Per-app audio needs Windows 11 (build 20348+)')}
       </div>
     );
@@ -957,7 +957,7 @@ function AudioSourceStatusLine({ status, options }: {
     if (missing.length > 0) {
       const names = missing.map((exe) => options.find((o) => o.exe === exe)?.name ?? exe).join(', ');
       return (
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right' }}>
+        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right' }}>
           {names} {missing.length === 1 ? "isn't" : "aren't"} playing — contributing silence until it starts
         </div>
       );
@@ -1024,7 +1024,7 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
   const naming = useRowNaming();
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)', minWidth: 40, textAlign: 'right' }}>
+      <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)', minWidth: 40, textAlign: 'right' }}>
         {format(value)}
       </span>
       <input
@@ -1232,11 +1232,11 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
         }}
       />
       {streamer && (
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
+        <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
           Turn off streamer mode to edit your location.
         </div>
       )}
-      {loading && <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>Searching…</div>}
+      {loading && <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>Searching…</div>}
       {err && <div style={{ fontSize: 10.5, color: '#fb7185' }}>{err}</div>}
       {!streamer && results.length > 0 && (
         <div style={{
@@ -1258,7 +1258,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
               }}
             >
               <div style={{ fontWeight: 500 }}>{r.label}</div>
-              <div style={{ fontSize: 9.5, color: 'rgba(255,255,255,0.4)', fontFamily: MONO }}>
+              <div style={{ fontSize: 9.5, color: 'var(--text-muted)', fontFamily: MONO }}>
                 {r.lat.toFixed(3)}, {r.lon.toFixed(3)}
               </div>
             </button>
@@ -1322,7 +1322,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
       <div
         style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-          color: canEnable ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.35)',
+          color: canEnable ? 'rgba(255,255,255,0.75)' : 'var(--text-disabled)',
         }}
         title={canEnable ? '' : 'Add at least one bookmark'}
       >
@@ -1361,7 +1361,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
               aria-label={`Remove ${b.name}`}
               style={{
                 background: 'transparent', border: 'none', cursor: 'pointer',
-                color: 'rgba(255,255,255,0.45)', fontSize: 13, padding: '0 4px', lineHeight: 1,
+                color: 'var(--text-muted)', fontSize: 13, padding: '0 4px', lineHeight: 1,
               }}
             >×</button>
           </div>
@@ -1404,7 +1404,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
       <button
         onClick={restore}
         style={{
-          fontSize: 10.5, color: 'rgba(255,255,255,0.45)', background: 'transparent',
+          fontSize: 10.5, color: 'var(--text-muted)', background: 'transparent',
           border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',
         }}
       >Restore default bookmarks</button>

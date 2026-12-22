@@ -2444,7 +2444,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             <button key={p.id} onClick={() => setActiveProfileId(p.id)} style={{
               padding: '5px 12px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
               background: active ? `${p.color}22` : 'transparent',
-              color: active ? p.color : 'rgba(255,255,255,0.5)',
+              color: active ? p.color : 'var(--text-muted)',
               border: active ? `1px solid ${p.color}66` : '1px solid transparent',
               cursor: 'pointer', fontWeight: active ? 600 : 400,
             }}>{p.name}</button>
@@ -2452,7 +2452,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         })}
         <button onClick={onSwitcher} title="Open profile switcher" style={{
           padding: '5px 8px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
-          background: 'transparent', color: 'rgba(255,255,255,0.4)',
+          background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid transparent', cursor: 'pointer',
         }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
       </div>
@@ -2467,7 +2467,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         <span>✎ Edit</span>
         <span style={{
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-          color: editMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.35)',
+          color: editMode ? 'rgba(0,0,0,0.55)' : 'var(--text-muted)',
           fontWeight: 500, letterSpacing: '.03em',
         }}>⌘E</span>
       </button>
@@ -2546,7 +2546,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Replay setup</span>
-              <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)' }}>↻</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>↻</span>
             </button>
             <button
               onClick={() => { closeMenuForDialog(); onShortcuts(); }}
@@ -2557,7 +2557,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               <span>Keyboard shortcuts</span>
               <span style={{
                 fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-                color: 'rgba(255,255,255,0.4)',
+                color: 'var(--text-muted)',
                 background: 'rgba(255,255,255,0.06)', borderRadius: 4, padding: '1px 6px',
               }}>?</span>
             </button>
@@ -2821,7 +2821,7 @@ function BottomStatus({
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
       borderTop: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       display: 'flex', alignItems: 'center', padding: '0 18px', gap: 18, zIndex: 10,
-      fontSize: 10.5, color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+      fontSize: 10.5, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>
       <span style={{ color: accent }}>● {tileCount} tile{tileCount === 1 ? '' : 's'}</span>
       {streamer && (
@@ -2836,8 +2836,8 @@ function BottomStatus({
       <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
       <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />
-      <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
-      <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
+      <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
+      <span style={{ color: 'var(--text-muted)' }}>·</span>
       <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
     </div>
   );

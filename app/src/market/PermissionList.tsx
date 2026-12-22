@@ -14,7 +14,7 @@ export function PermissionList({ permissions, accent }: {
 }) {
   if (permissions.length === 0) {
     return (
-      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
         Declares no permissions — it cannot reach the network, store credentials, or run app commands.
       </div>
     );
