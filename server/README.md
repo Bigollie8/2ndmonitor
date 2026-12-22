@@ -6,7 +6,7 @@ The marketplace backend for Second-Monitor Hub: author accounts, bundle submissi
 
 ```sh
 cd server
-ADMIN_TOKEN=pick-something cargo run
+ADMIN_TOKEN=pick-something DEV_EMAIL=1 cargo run
 # → hub-marketplace listening on http://127.0.0.1:8787
 # → index signing pubkey: <hex>   ← paste this into the app's Settings later
 ```
@@ -23,39 +23,36 @@ That's a fully working marketplace: registration returns verification links in t
 | `SERVER_DATA_DIR` | no (`./data`) | Holds `marketplace.db` + `signing.key` |
 | `ADMIN_TOKEN` | for reviewing | Admin endpoints return 403 — nothing can be approved |
 | `ANTHROPIC_API_KEY` | no | AI review skipped; queue is human-only |
-| `SMTP_URL` | no | **Dev mode**: verify/reset tokens are returned in API responses and logged. Fine for a friends-scale service; do not expose public registration like this. |
+| `SMTP_URL` | for open sign-up | Registering without an invite, and password reset, answer 503 |
+| `SMTP_FROM` | with `SMTP_URL` | Mail is sent as `no-reply@basedsecurity.net` |
+| `PUBLIC_BASE_URL` | with `SMTP_URL` | Links in mail point at `https://market.basedsecurity.net` |
+| `DEV_EMAIL` | never in production | `1` returns verify/reset tokens in responses and logs them |
 
 ## Endpoints
 
-- **Public**: `GET /health`, `GET /index.json` (signed), `GET /bundle/{id}/{version}` (zip, counts downloads)
-- **Authors**: `POST /auth/register|login|request-reset|reset`, `GET /auth/verify`, `GET /auth/whoami`, `POST /submissions`, `GET /submissions/mine`
+- **Health**: `GET /health` (the process is up), `GET /ready` (the database answers and the index can be built; 503 otherwise)
+- **Public**: `GET /index.json` (signed), `GET /bundle/{id}/{version}` (zip, counts downloads)
+- **Accounts**: `POST /auth/register|login|logout|logout-all|request-reset|resend-verification|reset`, `GET /auth/verify`, `GET /auth/reset` (the form the email links to), `GET /auth/whoami`, `GET /account/export`, `DELETE /account` with `{password, unpublish?}`
+- **Authors**: `POST /submissions`, `GET /submissions/mine`
 - **Admin** (Bearer `ADMIN_TOKEN`): `GET /admin` (review UI), `GET /admin/queue`, `POST /admin/decide`
+- **Moderators** (their own session, or `ADMIN_TOKEN`): `POST /admin/moderate`. Take a published bundle down with `{"action":"hide-bundle","id":"...","version"?:"...","reason"?:"..."}` and back with `unhide-bundle`; the id's next version then waits for approval
 
-Submission body: `{kind: "preset"|"visualizer"|"tile", manifest: "<json string>", code?: "<main.js>", preset_json?: "<preset>"}`. Presets auto-approve after validation; visualizers and tiles wait for you. Static gates: manifest schema, 256 KB code cap, no `eval`/`new Function`, permission grammar (`net:<bare-host>`, `tauri:<command>`, tiles only).
+Submission body: `{kind: "preset"|"visualizer"|"tile", manifest: "<json string>", code?: "<main.js>", preset_json?: "<preset>"}`. Presets auto-approve after validation; visualizers and tiles wait for you. Static gates: manifest schema, 256 KB code cap, no `eval`/`new Function`, permission grammar (`net:<bare-host>`, `tauri:<command>`, tiles only), name up to 80 plain characters, version dotted numeric, manifest up to 32 KB.
 
-## Deploying to the home server
+Publishing allowance: 10 an hour and 50 a day per account, and at most an eighth of the index each. Moderators and admins are exempt, which is what makes publishing the first-party catalogue possible, **so that account needs a role**. Publishing stops for everybody when the index reaches 90% of the 1 MiB the app will load; the log warns from 60%.
 
-1. **Build & run as a service** (Linux example):
+## Logs
 
-   ```ini
-   # /etc/systemd/system/hub-marketplace.service
-   [Unit]
-   Description=Hub Marketplace
-   After=network.target
-   [Service]
-   ExecStart=/opt/hub-marketplace/hub-marketplace
-   Environment=SERVER_DATA_DIR=/var/lib/hub-marketplace
-   # Only when the reverse proxy runs in a container on this machine:
-   Environment=BIND_ADDR=172.17.0.1
-   Environment=TRUSTED_PROXIES=172.16.0.0/12
-   Environment=ADMIN_TOKEN=<long random string>
-   Environment=ANTHROPIC_API_KEY=<optional>
-   Restart=on-failure
-   [Install]
-   WantedBy=multi-user.target
-   ```
+One line of JSON per request (time, id, method, path, status, milliseconds; never the query string). The id is also in the response as `x-request-id`. SQLite's own errors appear as `[sqlite]`, a bundle that cannot be read as `[index]`.
 
-   Build with `cargo build --release` (cross-compile or build on the box).
+## Deploying
+
+1. **Run it as a service.** Everything is in [`deploy/`](deploy/):
+
+   - **Docker** (the Mac mini, or anywhere with Docker): `cd deploy && cp .env.example .env`, fill it in, `./deploy.sh`. It builds, starts, waits for `/ready`, and puts the previous version back if the new one never gets there. The port is published on loopback only.
+   - **Linux without Docker**: `cargo build --release`, then `deploy/hub-marketplace.service`. If your reverse proxy runs in a container, uncomment its two `Environment=` lines, or it cannot connect.
+
+   **Upgrading an existing install from before December 2026:** the server used to listen on every address and now listens on loopback, so set `BIND_ADDR` and `TRUSTED_PROXIES` first (see the table above). On first start it hashes the stored sign-in tokens; nobody is signed out, but going back to an older binary afterwards signs everybody out. Back up the database first.
 
 2. **HTTPS without exposing your home IP — Cloudflare Tunnel**:
 
@@ -75,7 +72,7 @@ Submission body: `{kind: "preset"|"visualizer"|"tile", manifest: "<json string>"
 
    Alternative: a Caddy reverse proxy + port forward (`market.yourdomain.com { reverse_proxy localhost:8787 }`) — Caddy handles certificates automatically, but your IP is public.
 
-3. **Email (when you want real signups)**: home IPs can't deliver SMTP directly. Use a transactional relay (Resend, Postmark, Mailgun free tiers). Until then, dev mode is intentional: create accounts for friends yourself and hand them the verification link from the server log.
+3. **Email (when you want real signups)**: home IPs can't deliver SMTP directly. Use a transactional relay (Resend, Postmark, Mailgun free tiers). Until then, use invite codes. (`DEV_EMAIL=1` returns verification links in the response instead of mailing them; only for local work.)
 
 4. **Back up two files**: `SERVER_DATA_DIR/marketplace.db` (everything) and `SERVER_DATA_DIR/signing.key` (**critical** — the app pins the matching public key; lose the seed and every install must re-pin a new key).
 

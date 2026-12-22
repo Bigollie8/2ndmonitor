@@ -20,6 +20,7 @@ pub mod forum;
 pub mod shouts;
 pub mod invites;
 pub mod notify;
+pub mod observe;
 pub mod page;
 pub mod roles;
 pub mod social;
@@ -35,16 +36,16 @@ pub mod state;
 pub mod submit;
 
 use axum::routing::{delete, patch, post};
-use axum::{routing::get, Json, Router};
+use axum::{routing::get, Router};
 use parking_lot::Mutex;
-use serde_json::json;
 use state::{AppState, Config};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 pub fn router(state: AppState) -> Router {
     Router::new()
-        .route("/health", get(health))
+        .route("/health", get(observe::health))
+        .route("/ready", get(observe::ready))
         .route("/auth/register", post(auth::register))
         .route("/auth/verify", get(auth::verify))
         .route("/auth/login", post(auth::login))
@@ -119,11 +120,14 @@ pub fn router(state: AppState) -> Router {
                 ]),
         )
         .layer(axum::middleware::from_fn_with_state(state.clone(), limits::middleware))
+        // Somebody sending a body one byte at a time does not get to hold a
+        // connection open for ever.
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            axum::http::StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(30),
+        ))
+        .layer(axum::middleware::from_fn(observe::log_requests))
         .with_state(state)
-}
-
-async fn health() -> Json<serde_json::Value> {
-    Json(json!({ "ok": true }))
 }
 
 pub fn build_state(cfg: Config, conn: rusqlite::Connection, seed: [u8; 32]) -> AppState {

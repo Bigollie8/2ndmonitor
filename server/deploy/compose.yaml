@@ -1,0 +1,32 @@
+# The planned home for this is the Mac mini, under Docker Desktop.
+# First run: cp .env.example .env, fill it in, then ./deploy.sh
+name: hub-marketplace
+services:
+  server:
+    image: hub-marketplace:current
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      # Who is allowed to say where a visitor came from: the Docker networks
+      # this container can be reached through (the second is Docker Desktop's
+      # own). Safe because of the loopback-only port below.
+      TRUSTED_PROXIES: 127.0.0.0/8,172.16.0.0/12,192.168.65.0/24
+    ports:
+      # Loopback on the host. The reverse proxy or tunnel runs there.
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # Requests in progress get up to 30 seconds to finish.
+    stop_grace_period: 40s
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "5" }
+volumes:
+  data:
