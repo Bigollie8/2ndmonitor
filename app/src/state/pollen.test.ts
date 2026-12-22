@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   bucketFromGrains,
   buildPollenSample,
+  fetchPollenSample,
   type GooglePollenResult,
   type OpenMeteoCurrent,
 } from './pollen';
@@ -133,4 +134,22 @@ test('buildPollenSample: partial tree data still counts as data (not null)', () 
 
 test('buildPollenSample: neither source has data → null', () => {
   assert.equal(buildPollenSample(null, null), null);
+});
+
+test('a rejected Google key keeps the smoke reading and says what is wrong', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async (url: string) => (
+    String(url).includes('pollen.googleapis.com')
+      ? new Response('{"error":{"message":"API key not valid"}}', { status: 403 })
+      : new Response(JSON.stringify({ current: { pm2_5: 7.5, us_aqi: 30 } }))
+  ));
+  const sample = await fetchPollenSample(35, -83, 'bad-key');
+  assert.equal(sample?.pm25, 7.5);
+  assert.match(sample?.pollenError ?? '', /rejected the pollen key/);
+});
+
+test('with both sources down the pollen fetch throws', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch'); });
+  await assert.rejects(fetchPollenSample(35, -83, 'key'), /isn't answering/);
 });

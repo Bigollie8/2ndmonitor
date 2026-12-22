@@ -8,6 +8,7 @@ import {
 } from '../state/pollen';
 import { useSecret } from '../state/secrets';
 import { usePoll } from '../state/usePoll';
+import { TileBody } from './tileStates';
 import type { Density, WeatherLocation } from '../types';
 
 const REFRESH_MS = 30 * 60 * 1000;
@@ -26,14 +27,13 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
     useSecret('google_pollen_key', { legacyLocalStorageKey: '2mh.googlePollen.token' });
   const [tipIndex, setTipIndex] = useState(0);
 
-  /* fetchPollenSample legitimately resolves to null (Open-Meteo down or no
-   * pollen coverage) — that is data, not an error, so it is NOT promoted to a
-   * throw. Real throws (e.g. Google rejecting the key) surface via `error`.
-   * `token` in the deps makes saving/clearing a key refetch immediately, as
-   * the old effect did. Until the secret store has loaded we don't know
-   * whether a Google key exists, so hold off (returning null = "no data yet")
-   * rather than firing a keyless fetch that would be redone immediately. */
-  const { data, error } = usePoll<PollenSample | null>(
+  /* Until the secret store has loaded we don't know whether a Google key
+   * exists, so hold off (needsSetup lets the poll return null without that
+   * counting as a failure) rather than firing a keyless fetch that would be
+   * redone immediately. `token` in the deps makes saving or clearing a key
+   * refetch at once. A problem with the Google key alone arrives as
+   * sample.pollenError; the smoke reading survives it. */
+  const poll = usePoll<PollenSample | null>(
     async () => {
       if (!loaded) return null;
       return fetchPollenSample(location.lat, location.lon, token);
@@ -41,8 +41,9 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
     REFRESH_MS,
     [loaded, token, location.lat, location.lon],
     'Pollen',
+    !loaded,
   );
-  const sample = data ?? null;
+  const sample = poll.data;
 
   // Cycle through health recommendations so the user sees all of them over
   // time without the tile growing tall enough to list them all.
@@ -84,6 +85,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
         display: 'flex', flexDirection: 'column', gap: 6,
         overflow: 'hidden',
       }}>
+        <TileBody poll={poll} errorLine="Can't reach the air quality service.">
         {/* Wildfire smoke is universal — always rendered when we have a PM2.5
          *  reading, even before pollen is configured. */}
         {sample && sample.pm25 != null && (
@@ -117,13 +119,13 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
           </div>
         )}
 
-        {error && (
+        {sample?.pollenError && (
           <div style={{
             color: '#fca5a5', fontSize: 11, padding: 8,
             background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)',
             borderRadius: 5,
           }}>
-            {error}
+            {sample.pollenError}
           </div>
         )}
 
@@ -193,7 +195,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
           />
         )}
 
-        {sample && !hasPollenData && token && (
+        {sample && !hasPollenData && token && !sample.pollenError && (
           <div style={{
             color: 'rgba(255,255,255,0.6)', fontSize: 11, padding: 8,
             background: 'rgba(255,255,255,0.02)',
@@ -205,6 +207,8 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
             forecast — try moving the saved location to the nearest city.
           </div>
         )}
+
+        </TileBody>
 
         {token && editing && (
           <button
