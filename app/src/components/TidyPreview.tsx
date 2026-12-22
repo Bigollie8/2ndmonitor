@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
+import { isNudgeKey } from '../state/nudgeKeys';
 import { arrangeTiles, type Orientation, type TileInstance } from '../state/layout';
 import { tidyTiles } from '../state/tidy';
 
@@ -34,12 +35,15 @@ export function TidyPreview({ accent, tiles, canvas, orientation, topInsetPx, mo
     }
   }, [tiles, canvas, orientation, topInsetPx, mode]);
 
-  // Escape backs out of the preview, not out of edit mode.
+  // Escape backs out of the preview, not out of edit mode. Arrow keys would
+  // nudge the selected tile, which is hidden under the preview.
   const cancelRef = useRef(onCancel);
   cancelRef.current = onCancel;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || document.querySelector('[data-modal-panel]')) return;
+      const dialogOpen = document.querySelector('[data-modal-panel]') !== null;
+      if (isNudgeKey(e, dialogOpen)) { e.preventDefault(); return; }
+      if (e.key !== 'Escape' || dialogOpen) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       cancelRef.current();
