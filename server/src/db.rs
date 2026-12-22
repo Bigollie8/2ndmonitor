@@ -403,7 +403,7 @@ fn scrub_logged_passwords(conn: &Connection) {
 /// response, and before this it was in neither.
 pub fn db_err(doing: &'static str) -> impl Fn(rusqlite::Error) -> axum::http::StatusCode {
     move |e| {
-        eprintln!("[db] {doing}: {e}");
+        eprintln!("[db] {} {doing}: {e}", crate::observe::request_id());
         axum::http::StatusCode::INTERNAL_SERVER_ERROR
     }
 }

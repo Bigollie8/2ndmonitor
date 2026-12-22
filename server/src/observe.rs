@@ -13,14 +13,24 @@ use axum::Json;
 use serde_json::{json, Value};
 use std::time::Instant;
 
+tokio::task_local! {
+    static REQUEST_ID: String;
+}
+
+/// The id of the request being served, for error lines. "-" outside of one.
+pub fn request_id() -> String {
+    REQUEST_ID.try_with(String::clone).unwrap_or_else(|_| "-".into())
+}
+
 /// Logs each request as a line of JSON, and gives it an id that is also in the
-/// response, so "it said 500" can be matched to the line that says why.
+/// response and in the error lines, so "it said 500" can be matched to the
+/// line that says why.
 pub async fn log_requests(req: Request, next: Next) -> Response {
     let id = format!("{:016x}", rand::random::<u64>());
     let method = req.method().to_string();
     let path: String = req.uri().path().chars().take(200).collect();
     let started = Instant::now();
-    let mut res = next.run(req).await;
+    let mut res = REQUEST_ID.scope(id.clone(), next.run(req)).await;
     if let Ok(v) = HeaderValue::from_str(&id) {
         res.headers_mut().insert(HeaderName::from_static("x-request-id"), v);
     }
@@ -44,7 +54,7 @@ pub async fn log_requests(req: Request, next: Next) -> Response {
 /// Must run before the first connection is opened.
 pub fn log_sqlite_errors() {
     fn report(code: std::os::raw::c_int, message: &str) {
-        eprintln!("[sqlite] ({code}) {message}");
+        eprintln!("[sqlite] {} ({code}) {message}", request_id());
     }
     // SAFETY: the callback calls nothing in SQLite, and main calls this before
     // any connection or other thread exists.
