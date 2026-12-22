@@ -584,7 +584,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'privacy', icon: '◌', title: 'Privacy',
+      id: 'privacy', icon: '◈', title: 'Privacy',
       rows: [
         {
           id: 'privacy-lyrics', label: 'Look up lyrics online',

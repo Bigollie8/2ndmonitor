@@ -280,12 +280,13 @@ function PresenceQuestion({ accent, onAnswer }: { accent: string; onAnswer: (sha
         background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
         color: 'rgba(255,255,255,0.7)',
       }}>
-        <div style={{ color: '#fff', fontWeight: 600 }}>2ndMonitor</div>
+        <div style={{ color: '#fff', fontWeight: 600 }}>The name of your Discord app</div>
         <div>Listening to Song title</div>
         <div>by Artist</div>
       </div>
       <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', lineHeight: 1.45 }}>
-        Music apps only, never browser videos. You can change this in Settings → System.
+        Music apps only, never browser videos. With no song playing it says “Watching the dashboard”.
+        You can change this in Settings → System.
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
         <button

@@ -26,7 +26,7 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc::{channel, Sender},
         Arc,
     },
@@ -781,7 +781,7 @@ pub struct PipeIo {
     /// Serializes concurrent WriteFile calls so frames don't interleave.
     write_lock: Arc<Mutex<()>>,
     /// Set by `shutdown`. See `read_exact` for how it pairs with CancelIoEx.
-    closed: Arc<AtomicBool>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -803,7 +803,7 @@ impl PipeIo {
         Ok(Self {
             handle: Arc::new(PipeHandle(handle)),
             write_lock: Arc::new(Mutex::new(())),
-            closed: Arc::new(AtomicBool::new(false)),
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
