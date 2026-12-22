@@ -5,6 +5,7 @@ import {
 } from '../state/community';
 import { avatarSrc } from '../state/avatarUrl';
 import { report, setBlock } from '../state/social';
+import { Offline } from './Offline';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -58,6 +59,11 @@ export function ForumView({ accent, signedIn, bundleId }: {
   const [note, setNote] = useState('');
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState('');
+  // Kept apart from an empty list: "nothing here yet, start the first topic"
+  // is the wrong thing to say about a server that is down.
+  const [topicsFailed, setTopicsFailed] = useState(false);
+  const [repliesFailed, setRepliesFailed] = useState(false);
+  const retry = () => setReload((n) => n + 1);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,8 +71,9 @@ export function ForumView({ accent, signedIn, bundleId }: {
     // in the client would quietly hide topics.
     const timer = setTimeout(() => {
       void fetchTopics(bundleId, search)
-        .then((t) => { if (!cancelled) setTopics(t); })
-        .catch(() => { if (!cancelled) setTopics([]); });
+        .then((t) => { if (!cancelled) { setTopics(t); setTopicsFailed(false); } })
+        // Topics already on screen stay there.
+        .catch(() => { if (!cancelled) setTopicsFailed(true); });
     }, search ? 220 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [bundleId, reload, search]);
@@ -75,9 +82,10 @@ export function ForumView({ accent, signedIn, bundleId }: {
     if (!open) { setReplies(null); return; }
     let cancelled = false;
     setReplies(null);
+    setRepliesFailed(false);
     void fetchReplies(open.id)
       .then((r) => { if (!cancelled) setReplies(r); })
-      .catch(() => { if (!cancelled) setReplies([]); });
+      .catch(() => { if (!cancelled) setRepliesFailed(true); });
     return () => { cancelled = true; };
   }, [open, reload]);
 
@@ -159,7 +167,9 @@ export function ForumView({ accent, signedIn, bundleId }: {
         {error && <div style={{ fontSize: 11, color: '#fb7185', marginBottom: 8 }}>{error}</div>}
         {note && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 8 }}>{note}</div>}
 
-        {replies == null ? (
+        {repliesFailed ? (
+          <Offline what="The replies" onRetry={retry} />
+        ) : replies == null ? (
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading replies…</div>
         ) : replies.length === 0 ? (
           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No replies yet.</div>
@@ -201,8 +211,8 @@ export function ForumView({ accent, signedIn, bundleId }: {
             <div>
               <button
                 onClick={() => void submitReply()}
-                disabled={busy || !replyDraft.trim()}
-                style={primaryBtn(accent, busy || !replyDraft.trim())}
+                disabled={busy || repliesFailed || !replyDraft.trim()}
+                style={primaryBtn(accent, busy || repliesFailed || !replyDraft.trim())}
               >{busy ? 'Posting…' : 'Reply'}</button>
             </div>
           </div>
@@ -264,14 +274,17 @@ export function ForumView({ accent, signedIn, bundleId }: {
           <div>
             <button
               onClick={() => void submitTopic()}
-              disabled={busy || !title.trim() || !body.trim()}
-              style={primaryBtn(accent, busy || !title.trim() || !body.trim())}
+              disabled={busy || topicsFailed || !title.trim() || !body.trim()}
+              style={primaryBtn(accent, busy || topicsFailed || !title.trim() || !body.trim())}
             >{busy ? 'Posting…' : 'Post topic'}</button>
           </div>
         </div>
       )}
 
-      {topics == null ? (
+      {topicsFailed && (
+        <div style={{ marginTop: 16 }}><Offline what="The forum" onRetry={retry} /></div>
+      )}
+      {topics == null ? !topicsFailed && (
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>Loading…</div>
       ) : topics.length === 0 ? (
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
