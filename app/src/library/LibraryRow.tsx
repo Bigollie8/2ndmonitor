@@ -4,6 +4,7 @@ import { previewSourceFor } from '../components/previewSource';
 import { PreviewImage } from '../components/PreviewImage';
 import { catalogCardTags } from '../state/catalogTags';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { Glyph } from '../components/Icon';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -50,10 +51,10 @@ export function LibraryRow({
       version={item.availableVersion}
       kind={item.kind}
       url={cfgUrl()}
-      fallback={<span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>}
+      fallback={<span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={18} /></span>}
     />
   ) : (
-    <span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>
+    <span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={18} /></span>
   );
 
   return (

@@ -109,7 +109,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
             skeletonRows={5}
             errorLine="Can't reach the news feeds."
             isEmpty={headlines.length === 0}
-            empty={<TileEmpty icon="¶" line="No headlines right now." />}
+            empty={<TileEmpty icon="newspaper" line="No headlines right now." />}
           >
           {headlines.map((h, i) => {
             const age = headlineAge(h.published, now);

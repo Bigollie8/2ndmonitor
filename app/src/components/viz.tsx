@@ -15,6 +15,7 @@ import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { Icon } from './Icon';
 
 // Every style except the two engines is now a marketplace bundle rendered by
 // SandboxVizSurface — there is no per-style React component left to import.
@@ -344,7 +345,7 @@ function VizEmptyState({ accent }: { accent: string }) {
       alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24,
       textAlign: 'center', background: '#06070a',
     }}>
-      <div style={{ fontSize: 26, opacity: 0.5 }}>◢</div>
+      <Icon name="audio-lines" size={28} style={{ opacity: 0.5 }} />
       <div style={{ fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
         No visualizers installed
       </div>
@@ -355,7 +356,7 @@ function VizEmptyState({ accent }: { accent: string }) {
       <div style={{
         marginTop: 4, fontSize: 10, letterSpacing: '.06em', color: accent,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      }}>⚙ OPEN THE LIBRARY</div>
+      }}>OPEN THE LIBRARY</div>
     </div>
   );
 }
@@ -397,7 +398,6 @@ export function VizOverlay({
   // squeezing title and transport side by side. Null on the desktop.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
-  const playIcon = playback?.playing ? '⏸' : '⏵';
   // The merged catalog (not just BUILTIN_VIZ_STYLES) so an installed
   // `bundle:` style's label still shows in the "● Label" badge.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -430,7 +430,7 @@ export function VizOverlay({
             cursor: 'pointer',
           }}
         >
-          <span style={{ color: accent }}>◈</span>
+          <Icon name="audio-lines" size={14} style={{ color: accent }} />
           {styleEntry?.label ?? 'Visualizer'}
         </button>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -451,8 +451,8 @@ export function VizOverlay({
               color: videoEnabled ? accent : (videoAvailable ? overlayBtn.color : 'var(--text-disabled)'),
               cursor: videoAvailable ? 'pointer' : 'not-allowed',
             }}
-          >📺</button>
-          <button onClick={onToggleImmersive} aria-label={immersive ? 'Show overlay' : 'Immersive mode'} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}>{immersive ? '⛶' : '⛶'}</button>
+          ><Icon name="tv" size={14} /></button>
+          <button onClick={onToggleImmersive} aria-label={immersive ? 'Show overlay' : 'Immersive mode'} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}><Icon name="maximize" size={14} /></button>
         </div>
       </div>
       <div style={{
@@ -478,14 +478,14 @@ export function VizOverlay({
         )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
-            <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
+            <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}><Icon name="skip-back" size={13} solid /></button>
             <button
               title={playback?.playing ? 'Pause' : 'Play'}
               aria-label={playback?.playing ? 'Pause' : 'Play'}
               onClick={() => mediaControls.togglePlayPause()}
               style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999, fontSize: 16 }}
-            >{playIcon}</button>
-            <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
+            ><Icon name={playback?.playing ? 'pause' : 'play'} size={18} solid /></button>
+            <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}><Icon name="skip-forward" size={13} solid /></button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
             <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="inline" />
@@ -607,7 +607,7 @@ function NoAudioChip({ accent, onOpenSettings }: { accent: string; onOpenSetting
     }}>
       <span>Not hearing your audio</span>
       <button onClick={onOpenSettings} style={{ ...btn, color: accent, fontWeight: 600 }}>See why</button>
-      <button onClick={() => setShown(false)} aria-label="Dismiss" title="Dismiss" style={{ ...btn, color: 'var(--text-muted)' }}>✕</button>
+      <button onClick={() => setShown(false)} aria-label="Dismiss" title="Dismiss" style={{ ...btn, color: 'var(--text-muted)' }}><Icon name="x" size={14} /></button>
     </div>
   );
 }
@@ -745,7 +745,7 @@ export function VizHero({
             border: '1px solid rgba(255,255,255,0.08)',
             color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 13,
           }}
-        >✕</button>
+        ><Icon name="x" size={14} /></button>
       )}
     </div>
   );

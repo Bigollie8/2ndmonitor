@@ -118,7 +118,7 @@ function TidesTileImpl({ density, accent, editing, location, config, setConfig, 
             poll={poll}
             errorLine={streamer ? 'The tides could not be fetched.' : tideErrorLine(poll.error)}
             isEmpty={upcoming.length === 0}
-            empty={<TileEmpty icon="≈" line="No upcoming tides listed for this station." />}
+            empty={<TileEmpty icon="waves" line="No upcoming tides listed for this station." />}
           >
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
             {upcoming.map((e, i) => {
@@ -195,7 +195,7 @@ function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCanc
     return (
       <>
         <div style={{ flex: 1, position: 'relative' }}>
-          <TileEmpty icon="≈" line="Turn off streamer mode to choose a station." />
+          <TileEmpty icon="waves" line="Turn off streamer mode to choose a station." />
         </div>
         {onCancel && <button onClick={onCancel} style={{ ...smallBtnStyle, alignSelf: 'flex-start' }}>back</button>}
       </>
@@ -208,7 +208,7 @@ function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCanc
         {!near && !failed && <TileSkeleton rows={4} />}
         {failed && <TileError line="Can't reach NOAA for the station list." onRetry={() => setAttempt((n) => n + 1)} />}
         {near?.length === 0 && (
-          <TileEmpty icon="≈" line="No US tide stations near your saved location. NOAA covers US coasts only." />
+          <TileEmpty icon="waves" line="No US tide stations near your saved location. NOAA covers US coasts only." />
         )}
         {near?.map((s) => {
           const on = s.id === config.stationId;

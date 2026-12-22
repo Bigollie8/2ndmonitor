@@ -147,7 +147,7 @@ export function PublishLayout({
 
       {!signedIn && (
         <div style={{ fontSize: 11, color: '#fbbf24', marginTop: 12 }}>
-          Sign in from your profile (the ☺ button on the top bar) before publishing.
+          Sign in from your profile (the person button on the top bar) before publishing.
         </div>
       )}
       {done && (

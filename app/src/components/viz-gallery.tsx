@@ -5,6 +5,7 @@ import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
 import { ModalPanel } from './ModalPanel';
+import { Icon } from './Icon';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -316,7 +317,7 @@ function GalleryCard({
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 11, color: 'rgba(255,255,255,0.7)',
             border: 'none', cursor: 'pointer',
-          }}>⛶</button>
+          }}><Icon name="maximize" size={13} /></button>
         {active && (
           <div style={{
             position: 'absolute', bottom: 12, left: 12,

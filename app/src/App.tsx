@@ -121,6 +121,7 @@ import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
 import { ModalPanel } from './components/ModalPanel';
+import { BrandMark, Icon } from './components/Icon';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -464,7 +465,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
     // so the Notes tile isn't empty when a friend opens the app.
     if (isFirstLaunch) {
       next.todos = [
-        { id: newId(), text: 'Try clicking ⛶ on the visualizer for immersive mode', done: false, createdAt: Date.now() - 2000 },
+        { id: newId(), text: 'Try the expand button on the visualizer for immersive mode', done: false, createdAt: Date.now() - 2000 },
         { id: newId(), text: 'Press V to cycle visualizer styles', done: false, createdAt: Date.now() - 1000 },
       ];
     }
@@ -2862,7 +2863,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   };
 
   const ghostButton: React.CSSProperties = {
-    padding: '5px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
+    minHeight: 28, padding: '5px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
     background: 'transparent', color: 'rgba(255,255,255,0.7)',
     border: '1px solid var(--control-border, rgba(255,255,255,0.1))',
     cursor: 'pointer', fontWeight: 600,
@@ -2911,7 +2912,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ width: 16, height: 16, borderRadius: 5, background: `linear-gradient(135deg, ${accent}, ${accent}99)` }} />
+        <BrandMark size={18} />
         <span style={{ fontSize: 12, fontWeight: 700, letterSpacing: '-0.01em' }}>Hub</span>
       </div>
       <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)' }} />
@@ -2932,7 +2933,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           padding: '5px 8px', fontSize: 11, borderRadius: 'var(--control-radius, 6px)',
           background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid transparent', cursor: 'pointer',
-        }}>{overflow > 0 ? `+${overflow} More` : '⌃ More'}</button>
+        }}>{overflow > 0 ? `+${overflow} More` : <><Icon name="chevrons-up-down" size={12} /> More</>}</button>
       </div>
       <div style={{ flex: 1 }} {...(IS_MAC || dragLocked ? {} : { 'data-tauri-drag-region': true })} />
       <button onClick={() => setEditMode(!editMode)} style={{
@@ -2942,7 +2943,8 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         color: editMode ? '#000' : 'rgba(255,255,255,0.7)',
         border: editMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
       }}>
-        <span>✎ Edit</span>
+        <Icon name="pencil" size={13} />
+        <span>Edit</span>
         <span style={{
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'var(--text-muted)',
@@ -2960,13 +2962,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           color: streamerMode ? '#000' : 'rgba(255,255,255,0.7)',
           border: streamerMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
         }}
-      >⊘</button>
+      ><Icon name="eye-off" size={15} /></button>
       {contentUpdates > 0 && (
         <button
           onClick={onContentUpdates}
           title={`${contentUpdates} installed ${contentUpdates === 1 ? 'item has an update' : 'items have updates'}. Open the Library`}
           style={{ ...ghostButton, padding: '5px 9px', color: accent, border: `1px solid ${accent}55` }}
-        >↑ {contentUpdates}</button>
+        ><Icon name="arrow-up" size={13} /> {contentUpdates}</button>
       )}
       <button
         onClick={onNotifications}
@@ -2974,7 +2976,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         aria-label={unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'}
         style={{ ...ghostButton, padding: '5px 9px', position: 'relative' }}
       >
-        ✦
+        <Icon name="bell" size={15} />
         {unread > 0 && (
           <span style={{
             position: 'absolute', top: 1, right: 1, minWidth: 13, height: 13,
@@ -2991,26 +2993,26 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           title="Staff — users and reports"
           aria-label="Staff"
           style={{ ...ghostButton, padding: '5px 9px' }}
-        >⚔</button>
+        ><Icon name="shield" size={15} /></button>
       )}
       <button
         onClick={onMarket}
         title="Marketplace — new tiles, visualizers and presets"
         style={{ ...ghostButton, padding: compact ? '5px 9px' : '5px 10px', whiteSpace: 'nowrap' }}
-      >⇄{compact ? '' : ' Marketplace'}</button>
+      ><Icon name="store" size={15} />{compact ? '' : ' Marketplace'}</button>
       <button
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"
         aria-label="Community"
         style={{ ...ghostButton, padding: '5px 9px' }}
-      >❖</button>
+      ><Icon name="users" size={15} /></button>
       <button
         onClick={onProfile}
         title="Your profile — marketplace account, creators you follow, favourites"
         aria-label="Your profile"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
-      >☺</button>
-      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
+      ><Icon name="user" size={15} /></button>
+      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}><Icon name="settings" size={15} /></button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
@@ -3021,7 +3023,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             ...ghostButton, padding: '5px 9px',
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
           }}
-        >⋯</button>
+        ><Icon name="ellipsis" size={15} /></button>
         {menuOpen && (
           <div style={{
             position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 190,
@@ -3036,7 +3038,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
               onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
             >
               <span>Replay setup</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>↻</span>
+              <Icon name="rotate-ccw" size={12} style={{ color: 'var(--text-muted)' }} />
             </button>
             <button
               onClick={() => { closeMenuForDialog(); onShortcuts(); }}
@@ -3113,21 +3115,21 @@ function WindowControls({ closeTitle, onClose }: { closeTitle: string; onClose: 
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 6 }}>
       <div style={{ width: 1, height: 18, background: 'rgba(255,255,255,0.08)', marginRight: 6 }} />
-      <button title="Minimize" aria-label="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}>─</button>
+      <button title="Minimize" aria-label="Minimize" onClick={act('minimize')} style={base} {...hover('rgba(255,255,255,0.08)', '#fff')}><Icon name="minus" size={14} /></button>
       <button
         title={maximized ? 'Restore' : 'Maximize'}
         aria-label={maximized ? 'Restore' : 'Maximize'}
         onClick={act('toggleMaximize')}
         style={{ ...base, fontSize: 11 }}
         {...hover('rgba(255,255,255,0.08)', '#fff')}
-      >{maximized ? '❐' : '☐'}</button>
+      ><Icon name={maximized ? 'copy' : 'square'} size={12} /></button>
       <button
         title={closeTitle}
         aria-label="Close window"
         onClick={onClose}
         style={base}
         {...hover('rgba(239,68,68,0.85)', '#fff')}
-      >✕</button>
+      ><Icon name="x" size={15} /></button>
     </div>
   );
 }
@@ -3155,7 +3157,7 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
       letterSpacing: '.05em', whiteSpace: 'nowrap',
       opacity: visible ? 1 : 0, transition: 'opacity 260ms ease',
     }}>
-      ◐ Theme synced to “{title}”
+      <Icon name="palette" size={12} /> Theme synced to “{title}”
     </div>
   );
 }

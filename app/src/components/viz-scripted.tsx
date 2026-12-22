@@ -4,6 +4,7 @@ import type { VizProps } from './viz';
 import { SandboxVizSurface, type ScriptError } from './viz-sandbox-surface';
 import { newVizManifest, NEW_VIZ_CODE } from '../sandbox/template';
 import { IS_MAC } from '../state/platform';
+import { Icon } from './Icon';
 
 const VizEditor = lazy(() => import('./viz-editor').then((m) => ({ default: m.VizEditor })));
 
@@ -155,10 +156,10 @@ function ScriptedSurface(props: VizProps) {
         pointerEvents: hovered || focusWithin || pickerOpen || editorOpen ? 'auto' : 'none',
       }}>
         <button style={chip} title="Pick visualizer" onClick={() => setPickerOpen((o) => !o)}>
-          {active ? `${active.name} ▾` : 'Pick ▾'}
+          {active ? active.name : 'Pick'} <Icon name="chevron-down" size={11} />
         </button>
-        {active && <button style={chip} title="Edit code" aria-label="Edit code" onClick={() => setEditorOpen(true)}>✎</button>}
-        {active && <button style={chip} title="Reload" aria-label="Reload visualizer" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}>↻</button>}
+        {active && <button style={chip} title="Edit code" aria-label="Edit code" onClick={() => setEditorOpen(true)}><Icon name="pencil" size={12} /></button>}
+        {active && <button style={chip} title="Reload" aria-label="Reload visualizer" onClick={() => { setScriptError(null); setLoadNonce((n) => n + 1); }}><Icon name="refresh-cw" size={12} /></button>}
       </div>
 
       {pickerOpen && (

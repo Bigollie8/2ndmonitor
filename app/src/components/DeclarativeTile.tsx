@@ -278,7 +278,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
             reopening this panel to tweak one config field doesn't also force
             re-entering every working credential. */}
         {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && editing && isPhone && configDecls.length === 0 && (
-          <TileEmpty icon="◇" line="Nothing to set here. Accounts for this tile are managed on the PC." />
+          <TileEmpty icon="puzzle" line="Nothing to set here. Accounts for this tile are managed on the PC." />
         )}
         {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && !(isPhone && configDecls.length === 0) && (editing || (needsSetup && setupOpen)) && (
           <TileCredentialPanel
@@ -349,7 +349,7 @@ export function ViewRenderer({
   const selected: unknown = spec.select ? resolvePath(data, spec.select) : data;
 
   if (data == null) {
-    return <TileEmpty icon="◻" line="No data yet." />;
+    return <TileEmpty icon="puzzle" line="No data yet." />;
   }
 
   switch (spec.view.type) {
@@ -362,7 +362,7 @@ export function ViewRenderer({
         );
       }
       if (selected.length === 0) {
-        return <TileEmpty icon="◻" line={spec.view.emptyText ?? 'Nothing to show.'} />;
+        return <TileEmpty icon="puzzle" line={spec.view.emptyText ?? 'Nothing to show.'} />;
       }
       return (
         <ListPrimitive

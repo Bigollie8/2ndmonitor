@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { fetchNotifications, markRead, type Notification } from '../state/social';
 import { avatarSrc } from '../state/avatarUrl';
 import { ModalPanel } from '../components/ModalPanel';
+import { Icon } from '../components/Icon';
+import type { IconName } from '../components/iconPaths';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -20,8 +22,8 @@ function describe(n: Notification): string {
   }
 }
 
-const GLYPHS: Record<string, string> = {
-  follow: '✦', comment: '❝', reply: '↩', mention: '@', moderation: '⚑',
+const ICONS: Record<string, IconName> = {
+  follow: 'user', comment: 'message-square', reply: 'reply', mention: 'at-sign', moderation: 'shield',
 };
 
 /** Your inbox.
@@ -140,7 +142,7 @@ export function NotificationsPanel({ accent, onClose, onOpenCreator }: {
                   />
                 ) : (
                   <span style={{ width: 24, textAlign: 'center', fontSize: 13, color: accent }}>
-                    {GLYPHS[n.kind] ?? '•'}
+                    <Icon name={ICONS[n.kind] ?? 'bell'} size={14} />
                   </span>
                 )}
                 <div style={{ minWidth: 0, flex: 1 }}>

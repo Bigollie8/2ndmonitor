@@ -49,7 +49,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
           skeletonRows={2}
           errorLine="Can't reach the quote service."
           isEmpty={!gold}
-          empty={<TileEmpty icon="◉" line="No gold price available right now." />}
+          empty={<TileEmpty icon="coins" line="No gold price available right now." />}
         >
           {gold && (
           <>

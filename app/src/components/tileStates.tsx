@@ -1,4 +1,5 @@
 import React from 'react';
+import { Glyph } from './Icon';
 
 /** Standard tile-state primitives — one visual language for loading, empty,
  *  needs-setup, and error across every tile. All four fill their parent
@@ -49,7 +50,7 @@ export function TileSkeleton({ rows = 3 }: { rows?: number; accent?: string }) {
 export function TileEmpty({ icon, line }: { icon: React.ReactNode; line: React.ReactNode; accent?: string }) {
   return (
     <div style={{ ...fill, gap: 8 }}>
-      <span aria-hidden style={{ fontSize: 18, lineHeight: 1, color: 'rgba(255,255,255,0.25)' }}>{icon}</span>
+      <span aria-hidden style={{ fontSize: 18, lineHeight: 1, color: 'rgba(255,255,255,0.3)' }}>{typeof icon === 'string' ? <Glyph value={icon} size={22} /> : icon}</span>
       <div style={{ fontSize: 11, lineHeight: 1.5, color: 'var(--text-muted)', maxWidth: 260 }}>{line}</div>
     </div>
   );

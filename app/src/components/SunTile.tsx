@@ -10,14 +10,16 @@ import {
 } from '../state/solar';
 import { formatClock } from '../state/dateTime';
 import type { Density, WeatherLocation } from '../types';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
-const PHASE_META: Record<SunPhase, { label: string; icon: string; color: string }> = {
-  night:          { label: 'Night',          icon: '🌙', color: '#6b7280' },
-  dawn:           { label: 'Dawn',           icon: '🌄', color: '#a78bfa' },
-  morningGolden:  { label: 'Morning golden', icon: '🌅', color: '#fbbf24' },
-  day:            { label: 'Day',            icon: '☀',  color: '#fb923c' },
-  eveningGolden:  { label: 'Evening golden', icon: '🌇', color: '#f59e0b' },
-  dusk:           { label: 'Dusk',           icon: '🌆', color: '#a78bfa' },
+const PHASE_META: Record<SunPhase, { label: string; icon: IconName; color: string }> = {
+  night:          { label: 'Night',          icon: 'moon',    color: '#6b7280' },
+  dawn:           { label: 'Dawn',           icon: 'sunrise', color: '#a78bfa' },
+  morningGolden:  { label: 'Morning golden', icon: 'sunrise', color: '#fbbf24' },
+  day:            { label: 'Day',            icon: 'sun',     color: '#fb923c' },
+  eveningGolden:  { label: 'Evening golden', icon: 'sunset',  color: '#f59e0b' },
+  dusk:           { label: 'Dusk',           icon: 'sunset',  color: '#a78bfa' },
 };
 
 export interface SunTileProps {
@@ -47,7 +49,7 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
 
   const headRight = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <span style={{ fontSize: 13, lineHeight: 1 }}>{meta.icon}</span>
+      <Icon name={meta.icon} size={14} style={{ color: meta.color }} />
       <span style={{
         fontSize: 10, color: meta.color,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -63,13 +65,13 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
         gap: 4, padding: '4px 2px',
         width: '100%', height: '100%',
       }}>
-        <Row icon="↑" label="Sunrise" time={fmtTime(times.sunrise, hour12)} accent={accent} />
-        <Row icon="↓" label="Sunset"  time={fmtTime(times.sunset, hour12)}  accent={accent} />
+        <Row icon="sunrise" label="Sunrise" time={fmtTime(times.sunrise, hour12)} accent={accent} />
+        <Row icon="sunset" label="Sunset"  time={fmtTime(times.sunset, hour12)}  accent={accent} />
         <Divider />
-        <Row icon="🌅" label="Golden AM" time={fmtRange(times.sunrise, times.morningGoldenEnd, hour12)} subtle />
-        <Row icon="🌇" label="Golden PM" time={fmtRange(times.eveningGoldenStart, times.sunset, hour12)} subtle />
+        <Row icon="sunrise" label="Golden AM" time={fmtRange(times.sunrise, times.morningGoldenEnd, hour12)} subtle />
+        <Row icon="sunset" label="Golden PM" time={fmtRange(times.eveningGoldenStart, times.sunset, hour12)} subtle />
         <Divider />
-        <Row icon="☀" label="Solar noon" time={fmtTime(times.solarNoon, hour12)} subtle />
+        <Row icon="sun" label="Solar noon" time={fmtTime(times.solarNoon, hour12)} subtle />
         <NextEventLine now={now} location={location} />
       </div>
     </HFTile>
@@ -79,7 +81,7 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
 function Row({
   icon, label, time, accent, subtle,
 }: {
-  icon: string;
+  icon: IconName;
   label: string;
   time: string;
   accent?: string;
@@ -93,7 +95,7 @@ function Row({
       <span style={{
         width: 14, textAlign: 'center', flexShrink: 0,
         color: subtle ? 'var(--text-muted)' : (accent ?? 'rgba(255,255,255,0.6)'),
-      }}>{icon}</span>
+      }}><Icon name={icon} size={13} /></span>
       <span style={{
         flex: 1,
         color: subtle ? 'var(--text-muted)' : 'rgba(255,255,255,0.7)',

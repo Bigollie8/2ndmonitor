@@ -87,7 +87,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
         overflow: 'hidden',
       }}>
         {parsed.symbols.length === 0 && (
-          <TileEmpty icon="▲" line="No tickers. Add some in edit mode." />
+          <TileEmpty icon="trending-up" line="No tickers. Add some in edit mode." />
         )}
         <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
           {parsed.symbols.length > 0 && (

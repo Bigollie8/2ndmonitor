@@ -19,6 +19,7 @@ import { Slider } from './Slider';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
+import { Icon } from './Icon';
 
 export function HFTile({
   title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings,
@@ -88,7 +89,7 @@ export function HFTile({
                 color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 1,
                 opacity: hovered ? 1 : 0, transition: 'opacity 150ms',
               }}
-            >⚙</button>
+            ><Icon name="settings" size={13} /></button>
           )}
         </div>
       )}
@@ -354,14 +355,14 @@ function MediaTransportRow({ playback, compact, bare }: {
       padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
+      <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}><Icon name="skip-back" size={13} solid /></button>
       <button
         title={playback?.playing ? 'Pause' : 'Play'}
         aria-label={playback?.playing ? 'Pause' : 'Play'}
         onClick={() => mediaControls.togglePlayPause()}
         style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
-      >{playback?.playing ? '⏸' : '⏵'}</button>
-      <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      ><Icon name={playback?.playing ? 'pause' : 'play'} size={compact ? 14 : 18} solid /></button>
+      <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}><Icon name="skip-forward" size={13} solid /></button>
     </div>
   );
 }
@@ -782,7 +783,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
         >+</button>
       )}
       <span style={{ fontSize: 10, color: hover && onPlay ? accent : 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
-        {hover && onPlay ? '⏵' : `${mins}:${String(secs).padStart(2, '0')}`}
+        {hover && onPlay ? <Icon name="play" size={11} solid /> : `${mins}:${String(secs).padStart(2, '0')}`}
       </span>
     </div>
   );
@@ -815,13 +816,13 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
     return (
       <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
         {view === 'loading' && <TileSkeleton rows={6} />}
-        {view === 'idle' && <TileEmpty icon="❝" line="Play a song to see its lyrics." />}
+        {view === 'idle' && <TileEmpty icon="mic-vocal" line="Play a song to see its lyrics." />}
         {view === 'skipped' && (
-          <TileEmpty icon="❝" line={lyrics.skipped === 'off'
+          <TileEmpty icon="mic-vocal" line={lyrics.skipped === 'off'
             ? 'Looking up lyrics is turned off. You can turn it on in Settings → Privacy.'
             : 'Lyrics are only looked up for music apps, so titles from browsers and other apps stay on this PC. You can change that in Settings → Privacy.'} />
         )}
-        {view === 'none' && <TileEmpty icon="❝" line="No lyrics found for this track." />}
+        {view === 'none' && <TileEmpty icon="mic-vocal" line="No lyrics found for this track." />}
         {view === 'unavailable' && (
           <TileError line="The lyrics service isn't answering. Trying again shortly." onRetry={retryLyrics} />
         )}
@@ -832,7 +833,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   if (lyrics.instrumental) {
     return (
       <div key={key} style={{ animation: LYRICS_FADE, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 14 }}>
-        ♪ Instrumental
+        <Icon name="music" size={13} /> Instrumental
       </div>
     );
   }
@@ -936,7 +937,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
         fontSize: 13,
         color: disabled ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
         flexShrink: 0,
-      }} aria-hidden>🔊</span>
+      }} ><Icon name="volume-2" size={15} /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
           display: 'flex', justifyContent: 'space-between',
@@ -1144,7 +1145,7 @@ export function NotesTile({
             background: `${accent}1e`, border: `1px solid ${accent}66`, borderRadius: 5,
             flexShrink: 0, marginBottom: 2,
           }}>
-            <span style={{ fontSize: 10, color: accent, fontWeight: 700, flexShrink: 0 }}>⏰ Due now</span>
+            <span style={{ fontSize: 10, color: accent, fontWeight: 700, flexShrink: 0 }}><Icon name="alarm-clock" size={12} /> Due now</span>
             <span style={{
               flex: 1, fontSize: 10.5, color: 'rgba(255,255,255,0.9)',
               overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
@@ -1230,7 +1231,7 @@ export function NotesTile({
                 }}
                 aria-label={todo.done ? 'Mark not done' : 'Mark done'}
               >
-                {todo.done ? '✓' : ''}
+                {todo.done && <Icon name="check" size={9} />}
               </button>
               <span
                 title={todo.text}
@@ -1266,7 +1267,7 @@ export function NotesTile({
                       fontSize: 11, padding: '0 2px', lineHeight: 1,
                     }}
                     aria-label="Set reminder"
-                  >⏰</button>
+                  ><Icon name="alarm-clock" size={12} /></button>
                   <button
                     onClick={() => removeTodos((t) => t.id === todo.id)}
                     style={{
@@ -1419,7 +1420,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
     );
     return (
       <HFTile title="System · live" density={density}
-              headRight={watts ? <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)', fontFamily: mono }}>⚡ {watts}</span> : undefined}
+              headRight={watts ? <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)', fontFamily: mono }}><Icon name="zap" size={12} /> {watts}</span> : undefined}
               style={{ height: '100%' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0, padding: '8px 10px 10px', overflow: 'hidden' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
@@ -1486,7 +1487,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
                 title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
                 style={{ marginLeft: 'auto', fontWeight: 700, fontSize: 11, color: 'rgba(255,255,255,0.88)' }}
               >
-                ⚡ {watts}
+                <Icon name="zap" size={12} /> {watts}
               </span>
             )}
           </div>

@@ -12,6 +12,7 @@ import { createBackupQuietly } from '../state/settingsBackups';
 import type { BuiltinTileType } from '../state/layout';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
+import { Icon } from './Icon';
 
 const CARD_PALETTE = [
   '#a78bfa', '#f59e0b', '#22d3ee', '#22c55e',
@@ -448,7 +449,7 @@ function ProfileCard({
               background: 'transparent', border: 'none',
               color: 'var(--text-muted)', cursor: 'pointer',
             }}
-          >⇩</button>
+          ><Icon name="download" size={14} /></button>
           <button
             onClick={onDelete}
             disabled={!canDelete}
@@ -460,7 +461,7 @@ function ProfileCard({
               color: canDelete ? 'var(--text-muted)' : 'var(--text-disabled)',
               cursor: canDelete ? 'pointer' : 'not-allowed',
             }}
-          >🗑</button>
+          ><Icon name="trash-2" size={14} /></button>
         </div>
         <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}{shortcut && ` · ${shortcut}`}

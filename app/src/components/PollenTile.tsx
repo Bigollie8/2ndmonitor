@@ -11,6 +11,7 @@ import { isPhone } from '../phone/env';
 import { usePoll } from '../state/usePoll';
 import { TileBody, TileNeedsSetup } from './tileStates';
 import type { Density, WeatherLocation } from '../types';
+import { Icon } from './Icon';
 
 const REFRESH_MS = 30 * 60 * 1000;
 
@@ -99,7 +100,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
             display: 'flex', alignItems: 'center', gap: 10,
             flexShrink: 0,
           }}>
-            <span style={{ fontSize: 22 }}>🔥</span>
+            <Icon name="flame" size={22} style={{ color: smoke.color }} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{
                 fontSize: 9, color: 'var(--text-muted)',
@@ -149,7 +150,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
                 padding: '4px 6px',
                 display: 'flex', alignItems: 'flex-start', gap: 6,
               }}>
-                <span style={{ flexShrink: 0 }}>💡</span>
+                <Icon name="lightbulb" size={12} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   {sample!.healthRecommendations[tipIndex % sample!.healthRecommendations.length]}
                 </span>

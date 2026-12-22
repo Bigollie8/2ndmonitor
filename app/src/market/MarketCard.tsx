@@ -9,14 +9,15 @@ import { catalogCardTags } from '../state/catalogTags';
 import { permissionBadges } from '../state/permissionBadges';
 import { isCompatible } from '../state/appCompat';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { Glyph } from '../components/Icon';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 /** A marketplace bundle's declared glyph wins; a built-in falls back to its
- *  TILE_META icon; anything else gets the first letter of its name. Note the
- *  project rule in state/tileMeta.ts — icons are geometric glyphs, never
- *  emoji — which the server cannot enforce, so a bundle declaring an emoji is
- *  a curation problem fixed with an admin PATCH, not a client-side filter. */
+ *  TILE_META icon; anything else gets the first letter of its name. Draw the
+ *  result with `Glyph`. The server cannot stop a bundle declaring an emoji:
+ *  that is a curation problem fixed with an admin PATCH, not a client-side
+ *  filter. */
 export const glyphFor = (item: CatalogItem, tileGlyph: string | null): string =>
   item.icon ?? tileGlyph ?? (item.name.trim().charAt(0).toUpperCase() || '?');
 
@@ -48,7 +49,7 @@ export function MarketCard({
   const glyph = glyphFor(item, tileGlyph);
 
   const fallbackContent = (
-    <span style={{ fontSize: 34, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>
+    <span style={{ fontSize: 34, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={38} /></span>
   );
   const previewSrc = previewSourceFor(item, tileGlyph);
   const baselineContent = previewSrc.kind === 'image' && item.availableVersion != null ? (

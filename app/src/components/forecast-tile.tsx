@@ -10,6 +10,8 @@ import { redactLocation } from '../state/streamer';
 import { formatClockParts, formatHourLabel } from '../state/dateTime';
 import { formatTemp, type TempUnit, formatWind, type WindUnit } from '../state/units';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, hour12, tempUnit, windUnit, needsCity, onPickCity }: {
   density: Density; accent: string; accent2: string; streamer?: boolean;
@@ -71,7 +73,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             </div>
             {weather ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span style={{ fontSize: 34, lineHeight: 1 }}>{weather.current_icon}</span>
+                <WeatherIcon symbol={weather.current_icon} size={36} />
                 <span style={{ fontSize: 38, fontWeight: 700, color: '#fff', fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)', lineHeight: 0.9, letterSpacing: '-0.04em' }}>
                   {formatTemp(weather.current_temp_f, 'f', tempUnit)}
                 </span>
@@ -85,10 +87,10 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             )}
             {weather && (
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, color: 'rgba(255,255,255,0.65)' }}>
-                <Stat icon="☀" label="" value={weather.sunrise} />
-                <Stat icon="☾" label="" value={weather.sunset} />
-                <Stat icon="◐" label="" value={`${weather.humidity}%`} />
-                <Stat icon="≋" label="" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
+                <Stat icon="sunrise" label="" value={weather.sunrise} />
+                <Stat icon="sunset" label="" value={weather.sunset} />
+                <Stat icon="droplets" label="" value={`${weather.humidity}%`} />
+                <Stat icon="wind" label="" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
               </div>
             )}
           </div>
@@ -124,10 +126,10 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
                 display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: '4px 14px',
                 fontSize: 10.5, color: 'rgba(255,255,255,0.65)',
               }}>
-                <Stat icon="☀" label="rise" value={weather.sunrise} />
-                <Stat icon="☾" label="set"  value={weather.sunset} />
-                <Stat icon="◐" label="hum"  value={`${weather.humidity}%`} />
-                <Stat icon="≋" label="wind" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
+                <Stat icon="sunrise" label="rise" value={weather.sunrise} />
+                <Stat icon="sunset" label="set"  value={weather.sunset} />
+                <Stat icon="droplets" label="hum"  value={`${weather.humidity}%`} />
+                <Stat icon="wind" label="wind" value={formatWind(weather.wind_mph, 'mph', windUnit)} />
               </div>
             )}
           </div>
@@ -140,7 +142,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             {weather ? (
               <>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
-                  <span style={{ fontSize: 56, lineHeight: 1 }}>{weather.current_icon}</span>
+                  <WeatherIcon symbol={weather.current_icon} size={56} />
                   <span style={{
                     fontSize: 64, fontWeight: 700, color: '#fff',
                     fontFamily: 'var(--font-display, "JetBrains Mono", ui-monospace, monospace)',
@@ -244,7 +246,7 @@ function HourlyCell({
       }}>
         {isNow ? 'NOW' : hourLabelOf(hour, hour12)}
       </span>
-      <span style={{ fontSize: 18, lineHeight: 1 }}>{hour?.icon ?? '·'}</span>
+      <WeatherIcon symbol={hour?.icon} size={20} />
       <span style={{
         fontSize: 11, fontWeight: 700, color: '#fff',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -266,10 +268,24 @@ function hourLabelOf(hour: import('../state/tauri').HourForecast | null, hour12:
   return typeof hour.hour === 'number' ? formatHourLabel(hour.hour, hour12) : hour.time;
 }
 
-function Stat({ icon, label, value }: { icon: string; label: string; value: string }) {
+/** The conditions arrive from the native side as a weather emoji. */
+const WEATHER_ICONS: Record<string, [IconName, string]> = {
+  '☀': ['sun', '#fbbf24'], '⛅': ['cloud-sun', '#fcd34d'], '☁': ['cloud', '#cbd5e1'], '🌫': ['cloud-fog', '#cbd5e1'],
+  '🌦': ['cloud-drizzle', '#93c5fd'], '🌧': ['cloud-rain', '#60a5fa'], '⛈': ['cloud-lightning', '#c4b5fd'],
+  '❄': ['cloud-snow', '#e0f2fe'], '🌨': ['cloud-snow', '#e0f2fe'],
+};
+
+function WeatherIcon({ symbol, size }: { symbol?: string; size: number }) {
+  // Some of these carry an invisible emoji-style marker; it is not part of the key.
+  const known = symbol ? WEATHER_ICONS[symbol.replace(/\uFE0F/g, '')] : undefined;
+  if (!known) return <span style={{ fontSize: size, lineHeight: 1 }}>{symbol ?? '·'}</span>;
+  return <Icon name={known[0]} size={size} style={{ color: known[1] }} />;
+}
+
+function Stat({ icon, label, value }: { icon: IconName; label: string; value: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: label ? 6 : 4, fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: 'nowrap' }}>
-      <span style={{ opacity: 0.7 }}>{icon}</span>
+      <Icon name={icon} size={13} style={{ opacity: 0.7 }} />
       {label && <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
       <span style={{ color: '#fff' }}>{value}</span>
     </div>
@@ -300,7 +316,7 @@ function ForecastDay({
       }}>
         {day?.day_of_week ?? '—'}
       </span>
-      <span style={{ fontSize: 22, lineHeight: 1 }}>{day?.icon ?? '·'}</span>
+      <WeatherIcon symbol={day?.icon} size={24} />
       <div style={{ display: 'flex', flexDirection: stacked ? 'column' : 'row', gap: stacked ? 1 : 6, alignItems: stacked ? 'center' : 'baseline', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}

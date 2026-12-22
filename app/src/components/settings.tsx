@@ -30,6 +30,8 @@ import { NetworkServicesList } from './NetworkServicesList';
 import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -158,7 +160,7 @@ interface RowDef {
 
 interface PaneDef {
   id: string;
-  icon: string;
+  icon: IconName;
   title: string;
   rows: RowDef[];
 }
@@ -205,11 +207,11 @@ export function SettingsWindow({
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
   const allPanes: PaneDef[] = [
-    { id: 'data-status', icon: '◉', title: 'Data status', rows: [
+    { id: 'data-status', icon: 'activity', title: 'Data status', rows: [
       { id: 'data-health', label: 'Live data status', hint: 'Connection errors, last successful checks, stale data and retry controls', stacked: true, control: <DataHealthPanel /> },
     ] },
     {
-      id: 'visualizer', icon: '◢', title: 'Visualizer',
+      id: 'visualizer', icon: 'audio-lines', title: 'Visualizer',
       rows: [
         {
           id: 'viz-style', label: 'Style',
@@ -317,7 +319,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'appearance', icon: '◐', title: 'Appearance',
+      id: 'appearance', icon: 'palette', title: 'Appearance',
       rows: [
         {
           id: 'appearance-surface', label: 'Surface',
@@ -419,7 +421,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'tiles', icon: '⊞', title: 'Tiles',
+      id: 'tiles', icon: 'layout-grid', title: 'Tiles',
       rows: [
         {
           id: 'content-library', label: 'Library',
@@ -429,7 +431,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'marketplace', icon: '⇄', title: 'Marketplace',
+      id: 'marketplace', icon: 'store', title: 'Marketplace',
       rows: [
         {
           id: 'market', label: 'Marketplace',
@@ -454,7 +456,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'accounts', icon: '⚿', title: 'Accounts',
+      id: 'accounts', icon: 'key-round', title: 'Accounts',
       rows: [
         {
           id: 'account-spotify', label: 'Spotify',
@@ -474,7 +476,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'weather', icon: '☂', title: 'Weather & location',
+      id: 'weather', icon: 'cloud-sun', title: 'Weather & location',
       rows: [
         {
           id: 'weather-location', label: 'Location', stacked: true,
@@ -517,7 +519,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'performance', icon: '⚡', title: 'Performance',
+      id: 'performance', icon: 'gauge', title: 'Performance',
       rows: [
         {
           id: 'performance-mode', label: 'Performance mode',
@@ -572,7 +574,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'system', icon: '⚙', title: 'System',
+      id: 'system', icon: 'monitor', title: 'System',
       rows: [
         {
           id: 'system-version', label: 'Version',
@@ -633,7 +635,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'privacy', icon: '◈', title: 'Privacy',
+      id: 'privacy', icon: 'lock', title: 'Privacy',
       rows: [
         {
           id: 'privacy-lyrics', label: 'Look up lyrics online',
@@ -653,7 +655,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'advanced', icon: '▸', title: 'Advanced',
+      id: 'advanced', icon: 'wrench', title: 'Advanced',
       rows: [
         {
           id: 'advanced-perfdebug', label: 'Perf debug HUD',
@@ -698,7 +700,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'phone', icon: '▯', title: 'Phone',
+      id: 'phone', icon: 'smartphone', title: 'Phone',
       rows: [
         {
           id: 'phone-companion', label: 'Phone companion', stacked: true,
@@ -803,7 +805,7 @@ export function SettingsWindow({
                     fontWeight: active ? 600 : 400,
                   }}
                 >
-                  <span aria-hidden style={{ width: 14, textAlign: 'center', fontSize: 12 }}>{p.icon}</span>
+                  <Icon name={p.icon} size={14} />
                   {p.title}
                 </button>
               );
@@ -894,14 +896,14 @@ function HomeAssistantAccount(props: { onOpen: () => void; accent: string }) {
   return <AccountControl connected={!!token && !!getStoredUrl()} {...props} />;
 }
 
-function PaneHeading({ icon, title }: { icon: string; title: string }) {
+function PaneHeading({ icon, title }: { icon: IconName; title: string }) {
   return (
     <h2 style={{
       display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 4px',
       fontSize: 10, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
       color: 'var(--text-muted)',
     }}>
-      <span aria-hidden style={{ fontSize: 11 }}>{icon}</span>
+      <Icon name={icon} size={13} />
       {title}
     </h2>
   );

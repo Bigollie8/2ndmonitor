@@ -45,7 +45,7 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
           poll={poll}
           errorLine="Docker isn't answering. Start Docker Desktop, or put the docker command on your PATH."
           isEmpty={total === 0}
-          empty={<TileEmpty icon="◫" line="No containers." />}
+          empty={<TileEmpty icon="container" line="No containers." />}
         >
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
             {result?.containers.map((c) => <ContainerRow key={c.id} c={c} accent={accent} />)}

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { type MapViewState, panBy, project, visibleTiles, zoomAt } from './slippy';
 import { BASEMAP_ATTRIBUTION, BASEMAP_DIM, baseTileUrl } from './basemap';
+import { Icon } from '../Icon';
 
 /** The basemap provider lives in ./basemap.ts (0.9.18: CARTO went key-only;
  *  now Esri's World Dark Gray canvas). Re-exported so existing imports of the
@@ -367,7 +368,7 @@ export function RecenterButton({ accent, onClick }: { accent: string; onClick: (
         border: `1px solid ${accent}55`, cursor: 'pointer',
       }}
     >
-      ⌖ recenter
+      <Icon name="crosshair" size={12} /> recenter
     </button>
   );
 }

@@ -77,7 +77,7 @@ function OnThisDayTileImpl({ density, accent }: { density: Density; accent: stri
             skeletonRows={5}
             errorLine="Can't reach Wikipedia."
             isEmpty={items.length === 0}
-            empty={<TileEmpty icon="◴" line="Nothing listed for today." />}
+            empty={<TileEmpty icon="calendar-days" line="Nothing listed for today." />}
           >
           {items.map((it, i) => (
             <div

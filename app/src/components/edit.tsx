@@ -19,6 +19,7 @@ import { SHORTCUTS } from '../state/shortcuts';
 import { usePanelDrag } from './panelDrag';
 import { isBundleTile, bundleIdOf, BUNDLE_TILE_ICON } from '../tiles/tileRegistry';
 import { useTileCatalog } from '../tiles/useTileCatalog';
+import { Glyph } from './Icon';
 
 export function EditModeOverlay({
   historyControls, accent, accent2, onExit, onRemove, onOpenLibrary,
@@ -481,7 +482,7 @@ function LayersPanel({ accent, selectedInstanceId, setSelectedInstanceId, tiles,
               color: isSelected ? '#fff' : 'rgba(255,255,255,0.7)',
               textAlign: 'left',
             }}>
-              <span style={{ fontSize: 11 }}>{kindIcon(inst.type)}</span>
+              <Glyph value={kindIcon(inst.type)} size={14} />
               <span style={{ fontSize: 11, flex: 1 }}>{inst.name ?? labelFor(inst.type)}</span>
               <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
                 {Math.round(inst.rect.w * canvas.w)}×{Math.round(inst.rect.h * canvas.h)}

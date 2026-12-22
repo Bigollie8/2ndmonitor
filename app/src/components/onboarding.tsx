@@ -6,6 +6,7 @@ import type { SpectrumState } from '../state/tauri';
 import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
+import { Icon } from './Icon';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -178,7 +179,7 @@ function OnbLocation({ accent, value, setValue }: {
                 color: selected ? accent : 'rgba(255,255,255,0.8)', fontSize: 13,
               }}
             >
-              <span style={{ fontSize: 14 }}>{selected ? '✓' : '📍'}</span>
+              <span style={{ fontSize: 14 }}><Icon name={selected ? 'check' : 'map-pin'} size={15} /></span>
               {r.label}
             </button>
           );
@@ -202,7 +203,7 @@ function OnbWelcome({ accent }: { accent: string }) {
         boxShadow: `0 20px 80px -10px ${accent}88`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ fontSize: 48, color: '#000', fontWeight: 800 }}>◢</span>
+        <Icon name="audio-lines" size={52} style={{ color: '#000' }} />
       </div>
       <h1 style={{ fontSize: 56, fontWeight: 800, margin: '0 0 16px 0', letterSpacing: '-0.03em' }}>
         Your second monitor, finally with a job.
@@ -213,13 +214,13 @@ function OnbWelcome({ accent }: { accent: string }) {
       </p>
       <div style={{ display: 'flex', gap: 24, justifyContent: 'center', marginTop: 48 }}>
         {[
-          { i: '◢', label: 'Audio reactive' },
-          { i: '▤', label: 'System monitor' },
-          { i: '⊞', label: 'App tiles' },
-          { i: '◐', label: 'Theme-linked' },
+          { i: 'audio-lines' as const, label: 'Audio reactive' },
+          { i: 'cpu' as const, label: 'System monitor' },
+          { i: 'layout-grid' as const, label: 'App tiles' },
+          { i: 'palette' as const, label: 'Theme-linked' },
         ].map((f) => (
           <div key={f.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-            <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}>{f.i}</div>
+            <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}><Icon name={f.i} size={22} /></div>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</span>
           </div>
         ))}
@@ -287,7 +288,7 @@ function OnbReady({ accent, profile, profiles }: {
         boxShadow: `0 20px 80px -10px ${accent}88`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ fontSize: 48, color: '#000', fontWeight: 800 }}>✓</span>
+        <Icon name="check" size={52} style={{ color: '#000' }} />
       </div>
       <h1 style={{ fontSize: 48, fontWeight: 800, margin: '0 0 16px 0', letterSpacing: '-0.03em' }}>You're set.</h1>
       <p style={{ fontSize: 16, color: 'rgba(255,255,255,0.6)', lineHeight: 1.5, margin: '0 0 40px 0' }}>

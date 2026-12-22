@@ -15,6 +15,7 @@ import { CommentsSection } from './CommentsSection';
 import { ForumView } from '../community/ForumView';
 import { authorLabelOf } from '../state/authorIndex';
 import { glyphFor } from './MarketCard';
+import { Glyph } from '../components/Icon';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -68,7 +69,7 @@ export function MarketDetail({
   const authorLabel = authorLabelOf(item);
   const glyph = glyphFor(item, tileGlyph);
   const fallbackContent = (
-    <span style={{ fontSize: 56, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>
+    <span style={{ fontSize: 56, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={62} /></span>
   );
   // Auto-mounted, unlike a card's hover-gated preview: this is ONE sandbox
   // for one item the user deliberately opened, not six speculative ones. The

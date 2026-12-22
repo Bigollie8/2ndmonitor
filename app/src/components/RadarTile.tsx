@@ -17,6 +17,7 @@ import { usePoll } from '../state/usePoll';
 import { TileError } from './tileStates';
 import { formatClock } from '../state/dateTime';
 import type { Density, WeatherLocation } from '../types';
+import { Icon } from './Icon';
 
 const MANIFEST_REFRESH_MS = 5 * 60 * 1000;
 /** Spec: radar frames overlay at a fixed 0.7 opacity. */
@@ -148,7 +149,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
           cursor: 'pointer',
         }}
       >
-        {playing ? '⏸' : '▶'}
+        <Icon name={playing ? 'pause' : 'play'} size={12} solid />
       </button>
     </div>
   );

@@ -16,6 +16,7 @@ import {
 import type { AudioSource } from '../state/audioSource';
 import { MAX_AUDIO_APPS, toggleAppInSource } from '../state/audioSource';
 import { Slider } from './Slider';
+import { Icon } from './Icon';
 
 export function AudioMixerTile({
   density, accent, accent2, spectrumRef, audioSource, onSetAudioSource,
@@ -120,7 +121,7 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
             display: 'flex', alignItems: 'center', gap: 6,
           }}
         >
-          <span style={{ fontSize: 9 }}>{open ? '▾' : '▸'}</span>
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
           Equalizer · system-wide
         </button>
         <div style={{ flex: 1 }} />
@@ -482,7 +483,7 @@ function SessionAvatar({ name, icon, isSystem }: { name: string; icon: string | 
         background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 14, color: 'rgba(255,255,255,0.7)',
-      }}>♪</div>
+      }}><Icon name="music" size={14} /></div>
     );
   }
   if (icon) {
@@ -556,7 +557,7 @@ function SourceButton({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 13,
       }}
-    >🎧</button>
+    ><Icon name="headphones" size={14} /></button>
   );
 }
 
@@ -580,6 +581,6 @@ function MuteButton({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 13,
       }}
-    >{muted ? '🔇' : '🔊'}</button>
+    ><Icon name={muted ? 'volume-x' : 'volume-2'} size={14} /></button>
   );
 }

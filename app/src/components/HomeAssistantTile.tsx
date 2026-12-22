@@ -146,7 +146,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
               skeletonRows={Math.min(entities.length, 6)}
               errorLine={poll.error}
               isEmpty={data?.length === 0}
-              empty={<TileEmpty icon="⌂" line="Home Assistant sent nothing back." />}
+              empty={<TileEmpty icon="house" line="Home Assistant sent nothing back." />}
             >
               {(data ?? []).map(({ entity_id, state }) => (state ? (
                 <EntityRow

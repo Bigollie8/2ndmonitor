@@ -11,6 +11,7 @@ import {
   todayDateString,
 } from '../state/pomodoro';
 import type { Density } from '../types';
+import { Icon } from './Icon';
 
 const PHASE_COLORS: Record<PomodoroPhase, string> = {
   focus: '#fb7185',
@@ -143,7 +144,7 @@ export function PomodoroTile({
         aria-pressed={settings.soundEnabled}
         style={iconBtnStyle(settings.soundEnabled, accent)}
       >
-        {settings.soundEnabled ? '🔔' : '🔕'}
+        <Icon name={settings.soundEnabled ? 'bell' : 'bell-off'} size={12} />
       </button>
       {editing && (
         <button
@@ -152,7 +153,7 @@ export function PomodoroTile({
           aria-label="Pomodoro settings"
           aria-expanded={showSettings}
           style={iconBtnStyle(showSettings, accent)}
-        >⚙</button>
+        ><Icon name="settings" size={12} /></button>
       )}
     </div>
   );
@@ -197,10 +198,10 @@ export function PomodoroTile({
 
         <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
           <ActionButton onClick={handleStartPause} accent={phaseColor} primary>
-            {state.status === 'running' ? '⏸ Pause' : '▶ Start'}
+            <Icon name={state.status === 'running' ? 'pause' : 'play'} size={11} solid /> {state.status === 'running' ? 'Pause' : 'Start'}
           </ActionButton>
-          <ActionButton onClick={handleReset}>↺ Reset</ActionButton>
-          <ActionButton onClick={handleSkip}>⏭ Skip</ActionButton>
+          <ActionButton onClick={handleReset}><Icon name="rotate-ccw" size={11} /> Reset</ActionButton>
+          <ActionButton onClick={handleSkip}><Icon name="skip-forward" size={11} solid /> Skip</ActionButton>
         </div>
 
         {showSettings && editing && (

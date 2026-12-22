@@ -1,5 +1,6 @@
 import React from 'react';
 import { redactDetail, reportError } from '../state/errorReport';
+import { Icon } from './Icon';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The app had NO error boundary anywhere (0.8.5).
@@ -86,7 +87,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
           background: 'rgba(40,8,10,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: '#fca5a5', marginBottom: 4 }}>
-            ⚠ {this.props.surface} hit an error
+            <Icon name="triangle-alert" size={12} /> {this.props.surface} hit an error
           </div>
           <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
             The rest of the dashboard is unaffected. Details are in the crash log (Settings → Advanced).
@@ -114,7 +115,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
         background: 'rgba(9,10,13,0.97)', padding: 24,
       }}>
         <div style={{ maxWidth: 560, lineHeight: 1.55 }}>
-          <div style={{ fontSize: 28, marginBottom: 10 }}>⚠</div>
+          <Icon name="triangle-alert" size={28} style={{ marginBottom: 10 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
             {this.props.allowReload ? 'The dashboard stopped' : `${this.props.surface} hit an error`}
           </div>

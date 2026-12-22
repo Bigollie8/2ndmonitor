@@ -13,6 +13,7 @@ import { ORIGINALS } from '../state/originals';
 import { TRON_PALETTE, paletteFromAccents } from '../state/originals/palette';
 import { IS_MAC } from '../state/platform';
 import { PresetCloudSync } from './PresetCloudSync';
+import { Icon } from './Icon';
 
 /** Where user-dropped presets live, for the folder hint shown under the
  *  "Your presets" group. Real path per platform (see src-tauri's app-data-dir
@@ -454,11 +455,11 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
                 setTintVersion((v) => v + 1);
                 void loadAt(indexRef.current, 0.5);
               }}
-            >◐</button>
+            ><Icon name="palette" size={12} /></button>
           );
         })()}
         <button style={chip} title="Previous preset" aria-label="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
-        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
+        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}><Icon name="shuffle" size={12} /></button>
         <button style={chip} title="Next preset" aria-label="Next preset" onClick={() => advance('next', 1.0)}>›</button>
         <button
           style={{ ...chip, color: autoAdvance ? accent : 'rgba(255,255,255,0.85)' }}
@@ -468,8 +469,8 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
             ? 'Auto-advance on — follows the music (new song, energy shifts) — click to hold current preset'
             : 'Auto-advance off — click to follow the music (new song, energy shifts)'}
           onClick={toggleAuto}
-        >{autoAdvance ? '▶' : '⏸'}</button>
-        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}>☰</button>
+        ><Icon name={autoAdvance ? 'play' : 'pause'} size={12} solid /></button>
+        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}><Icon name="list-music" size={12} /></button>
       </div>
 
       {toast && (

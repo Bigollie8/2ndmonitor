@@ -6,6 +6,8 @@ import {
   type DiscordGuild, type DiscordUser, type RpcNotification, type VoiceState,
   discordVoice, useDiscord, useDiscordRpc,
 } from '../state/tauri';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 const CDN = 'https://cdn.discordapp.com';
 
@@ -199,7 +201,7 @@ function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clie
             background: rpcNeedsReauth ? 'rgba(251,113,133,0.12)' : 'rgba(251,191,36,0.12)',
             border: `1px solid ${rpcNeedsReauth ? 'rgba(251,113,133,0.35)' : 'rgba(251,191,36,0.35)'}`,
           }}>
-            {rpcNeedsReauth ? '⚠ NEEDS REAUTH' : '◌ RPC IDLE'}
+            {rpcNeedsReauth ? <><Icon name="triangle-alert" size={11} /> NEEDS REAUTH</> : 'RPC IDLE'}
           </span>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.7)', flex: 1, lineHeight: 1.4 }}>
             {rpcNeedsReauth
@@ -395,25 +397,25 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}
         >
-          ⚠ {voiceError}
+          <Icon name="triangle-alert" size={12} /> {voiceError}
         </div>
       )}
       {/* Self controls — mute / deafen / leave */}
       <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
         <VoiceCtlButton
-          icon={muted ? '🔇' : '🎙'}
+          icon={muted ? 'mic-off' : 'mic'}
           label={muted ? 'Unmute' : 'Mute'}
           active={muted}
           onClick={onMute}
         />
         <VoiceCtlButton
-          icon={deafened ? '🔕' : '🎧'}
+          icon={deafened ? 'headphone-off' : 'headphones'}
           label={deafened ? 'Undeafen' : 'Deafen'}
           active={deafened}
           onClick={onDeaf}
         />
         <VoiceCtlButton
-          icon="✕"
+          icon="phone-off"
           label="Leave"
           danger
           onClick={onLeave}
@@ -432,7 +434,7 @@ function VoiceSection({ voice, accent, selfUserId }: { voice: VoiceState; accent
 }
 
 function VoiceCtlButton({ icon, label, active, danger, onClick }: {
-  icon: string;
+  icon: IconName;
   label: string;
   active?: boolean;
   danger?: boolean;
@@ -456,7 +458,7 @@ function VoiceCtlButton({ icon, label, active, danger, onClick }: {
         cursor: 'pointer', transition: 'background 0.15s, border-color 0.15s',
       }}
     >
-      <span style={{ fontSize: 13, lineHeight: 1 }}>{icon}</span>
+      <Icon name={icon} size={14} />
       <span>{label}</span>
     </button>
   );
@@ -490,8 +492,8 @@ function VoiceMemberPill({ member, isSelf }: { member: import('../state/tauri').
         fontSize: 11, color: '#fff', fontWeight: 500,
         maxWidth: 90, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }}>{name}</span>
-      {member.muted && <span style={{ fontSize: 11, color: '#fb7185' }} title="muted">🔇</span>}
-      {member.deafened && <span style={{ fontSize: 11, color: '#fb7185' }} title="deafened">🔕</span>}
+      {member.muted && <span style={{ color: '#fb7185' }} title="muted"><Icon name="mic-off" size={12} /></span>}
+      {member.deafened && <span style={{ color: '#fb7185' }} title="deafened"><Icon name="headphone-off" size={12} /></span>}
     </div>
   );
 }

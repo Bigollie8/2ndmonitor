@@ -8,6 +8,7 @@ import { usePoll } from '../state/usePoll';
 import { TileError } from './tileStates';
 import { redactLocation } from '../state/streamer';
 import type { Density, WeatherLocation } from '../types';
+import { Icon } from './Icon';
 
 const REFRESH_MS = 15 * 1000;
 const MAP_MIN_ZOOM = 1;
@@ -108,7 +109,7 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
     <span style={{
       fontSize: 10, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-    }}>{pos ? (inEclipse ? '🌑 eclipsed' : '☀ daylight') : '—'}</span>
+    }}>{pos ? <><Icon name={inEclipse ? 'moon' : 'sun'} size={11} /> {inEclipse ? 'eclipsed' : 'daylight'}</> : '—'}</span>
   );
 
   return (
