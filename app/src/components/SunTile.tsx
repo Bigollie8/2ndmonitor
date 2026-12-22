@@ -4,6 +4,8 @@ import {
   type SolarTimes,
   type SunPhase,
   currentSunPhase,
+  nextSolarEvent,
+  solarDayKey,
   solarTimes,
 } from '../state/solar';
 import { formatClock } from '../state/dateTime';
@@ -36,9 +38,9 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
   const now = new Date();
   const times = useMemo<SolarTimes>(
     () => solarTimes(location.lat, location.lon, now),
-    // Recompute when the location changes or the local date rolls over.
+    // Recompute when the location changes or the solar day there rolls over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [location.lat, location.lon, dayKey(now)],
+    [location.lat, location.lon, solarDayKey(location.lon, now)],
   );
   const phase = currentSunPhase(now, times);
   const meta = PHASE_META[phase];
@@ -68,7 +70,7 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
         <Row icon="🌇" label="Golden PM" time={fmtRange(times.eveningGoldenStart, times.sunset, hour12)} subtle />
         <Divider />
         <Row icon="☀" label="Solar noon" time={fmtTime(times.solarNoon, hour12)} subtle />
-        <NextEventLine now={now} times={times} />
+        <NextEventLine now={now} location={location} />
       </div>
     </HFTile>
   );
@@ -108,8 +110,8 @@ function Divider() {
   return <div style={{ height: 1, background: 'rgba(255,255,255,0.06)', margin: '2px 0' }} />;
 }
 
-function NextEventLine({ now, times }: { now: Date; times: SolarTimes }) {
-  const event = nextEvent(now, times);
+function NextEventLine({ now, location }: { now: Date; location: WeatherLocation }) {
+  const event = nextSolarEvent(location.lat, location.lon, now);
   if (!event) return null;
   const minsUntil = Math.max(1, Math.round((event.at.getTime() - now.getTime()) / 60_000));
   return (
@@ -122,25 +124,6 @@ function NextEventLine({ now, times }: { now: Date; times: SolarTimes }) {
       Next: {event.label} in {fmtMinutes(minsUntil)}
     </div>
   );
-}
-
-function nextEvent(now: Date, times: SolarTimes): { label: string; at: Date } | null {
-  const t = now.getTime();
-  const candidates: { label: string; at: Date | null }[] = [
-    { label: 'sunrise',         at: times.sunrise },
-    { label: 'morning golden',  at: times.morningGoldenEnd },
-    { label: 'evening golden',  at: times.eveningGoldenStart },
-    { label: 'sunset',          at: times.sunset },
-  ];
-  let best: { label: string; at: Date } | null = null;
-  for (const c of candidates) {
-    if (!c.at) continue;
-    if (c.at.getTime() <= t) continue;
-    if (!best || c.at.getTime() < best.at.getTime()) {
-      best = { label: c.label, at: c.at };
-    }
-  }
-  return best;
 }
 
 function fmtTime(d: Date | null, hour12: boolean): string {
@@ -158,12 +141,6 @@ function fmtMinutes(mins: number): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
-}
-
-function dayKey(d: Date): string {
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
 }
 
 /** Memoised (0.7.3 P2): App re-renders on any tweak change, and this tile's
