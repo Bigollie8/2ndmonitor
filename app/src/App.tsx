@@ -24,8 +24,8 @@ import {
   remapRetiredTileType,
   repairPileTiles,
   reclampProfilesBelowChrome,
-  SNAP_FRAC,
-  clampRectFrac,
+  moveRectFrac,
+  nudgeStep,
   renderRectFrac,
 } from './state/layout';
 import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
@@ -102,10 +102,6 @@ import { parseStreamDeckConfig } from './state/actions';
 // './components/tiles' (Spotify/Notes/Sysmon — entangled with boot), VizHero,
 // TileFrame, EditModeOverlay, ContentLibrary, ProfileSwitcher, Onboarding,
 // SettingsWindow (see imports above/below).
-/** Shift+arrow step in canvas fractions — roughly one pixel at the design
- *  width, for the last nudge after the grid step has got you close (0.8.4). */
-const FINE_NUDGE_FRAC = 1 / 2560;
-
 const VizGallery = lazy(() => import('./components/viz-gallery').then((m) => ({ default: m.VizGallery })));
 const ClaudeCodeTile = lazy(() => import('./components/claude-tile').then((m) => ({ default: m.ClaudeCodeTile })));
 const DiscordTile = lazy(() => import('./components/discord-tile').then((m) => ({ default: m.DiscordTile })));
@@ -1237,14 +1233,11 @@ export default function App() {
           && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         // One snap cell by default; Shift gives a fine step for the last
-        // pixel or two. Both go through clampRectFrac, so a nudged tile obeys
+        // pixel or two. Both go through moveRectFrac, so a nudged tile obeys
         // exactly the same bounds (and top inset) as a dragged one.
         const { canvas: nudgeCanvas, topInsetPx: nudgeInset } = nudgeCtxRef.current;
-        const stepX = e.shiftKey ? FINE_NUDGE_FRAC : SNAP_FRAC;
-        // Rects are fractions of a non-square canvas, so an equal-looking
-        // vertical step needs the aspect correction — otherwise Up/Down moves
-        // visibly further than Left/Right.
-        const stepY = stepX * (nudgeCanvas.w / Math.max(1, nudgeCanvas.h));
+        const stepX = nudgeStep('x', nudgeCanvas, e.shiftKey);
+        const stepY = nudgeStep('y', nudgeCanvas, e.shiftKey);
         const dx = e.key === 'ArrowLeft' ? -stepX : e.key === 'ArrowRight' ? stepX : 0;
         const dy = e.key === 'ArrowUp' ? -stepY : e.key === 'ArrowDown' ? stepY : 0;
         // Read the live layout through the refs rather than the closure: this
@@ -1254,8 +1247,11 @@ export default function App() {
         const tiles = activeOrientationRef.current.tiles;
         const inst = tiles.find((x) => x.instanceId === selectedInstanceId);
         if (inst) {
-          const moved = clampRectFrac(
-            { ...inst.rect, x: inst.rect.x + dx, y: inst.rect.y + dy },
+          // From the rect as painted (what a drag starts from), not the raw
+          // saved one, which can sit under the chrome on a smaller monitor.
+          const shown = renderRectFrac(inst.rect, nudgeCanvas, nudgeInset);
+          const moved = moveRectFrac(
+            { ...shown, x: shown.x + dx, y: shown.y + dy },
             nudgeCanvas,
             nudgeInset,
           );

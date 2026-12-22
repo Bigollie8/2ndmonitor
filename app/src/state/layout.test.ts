@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 
 import {
   clampRectFrac,
+  moveRectFrac,
+  nudgeStep,
   renderRectFrac,
   snapFrac,
   legacyRectToFraction,
@@ -662,3 +664,39 @@ test('arrange: empty and impossible canvas', () => {
    assert.deepEqual(arrangeTiles(out, canvas, 'landscape'), out);
    out.forEach((tile, i) => out.slice(i + 1).forEach(other => assert.equal(rectsOverlap(tile.rect, other.rect), false)));
  });
+
+const HD = { w: 1920, h: 1080 };
+
+test('moveRectFrac: every edge stops the tile without changing its size', () => {
+  const tile = { x: 0.4, y: 0.4, w: 576 / 1920, h: 324 / 1080 };
+  const cases = [
+    { to: { x: 0.85 }, expect: { x: 1 - tile.w } },
+    { to: { x: -0.2 }, expect: { x: 0 } },
+    { to: { y: 0.95 }, expect: { y: 1 - CHROME_BOTTOM_PX / HD.h - tile.h } },
+    { to: { y: -0.2 }, expect: { y: CHROME_TOP_PX / HD.h } },
+  ];
+  for (const { to, expect } of cases) {
+    assert.deepEqual(moveRectFrac({ ...tile, ...to }, HD), { ...tile, ...expect });
+  }
+  assert.equal(moveRectFrac({ ...tile, y: -0.2 }, HD, 0).y, 0);
+});
+
+test('moveRectFrac: a tile below the resize minimum is not inflated, an oversize one fits', () => {
+  // renderRectFrac deliberately shows tiles under MIN_SIZE_PX on small canvases.
+  const small = { x: 0.1, y: 0.2, w: 0.08, h: 0.1 };
+  assert.deepEqual(moveRectFrac(small, HD), small);
+  const huge = moveRectFrac({ x: 0.5, y: 0.5, w: 2, h: 2 }, HD);
+  assert.equal(huge.x, 0);
+  assert.equal(huge.w, 1);
+  assert.equal(huge.y, CHROME_TOP_PX / HD.h);
+  assert.ok(Math.abs(huge.y + huge.h - (1 - CHROME_BOTTOM_PX / HD.h)) < 1e-12);
+});
+
+test('nudgeStep: a full nudge stays on the drag grid on both axes; a fine one is square', () => {
+  const start = SNAP_FRAC * 12;
+  for (const axis of ['x', 'y'] as const) {
+    const next = start + nudgeStep(axis, HD, false);
+    assert.equal(snapFrac(next), next, axis);
+  }
+  assert.ok(Math.abs(nudgeStep('x', HD, true) * HD.w - nudgeStep('y', HD, true) * HD.h) < 1e-9);
+});

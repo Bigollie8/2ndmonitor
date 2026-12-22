@@ -5,6 +5,7 @@ import {
   DEFAULT_PORTRAIT_LAYOUT,
   DEFAULT_BUNDLE_TILE_RECT,
   clampRectFrac,
+  moveRectFrac,
   useCanvas,
   useOrientation,
   getInstance,
@@ -87,8 +88,13 @@ export function EditModeOverlay({
 
   const sel = tileMap[selectedInstanceId] ?? (tiles[0] ? { rect: tiles[0].rect, label: labelFor(tiles[0].type), type: tiles[0].type } : undefined);
 
-  const setRect = (instanceId: string, r: Rect) =>
-    setTiles(updateInstance(tiles, instanceId, { rect: clampRectFrac(r, canvas, topInsetPx) }));
+  // A typed X/Y is a move, so it stops at the edges; a typed W/H is a resize,
+  // so it is trimmed to what fits from where the tile stands.
+  const setRect = (instanceId: string, r: Rect) => {
+    const cur = getInstance(tiles, instanceId)?.rect;
+    const clamp = cur && cur.w === r.w && cur.h === r.h ? moveRectFrac : clampRectFrac;
+    setTiles(updateInstance(tiles, instanceId, { rect: clamp(r, canvas, topInsetPx) }));
+  };
 
   const resetRect = (instanceId: string) => {
     const inst = getInstance(tiles, instanceId);

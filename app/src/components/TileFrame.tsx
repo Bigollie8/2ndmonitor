@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { Rect } from '../state/layout';
-import { MIN_SIZE_PX, CHROME_TOP_PX, clampRectFrac, snapFrac } from '../state/layout';
+import { MIN_SIZE_PX, CHROME_TOP_PX, clampRectFrac, moveRectFrac, snapFrac } from '../state/layout';
 
 type Mode =
   | { kind: 'idle' }
@@ -89,6 +89,8 @@ export function TileFrame({
         const dy = p.y - m.startY;
         next = { ...m.orig, x: m.orig.x + dx, y: m.orig.y + dy };
         if (!free) { next.x = snapFrac(next.x); next.y = snapFrac(next.y); }
+        // Clamped after snapping, so a tile can still sit flush with an edge.
+        next = moveRectFrac(next, canvasPx, topInsetRef.current);
       } else {
         const dx = p.x - m.startX;
         const dy = p.y - m.startY;
@@ -111,10 +113,10 @@ export function TileFrame({
           next.w = Math.max(minWFrac, snapFrac(next.w));
           next.h = Math.max(minHFrac, snapFrac(next.h));
         }
+        next = clampRectFrac(next, canvasPx, topInsetRef.current);
       }
-      const clamped = clampRectFrac(next, canvasPx, topInsetRef.current);
-      liveRectRef.current = clamped;
-      applyRectToDom(clamped);
+      liveRectRef.current = next;
+      applyRectToDom(next);
     };
     const onUp = () => {
       const live = liveRectRef.current;
