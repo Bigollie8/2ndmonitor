@@ -16,6 +16,7 @@ import {
   clearSessionLog,
 } from './debug';
 import { formatSpan, type SessionSummary } from './perfLog';
+import { rateLabel } from './vizCost';
 import { getVizMaxFps } from '../components/viz';
 
 export function PerfDebugHUD() {
@@ -169,17 +170,18 @@ export function PerfDebugHUD() {
               frame; gpu, level and scale come from the viz kit's governor. */}
           <Section title="Viz cost (last 5s)">
             {snap.vizCosts.length === 0 ? (
-              <div style={{ color: 'var(--text-muted)' }}>no visualizer has drawn</div>
+              <div style={{ color: 'var(--text-muted)' }}>no visualizer was asked to draw</div>
             ) : (
               snap.vizCosts.map((c, i) => (
                 <div key={i} style={{ marginBottom: 4 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                     <span style={{ color: 'rgba(255,255,255,0.7)' }}>{c.name}</span>
-                    <span style={{ color: '#4ade80' }}>{c.fps == null ? 'partial' : `${c.fps.toFixed(1)}/s`}</span>
+                    <span style={{ color: c.stalled ? '#fb7185' : c.fps ? '#4ade80' : '#94a3b8' }}>{rateLabel(c)}</span>
                   </div>
                   <div style={{ color: 'rgba(255,255,255,0.55)' }}>
                     {[
-                      c.width ? `${c.width}×${c.height} (${(c.width * c.height / 1e6).toFixed(1)}MP)` : 'no canvas',
+                      c.width ? `${c.width}×${c.height} (${(c.width * c.height / 1e6).toFixed(1)}MP)` : c.answered > 0 && 'no canvas',
+                      c.stalled && `answered ${c.answered} of ${c.sent}`,
                       c.ms != null && `js ${c.ms.toFixed(1)}ms, max ${c.maxMs?.toFixed(1)}`,
                       c.gpuMs != null && `gpu ${c.gpuMs.toFixed(1)}ms`,
                       c.level != null && `level ${c.level}`,

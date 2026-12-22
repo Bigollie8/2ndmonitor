@@ -13,6 +13,7 @@
  *   - App.tsx pipes rAF-measured fps in                    → `recordFps()`
  *   - Window resize listener increments                    → `recordResize()`
  *   - SandboxVizSurface pipes each `drawn` answer in       → `recordVizCost()`
+ *     and tells of each frame it sends                     → `recordVizSent()`
  *   - PerformanceObserver('longtask') is set up on enable
  *   - ResizeObserver constructor is wrapped on enable so we count callback fires
  *   - A session log (perfLog.ts) samples all of the above every 2 s into a
@@ -29,12 +30,12 @@ import {
   type PerfSample,
   type SessionLog,
   MAX_TOP_DRAWERS,
-  MAX_VIZ_COSTS,
+  busiestVizCosts,
   readUsedJSHeap,
   sortCounts,
   startSessionLog,
 } from './perfLog';
-import { addDrawn, createVizCost, recentCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
+import { addDrawn, addSent, createVizCost, recentCost, takeCost, type VizCost, type VizCostSample } from './vizCost';
 
 let resources: { cpu: number | null; ramMb: number | null; at: number } = { cpu: null, ramMb: null, at: -Infinity };
 export function recordAppResources(cpu: number, ramMb: number): void {
@@ -338,9 +339,8 @@ export function collectSessionSample(): PerfSample {
     if (d > 0) drawDelta.set(name, d);
   }
 
-  const viz = Array.from(state.vizCosts.values(), (c) => takeCost(c, now - lastTickTs, now))
-    .sort((a, b) => (b.fps ?? 0) - (a.fps ?? 0))
-    .slice(0, MAX_VIZ_COSTS);
+  const viz = Array.from(state.vizCosts.values(), (c) => takeCost(c, now - lastTickTs, now));
+  const kept = busiestVizCosts(viz);
 
   const freshResources = now - resources.at < 15000;
   const sample: PerfSample = {
@@ -359,7 +359,8 @@ export function collectSessionSample(): PerfSample {
     roFires: t.roFires - lastTotals.roFires,
     topDrawers: sortCounts(drawDelta, MAX_TOP_DRAWERS),
     memory: readUsedJSHeap(),
-    viz,
+    viz: kept,
+    vizCut: viz.length - kept.length,
   };
 
   lastTotals = {
@@ -401,14 +402,24 @@ export function recordDraw(name: string): void {
   }
 }
 
+function vizCostOf(key: object, name: string): VizCost {
+  let cost = state.vizCosts.get(key);
+  if (!cost || cost.name !== name) state.vizCosts.set(key, cost = createVizCost(name, performance.now()));
+  return cost;
+}
+
+/** Called for every frame sent to a sandboxed visualizer, with its number and
+ *  the same `key` and `name` as its answers. */
+export function recordVizSent(key: object, name: string, seq: number): void {
+  if (!state.enabled) return;
+  addSent(vizCostOf(key, name), seq, performance.now());
+}
+
 /** Called for every `drawn` answer of a sandboxed visualizer. `msg` is not
  *  trusted; `width` and `height` are the canvas size the host asked for. */
 export function recordVizCost(key: object, name: string, msg: unknown, width: number, height: number): void {
   if (!state.enabled) return;
-  const now = performance.now();
-  let cost = state.vizCosts.get(key);
-  if (!cost || cost.name !== name) state.vizCosts.set(key, cost = createVizCost(name, now));
-  addDrawn(cost, msg, width, height, now);
+  addDrawn(vizCostOf(key, name), msg, width, height, performance.now());
 }
 
 /** The surface is gone, or shows something else now. */

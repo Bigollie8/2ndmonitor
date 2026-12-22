@@ -18,7 +18,7 @@
  *   - A sample is ~14 scalar/short-string fields (~200 B shaped object) plus a
  *     surfaces array (typically 0–6 short names, ~150 B) and a topDrawers list
  *     (≤ MAX_TOP_DRAWERS small objects, ~250 B) and a viz cost list
- *     (≤ MAX_VIZ_COSTS, ~120 B each, typically one) → ~700 B typical, ~2 KB
+ *     (≤ MAX_VIZ_COSTS, ~150 B each, typically one) → ~700 B typical, ~2 KB
  *     worst case. 3600 × 2 KB ≈ 7 MB absolute ceiling; ~2.5 MB typical.
  *   - Once full, the oldest sample is overwritten; nothing is ever appended
  *     beyond capacity. On perfDebug disable the whole buffer is dropped.
@@ -63,8 +63,10 @@ export interface PerfSample {
   /** `performance.memory.usedJSHeapSize` in bytes, or null if unavailable. */
   memory: number | null;
   /** What each mounted visualizer cost since the previous sample; the busiest
-   *  ones, capped. Absent in older exports. */
+   *  ones, capped. Absent in older exports, or without the newer fields. */
   viz?: VizCostSample[];
+  /** How many more there were than `viz` has room for. */
+  vizCut?: number;
 }
 
 export const DEFAULT_INTERVAL_MS = 2000;
@@ -73,6 +75,15 @@ export const DEFAULT_CAPACITY = 3600; // 2 h at 2 s
 export const MAX_TOP_DRAWERS = 8;
 /** The same for visualizer costs. A gallery page can have many previews. */
 export const MAX_VIZ_COSTS = 8;
+
+/** The rows a sample keeps: most frames sent first, idle ones last. A row
+ *  without a rate has to be counted, so it must not make way for an idle one. */
+export function busiestVizCosts(list: readonly VizCostSample[]): VizCostSample[] {
+  const idle = (c: VizCostSample) => Number(c.fps === 0);
+  return [...list]
+    .sort((a, b) => idle(a) - idle(b) || b.sent - a.sent || b.answered - a.answered)
+    .slice(0, MAX_VIZ_COSTS);
+}
 
 // ─── Ring buffer ─────────────────────────────────────────────────────────────
 
@@ -250,13 +261,28 @@ export interface PerfLogJSON {
   capacity: number;
   /** ISO time the export was produced. */
   exportedAt: string;
+  /** VIZ_NOTES. Absent in older exports. */
+  notes?: readonly string[];
   samples: PerfSample[];
 }
+
+/** How to read the visualizer figures. Both exports carry it: in the JSON as
+ *  `notes`, in the CSV as `# ` lines above the column names. */
+export const VIZ_NOTES: readonly string[] = [
+  'viz: one entry for each visualizer on screen, over the time since the previous sample. The fps column of the sample itself is the app window, not a visualizer.',
+  'viz fps: pictures the visualizer acknowledged per second. Frames merged into one picture count once. Given only if it was drawing for at least 90% of the time; 0 means it was not asked to draw.',
+  'viz ms, max (maxMs): time in the visualizer\'s own script per picture, mean and longest. This is not graphics card time.',
+  'viz gpu (gpuMs), level, scale: reported by the visualizer itself. Empty until it reports them, which says nothing about its cost.',
+  'viz partial: it drew for only part of the time, or too few pictures to give a rate (always so at 1 a second or slower). The row has no rate. Count these rows, do not discard them.',
+  'viz stalled: it was sent frames and did not answer, or answered only a few: frozen, still loading, held back by the browser, or the app itself was blocked and heard it late (see longTasks). The row has no rate. Count these rows, do not discard them.',
+  'viz sent, answered: frames sent to the visualizer and pictures it acknowledged in that time.',
+  'vizCut: how many more visualizers there were than the sample had room for. Idle ones are left out first.',
+];
 
 export const CSV_COLUMNS = [
   't', 'iso', 'gpu', 'gpuMax', 'fps', 'perfMode', 'vizMode',
   'surfaceCount', 'surfaces', 'longTasks', 'longTaskMs',
-  'resizeFires', 'roFires', 'topDrawers', 'memoryBytes', 'cpu', 'ramMb', 'viz',
+  'resizeFires', 'roFires', 'topDrawers', 'memoryBytes', 'cpu', 'ramMb', 'viz', 'vizCut',
 ] as const;
 
 /** RFC 4180-style quoting: wrap when the value holds a comma, quote, CR or
@@ -275,19 +301,20 @@ export function encodeDrawers(list: readonly DrawCount[]): string {
     .join(';');
 }
 
-/** `name fps=30 ms=1.2 max=3.4 gpu=4.5 level=1 scale=0.85 px=1920x1080`, one per
- *  visualizer, joined with `;`. A figure the bundle did not give is left out.
- *  `partial` stands where `fps=` would: it was not drawing the whole time. */
+/** `name fps=30 ms=1.2 max=3.4 gpu=4.5 level=1 scale=0.85 px=1920x1080 sent=60 answered=60`,
+ *  one per visualizer, joined with `;`. A figure the bundle did not give is left
+ *  out. `partial` or `stalled` stands where `fps=` would: there is no rate. */
 export function encodeVizCosts(list: readonly VizCostSample[] | undefined): string {
-  const part = (key: string, v: number | null, digits: number) => (v == null ? '' : ` ${key}=${round(v, digits)}`);
+  const part = (key: string, v: number | null | undefined, digits: number) => (v == null ? '' : ` ${key}=${round(v, digits)}`);
   return (list ?? []).map((c) => c.name.replace(/[;=]/g, '_')
-    + (c.partial ? ' partial' : part('fps', c.fps, 1)) + part('ms', c.ms, 2) + part('max', c.maxMs, 2) + part('gpu', c.gpuMs, 2)
+    + (c.stalled ? ' stalled' : c.partial ? ' partial' : part('fps', c.fps, 1)) + part('ms', c.ms, 2) + part('max', c.maxMs, 2) + part('gpu', c.gpuMs, 2)
     + part('level', c.level, 2) + part('scale', c.scale, 2)
-    + (c.width ? ` px=${c.width}x${c.height}` : '')).join(';');
+    + (c.width ? ` px=${c.width}x${c.height}` : '')
+    + part('sent', c.sent, 0) + part('answered', c.answered, 0)).join(';');
 }
 
 export function toCSV(samples: readonly PerfSample[]): string {
-  const lines: string[] = [CSV_COLUMNS.join(',')];
+  const lines: string[] = [...VIZ_NOTES.map((n) => `# ${n}`), CSV_COLUMNS.join(',')];
   for (const s of samples) {
     lines.push([
       s.t,
@@ -308,6 +335,7 @@ export function toCSV(samples: readonly PerfSample[]): string {
       s.cpu == null ? '' : round(s.cpu, 2),
       s.ramMb == null ? '' : round(s.ramMb, 2),
       encodeVizCosts(s.viz),
+      s.vizCut,
     ].map(csvEscape).join(','));
   }
   return lines.join('\n') + '\n';
@@ -381,6 +409,7 @@ export class SessionLog {
       intervalMs: this.intervalMs,
       capacity: this.capacity,
       exportedAt: new Date().toISOString(),
+      notes: VIZ_NOTES,
       samples: this.samples(),
     };
   }

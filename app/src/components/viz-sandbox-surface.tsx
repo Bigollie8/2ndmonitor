@@ -7,7 +7,7 @@ import { useVizSync } from '../state/vizSync';
 import { startFrameLoop } from '../state/frameLoop';
 import { prefersReducedMotion } from '../state/motion';
 import { getVizMaxPixels, getVizPerfHint, onVizBudgetChange } from '../state/vizBudget';
-import { dropVizCost, isEnabled as perfDebugOn, recordVizCost } from '../perf/debug';
+import { dropVizCost, isEnabled as perfDebugOn, recordVizCost, recordVizSent } from '../perf/debug';
 import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
@@ -280,11 +280,14 @@ export function SandboxVizSurface({
    *  dashboard and in a preview card at once. */
   const costKey = useRef({}).current;
   useEffect(() => () => dropVizCost(costKey), [costKey, bundleId]);
+  const costName = `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`;
+  const costNameRef = useRef(costName);
+  costNameRef.current = costName;
   /** Perf debug only. The size is what we asked for, not what the frame says. */
   const recordCost = (msg: unknown) => {
     const dom = surfaceRef.current === 'dom';
     const { size, dpr } = resolutionRef.current();
-    recordVizCost(costKey, `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`, msg,
+    recordVizCost(costKey, costName, msg,
       dom ? 0 : Math.round(size.width * dpr), dom ? 0 : Math.round(size.height * dpr));
   };
   const recordCostRef = useRef(recordCost);
@@ -648,6 +651,7 @@ export function SandboxVizSurface({
       });
       msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');
+      if (perfDebugOn()) recordVizSent(costKey, costNameRef.current, msg.seq);
       return true;
     };
     const loop = startFrameLoop(tick);
