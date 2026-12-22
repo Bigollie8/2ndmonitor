@@ -32,6 +32,8 @@ interface Pending {
 }
 
 const INVOKE_TIMEOUT_MS = 70_000;
+/** The PC ends the connection on a larger frame (server.rs, MAX_FRAME). */
+const MAX_FRAME = 4 * 1024 * 1024;
 
 export class Bridge {
   private readonly key: Uint8Array;
@@ -100,8 +102,16 @@ export class Bridge {
   }
 
   private send(msg: Record<string, unknown>) {
+    const frame = seal(this.key, JSON.stringify({ ...msg, n: this.outSeq + 1 }));
+    if (frame.length > MAX_FRAME) {
+      const id = msg.id as number;
+      const p = this.pending.get(id);
+      this.pending.delete(id);
+      p?.reject('That is too large to send to the PC');
+      return;
+    }
     this.outSeq += 1;
-    this.sock?.send(seal(this.key, JSON.stringify({ ...msg, n: this.outSeq })));
+    this.sock?.send(frame);
   }
 
   private open() {

@@ -3,6 +3,7 @@
 //!
 //! - `server.rs` — HTTP (UI assets, /api/info, /api/pair) and the encrypted
 //!   WebSocket bridge.
+//! - `gate.rs` — which networks may connect, connection limits, idle timeout.
 //! - `route.rs` — where each phone `invoke` goes (relay / native / denied).
 //! - `demand.rs` — per-phone "keep running" flags merged with the desktop's.
 //! - `devices.rs` — paired phones, their keys and their own settings.
@@ -11,6 +12,7 @@
 pub mod crypto;
 pub mod demand;
 pub mod devices;
+mod gate;
 pub mod route;
 mod server;
 
@@ -20,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, EventId, Listener};
 use tokio::sync::{mpsc, oneshot, watch};
@@ -35,16 +37,52 @@ pub const STATUS_EVENT: &str = "phone:status-changed";
 
 // ---------------------------------------------------------------- config
 
+/// Networks phones may connect over. A shared or public Wi-Fi looks the same
+/// as home Wi-Fi from here, so `Tailscale` is the choice for a PC that travels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum Networks {
+    #[default]
+    All,
+    Lan,
+    Tailscale,
+}
+
+impl Networks {
+    /// `kind` as returned by `classify`.
+    pub fn include(self, kind: &str) -> bool {
+        match self {
+            Networks::All => true,
+            Networks::Lan => kind == "lan",
+            Networks::Tailscale => kind == "tailscale",
+        }
+    }
+}
+
+/// The current choice, read for every connection (gate.rs).
+static NETWORKS: AtomicU8 = AtomicU8::new(Networks::All as u8);
+
+fn networks() -> Networks {
+    match NETWORKS.load(Ordering::Relaxed) {
+        n if n == Networks::Lan as u8 => Networks::Lan,
+        n if n == Networks::Tailscale as u8 => Networks::Tailscale,
+        _ => Networks::All,
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
     pub enabled: bool,
     pub port: u16,
+    #[serde(default)]
+    pub networks: Networks,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { enabled: false, port: DEFAULT_PORT }
+        Self { enabled: false, port: DEFAULT_PORT, networks: Networks::All }
     }
 }
 
@@ -139,6 +177,7 @@ fn notify_status() {
 pub fn init(app: AppHandle) {
     let _ = APP.set(app.clone());
     let cfg = load_config(&app);
+    NETWORKS.store(cfg.networks as u8, Ordering::Relaxed);
     if cfg.enabled {
         start(cfg.port);
     }
@@ -403,7 +442,14 @@ pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
         .ok_or("Turn on phone access first")?;
     let id = crypto::random_b64(9).replace(['+', '/', '='], "");
     let key = crypto::random_key();
-    let hosts: Vec<String> = local_hosts().into_iter().map(|h| h.addr).collect();
+    let hosts: Vec<String> = local_hosts()
+        .into_iter()
+        .filter(|h| networks().include(h.kind))
+        .map(|h| h.addr)
+        .collect();
+    if hosts.is_empty() {
+        return Err("This PC is not connected to a network that phones may use".into());
+    }
     let payload = json!({
         "v": 1,
         "n": hub_name(),
@@ -501,6 +547,7 @@ pub struct DeviceStatus {
 pub struct Status {
     enabled: bool,
     port: u16,
+    networks: Networks,
     running: bool,
     error: Option<String>,
     hub_name: String,
@@ -521,6 +568,7 @@ pub fn phone_status(app: AppHandle) -> Status {
     Status {
         enabled: cfg.enabled,
         port: cfg.port,
+        networks: cfg.networks,
         running,
         error,
         hub_name: hub_name(),
@@ -554,6 +602,23 @@ pub fn phone_set_enabled(app: AppHandle, enabled: bool, port: Option<u16>) -> Re
 }
 
 #[tauri::command]
+pub fn phone_set_networks(app: AppHandle, networks: Networks) -> Result<Status, String> {
+    let mut cfg = load_config(&app);
+    cfg.networks = networks;
+    save_config(&app, &cfg)?;
+    NETWORKS.store(networks as u8, Ordering::Relaxed);
+    {
+        // A phone on a network that is still allowed reconnects by itself. An
+        // unscanned QR may name addresses that no longer work.
+        let mut st = STATE.lock();
+        st.pairing = None;
+        disconnect(&st, |_| true);
+    }
+    notify_status();
+    Ok(phone_status(app))
+}
+
+#[tauri::command]
 pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> Result<(), String> {
     devices::set_grants(&app, &id, grants)?;
     notify_status();
@@ -573,6 +638,13 @@ pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_config_saved_before_the_network_choice_allows_both() {
+        let c: Config = serde_json::from_str(r#"{"enabled":true,"port":47290}"#).unwrap();
+        assert_eq!(c.networks, Networks::All);
+        assert_eq!(serde_json::to_value(Networks::Tailscale).unwrap(), "tailscale");
+    }
 
     #[test]
     fn host_ranking() {

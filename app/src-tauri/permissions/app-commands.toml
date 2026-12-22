@@ -286,5 +286,6 @@ commands.allow = [
   "phone_cancel_pairing",
   "phone_revoke",
   "phone_set_grants",
+  "phone_set_networks",
   "phone_relay_reply",
 ]

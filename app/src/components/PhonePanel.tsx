@@ -7,9 +7,11 @@ import { isTauri } from '../state/tauri';
 interface Host { addr: string; kind: 'lan' | 'tailscale' }
 interface Grants { shortcuts: boolean; content: boolean }
 interface PhoneDevice { id: string; name: string; createdAt: number; lastSeenAt: number; connected: boolean; grants: Grants }
+type Networks = 'all' | 'lan' | 'tailscale';
 export interface PhoneStatus {
   enabled: boolean;
   port: number;
+  networks: Networks;
   running: boolean;
   error: string | null;
   hubName: string;
@@ -18,6 +20,12 @@ export interface PhoneStatus {
   pairing: boolean;
 }
 interface Pairing { link: string; svg: string; expiresAt: number }
+
+const NETWORKS: { id: Networks; label: string }[] = [
+  { id: 'all', label: 'Both' },
+  { id: 'lan', label: 'Home network' },
+  { id: 'tailscale', label: 'Tailscale' },
+];
 
 const MONO = "'JetBrains Mono', ui-monospace, monospace";
 
@@ -89,6 +97,10 @@ export function PhonePanel({ accent }: { accent: string }) {
     try { await call('phone_revoke', { id: d.id }); await refresh(); } catch (e) { setError(String(e)); }
   };
 
+  const setNetworks = async (networks: Networks) => {
+    setError(null);
+    try { setStatus(await call<PhoneStatus>('phone_set_networks', { networks })); setPairing(null); } catch (e) { setError(String(e)); }
+  };
   const setGrants = async (d: PhoneDevice, patch: Partial<Grants>) => {
     setError(null);
     try { await call('phone_set_grants', { id: d.id, grants: { ...d.grants, ...patch } }); await refresh(); } catch (e) { setError(String(e)); }
@@ -110,13 +122,34 @@ export function PhonePanel({ accent }: { accent: string }) {
         <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.55)', lineHeight: 1.5 }}>
           {status.running
             ? <>Listening on port <code style={{ fontFamily: MONO }}>{status.port}</code>
-              {lan.length > 0 && <> · Wi-Fi: <code style={{ fontFamily: MONO }}>{lan.map((h) => h.addr).join(', ')}</code></>}
+              {lan.length > 0 && status.networks !== 'tailscale' && <> · Wi-Fi: <code style={{ fontFamily: MONO }}>{lan.map((h) => h.addr).join(', ')}</code></>}
               <br />
-              {tailscale.length > 0
+              {status.networks === 'lan'
+                ? <>Phones can only connect at home, on the same network as this PC.</>
+                : tailscale.length > 0
                 ? <>Away from home: Tailscale <code style={{ fontFamily: MONO }}>{tailscale[0]!.addr}</code> is included, so a phone on your tailnet connects from anywhere.</>
                 : <>Away from home: install Tailscale on this PC and the phone, then pair again so the phone learns the Tailscale address.</>}
             </>
             : <span style={{ color: '#fca5a5' }}>{status.error ?? 'Not running'}</span>}
+        </div>
+      )}
+
+      {status.enabled && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <Row>
+            <span>Connect over</span>
+            <span style={{ display: 'flex', gap: 6 }}>
+              {NETWORKS.map((n) => (
+                <Btn key={n.id} accent={status.networks === n.id ? accent : undefined} label={n.label}
+                  onClick={() => { if (status.networks !== n.id) void setNetworks(n.id); }} />
+              ))}
+            </span>
+          </Row>
+          {status.networks !== 'tailscale' && (
+            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', lineHeight: 1.5 }}>
+              Any network this PC joins counts as its home network. If you take it to public Wi-Fi, choose Tailscale.
+            </div>
+          )}
         </div>
       )}
 

@@ -18,10 +18,10 @@
 //!   PC    → `result {id, ok, value|error}` · `event {event, payload}` · `pong`
 //! A frame that fails to open, or replays/reorders `n`, ends the connection.
 
-use super::{crypto, devices, Out};
+use super::{crypto, devices, gate, Out};
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::Query;
+use axum::extract::{DefaultBodyLimit, Query};
 use axum::http::{header, HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -29,8 +29,16 @@ use axum::{Json, Router};
 use futures_util::{SinkExt, Stream, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot, watch, Semaphore};
+
+/// Largest frame a phone may send, sealed and base64. Layouts and tile
+/// settings are far smaller; bridge.ts refuses to send more (MAX_FRAME).
+const MAX_FRAME: usize = 4 << 20;
+/// Requests one phone may have running, and running or waiting, at once.
+const MAX_RUNNING: usize = 32;
+const MAX_WAITING: usize = 256;
 
 /// The page the phone loads. Same policy shape as the desktop's
 /// tauri.conf.json CSP, minus Tauri's IPC origins, with the sandbox frame now
@@ -59,7 +67,9 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
         .route("/api/device", get(device_status))
         .route("/bridge", get(bridge))
         .route("/__vizsandbox/{*rest}", get(sandbox))
-        .fallback(get(asset));
+        .fallback(get(asset))
+        .layer(DefaultBodyLimit::max(4096)); // only /api/pair takes a body
+    let listener = gate::PhoneListener::new(listener, super::networks);
     let _ = axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = shutdown.await;
@@ -67,13 +77,10 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
         .await;
 }
 
+/// Anyone on the network can ask, so it says what this is and nothing about
+/// the PC: a paired phone already has the name, and `ready` carries the version.
 async fn info() -> Json<Value> {
-    Json(json!({
-        "app": "second-monitor-hub",
-        "protocol": 1,
-        "name": super::hub_name(),
-        "version": env!("CARGO_PKG_VERSION"),
-    }))
+    Json(json!({ "app": "second-monitor-hub", "protocol": 1 }))
 }
 
 /// Lets a phone whose bridge keeps failing tell "PC unreachable" apart from
@@ -113,7 +120,8 @@ async fn bridge(ws: WebSocketUpgrade, Query(q): Query<BridgeQ>) -> Response {
     let Some(key) = devices::key(super::app(), &q.device) else {
         return (StatusCode::UNAUTHORIZED, "This phone is not paired with this PC").into_response();
     };
-    ws.max_message_size(32 << 20)
+    ws.max_message_size(MAX_FRAME)
+        .max_frame_size(MAX_FRAME)
         .on_upgrade(move |socket| connection(socket, q.device, key))
 }
 
@@ -214,15 +222,26 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
         })))
         .await;
 
+    let running = Arc::new(Semaphore::new(MAX_RUNNING));
+    let waiting = Arc::new(Semaphore::new(MAX_WAITING));
     read_loop(&mut stream, &key, last_in, cancelled, &tx, |msg| {
         match msg.get("t").and_then(Value::as_str) {
             Some("invoke") => {
                 let id = msg.get("id").cloned().unwrap_or(Value::Null);
                 let cmd = msg.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
                 let args = msg.get("args").cloned().unwrap_or_else(|| json!({}));
+                let Ok(place) = waiting.clone().try_acquire_owned() else {
+                    let _ = tx.try_send(Out::Msg(json!({
+                        "t": "result", "id": id, "ok": false, "error": "Too many requests at once",
+                    })));
+                    return;
+                };
+                let running = running.clone();
                 let tx = tx.clone();
                 let device = device.clone();
                 tokio::spawn(async move {
+                    let _place = place;
+                    let _turn = running.acquire().await;
                     let out = match super::handle_invoke(conn_id, &device, &cmd, args).await {
                         Ok(value) => json!({ "t": "result", "id": id, "ok": true, "value": value }),
                         Err(error) => json!({ "t": "result", "id": id, "ok": false, "error": error }),

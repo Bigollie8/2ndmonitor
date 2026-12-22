@@ -124,6 +124,19 @@ test('a tampered or replayed frame drops the connection', async () => {
   b.stop();
 });
 
+test('a request too large for the PC is refused without dropping the link', async () => {
+  const pc = new FakePc();
+  const b = new Bridge({ url: 'x', key, connect: pc.connect, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  await assert.rejects(b.invoke('tweaks_save', { value: 'x'.repeat(4 * 1024 * 1024) }), (e) => e === 'That is too large to send to the PC');
+  const p = b.invoke('small', {});
+  const inv = pc.received.find((m) => m.cmd === 'small')!;
+  pc.push({ t: 'result', id: inv.id, ok: true, value: 1 });
+  assert.equal(await p, 1);
+  b.stop();
+});
+
 test('in-flight invokes reject when the link drops', async () => {
   const pc = new FakePc();
   const b = new Bridge({ url: 'x', key, connect: pc.connect, setTimer: () => 0, clearTimer: () => {} });
