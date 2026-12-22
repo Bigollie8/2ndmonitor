@@ -23,6 +23,7 @@ for (let i = 0; i < N; i++) {
 }
 
 let t = 0;
+let fade = 0;
 
 viz.on('frame', (f) => {
   const ctx = f.ctx;
@@ -34,16 +35,27 @@ viz.on('frame', (f) => {
   const accent = f.theme.accent;
   const accent2 = f.theme.accent2;
 
-  t += 0.04;
-  ctx.fillStyle = 'rgba(6,7,10,0.06)';
-  ctx.fillRect(0, 0, w, h);
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.04 * k;
+  // Fade in steps of about one reference frame. Smaller ones round to nothing
+  // in 8-bit colour and would leave the trails on screen for good.
+  fade += k;
+  if (fade > 0.9) {
+    ctx.fillStyle = `rgba(6,7,10,${1 - Math.pow(0.94, fade)})`;
+    ctx.fillRect(0, 0, w, h);
+    fade = 0;
+  }
+  // The dots add light, so more frames must each add less of it.
+  const light = Math.min(1, k);
   ctx.globalCompositeOperation = 'lighter';
   for (const p of parts) {
     const angle = noise(p.x * 5, p.y * 5, t) * Math.PI * 2;
     const speed = 0.003 + bass * 0.012;
-    p.x += Math.cos(angle) * speed;
-    p.y += Math.sin(angle) * speed;
-    p.age += 1;
+    p.x += Math.cos(angle) * speed * k;
+    p.y += Math.sin(angle) * speed * k;
+    p.age += k;
     if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1 || p.age > 200) {
       p.x = Math.random();
       p.y = Math.random();
@@ -52,7 +64,7 @@ viz.on('frame', (f) => {
     }
     const c = p.hue > 0.5 ? accent : accent2;
     const a = Math.min(1, (1 - Math.abs(p.age - 100) / 100));
-    ctx.fillStyle = c + hex2(a * 200);
+    ctx.fillStyle = c + hex2(a * 200 * light);
     const size = 2 + bass * 4;
     ctx.beginPath();
     ctx.arc(p.x * w, p.y * h, size, 0, Math.PI * 2);

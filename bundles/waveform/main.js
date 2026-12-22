@@ -48,7 +48,10 @@ viz.on('frame', (f) => {
   const level = f.level;
   const bins = viz.bins(SRC_N);
 
-  t += 0.05;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.05 * k;
   ctx.clearRect(0, 0, w, h);
 
   const pts = new Array(POINTS);

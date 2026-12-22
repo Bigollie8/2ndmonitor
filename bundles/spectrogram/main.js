@@ -22,6 +22,7 @@ function hexToRgb(hex) {
 }
 
 const N = 64;
+let scroll = 0; // pixels owed
 
 viz.on('frame', (f) => {
   const ctx = f.ctx;
@@ -35,8 +36,13 @@ viz.on('frame', (f) => {
   const a1 = hexToRgb(accent);
   const a2 = hexToRgb(accent2);
 
-  // Scroll left
-  const img = ctx.getImageData(2, 0, w - 2, h);
+  // Scroll left, two pixels per 1/60 s whatever the frame rate
+  scroll += 2 * f.dt * 60;
+  const step = Math.round(scroll);
+  if (step < 1) return;
+  scroll -= step;
+  if (w <= step) return;
+  const img = ctx.getImageData(step, 0, w - step, h);
   ctx.putImageData(img, 0, 0);
   // Draw new column on right
   const colH = h / N;
@@ -58,6 +64,6 @@ viz.on('frame', (f) => {
       b = Math.round(a1.b * (1 - k) + a2.b * k * 1.2);
     }
     ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-    ctx.fillRect(w - 2, h - (i + 1) * colH, 2, colH + 1);
+    ctx.fillRect(w - step, h - (i + 1) * colH, step, colH + 1);
   }
 });

@@ -51,11 +51,14 @@ viz.on('frame', (f) => {
   const accent = f.theme.accent;
   const bins = viz.bins(128);
 
-  t += 0.06;
-  ctx.fillStyle = 'rgba(2, 8, 4, 0.18)';
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.06 * k;
+  ctx.fillStyle = `rgba(2, 8, 4, ${1 - Math.pow(0.82, k)})`;
   ctx.fillRect(0, 0, w, h);
   // Grid
-  ctx.strokeStyle = 'rgba(120, 220, 140, 0.06)';
+  ctx.strokeStyle = `rgba(120, 220, 140, ${1 - Math.pow(0.94, k)})`;
   ctx.lineWidth = 1;
   for (let x = 0; x < w; x += w / 20) {
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();

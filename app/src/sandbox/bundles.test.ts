@@ -152,7 +152,7 @@ function frame(opts: {
  *  `tagName`), so the SVG namespace argument is simply discarded, matching
  *  how little this harness asserts about tag correctness for `createElement`
  *  either. */
-function loadBundle(id: string) {
+function loadBundle(id: string, spectrum = frame().spectrum) {
   const code = readFileSync(join(BUNDLES, id, 'main.js'), 'utf8');
   const cbs: ((f: unknown) => void)[] = [];
   const { ctx: canvasCtx } = fakeCtx();
@@ -162,7 +162,6 @@ function loadBundle(id: string) {
   // which a bundle can read from its module body (before the first frame)
   // when it's still null; resampleBins' null-source guard covers that case,
   // not this harness (this harness always has a spectrum available).
-  const spectrum = frame().spectrum;
   const viz = Object.freeze({
     canvas: { width: 800, height: 600, getContext: () => canvasCtx },
     root,
@@ -345,6 +344,86 @@ for (const id of ids) {
     }
   });
 }
+
+// ── Same speed at every frame rate ──────────────────────────────────────────
+// A bundle that steps by a constant per frame runs at half speed in Battery and
+// at double speed on a 120 Hz screen. Play the same two seconds at both rates
+// and compare every number in the last picture.
+
+/** Numbers passed to draw calls (all, or one kind) in the last frame of
+ *  `seconds` at `fps`. */
+function playAt(id: string, fps: number, seconds: number, only?: string): number[] {
+  const random = Math.random;
+  let seed = 1;
+  Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  try {
+    const spectrum = new Float32Array(64).fill(0.9);
+    const { cbs } = loadBundle(id, spectrum);
+    let numbers: number[] = [];
+    const grad = { addColorStop() {} };
+    const target: Record<string, unknown> = { measureText: () => ({ width: 10 }), getImageData: () => ({}) };
+    const ctx = new Proxy(target, {
+      get(t, prop: string) {
+        if (prop in t) return t[prop];
+        return (...args: unknown[]) => {
+          if (!only || only === prop) numbers.push(...args.filter((a): a is number => typeof a === 'number'));
+          return prop.startsWith('create') ? grad : undefined;
+        };
+      },
+      set(t, prop: string, value) {
+        // A twinkle is only visible in the alpha of a white.
+        const alpha = typeof value === 'string' ? /^rgba\(255,.*,\s*([\d.]+)\)$/.exec(value) : null;
+        if (alpha) numbers.push(Number(alpha[1]));
+        t[prop] = value;
+        return true;
+      },
+    });
+    const total = Math.round(fps * seconds);
+    for (let i = 0; i < total; i++) {
+      numbers = [];
+      const f = { ...frame(), onset: i === 0 ? { kick: 0.5, snare: 0.5, hat: 0.5 } : { kick: 0.1, snare: 0.1, hat: 0.1 }, dt: 1 / fps, ctx };
+      for (const cb of cbs) cb(f);
+      spectrum.fill(0.3); // loud first frame, so a peak marker has somewhere to fall from
+    }
+    return numbers;
+  } finally {
+    Math.random = random;
+  }
+}
+
+/** Share of the numbers that must agree: less where the picture is partly random
+ *  (a respawned particle is somewhere else by definition). `only` picks the one
+ *  call that draws the particles where the number of other calls varies. */
+const SAME_SPEED: Record<string, [share: number, only?: string]> = {
+  bars: [1], aurora: [1], scope: [1], waveform: [1], radial: [1], cassette: [1], city: [1],
+  hud: [1], orbital: [1], strings: [0.95], liquid: [0.9],
+  constellation: [0.95, 'arc'], starfield: [0.6, 'fillRect'], perlin: [0.85, 'arc'],
+};
+for (const [id, [share, only]] of Object.entries(SAME_SPEED)) {
+  test(`bundle ${id}: moves at the same speed at 30 and 120 fps`, () => {
+    const seconds = share < 0.9 ? 0.2 : 2; // before most particles respawn
+    const slow = playAt(id, 30, seconds, only);
+    const fast = playAt(id, 120, seconds, only);
+    assert.equal(slow.length > 0, true);
+    const n = Math.min(slow.length, fast.length);
+    let agree = 0;
+    for (let i = 0; i < n; i++) {
+      // Pixels may be a few off; angles, sizes and alphas may not.
+      if (Math.abs(slow[i]! - fast[i]!) < (Math.abs(slow[i]!) > 20 ? 6 : 0.08)) agree++;
+    }
+    assert.ok(agree / Math.max(slow.length, fast.length) >= share, `only ${Math.round((agree / n) * 100)}% of the picture agrees`);
+  });
+}
+
+test('bundle spectrogram: scrolls the same distance at 30, 60 and 144 fps', () => {
+  for (const fps of [30, 60, 144]) {
+    const { cbs } = loadBundle('spectrogram');
+    let moved = 0;
+    const ctx = { getImageData: (x: number) => { moved += x; }, putImageData() {}, fillRect() {}, fillStyle: '' };
+    for (let i = 0; i < fps * 2; i++) for (const cb of cbs) cb({ ...frame(), dt: 1 / fps, ctx });
+    assert.ok(Math.abs(moved - 240) <= 2, `${fps} fps scrolled ${moved}px in two seconds`);
+  }
+});
 
 // ── Catalog taxonomy (0.9.11) ───────────────────────────────────────────────
 // The gallery groups by category via bundles/metadata.json compiled into the

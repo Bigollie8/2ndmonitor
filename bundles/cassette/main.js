@@ -86,7 +86,10 @@ viz.on('frame', (f) => {
   const accent = f.theme.accent;
   const accent2 = f.theme.accent2;
   const bins = viz.bins(64);
-  reel += 0.04 + bass * 0.08;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  reel += (0.04 + bass * 0.08) * k;
 
   // Background — wood grain
   const bgGrad = ctx.createLinearGradient(0, 0, 0, h);

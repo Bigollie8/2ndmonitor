@@ -28,7 +28,10 @@ viz.on('frame', (f) => {
   const accent = f.theme.accent;
   const accent2 = f.theme.accent2;
 
-  t += 0.04;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.04 * k;
   // Background
   const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
   bgGrad.addColorStop(0, '#020308');
@@ -38,10 +41,10 @@ viz.on('frame', (f) => {
 
   // Update blobs
   for (const b of blobs) {
-    b.x += b.vx + Math.sin(t * 0.3 + b.r) * 0.0008;
-    b.y += b.vy + Math.cos(t * 0.4 + b.r) * 0.0008;
-    if (b.x < 0 || b.x > 1) b.vx *= -1;
-    if (b.y < 0 || b.y > 1) b.vy *= -1;
+    b.x += (b.vx + Math.sin(t * 0.3 + b.r) * 0.0008) * k;
+    b.y += (b.vy + Math.cos(t * 0.4 + b.r) * 0.0008) * k;
+    if (b.x < 0) b.vx = Math.abs(b.vx); else if (b.x > 1) b.vx = -Math.abs(b.vx);
+    if (b.y < 0) b.vy = Math.abs(b.vy); else if (b.y > 1) b.vy = -Math.abs(b.vy);
   }
 
   // Render with cumulative gradients (fake metaballs)

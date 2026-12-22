@@ -65,6 +65,8 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 
 `track` and `playback` are both `null` when nothing is playing.
 
+The frame rate depends on the display and the performance mode, so multiply anything that moves by `dt`. `const k = dt * 60` is 1 at 60 fps: use `position += speed * k` and `value *= Math.pow(decay, k)`.
+
 API v1 is frozen — future fields will be added, never changed or removed.
 
 ### Sharp drawing on scaled displays

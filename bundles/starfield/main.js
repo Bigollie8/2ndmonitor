@@ -29,7 +29,10 @@ viz.on('frame', (f) => {
   const accent2 = f.theme.accent2;
 
   // Trail
-  ctx.fillStyle = `rgba(6,7,10,${0.18 + kick * 0.2})`;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  ctx.fillStyle = `rgba(6,7,10,${1 - Math.pow(0.82 - kick * 0.2, k)})`;
   ctx.fillRect(0, 0, w, h);
 
   // Kick flash
@@ -43,7 +46,7 @@ viz.on('frame', (f) => {
 
   const speed = 0.005 + bass * 0.04;
   for (const s of stars) {
-    s.z -= speed;
+    s.z -= speed * k;
     if (s.z <= 0) {
       s.x = (Math.random() - 0.5) * 2;
       s.y = (Math.random() - 0.5) * 2;
