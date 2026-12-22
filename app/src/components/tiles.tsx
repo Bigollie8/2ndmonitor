@@ -1,7 +1,7 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
 import { getVizMaxFps } from './viz';
-import React, { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
 import type { Density, Track } from '../types';
 import type { Todo } from '../types';
@@ -316,13 +316,18 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
  *  footer variant — "music controller should always be visible on tabs".
  *  GSMTC-backed, so it works for every media source the tile supports, not
  *  just Spotify. */
-function MediaTransportRow({ playback, compact }: { playback?: Playback | null; compact?: boolean }) {
-  const side = compact ? 26 : 32;
-  const main = compact ? 32 : 44;
+function MediaTransportRow({ playback, compact, bare }: {
+  playback?: Playback | null;
+  compact?: boolean;
+  /** Inline in the sideways player: full-size play button, no row padding. */
+  bare?: boolean;
+}) {
+  const side = compact || bare ? 26 : 32;
+  const main = compact ? 32 : bare ? 40 : 44;
   return (
     <div style={{
-      display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'center',
-      padding: compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
+      display: 'flex', alignItems: 'center', gap: bare ? 6 : 12, justifyContent: 'center',
+      padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
       <button title="Previous" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
@@ -336,21 +341,44 @@ function MediaTransportRow({ playback, compact }: { playback?: Playback | null; 
   );
 }
 
+/** Live size of an element, for layouts that depend on the room they get. */
+function useElementSize() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setSize((prev) =>
+      prev.w === el.clientWidth && prev.h === el.clientHeight ? prev : { w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size] as const;
+}
+
+/** Below this body height the stacked player squeezes its artwork to a sliver
+ *  and pushes the play button out of view, so it turns sideways instead. */
+const PLAYER_STACKED_MIN_H = 260;
+
 function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef }: {
   accent: string; accent2: string; track: Track | null;
   playback?: Playback | null;
   sourceKind: MediaSourceKind;
   spectrumRef?: MutableRefObject<SpectrumState>;
 }) {
+  const [bodyRef, body] = useElementSize();
   const position = useLivePosition(playback ?? null);
   const duration = playback?.duration ?? 0;
   const havePlayback = !!playback && duration > 0;
   const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
   const positionLabel = havePlayback ? formatMMSS(position) : '—';
   const durationLabel = havePlayback ? formatMMSS(duration) : '—';
+  const fill: React.CSSProperties = { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' };
   if (!track) {
     return (
-      <>
+      <div ref={bodyRef} style={fill}>
         <div style={{
           flex: 1, minHeight: 0, overflow: 'hidden', padding: '8px 18px', textAlign: 'center',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4,
@@ -359,12 +387,29 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
           <div style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
           Start a song in any app and it shows up here.
         </div>
-        <MediaTransportRow playback={playback} />
-      </>
+        <MediaTransportRow playback={playback} compact={body.h > 0 && body.h < 120} />
+      </div>
     );
   }
+  const sideways = body.h > 0 && body.h < PLAYER_STACKED_MIN_H;
   return (
-    <>
+    <div ref={bodyRef} style={fill}>
+      {sideways && (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px 14px 0' }}>
+          {body.w >= 320 && (
+            <div style={{
+              width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0,
+              background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
+            }} />
+          )}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+          </div>
+          <MediaTransportRow playback={playback} bare />
+        </div>
+      )}
+      {!sideways && <>
       {/* Big album art */}
       <div style={{
         flex: '1 1 auto',
@@ -392,6 +437,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
           <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
         )}
       </div>
+      </>}
       {/* Progress + time */}
       <div style={{ padding: '10px 14px 6px', flexShrink: 0 }}>
         <div style={{ height: 3, background: 'rgba(255,255,255,0.1)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
@@ -413,14 +459,14 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
         </div>
       </div>
       {/* Controls */}
-      <MediaTransportRow playback={playback} />
+      {!sideways && <MediaTransportRow playback={playback} />}
       {/* Spotify Web API volume — only meaningful when Spotify is the source.
        *  For Apple Music / browser playback / etc. the user adjusts volume
        *  through the system mixer (or the audio mixer tile). */}
-      {sourceKind === 'spotify' && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
+      {sourceKind === 'spotify' && (!sideways || body.h >= 150) && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
       {/* Mini reactive visualizer */}
-      {spectrumRef && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
-    </>
+      {spectrumRef && (!sideways || body.h >= 190) && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+    </div>
   );
 }
 
