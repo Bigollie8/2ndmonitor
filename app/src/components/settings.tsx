@@ -16,7 +16,10 @@ import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
 import { useVizStyles } from './useVizStyles';
 import { type Bookmark } from './browser-player';
-import { isTauri } from '../state/tauri';
+import { isTauri, useDiscord, useSpotify } from '../state/tauri';
+import { useSecret } from '../state/secrets';
+import { getStoredUrl } from '../state/homeAssistant';
+import { searchSettings } from '../state/settingsSearch';
 import { IS_MAC } from '../state/platform';
 import {
   LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
@@ -133,8 +136,8 @@ export function useAutostart(): [boolean | null, (next: boolean) => void] {
 
 // ---------------------------------------------------------------------------
 // Row + pane model. Every setting is ONE row: label + hint left, control
-// right (or below when `stacked`). Search filters rows across all panes by
-// substring on label + hint.
+// right (or below when `stacked`). Search ranks rows across all panes — see
+// state/settingsSearch.ts, which also needs keywords for every new row.
 // ---------------------------------------------------------------------------
 
 interface RowDef {
@@ -156,6 +159,7 @@ interface PaneDef {
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
   onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onClose, initialPane = 'visualizer',
+  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
@@ -181,6 +185,12 @@ export function SettingsWindow({
   onClose: () => void;
   /** The category to open on. */
   initialPane?: string;
+  /** Closes Settings and searches the library for this text. */
+  onSearchLibrary: (query: string) => void;
+  /** Closes Settings and makes sure this tile is on screen. */
+  onSetUpTile: (type: 'spotify' | 'discord' | 'homeAssistant') => void;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
 }) {
   const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
@@ -389,6 +399,11 @@ export function SettingsWindow({
           control: <Toggle checked={v.autoHideTopBar} onChange={(c) => set('autoHideTopBar', c)} accent={accent} />,
         },
         {
+          id: 'appearance-fullscreen', label: 'Fullscreen',
+          hint: 'Fill this monitor, taskbar included — F11 does the same from anywhere',
+          control: <Toggle checked={fullscreen} onChange={onToggleFullscreen} accent={accent} />,
+        },
+        {
           id: 'appearance-streamer', label: 'Streamer mode',
           hint: "Hides maps and location details so screenshares can't reveal where you are",
           control: <Toggle checked={v.streamerMode} onChange={(c) => set('streamerMode', c)} accent={accent} />,
@@ -427,6 +442,26 @@ export function SettingsWindow({
           id: 'marketplace-server', label: 'Server & signing key', stacked: true,
           hint: 'The app ships pointed at the official marketplace. To use your own server, enter its URL and the signing public key it prints on startup — the app verifies the index signature and every bundle’s checksum before installing.',
           control: <MarketplaceServerEditor accent={accent} />,
+        },
+      ],
+    },
+    {
+      id: 'accounts', icon: '⚿', title: 'Accounts',
+      rows: [
+        {
+          id: 'account-spotify', label: 'Spotify',
+          hint: 'Shows your queue and lets you pick songs. Connect it in the Now playing tile, under Up next',
+          control: <SpotifyAccount onOpen={() => onSetUpTile('spotify')} accent={accent} />,
+        },
+        {
+          id: 'account-discord', label: 'Discord',
+          hint: 'Voice channel and server list. Connect it in the Discord tile',
+          control: <DiscordAccount onOpen={() => onSetUpTile('discord')} accent={accent} />,
+        },
+        {
+          id: 'account-homeassistant', label: 'Home Assistant',
+          hint: 'Lights, switches and scenes. Connect it in the Smart home tile',
+          control: <HomeAssistantAccount onOpen={() => onSetUpTile('homeAssistant')} accent={accent} />,
         },
       ],
     },
@@ -632,14 +667,8 @@ export function SettingsWindow({
   ];
   const panes = isPhone ? phonePanes(allPanes) : allPanes;
 
-  const q = query.trim().toLowerCase();
-  const searching = q.length > 0;
-  const matches = (row: RowDef) => `${row.label} ${row.hint ?? ''}`.toLowerCase().includes(q);
-  const filtered = searching
-    ? panes
-        .map((p) => ({ pane: p, rows: p.rows.filter(matches) }))
-        .filter((g) => g.rows.length > 0)
-    : [];
+  const searching = query.trim().length > 0;
+  const filtered = searchSettings<RowDef, PaneDef>(panes, query);
   const current = panes.find((p) => p.id === activePane) ?? panes[0]!;
 
   return (
@@ -740,7 +769,8 @@ export function SettingsWindow({
             {searching ? (
               filtered.length === 0 ? (
                 <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)', padding: '20px 0' }}>
-                  No settings match "{query.trim()}"
+                  <div style={{ marginBottom: 12 }}>No settings match "{query.trim()}"</div>
+                  <SettingsButton label={`Search tiles and visualizers for “${query.trim()}” →`} onClick={() => onSearchLibrary(query.trim())} accent={accent} />
                 </div>
               ) : (
                 filtered.map((g, gi) => (
@@ -779,6 +809,7 @@ const PERF_MODE_HINTS: Record<PerfMode, string> = {
  *  audio/weather state) — on the phone they would either do nothing or change
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
 const PC_ONLY_ROWS = new Set([
+  'appearance-fullscreen', 'account-spotify', 'account-discord', 'account-homeassistant',
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'phone-companion',
@@ -788,6 +819,33 @@ export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[
   return panes
     .map((p) => ({ ...p, rows: p.rows.filter((r) => !PC_ONLY_ROWS.has(r.id)) }))
     .filter((p) => p.rows.length > 0);
+}
+
+/** One account's state, with the way to the tile that holds its sign-in. */
+function AccountControl({ connected, onOpen, accent }: { connected: boolean; onOpen: () => void; accent: string }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <span style={{ fontSize: 10.5, fontFamily: MONO, color: connected ? '#22c55e' : 'rgba(255,255,255,0.4)' }}>
+        {connected ? 'Connected' : 'Not connected'}
+      </span>
+      <SettingsButton label={connected ? 'Show tile' : 'Set up'} onClick={onOpen} accent={accent} />
+    </div>
+  );
+}
+
+function SpotifyAccount(props: { onOpen: () => void; accent: string }) {
+  const { state } = useSpotify();
+  return <AccountControl connected={state.connected && !state.needs_reauth} {...props} />;
+}
+
+function DiscordAccount(props: { onOpen: () => void; accent: string }) {
+  const { state } = useDiscord();
+  return <AccountControl connected={state.connected} {...props} />;
+}
+
+function HomeAssistantAccount(props: { onOpen: () => void; accent: string }) {
+  const { value: token } = useSecret('ha_token', { legacyLocalStorageKey: '2mh.ha.token' });
+  return <AccountControl connected={!!token && !!getStoredUrl()} {...props} />;
 }
 
 function PaneHeading({ icon, title }: { icon: string; title: string }) {

@@ -40,7 +40,7 @@ const SECTIONS: { id: LibrarySection; label: string }[] = [
  *  served both. Discovery lives in the Store now; this surface only manages. */
 export function LibraryView({
   accent, catalogRemoved, setCatalogRemoved,
-  onRemoveTileInstances, placedIn, onAddTileInstance, onVisualizerRemoved, onClose, initialSection,
+  onRemoveTileInstances, placedIn, onAddTileInstance, onVisualizerRemoved, onClose, initialSection, initialQuery = '',
 }: {
   accent: string;
   catalogRemoved: string[];
@@ -52,6 +52,7 @@ export function LibraryView({
   onVisualizerRemoved: (key: string) => void;
   onClose: () => void;
   initialSection?: LibrarySection;
+  initialQuery?: string;
 }) {
   const data = useCatalogData({ catalogRemoved });
   const mutations = useContentMutations({
@@ -83,7 +84,7 @@ export function LibraryView({
   // (Installed / Updates / Needs setup / Removed) do not narrow it. Reuses the
   // same scored search and the same kind facets the Store uses, so ranking is
   // identical in both places.
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [kind, setKind] = useState<CatalogKind>('all');
 
   const rows = useMemo(() => {

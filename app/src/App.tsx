@@ -616,6 +616,9 @@ export default function App() {
   const [settingsPane, setSettingsPane] = useState<string | undefined>(undefined);
   useEffect(() => { if (!showSettings) setSettingsPane(undefined); }, [showSettings]);
   const [showContentLibrary, setShowContentLibrary] = useState(false);
+  // Text a Settings search handed over to the library. Cleared on close.
+  const [librarySearch, setLibrarySearch] = useState('');
+  useEffect(() => { if (!showContentLibrary) setLibrarySearch(''); }, [showContentLibrary]);
   // Market v2's full-bleed store. Deliberately one boolean beside the Content
   // Library's — the store is a sibling surface, not a mode of that modal.
   const [showMarket, setShowMarket] = useState(false);
@@ -2238,6 +2241,7 @@ export default function App() {
             onAddTileInstance={addTileInstance}
             onVisualizerRemoved={onVisualizerRemoved}
             onClose={() => setShowContentLibrary(false)}
+            initialQuery={librarySearch}
           />
         )}
         {showMarket && (
@@ -2387,6 +2391,10 @@ export default function App() {
           }}
           onClose={() => setShowSettings(false)}
           initialPane={settingsPane}
+          onSearchLibrary={(query) => { setShowSettings(false); setLibrarySearch(query); setShowContentLibrary(true); }}
+          onSetUpTile={(type) => { setShowSettings(false); addTileByType(type); }}
+          fullscreen={isFullscreen}
+          onToggleFullscreen={() => void toggleFullscreen()}
         />
       )}
 
