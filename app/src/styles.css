@@ -10,6 +10,35 @@
   --text-muted: rgba(255, 255, 255, 0.56);
   --text-disabled: rgba(255, 255, 255, 0.38);
 }
+/* Motion. The rules and the script side are in state/motion.ts, whose test keeps
+   these values in step. --motion-scale is the surface theme's pace. */
+:root {
+  --dur-press: calc(90ms * var(--motion-scale, 1));
+  --dur-fast: calc(140ms * var(--motion-scale, 1));
+  --dur-base: calc(220ms * var(--motion-scale, 1));
+  --dur-slow: calc(360ms * var(--motion-scale, 1));
+  --dur-track: calc(500ms * var(--motion-scale, 1));
+  --dur-ambient: calc(1200ms * var(--motion-scale, 1));
+  --ease-out: cubic-bezier(.2,0,0,1);
+  --ease-in: cubic-bezier(.4,0,1,1);
+  --ease-standard: cubic-bezier(.4,0,.2,1);
+}
+/* Settings, Appearance, Motion (or the system's own switch): nothing travels
+   and nothing loops, but a colour or a fade may still change gently. */
+html[data-motion='reduced'] *,
+html[data-motion='reduced'] *::before,
+html[data-motion='reduced'] *::after {
+  animation: none !important;
+  scroll-behavior: auto !important;
+  transition-property: opacity, color, background-color, border-color, outline-color, box-shadow, --fill-a, --fill-b !important;
+}
+/* Closed to the tray or minimized: no loop runs for nobody. */
+html[data-app-hidden] *,
+html[data-app-hidden] *::before,
+html[data-app-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
 /* Liquid glass lets the desktop through, so the floor has to be higher. */
 html[data-glass='1'] {
   --text-muted: rgba(255, 255, 255, 0.7);
@@ -43,6 +72,69 @@ html[data-glass='1'] body {
 
 button {
   font-family: inherit;
+}
+
+/* Accent-coloured bars. The accent follows the song, and a gradient can only
+   change gently through registered colours. Not inherited, so a change restyles
+   the bar alone and not the page. */
+@property --fill-a { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@property --fill-b { syntax: '<color>'; inherits: false; initial-value: transparent; }
+.accent-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--fill-a), var(--fill-b));
+  transition: --fill-a var(--dur-track), --fill-b var(--dur-track);
+}
+
+/* Every button answers the pointer: a wash over whatever it is filled with,
+   and dims when pressed (it never shrinks: a press on the edge would release
+   outside and lose the click). :where() keeps this below any other rule, and
+   an inset shadow because inline styles own the background. A light button sets
+   --hover-wash to something dark. */
+:where(button) {
+  transition: box-shadow var(--dur-fast), filter var(--dur-press) var(--ease-out), scale var(--dur-press) var(--ease-out);
+}
+@media (hover: hover) {
+  :where(button:hover:not(:disabled)) { box-shadow: inset 0 0 0 100vmax var(--hover-wash, rgba(255, 255, 255, .08)); }
+  /* Cards that open or apply something lift a little. */
+  .ui-card:hover { translate: 0 -2px; }
+}
+:where(button:active:not(:disabled)) { filter: brightness(.8); }
+.ui-card { transition: translate var(--dur-fast) var(--ease-out), border-color var(--dur-fast), background-color var(--dur-fast); }
+/* A whole card giving 4% would lurch. */
+.ui-card:active, .focus-cover:active { scale: .99; }
+/* Pressing something inside a card is not pressing the card. */
+.ui-card:has(button:active) { scale: none; }
+
+/* Keyboard focus. White with a dark halo so it reads on dark tiles and over a
+   bright visualizer alike. An inline `outline: 'none'` beats this rule, so
+   don't write one; a control flush with a clipped edge sets a negative
+   `outlineOffset` inline instead. */
+:focus-visible {
+  outline: 2px solid var(--focus, #fff);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.6);
+}
+input:focus-visible, textarea:focus-visible, select:focus-visible {
+  outline-offset: 0;
+}
+/* A dialog's panel holds focus only until the first Tab; no ring round it. */
+[data-modal-panel]:focus { outline: none; box-shadow: none; }
+/* Borderless input: the ring goes round its row. */
+.focus-row:focus-within {
+  outline: 2px solid var(--focus, #fff);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.focus-row input:focus-visible { box-shadow: none; }
+/* A control filled by positioned artwork, which would paint over an outline. */
+.focus-cover { position: relative; }
+.focus-cover:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px solid var(--focus, #fff);
 }
 
 /* Edit mode: pointer events over an iframe go to its document, never ours, so
@@ -83,3 +175,15 @@ button {
 
 /* Lyrics tile: a new song's lines ease in (components/tiles.tsx). */
 @keyframes lyrics-in { from { opacity: 0 } to { opacity: 1 } }
+/* One line of the visualizer's lyrics overlay. */
+@keyframes lyrics-line-in { from { opacity: 0; transform: translateY(-6px) } to { opacity: 1; transform: none } }
+/* Entrances for things that are not dialogs (those are ModalPanel's). The
+   "translate" and "scale" properties leave an inline transform alone. */
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes toast-in { from { opacity: 0; translate: 0 8px } to { opacity: 1; translate: 0 0 } }
+@keyframes menu-in { from { opacity: 0; scale: .94 } to { opacity: 1; scale: 1 } }
+@keyframes step-next { from { opacity: 0; translate: 32px 0 } to { opacity: 1; translate: 0 0 } }
+@keyframes step-back { from { opacity: 0; translate: -32px 0 } to { opacity: 1; translate: 0 0 } }
+/* Loading skeletons, and a status dot that wants attention. */
+@keyframes pulse-soft { 0%, 100% { opacity: 1 } 50% { opacity: .5 } }
+@keyframes pulse-deep { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }

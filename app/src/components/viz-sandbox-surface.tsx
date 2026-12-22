@@ -4,6 +4,8 @@ import { useWaveformRef } from '../state/waveform';
 import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
+import { prefersReducedMotion } from '../state/motion';
+import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
@@ -84,7 +86,7 @@ export type ScriptError = { message: string; line: number | null } | null;
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
   paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
-  localSource, onData, dataSenderRef,
+  localSource, onData, dataSenderRef, onFirstPaint, retired,
 }: VizProps & {
   bundleId: string | null;
   // Deliberately no `chrome` flag: this component renders only the iframe
@@ -142,9 +144,10 @@ export function SandboxVizSurface({
     const host = hostRef.current;
     if (!host) return;
     const measure = (e?: unknown) => {
-      const rect = host.getBoundingClientRect();
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
+      // Layout size, not getBoundingClientRect: that includes the transform of
+      // a tile gliding to a new place, and nothing would re-measure at the end.
+      const width = host.clientWidth;
+      const height = host.clientHeight;
       // App fires a window resize when the render resolution changes, so that
       // one counts even at the same size.
       if (width === sizeRef.current.width && height === sizeRef.current.height
@@ -176,8 +179,15 @@ export function SandboxVizSurface({
   const [scriptError, setScriptErrorState] = useState<ScriptError>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onFirstPaintRef = useRef(onFirstPaint);
+  onFirstPaintRef.current = onFirstPaint;
+  const retiredRef = useRef(retired);
+  retiredRef.current = retired;
+  /** A replaced surface only has to look alive for the length of a fade. */
+  const fpsLimit = retired ? Math.min(maxFps || 30, 30) : maxFps;
   const setScriptError = useCallback((e: ScriptError) => {
     setScriptErrorState(e);
+    if (e) onFirstPaintRef.current?.(); // the message is what there is to see
     onErrorRef.current?.(e);
   }, []);
   const onDataRef = useRef(onData);
@@ -488,7 +498,10 @@ export function SandboxVizSurface({
         const delay = restartDelay(lossesRef.current, performance.now());
         if (delay === null) setContextDead(true);
         else restartTimerRef.current = window.setTimeout(restartFrame, delay);
+      } else if (msg?.type === 'painted') {
+        onFirstPaintRef.current?.();
       } else if (msg?.type === 'settings:set' && bundleId) {
+        if (retiredRef.current) return;
         try {
           const cur = JSON.parse(localStorage.getItem(settingsKey(bundleId)) ?? '{}');
           cur[msg.key] = msg.value;
@@ -506,6 +519,7 @@ export function SandboxVizSurface({
   // Frame pump.
   useEffect(() => {
     const reader = makeSpectrumReader(64, spectrumRef, sensitivity, smoothing, autoGain);
+    const calmWave = createCalmWave();
     let last = performance.now();
     const paceState: PaceState = { nextDue: 0 };
     // Returns false to park the loop. Woken by sendInit, a pause change, a
@@ -517,25 +531,30 @@ export function SandboxVizSurface({
       const now = performance.now();
       // Per-instance reduced budget (e.g. card previews), on top of — not
       // instead of — the global cap `gate.shouldDraw()` already applied.
-      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return true;
+      if (fpsLimit && !paceFrame(now, paceState, 1000 / fpsLimit)) return true;
       const dtMs = now - last;
       last = now;
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
       // onset decays are wall-clock-true since 0.8.7 (see read()'s doc).
       reader.read(clampDt(dtMs));
+      const { mono, left, right, stereoLive } = waveRef.current;
+      const calm = isVizCalm();
+      const waveGain = calm ? calmWave.step(mono, clampDt(dtMs)) : 1;
+      const wave = (w: Uint8Array, slot: number) => (calm ? calmWave.apply(w, slot) : w);
       const msg = buildFrameMessage({
         spectrum: reader.out,
-        waveform: waveRef.current.mono,
-        waveformL: waveRef.current.stereoLive ? waveRef.current.left : undefined,
-        waveformR: waveRef.current.stereoLive ? waveRef.current.right : undefined,
+        waveform: wave(mono, 0),
+        waveformL: stereoLive ? wave(left, 1) : undefined,
+        waveformR: stereoLive ? wave(right, 2) : undefined,
         bands: reader.bands,
         onset: reader.onset,
-        level: spectrumRef?.current.level ?? 0,
+        level: (spectrumRef?.current.level ?? 0) * waveGain,
         dtMs,
         ...resolutionRef.current(),
         theme: themeRef.current,
         track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
         playback: toVizPlayback(playbackRef.current, now),
+        reducedMotion: prefersReducedMotion() || calm,
       });
       win.postMessage(msg, '*');
       return true;
@@ -546,7 +565,7 @@ export function SandboxVizSurface({
     // bundleId is a dep so `gate` (whose perf-debug label is derived from it)
     // is re-captured by this closure on every bundle switch, not just at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
+  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, fpsLimit]);
 
   useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
   // Recolour a held picture when the theme changes under it.

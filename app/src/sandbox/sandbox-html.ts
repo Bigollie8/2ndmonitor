@@ -166,6 +166,7 @@ var canvas = document.getElementById('c');
 var root = document.getElementById('root');
 var ctx2d = null;
 var userGotContext = false;
+var painted = false;
 var lastSpectrum = null;
 // Spotify beat/bar/section grid (0.9.10). Sent once per track via
 // { type: 'sync' } - NOT per frame (it is kilobytes) - and handed to every
@@ -281,6 +282,7 @@ window.addEventListener('message', function (ev) {
     }
   } else if (msg.type === 'init') {
     stopReadyPings();
+    painted = false;
     frameCbs = [];
     dataCbs = [];
     settingsCache = msg.settings || {};
@@ -327,10 +329,13 @@ window.addEventListener('message', function (ev) {
       track: msg.track,
       playback: msg.playback || null,
       sync: lastSync,
+      reducedMotion: msg.reducedMotion === true,
     };
     for (var i = 0; i < frameCbs.length; i++) {
       try { frameCbs[i](payload); } catch (e) { reportError(e); }
     }
+    // Once per init: the host may be waiting to fade this frame in.
+    if (!painted) { painted = true; parent.postMessage({ type: 'painted' }, '*'); }
   } else if (msg.type === 'sync') {
     lastSync = msg.grid || null;
   } else if (msg.type === 'data') {

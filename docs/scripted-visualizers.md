@@ -62,10 +62,15 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 | `theme` | `{ accent, accent2 }` | current accent colors, hex strings |
 | `track` | `{ title, artist } \| null` | now-playing metadata |
 | `playback` | `{ playing, position, duration } \| null` | live playback state, position/duration in seconds |
+| `reducedMotion` | `boolean` | the user asked for less motion or less flashing: skip strobes, shakes and fast travel |
 
 `track` and `playback` are both `null` when nothing is playing.
 
 API v1 is frozen — future fields will be added, never changed or removed.
+
+### Flashing
+
+If large parts of your picture can go from dark to bright three or more times a second, add `"flashing"` to the manifest's `tags`. The marketplace and gallery then mark it, and people who turned on Reduce flashing skip it when they press V. When `reducedMotion` is true, please also tone it down.
 
 ### Sharp drawing on scaled displays
 

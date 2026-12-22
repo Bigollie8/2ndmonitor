@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { TileType, BuiltinTileType, Layout, TileInstance, OrientationLayout, Orientation, Rect } from './state/layout';
 import {
   DEFAULT_LANDSCAPE_LAYOUT,
@@ -81,6 +81,8 @@ import { setLyricsPolicy } from './state/lyrics';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
+import { applyMotionSetting, resolveMotionSetting, useReducedMotion } from './state/motion';
+import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm, setVizHeld } from './state/calmViz';
 import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
@@ -117,6 +119,9 @@ import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
 import { TileFrame } from './components/TileFrame';
+import { panelExitMs, PendingScrim, Presence } from './components/Presence';
+import { useTileMotion } from './components/useTileMotion';
+import { useLinger } from './state/useLinger';
 import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
@@ -228,6 +233,16 @@ interface TweakState extends Record<string, unknown> {
    *  by construction. Scaling DOWN is the lower-resolution-monitor request:
    *  more content fits, chrome included. */
   uiScale: number;
+  /** Interface animation: follow the system, always, or reduced. A string
+   *  because it round-trips saved JSON; see state/motion.ts. */
+  motion: string;
+  /** Calmer visualizers (state/calmViz.ts). */
+  vizReduceFlashing: boolean;
+  /** The flashing notice has been shown: on setup's first step, or answered on
+   *  the visualizer tile by anyone who never saw setup. */
+  flashNoticeSeen: boolean;
+  /** Calmer visuals have been offered because reduced motion is on. */
+  calmOfferSeen: boolean;
   perfDebug: boolean;
   /** When true, the small live/fps/levels readout overlays the viz. Off by
    *  default — only useful for diagnosing why a viz isn't reacting. */
@@ -347,6 +362,10 @@ const TWEAK_DEFAULTS: TweakState = {
   eqEnabled: false,
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   uiScale: 1,
+  motion: 'system',
+  vizReduceFlashing: false,
+  flashNoticeSeen: false,
+  calmOfferSeen: false,
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
@@ -614,7 +633,9 @@ export default function App() {
   const endLayoutGroup = layoutHistory.endGroup;
   // Gain for whatever vizAudioSource currently points at — falls back to
   // DEFAULT_SENSITIVITY the first time a given source is picked.
-  const vizSensitivity = effectiveSensitivity(t.vizSensitivityBySource, t.vizAudioSource);
+  const savedSensitivity = effectiveSensitivity(t.vizSensitivityBySource, t.vizAudioSource);
+  const vizSensitivity = t.vizReduceFlashing ? calmSensitivity(savedSensitivity) : savedSensitivity;
+  const vizSmoothing = t.vizReduceFlashing ? calmSmoothing(t.vizSmoothing) : t.vizSmoothing;
   useEffect(() => {
     // Wait for the disk hydrate before deciding storage is truly empty —
     // seeding off the pre-hydrate defaults would race an existing profile
@@ -916,6 +937,22 @@ export default function App() {
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
   }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+
+  // Layout effect: decided before the first paint, so nothing animates once at launch.
+  useLayoutEffect(() => { applyMotionSetting(resolveMotionSetting(t.motion)); }, [t.motion]);
+
+  // The first setup step carries the flashing notice, so opening it is seeing it.
+  useEffect(() => { if (showOnboarding) setTweak('flashNoticeSeen', true); }, [showOnboarding, setTweak]);
+  const reducedMotion = useReducedMotion();
+  const vizNotice = !tweaksHydrated || showOnboarding ? null
+    : !t.flashNoticeSeen ? 'flashing'
+    : reducedMotion && !t.calmOfferSeen && !t.vizReduceFlashing ? 'motion' : null;
+  useEffect(() => setVizHeld(vizNotice === 'flashing'), [vizNotice]);
+  const answerVizNotice = (reduce: boolean) => {
+    if (reduce) setTweak('vizReduceFlashing', true);
+    setTweak('flashNoticeSeen', true);
+    if (reducedMotion) setTweak('calmOfferSeen', true);
+  };
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -1328,6 +1365,8 @@ export default function App() {
         audioHz = Math.max(5, Math.min(60, Math.round(t.perfCustomAudioHz)));
         break;
     }
+    if (t.vizReduceFlashing) setVizMaxFps(calmFps(getVizMaxFps()));
+    setVizCalm(t.vizReduceFlashing);
     // Push the audio FFT rate to Rust. Halving it on Balanced/Battery is the
     // biggest single CPU win when audio is actively playing.
     void import('@tauri-apps/api/core').then(({ invoke }) => {
@@ -1337,7 +1376,7 @@ export default function App() {
     // ResizeObserver fires on subtree size changes; window resize is the cheap
     // trigger that all our viz already listen to.
     window.dispatchEvent(new Event('resize'));
-  }, [t.perfMode, t.perfCustomFps, t.perfCustomDpr, t.perfCustomAudioHz]);
+  }, [t.perfMode, t.perfCustomFps, t.perfCustomDpr, t.perfCustomAudioHz, t.vizReduceFlashing]);
 
   useEffect(() => {
     // Whenever the saved location changes (including initial load from disk),
@@ -1439,6 +1478,7 @@ export default function App() {
             nudgeCanvas,
             nudgeInset,
           );
+          tileMotion.hold(selectedInstanceId);
           updateActiveOrientationRef.current({
             tiles: updateInstance(tiles, selectedInstanceId, { rect: moved }),
           }, `nudge:${selectedInstanceId}`);
@@ -1491,14 +1531,12 @@ export default function App() {
         // actual selection. Make cycling a no-op until the catalog is known
         // rather than guessing.
         if (!vizStylesLoaded) return;
-        const ids = vizStyles.map((s) => s.id);
         // Every style removed: (i+1) % 0 is NaN, and the old `?? 'bars'`
         // fallback could reactivate a style the user tombstoned on purpose —
         // and now names one that isn't compiled in at all. Nothing to cycle
         // to, so leave vizMode exactly where it is.
-        if (ids.length === 0) return;
-        const i = ids.indexOf(t.vizMode);
-        setTweak('vizMode', ids[(i + 1) % ids.length] ?? ids[0] ?? t.vizMode);
+        if (vizStyles.length === 0) return;
+        setTweak('vizMode', nextVizStyle(vizStyles, t.vizMode, t.vizReduceFlashing));
       }
     };
     // A run of nudges is one undo step; it ends 600ms after the arrow is let go
@@ -1517,7 +1555,7 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', endLayoutGroup);
     };
-  }, [editMode, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
+  }, [editMode, t.vizMode, t.vizReduceFlashing, t.profiles, setTweak, vizStyles, vizStylesLoaded,
     // Arrow-key nudge (0.8.4). Everything else it needs (live tiles, canvas,
     // top inset) is read through refs, because those are declared further down
     // the component body than this listener is bound.
@@ -1539,8 +1577,10 @@ export default function App() {
    *  Derived once rather than hand-enumerated at each call site: that list has
    *  already been wrong three times. Add new overlays to state/overlays.ts and
    *  every consumer stays correct. Distinct from `overlaysOpen` above, which
-   *  is only the top-bar pin predicate. */
-  const anyOverlayOpen = editMode || openPanel !== null;
+   *  is only the top-bar pin predicate.
+   *
+   *  Held through a panel's closing fade, or the video would cover the end of it. */
+  const anyOverlayOpen = useLinger(openPanel !== null, panelExitMs()) || editMode;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
@@ -1583,6 +1623,16 @@ export default function App() {
   const [checkpointNotice, setCheckpointNotice] = useState('');
   useEffect(() => setCheckpointNotice(''), [activeProfile.id, orientation]);
   const historyAvailable = layoutHistory.available(activeProfile.id, orientation);
+
+  const tileMotion = useTileMotion({
+    tiles: activeOrientation.tiles,
+    rectOf: (tile) => renderRectFrac(tile.rect, canvas, topInsetPx),
+    canvas,
+    scope: `${activeProfile.id}:${orientation}:${canvas.w}x${canvas.h}:${topInsetPx}`,
+    accent,
+    off: isPhone || !tweaksHydrated,
+    snaps: (tile) => tile.type === 'viz' && t.videoEnabled,
+  });
 
   const visibleTileCount = activeOrientation.tiles.length;
   useEffect(() => {
@@ -1894,7 +1944,7 @@ export default function App() {
             showArtBg={t.vizArtBg}
             sensitivity={vizSensitivity}
             autoGain={t.vizAutoGain}
-            smoothing={t.vizSmoothing}
+            smoothing={vizSmoothing}
             lyricsOverlayEnabled={t.lyricsOverlayEnabled}
             videoEnabled={t.videoEnabled}
             videoBookmarks={t.videoBookmarks}
@@ -1919,6 +1969,8 @@ export default function App() {
             // without a media session still moves it.
             paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen}
             onConfigure={() => setShowGallery(true)}
+            notice={vizNotice}
+            onNoticeAnswer={answerVizNotice}
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
             onOpenAudioSettings={isPhone ? undefined : () => setShowSettings(true)}
@@ -2270,7 +2322,7 @@ export default function App() {
         {accentLinked && !showOnboarding && themeToast !== null && (
           <ThemeToast accent={accent} title={themeToast} />
         )}
-        {!isPhone && paintOrder(activeOrientation.tiles).map((instance) => {
+        {!isPhone && paintOrder(tileMotion.shown).map((instance) => {
           // Backdrop-blur suppression (0.9.13): blurring an ANIMATING
           // backdrop costs ~10x blurring a static one (measured — see
           // TileFrame). Tiles overlapping a viz rect drop their glass blur;
@@ -2291,9 +2343,12 @@ export default function App() {
               selected={selectedInstanceId === instance.instanceId}
               highlight={spotlightId === instance.instanceId}
               onSelect={() => setSelectedInstanceId(instance.instanceId)}
-              onChange={(r) => updateActiveOrientation({
-                tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { rect: r }),
-              })}
+              onChange={(r) => {
+                tileMotion.hold(instance.instanceId); // it is under the pointer already
+                updateActiveOrientation({
+                  tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { rect: r }),
+                });
+              }}
               accent={accent}
             >
               {/* Per-tile boundary (0.9.14): one tile's throw renders as
@@ -2382,6 +2437,7 @@ export default function App() {
           />
         )}
       </div>
+        <Presence>
         {showSwitcher && (
           <ErrorBoundary surface="Profiles" onClose={() => setShowSwitcher(false)}>
           <ProfileSwitcher
@@ -2405,9 +2461,11 @@ export default function App() {
           />
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showPublish && (
           <ErrorBoundary surface="Publish layout" onClose={() => setShowPublish(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <PublishLayout
               accent={accent}
               layoutName={activeProfile.name}
@@ -2420,11 +2478,15 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showOnboarding && (
           <ErrorBoundary surface="Setup" onClose={() => { setTweak('onboardingDone', true); setShowOnboarding(false); }}>
           <Onboarding
             spectrumRef={spectrumRef}
             audioSourceLabel={describeAudioSource(t.vizAudioSource, exe => exe, null)}
+            reduceFlashing={t.vizReduceFlashing}
+            onReduceFlashing={(on) => setTweak('vizReduceFlashing', on)}
             accent={accent}
             profiles={t.profiles}
             onFinish={(result) => {
@@ -2484,9 +2546,11 @@ export default function App() {
           />
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showGallery && (
           <ErrorBoundary surface="Visualizer gallery" onClose={() => setShowGallery(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <VizGallery
               accent={vizAccent}
               accent2={vizAccent2}
@@ -2494,7 +2558,9 @@ export default function App() {
               currentMode={t.vizMode}
               sensitivity={vizSensitivity}
             autoGain={t.vizAutoGain}
-              smoothing={t.vizSmoothing}
+              smoothing={vizSmoothing}
+              held={vizNotice === 'flashing'}
+              onNoticeAnswer={answerVizNotice}
               onPick={(m) => setTweak('vizMode', m)}
               onClose={() => setShowGallery(false)}
               onGetMore={() => { setShowGallery(false); openMarket('visualizer'); }}
@@ -2503,6 +2569,8 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showContentLibrary && (
           <ErrorBoundary surface="Library" onClose={() => setShowContentLibrary(false)}>
           <LibraryView
@@ -2538,12 +2606,14 @@ export default function App() {
           />
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showMarket && (
           // Guarded (0.8.5): these overlays are lazy behind `fallback={null}`,
           // so before this a throw inside one unmounted the whole React tree
           // and the app simply went black with no message.
           <ErrorBoundary surface="Marketplace" onClose={() => { setShowMarket(false); setMarketKind(null); }}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <MarketView
               accent={accent}
               accent2={vizAccent2}
@@ -2565,9 +2635,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showNotifications && (
           <ErrorBoundary surface="Notifications" onClose={() => setShowNotifications(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <NotificationsPanel
               accent={accent}
               onClose={() => setShowNotifications(false)}
@@ -2580,9 +2652,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showAdmin && (
           <ErrorBoundary surface="Staff panel" onClose={() => setShowAdmin(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <AdminPanel
               accent={accent}
               onClose={() => setShowAdmin(false)}
@@ -2595,9 +2669,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showCommunity && (
           <ErrorBoundary surface="Community" onClose={() => setShowCommunity(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <CommunityView
               accent={accent}
               onClose={() => setShowCommunity(false)}
@@ -2612,9 +2688,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showProfile && (
           <ErrorBoundary surface="Your profile" onClose={() => setShowProfile(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <ProfileView
               accent={accent}
               catalogRemoved={t.catalogRemoved}
@@ -2623,9 +2701,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
       </div>
 
       {isPhone && <PhoneLinkBanner />}
+      <Presence>
       {showSettings && (
         <ErrorBoundary surface="Settings" onClose={() => setShowSettings(false)}>
         <SettingsWindow
@@ -2706,6 +2786,7 @@ export default function App() {
         />
         </ErrorBoundary>
       )}
+      </Presence>
 
       {tweaksStorage.problem && (
         <ModalPanel role="alertdialog" label="Settings could not be loaded">
@@ -2715,6 +2796,7 @@ export default function App() {
         />
         </ModalPanel>
       )}
+      <Presence>
       {showBackups && (
         <ErrorBoundary surface="Backups" onClose={() => setShowBackups(false)}>
         <BackupsDialog
@@ -2723,9 +2805,13 @@ export default function App() {
         />
         </ErrorBoundary>
       )}
+      </Presence>
+      <Presence>
       {importPlan && (
         <ImportDialog plan={importPlan} accent={accent} onApply={() => applyImport(importPlan)} onClose={() => setImportPlan(null)} />
       )}
+      </Presence>
+      <Presence>
       {settingsUndo && (
         <UndoNotice
           key={settingsUndo.at} label={settingsUndo.label} accent={accent}
@@ -2733,10 +2819,13 @@ export default function App() {
           onClose={() => setSettingsUndo(null)}
         />
       )}
+      </Presence>
 
+      <Presence>
       {showShortcuts && (
         <ShortcutsOverlay accent={accent} onClose={() => setShowShortcuts(false)} />
       )}
+      </Presence>
 
       {t.perfDebug && <PerfDebugHUD />}
       {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={() => setF11Report(null)} />}
@@ -2750,7 +2839,7 @@ export default function App() {
           onCancel={cancelCloseChoice}
         />
       )}
-      {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
+      <Presence>{undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}</Presence>
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (
         <WhatsNewCard
@@ -2907,7 +2996,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         borderBottom: '1px solid var(--hairline, rgba(255,255,255,0.05))',
         display: 'flex', alignItems: 'center', padding: '0 18px', gap: compact ? 8 : 16, zIndex: 10,
         transform: hidden ? 'translateY(-100%)' : 'translateY(0)',
-        transition: 'transform 150ms ease',
+        transition: 'transform var(--dur-fast) var(--ease-standard)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
@@ -3022,12 +3111,14 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
           }}
         >⋯</button>
+        <Presence>
         {menuOpen && (
           <div style={{
             position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 190,
             background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 8, padding: 4, zIndex: 30,
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
+            transformOrigin: 'top right', animation: 'menu-in var(--dur-fast) var(--ease-out)',
           }}>
             <button
               onClick={() => { closeMenuForDialog(); onOnboarding(); }}
@@ -3053,6 +3144,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             </button>
           </div>
         )}
+        </Presence>
       </div>
       {!IS_MAC && <WindowControls closeTitle={closeTitle} onClose={onCloseWindow} />}
     </div>
@@ -3153,7 +3245,7 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
       borderRadius: 5, border: `1px solid ${accent}44`,
       boxShadow: `0 4px 18px rgba(0,0,0,0.4), 0 0 12px ${accent}22`,
       letterSpacing: '.05em', whiteSpace: 'nowrap',
-      opacity: visible ? 1 : 0, transition: 'opacity 260ms ease',
+      opacity: visible ? 1 : 0, transition: 'opacity var(--dur-base) var(--ease-standard)',
     }}>
       ◐ Theme synced to “{title}”
     </div>

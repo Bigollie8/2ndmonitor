@@ -168,7 +168,7 @@ function ButtonCell({
         border: `1px solid ${color}55`,
         borderRadius: 8, cursor: 'pointer',
         color: 'rgba(255,255,255,0.85)',
-        transition: 'background .12s, border-color .12s',
+        transition: 'background var(--dur-fast), border-color var(--dur-fast)',
         overflow: 'hidden',
       }}
     >

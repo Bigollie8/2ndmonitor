@@ -453,7 +453,7 @@ function VoiceCtlButton({ icon, label, active, danger, onClick }: {
         display: 'flex', alignItems: 'center', gap: 6,
         padding: '5px 10px', fontSize: 10.5, fontWeight: 600,
         background: bg, color, border: `1px solid ${border}`, borderRadius: 6,
-        cursor: 'pointer', transition: 'background 0.15s, border-color 0.15s',
+        cursor: 'pointer', transition: 'background var(--dur-fast), border-color var(--dur-fast)',
       }}
     >
       <span style={{ fontSize: 13, lineHeight: 1 }}>{icon}</span>
@@ -476,7 +476,7 @@ function VoiceMemberPill({ member, isSelf }: { member: import('../state/tauri').
       border: member.speaking
         ? '1px solid rgba(34,197,94,0.5)'
         : (isSelf ? 'rgba(255,255,255,0.18)' : '1px solid rgba(255,255,255,0.06)'),
-      transition: 'background 0.15s',
+      transition: 'background var(--dur-fast)',
     }}>
       <div style={{
         width: 22, height: 22, borderRadius: 999, position: 'relative',
@@ -568,7 +568,7 @@ function GuildIcon({ guild, accent }: { guild: DiscordGuild; accent: string }) {
     <div title={guild.name} style={{
       display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
       padding: 4, borderRadius: 8,
-      transition: 'background 0.12s',
+      transition: 'background var(--dur-fast)',
     }}
     onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.04)'; }}
     onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
@@ -679,7 +679,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
             color: clientId.trim() && !connecting ? '#000' : 'var(--text-disabled)',
             border: 'none', borderRadius: 6,
             cursor: clientId.trim() && !connecting ? 'pointer' : 'not-allowed',
-            transition: 'background 0.15s',
+            transition: 'background var(--dur-fast)',
           }}
         >
           {connecting ? 'Authorizing…' : 'Connect Discord'}

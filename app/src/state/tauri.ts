@@ -566,10 +566,15 @@ async function invokeMedia(cmd: 'media_toggle' | 'media_next' | 'media_previous'
   }
 }
 
+let previousPressedAt = -Infinity;
+/** The last skip pressed here, within the time a new song takes to show up, was
+ *  Previous. Only for which way the change should slide. */
+export const skippedBack = (): boolean => performance.now() - previousPressedAt < 5000;
+
 export const mediaControls = {
   togglePlayPause: () => invokeMedia('media_toggle'),
-  next: () => invokeMedia('media_next'),
-  previous: () => invokeMedia('media_previous'),
+  next: () => { previousPressedAt = -Infinity; return invokeMedia('media_next'); },
+  previous: () => { previousPressedAt = performance.now(); return invokeMedia('media_previous'); },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

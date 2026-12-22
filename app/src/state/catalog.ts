@@ -16,7 +16,7 @@ import { TILE_META } from './tileMeta';
 import type { VizStyle, VizCategory } from '../components/viz-styles';
 import type { InstalledTileFolder } from '../tiles/tileRegistry';
 import { bundleTileId } from '../tiles/tileRegistry';
-import type { InstalledVizFolder } from './contentRegistry';
+import { FLASHING_TAG, type InstalledVizFolder } from './contentRegistry';
 import { isFirstParty } from './firstParty';
 import { isNewer } from './appCompat';
 import { parsePermission } from '../sandbox/manifest';
@@ -265,7 +265,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       downloads: prev?.downloads ?? null,
       brokenReason: f.manifest_error,
       removed: false, hasPreview: false, rating: prev?.rating ?? null,
-      summary: prev?.summary ?? null, tags: prev?.tags ?? [], icon: prev?.icon ?? null,
+      summary: prev?.summary ?? null, tags: prev?.tags ?? ('flashing' in f && f.flashing ? [FLASHING_TAG] : []), icon: prev?.icon ?? null,
       changelog: prev?.changelog ?? null, minAppVersion: prev?.minAppVersion ?? null,
       featured: prev?.featured ?? false, approvedAt: prev?.approvedAt ?? null,
       mediaCount: prev?.mediaCount ?? 0, authorDisplay: prev?.authorDisplay ?? null,

@@ -27,6 +27,8 @@
 // Pure module: nothing touches `document` at import time (node-testable),
 // mirroring state/theme.ts.
 
+import { setMotionPace } from './motion';
+
 // 0.9.13 (Glasswing design language): 'default' now IS the Glasswing look —
 // the studio's own surface, per the design system's THEMES AND THE DEFAULT
 // section — and the old pixel-identical stamp-nothing guarantee moves to the
@@ -74,6 +76,9 @@ export interface SurfaceThemeTokens {
   controlBorder: string;
   /** Resting control fill. */
   controlBg: string;
+  /** Pace of every transition, as a multiple of the base durations in
+   *  state/motion.ts. Below 1 is brisk, above 1 is unhurried. */
+  motionScale: number;
 }
 
 export interface SurfaceThemeDef {
@@ -106,6 +111,7 @@ export const SURFACE_THEMES: Record<SurfaceThemeId, SurfaceThemeDef> = {
       controlRadiusRound: '999px',
       controlBorder: 'rgba(154,166,178,0.28)',
       controlBg: 'rgba(154,166,178,0.12)',
+      motionScale: 1,
     },
   },
   hub: {
@@ -138,6 +144,8 @@ export const SURFACE_THEMES: Record<SurfaceThemeId, SurfaceThemeDef> = {
       controlRadiusRound: '2px',
       controlBorder: 'rgba(216,211,196,0.28)',
       controlBg: 'rgba(216,211,196,0.05)',
+      // Print snaps into place; it does not float.
+      motionScale: 0.7,
     },
   },
   frameless: {
@@ -164,6 +172,8 @@ export const SURFACE_THEMES: Record<SurfaceThemeId, SurfaceThemeDef> = {
       controlRadiusRound: '999px',
       controlBorder: 'rgba(255,255,255,0)',
       controlBg: 'rgba(255,255,255,0.09)',
+      // Nothing here has weight, so it settles more softly.
+      motionScale: 1.25,
     },
   },
 };
@@ -186,6 +196,8 @@ const SURFACE_VARS = ['--surface-canvas', '--surface-tile', '--surface-overlay',
 export function applySurfaceTheme(id: SurfaceThemeId, glassActive: boolean): void {
   const root = document.documentElement;
   const tokens = SURFACE_THEMES[id].tokens;
+  root.style.setProperty('--motion-scale', String(tokens?.motionScale ?? 1));
+  setMotionPace(tokens?.motionScale ?? 1);
   if (!tokens) {
     if (!glassActive) for (const v of SURFACE_VARS) root.style.removeProperty(v);
     root.style.removeProperty('--hairline');

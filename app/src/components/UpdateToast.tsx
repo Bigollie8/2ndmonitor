@@ -86,6 +86,7 @@ export function UpdateToast({ accent }: { accent: string }) {
       background: 'var(--surface-chrome, rgba(10,11,15,0.92))', backdropFilter: 'blur(12px)',
       border: '1px solid rgba(255,255,255,0.09)', borderRadius: 10,
       padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8,
+      animation: 'toast-in var(--dur-base) var(--ease-out)',
     }}>
       <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
         {phase === 'ready' ? 'Update downloaded' : 'Update available'}
@@ -99,7 +100,7 @@ export function UpdateToast({ accent }: { accent: string }) {
       {phase === 'downloading' && (
         <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}
           style={{ height: 4, borderRadius: 2, overflow: 'hidden', background: 'rgba(255,255,255,0.1)' }}>
-          <div style={{ height: '100%', width: `${percent ?? 0}%`, background: accent, transition: 'width 0.2s linear' }} />
+          <div style={{ height: '100%', width: `${percent ?? 0}%`, background: accent, transition: 'width var(--dur-base) linear' }} />
         </div>
       )}
       {notes.length > 0 && (

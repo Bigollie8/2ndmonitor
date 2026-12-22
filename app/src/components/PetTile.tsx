@@ -216,7 +216,7 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
         <div style={{
           width: `${pct}%`, height: '100%', borderRadius: 2,
           background: pct < 30 ? 'rgba(255,255,255,0.45)' : color,
-          transition: 'width .4s ease',
+          transition: 'width var(--dur-slow) var(--ease-standard)',
         }} />
       </div>
     </div>
@@ -242,7 +242,7 @@ function ActionButton({ onClick, accent, primary, children }: {
 
 // ---------------------------------------------------------------- CSS
 // All idle motion is transform/opacity keyframes (compositor-only, no layout
-// or paint on the main thread) and stops under prefers-reduced-motion.
+// or paint on the main thread) and stops when motion is reduced (styles.css).
 
 const PET_CSS = `
 .pet-stage { position: relative; width: 72px; height: 66px; flex-shrink: 0; }
@@ -299,8 +299,4 @@ const PET_CSS = `
 @keyframes pet-wiggle { 0%,100% { transform: rotate(0) } 25% { transform: rotate(-5deg) } 75% { transform: rotate(5deg) } }
 @keyframes pet-crumb { 0% { transform: translateY(-26px) scale(1); opacity: 1 } 70% { transform: translateY(-6px) scale(0.8); opacity: 1 } 100% { transform: translateY(-2px) scale(0); opacity: 0 } }
 
-@media (prefers-reduced-motion: reduce) {
-  .pet-body, .pet-eye, .pet-shadow, .pet-zz, .pet-crumb,
-  .pet-react-bounce, .pet-react-eat, .pet-react-purr { animation: none !important; }
-}
 `;

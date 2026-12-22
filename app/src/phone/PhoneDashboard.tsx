@@ -3,6 +3,7 @@
 // scrolling, reflowing list of tiles (see phoneLayout.ts). Folded / narrow:
 // one column. Wide (unfolded Duo, landscape): two halves split at the fold,
 // widened by the hinge on dual-screen devices.
+import { prefersReducedMotion } from '../state/motion';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { TileType } from '../state/layout';
 import type { TileEntry } from '../tiles/tileRegistry';
@@ -106,7 +107,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
       gridRow: t.size === 'l' ? 'span 2' : 'span 1',
       opacity: dragId === t.instanceId ? 0.55 : 1,
       outline: editMode ? `1px solid ${dragId === t.instanceId ? accent : 'rgba(255,255,255,0.14)'}` : 'none',
-      transition: 'opacity .15s',
+      transition: 'opacity var(--dur-fast)',
     };
     return (
       <div key={t.instanceId} data-phone-tile={t.instanceId} style={style}>
@@ -200,7 +201,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
                 setSheet(null);
                 requestAnimationFrame(() => {
                   const sc = document.querySelector('[data-phone-scroll]');
-                  sc?.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+                  sc?.scrollTo({ top: sc.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
                 });
               }} style={{ ...row, opacity: disabled ? 0.4 : 1 }}>
                 <span style={{ width: 28, textAlign: 'center', fontSize: 16, color: accent }}>{e.meta.icon}</span>

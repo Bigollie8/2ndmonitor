@@ -8,12 +8,9 @@ export function MarketSkeleton({ cardMin }: { cardMin: number }) {
     <div style={{ width, height, borderRadius: 4, background: 'rgba(255,255,255,0.06)' }} />
   );
   return (
-    <div role="status" aria-label="Loading the market" className="market-skel">
-      <style>{`
-        @keyframes market-skel { 0%, 100% { opacity: 1 } 50% { opacity: 0.55 } }
-        .market-skel { animation: market-skel 2.6s ease-in-out infinite; }
-        @media (prefers-reduced-motion: reduce) { .market-skel { animation: none; } }
-      `}</style>
+    <div role="status" aria-label="Loading the market" style={{
+      animation: 'pulse-soft calc(var(--dur-ambient) * 2) ease-in-out infinite',
+    }}>
       {[0, 1].map((row) => (
         <div key={row} style={{ marginBottom: 22 }}>
           <div style={{ marginBottom: 10 }}>{bar(110, 14)}</div>

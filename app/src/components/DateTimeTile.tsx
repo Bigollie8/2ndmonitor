@@ -147,7 +147,8 @@ function AnalogClock({ now, accent, seconds }: { now: number; accent: string; se
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    // Layout size: getBoundingClientRect includes a gliding tile's transform.
+    const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(rect.width * dpr));
     canvas.height = Math.max(1, Math.round(rect.height * dpr));

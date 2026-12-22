@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import type { SpectrumState } from '../state/tauri';
 import { SandboxVizSurface, type ScriptError } from './viz-sandbox-surface';
+import { isVizHeld } from '../state/calmViz';
 import { previewBudget } from './previewBudget';
 
 /** How long a card must stay in the viewport before it claims a preview slot.
@@ -145,7 +146,7 @@ export function LivePreview({
     }
   }, [key]);
 
-  const showLive = intersecting && hasSlot && !errored;
+  const showLive = intersecting && hasSlot && !errored && !isVizHeld();
 
   return (
     <div ref={hostRef} style={{ position: 'relative', width: '100%', height: '100%' }}>

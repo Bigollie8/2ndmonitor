@@ -15,7 +15,10 @@ import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
+import { prefersReducedMotion } from '../state/motion';
 import { Slider } from './Slider';
+import { PlayButton } from './PlayButton';
+import { CoverArt, TrackText } from './CoverArt';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
@@ -86,7 +89,7 @@ export function HFTile({
               style={{
                 background: 'none', border: 'none', padding: 0, cursor: 'pointer',
                 color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 1,
-                opacity: hovered ? 1 : 0, transition: 'opacity 150ms',
+                opacity: hovered ? 1 : 0, transition: 'opacity var(--dur-fast)',
               }}
             >⚙</button>
           )}
@@ -325,7 +328,7 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
             textTransform: 'uppercase',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             cursor: 'pointer',
-            transition: 'background 0.12s, border-color 0.12s, color 0.12s',
+            transition: 'background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast)',
             outlineOffset: -2, // the tabs touch the tile edge, which clips
           }}>{t.label}</button>
         );
@@ -355,12 +358,10 @@ function MediaTransportRow({ playback, compact, bare }: {
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
       <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
-      <button
-        title={playback?.playing ? 'Pause' : 'Play'}
-        aria-label={playback?.playing ? 'Pause' : 'Play'}
-        onClick={() => mediaControls.togglePlayPause()}
-        style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
-      >{playback?.playing ? '⏸' : '⏵'}</button>
+      <PlayButton
+        playback={playback} size={compact ? 13 : 16}
+        style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)' }}
+      />
       <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
     </div>
   );
@@ -411,19 +412,19 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
     );
   }
   const sideways = body.h > 0 && body.h < PLAYER_STACKED_MIN_H;
+  const song = `${track.title}|${track.artist}`;
   return (
     <div ref={bodyRef} style={fill}>
       {sideways && (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px 14px 0' }}>
           {body.w >= 320 && (
-            <div style={{
-              width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0,
-              background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
-            }} />
+            <CoverArt cover={track.cover} style={{ width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0 }} />
           )}
           <div style={{ flex: 1, minWidth: 0 }}>
+            <TrackText song={song}>
             <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+            </TrackText>
           </div>
           <MediaTransportRow playback={playback} bare />
         </div>
@@ -435,26 +436,26 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
       }}>
-        <div style={{
+        <CoverArt cover={track.cover} style={{
           aspectRatio: '1 / 1',
           maxWidth: 'min(100%, 230px)', maxHeight: '100%', width: '100%',
           borderRadius: 12,
-          background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
           boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
-          position: 'relative', overflow: 'hidden',
         }}>
           {!track.cover.startsWith('center') && (
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
           )}
-        </div>
+        </CoverArt>
       </div>
       {/* Track info */}
       <div style={{ padding: '0 14px', flexShrink: 0, textAlign: 'center' }}>
+        <TrackText song={song}>
         <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
         {track.album && (
           <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
         )}
+        </TrackText>
       </div>
       </>}
       {/* Progress + time */}
@@ -791,7 +792,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
 // GSMTC lags real audio by ~300-800ms; same forward offset as the viz overlay.
 const LYRICS_FORWARD_OFFSET_SECS = 0.4;
 /** A new song's lyrics ease in over the skeleton (keyframes in styles.css). */
-const LYRICS_FADE = 'lyrics-in 250ms ease-out';
+const LYRICS_FADE = 'lyrics-in var(--dur-base) var(--ease-out)';
 
 function SpotifyLyricsView({ accent, track, playback }: { accent: string; track: Track | null; playback?: Playback | null }) {
   const lyrics = useLyrics();
@@ -808,7 +809,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
     const a = activeRef.current;
     if (!c || !a) return;
     const target = a.offsetTop - c.clientHeight / 3;
-    c.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
+    c.scrollTo({ top: Math.max(0, target), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   }, [idx, key]);
 
   if (view !== 'found') {
@@ -859,7 +860,7 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
                 borderLeft: active ? `2px solid ${accent}` : '2px solid transparent',
                 padding: '2px 0 2px 8px',
                 margin: '1px -8px',
-                transition: 'color 0.18s, background 0.18s',
+                transition: 'color var(--dur-fast), background var(--dur-fast)',
               }}
             >
               {line.text || ' ' /* non-breaking space for empty pause lines */}
@@ -1027,7 +1028,7 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
           opacity: 0.85,
           filter: `drop-shadow(0 0 4px ${accent}55)`,
           transform: 'scaleY(0.05)',
-          transition: 'background 0.4s, opacity 0.4s',
+          transition: 'background var(--dur-slow), opacity var(--dur-slow)',
         }} />
       ))}
     </div>

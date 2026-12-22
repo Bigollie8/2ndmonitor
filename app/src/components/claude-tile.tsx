@@ -63,7 +63,7 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
         background: sty.dot,
         boxShadow: sty.glow ? `0 0 8px ${sty.dot}` : 'none',
         flexShrink: 0,
-        animation: sty.pulse ? 'cc-pulse 1.4s ease-in-out infinite' : undefined,
+        animation: sty.pulse ? 'pulse-deep var(--dur-ambient) ease-in-out infinite' : undefined,
       }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
@@ -79,7 +79,6 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
           </div>
         )}
       </div>
-      <style>{`@keyframes cc-pulse { 0%,100% { opacity: 1 } 50% { opacity: 0.35 } }`}</style>
     </div>
   );
 }

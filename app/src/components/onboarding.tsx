@@ -6,6 +6,7 @@ import type { SpectrumState } from '../state/tauri';
 import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
+import { FLASH_WARNING } from './FlashNotice';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -19,15 +20,21 @@ export interface OnboardingResult {
   weatherLocation?: WeatherLocation;
 }
 
-export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onFinish }: {
+export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, reduceFlashing, onReduceFlashing, onFinish }: {
   spectrumRef: React.MutableRefObject<SpectrumState>;
   audioSourceLabel: string;
+  /** The first step carries the flashing notice, so it is read before any
+   *  visualizer plays. Applied at once: Skip must not lose it. */
+  reduceFlashing: boolean;
+  onReduceFlashing: (on: boolean) => void;
   accent: string;
   profiles: Profile[];
   onFinish: (result?: OnboardingResult) => void;
 }) {
   const [integrations, setIntegrations] = useState<('discord' | 'claude')[]>([]);
   const [step, setStep] = useState(0);
+  const [back, setBack] = useState(false);
+  const goTo = (next: number) => { setBack(next < step); setStep(next); };
   const [profile, setProfile] = useState<string | null>(null);
   const [location, setLocation] = useState<WeatherLocation | null>(null);
 
@@ -38,7 +45,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
   });
 
   return (
-    <ModalPanel label="Set up your dashboard" style={{
+    <ModalPanel page label="Set up your dashboard" style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-canvas, #06070a)',
       display: 'flex', flexDirection: 'column',
@@ -75,15 +82,19 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         <div style={{ flex: 1 }} />
         <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
       </div>
-      <div style={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
-        {step === 0 && <OnbWelcome accent={accent} />}
+      <div key={step} style={{
+        flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40,
+        // Slides in the way you are going. Not on the first step: the whole page is arriving then.
+        animation: step === 0 && !back ? undefined : `${back ? 'step-back' : 'step-next'} var(--dur-base) var(--ease-out)`,
+      }}>
+        {step === 0 && <OnbWelcome accent={accent} reduceFlashing={reduceFlashing} onReduceFlashing={onReduceFlashing} />}
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
         {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
         {step === 3 && <OnbLocation accent={accent} value={location} setValue={setLocation} />}
         {step === 4 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
       </div>
       <div style={{ position: 'relative', zIndex: 2, padding: '24px 48px', display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-        <button onClick={() => step > 0 && setStep(step - 1)} disabled={step === 0} style={{
+        <button onClick={() => step > 0 && goTo(step - 1)} disabled={step === 0} style={{
           padding: '10px 18px', fontSize: 13, fontWeight: 500,
           background: 'transparent', color: step === 0 ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
           border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8,
@@ -93,7 +104,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>Step {step + 1} of {STEPS.length}</span>
         <div style={{ flex: 1 }} />
         {step < STEPS.length - 1 ? (
-          <button onClick={() => setStep(step + 1)} style={{
+          <button onClick={() => goTo(step + 1)} style={{
             padding: '10px 22px', fontSize: 13, fontWeight: 600,
             background: accent, color: '#000', border: 'none', borderRadius: 8,
             cursor: 'pointer', boxShadow: `0 8px 24px -6px ${accent}aa`,
@@ -193,7 +204,7 @@ function OnbLocation({ accent, value, setValue }: {
   );
 }
 
-function OnbWelcome({ accent }: { accent: string }) {
+function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: string; reduceFlashing: boolean; onReduceFlashing: (on: boolean) => void }) {
   return (
     <div style={{ maxWidth: 720, textAlign: 'center' }}>
       <div style={{
@@ -223,6 +234,13 @@ function OnbWelcome({ accent }: { accent: string }) {
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</span>
           </div>
         ))}
+      </div>
+      <div style={{ marginTop: 40, fontSize: 13, lineHeight: 1.55, color: 'rgba(255,255,255,0.72)' }}>
+        {FLASH_WARNING}
+        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 10, cursor: 'pointer', color: '#fff' }}>
+          <input type="checkbox" checked={reduceFlashing} onChange={(e) => onReduceFlashing(e.target.checked)} style={{ accentColor: accent, width: 15, height: 15 }} />
+          Reduce flashing
+        </label>
       </div>
     </div>
   );

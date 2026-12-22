@@ -25,6 +25,8 @@ export interface FrameInput {
   theme: VizTheme;
   track: VizTrackInfo | null;
   playback: VizPlayback | null;
+  /** See FrameMessage.reducedMotion. */
+  reducedMotion?: boolean;
 }
 
 /** Turn the surface's CSS size and the performance mode's pixel ratio into what
@@ -82,5 +84,6 @@ export function buildFrameMessage(input: FrameInput): FrameMessage {
     theme: input.theme,
     track: input.track,
     playback: input.playback ?? null,
+    reducedMotion: input.reducedMotion === true,
   };
 }

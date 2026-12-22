@@ -7,6 +7,7 @@
 export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'data-health': ['diagnostics', 'offline', 'network', 'refresh', 'problem'],
   'viz-style': ['visualiser', 'milkdrop', 'bars', 'preset', 'effect'],
+  'viz-reduce-flashing': ['epilepsy', 'photosensitive', 'seizure', 'strobe', 'flicker', 'calm', 'accessibility'],
   'viz-artbg': ['cover', 'background', 'image'],
   'viz-cloud-backup': ['sync', 'save', 'milkdrop', 'restore'],
   'viz-audio-source': ['sound', 'input', 'microphone', 'app', 'spotify', 'discord', 'music'],
@@ -20,6 +21,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'appearance-density': ['compact', 'regular', 'spacious', 'spacing', 'padding'],
   'appearance-clock-format': ['12h', '24h', '12 hour', '24 hour', 'military', 'am pm', 'units'],
   'appearance-ui-scale': ['zoom', 'size', 'bigger', 'smaller', 'text', 'font', 'dpi', 'resolution'],
+  'appearance-motion': ['animation', 'animations', 'accessibility', 'reduce motion', 'transitions', 'movement', 'motion sickness'],
   'appearance-glass': ['transparent', 'transparency', 'blur', 'acrylic', 'see through'],
   'appearance-glass-strength': ['transparent', 'transparency', 'opacity', 'blur'],
   'appearance-autohide-topbar': ['title bar', 'menu', 'header', 'autohide'],

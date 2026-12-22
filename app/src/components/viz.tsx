@@ -8,9 +8,15 @@ import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
 import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
 import { wakeFrameLoops } from '../state/frameLoop';
+import { DUR, useReducedMotion } from '../state/motion';
+import { stageFaded, stageFor, stagePainted, steadyStage } from '../state/vizStage';
 import { countVizFrame } from '../state/vizFrames';
 import { ArtBackdrop } from './art-backdrop';
+import { CoverArt, TrackText } from './CoverArt';
+import { usePlayToggle } from '../state/expectedPlay';
 import { PlaybackProgress } from './playback-progress';
+import { PlayButton } from './PlayButton';
+import { FlashNotice } from './FlashNotice';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
@@ -225,6 +231,11 @@ export interface VizProps {
    *  currently only MilkDrop's "Get more presets →" — call this instead of
    *  owning any content-library UI themselves. */
   onOpenLibrary?: (rail?: string) => void;
+  /** The surface has something to show: its first picture, or an error. */
+  onFirstPaint?: () => void;
+  /** Being replaced by another style. Keeps moving until the fade is over, but
+   *  at a low rate, and must not save settings or change presets any more. */
+  retired?: boolean;
 }
 
 /** Combined visibility + frame-rate gate. Each viz calls `shouldDraw()` once
@@ -311,24 +322,73 @@ export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity
   // `fallback={null}` renders a blank frame while a lazy chunk fetches rather
   // than unmounting anything outside this component (the VizOverlay chrome in
   // VizHero is a sibling, not a Suspense descendant, so it stays mounted).
-  const surface = (() => {
-    if (target.kind === 'pending') return null; // not yet known — render nothing, not a guess
-    if (target.kind === 'empty') return <VizEmptyState accent={accent} />;
-    switch (target.mode) {
-      case 'milkdrop': return <VizMilkdrop {...props} />;
-      case 'scripted': return <VizScripted {...props} />;
+  const surface = (id: string, extra: Pick<VizProps, 'onFirstPaint' | 'retired'>) => {
+    if (id === 'pending') return null; // not yet known — render nothing, not a guess
+    if (id === 'empty') return <VizEmptyState accent={accent} />;
+    switch (id) {
+      case 'milkdrop': return <VizMilkdrop {...props} {...extra} />;
+      case 'scripted': return <VizScripted {...props} {...extra} />;
       default: {
         // Every remaining style is a marketplace bundle: same sandbox runtime
         // as Scripted, without the authoring chrome. `resolveVizSurface` only
         // ever names an entry it found in `vizStyles`, so the folder is
         // installed and SandboxVizSurface will not hit its "visualizers_read"
         // error banner.
-        const bundleId = bundleIdOf(target.mode);
-        return bundleId === null ? null : <SandboxVizSurface {...props} bundleId={bundleId} />;
+        const bundleId = bundleIdOf(id);
+        return bundleId === null ? null : <SandboxVizSurface {...props} {...extra} bundleId={bundleId} />;
       }
     }
-  })();
-  return <Suspense fallback={null}>{surface}</Suspense>;
+  };
+  // Only the dashboard's own visualizer fades between styles, and only while it
+  // is seen: a pick from the gallery changes behind it. Battery mode (and any
+  // cap that low) is not asked to run two at once.
+  const reduced = useReducedMotion();
+  const canFade = !!followSound && !paused && !reduced && !(vizMaxFps > 0 && vizMaxFps <= 30);
+  return <VizStage id={target.kind === 'style' ? target.mode : target.kind} canFade={canFade} surface={surface} />;
+}
+
+/** How long the old style waits for the new one's first picture. */
+const STAGE_WAIT_MS = 1500;
+
+/** Mounts the wanted style, keeping the previous one underneath until the new
+ *  one has drawn and faded in, so a change never passes through black. */
+function VizStage({ id, canFade, surface }: {
+  /** A style's mode, or 'pending' / 'empty'. */
+  id: string;
+  canFade: boolean;
+  surface: (id: string, extra: Pick<VizProps, 'onFirstPaint' | 'retired'>) => React.ReactNode;
+}) {
+  const [stored, setStage] = useState(() => steadyStage(id));
+  const isStyle = (s: string) => s !== 'pending' && s !== 'empty';
+  const stage = stageFor(stored, id, canFade && isStyle(id) && isStyle(stored.current));
+  if (stage !== stored) setStage(stage);
+  const { current, incoming, fading } = stage;
+  useEffect(() => {
+    if (!incoming) return;
+    const timer = fading
+      ? window.setTimeout(() => setStage(stageFaded), DUR.slow * 1.25 + 50) // the slowest theme's fade
+      : window.setTimeout(() => setStage((s) => stagePainted(s, incoming)), STAGE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [incoming, fading]);
+  return (
+    <>
+      {[current, incoming].map((layer) => layer !== null && (
+        <div key={layer} style={{
+          position: 'absolute', inset: 0,
+          opacity: layer === incoming && !fading ? 0 : 1,
+          transition: layer === incoming ? 'opacity var(--dur-slow) linear' : undefined,
+          pointerEvents: incoming && layer === current ? 'none' : undefined,
+        }}>
+          <Suspense fallback={null}>
+            {surface(layer, {
+              retired: incoming !== null && layer === current,
+              onFirstPaint: () => setStage((s) => stagePainted(s, layer)),
+            })}
+          </Suspense>
+        </div>
+      ))}
+    </>
+  );
 }
 
 /** Shown when the merged catalog is genuinely empty — every built-in engine
@@ -397,7 +457,7 @@ export function VizOverlay({
   // squeezing title and transport side by side. Null on the desktop.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
-  const playIcon = playback?.playing ? '⏸' : '⏵';
+  const [playing] = usePlayToggle(playback); // as the button beside it says
   // The merged catalog (not just BUILTIN_VIZ_STYLES) so an installed
   // `bundle:` style's label still shows in the "● Label" badge.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -462,13 +522,15 @@ export function VizOverlay({
           : { alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }),
       }}>
         {track ? <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          <div style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, background: track.cover, position: 'relative', overflow: 'hidden', flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
+          <CoverArt cover={track.cover} style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
-          </div>
+          </CoverArt>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playback?.playing ? '● Now playing' : 'Paused'}</div>
+            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, transition: 'color var(--dur-track)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playing ? '● Now playing' : 'Paused'}</div>
+            <TrackText song={`${track.title}|${track.artist}`}>
             <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[track.artist, track.album].filter(Boolean).join(' — ')}</div>
+            </TrackText>
           </div>
         </div> : (
           <div style={{ minWidth: 0, fontSize: 13, lineHeight: 1.5, color: 'rgba(255,255,255,0.65)' }}>
@@ -479,12 +541,10 @@ export function VizOverlay({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
             <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
-            <button
-              title={playback?.playing ? 'Pause' : 'Play'}
-              aria-label={playback?.playing ? 'Pause' : 'Play'}
-              onClick={() => mediaControls.togglePlayPause()}
-              style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999, fontSize: 16 }}
-            >{playIcon}</button>
+            <PlayButton
+              playback={playback} size={16}
+              style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999 }}
+            />
             <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
@@ -618,6 +678,7 @@ export function VizHero({
   videoEnabled = false, videoCurrentUrl = null, videoBookmarks = [],
   videoAvailable = false, onToggleVideo, onNavigate, onExit, overlaysOpen = false,
   paused = false, onConfigure, audioDebug = false, catalogRemoved, onOpenLibrary, onOpenAudioSettings,
+  notice = null, onNoticeAnswer,
 }: {
   mode: VizMode;
   accent: string;
@@ -663,6 +724,10 @@ export function VizHero({
   /** Opens Settings on the audio source. Omit to never show the "Not hearing
    *  your audio" chip (the phone, which can't fix the PC's capture). */
   onOpenAudioSettings?: () => void;
+  /** A question about flashing to ask over the picture. 'flashing' also keeps
+   *  it still until answered. */
+  notice?: 'flashing' | 'motion' | null;
+  onNoticeAnswer?: (reduce: boolean) => void;
 }) {
   const [immersive, setImmersive] = useState(false);
   useEffect(() => {
@@ -698,7 +763,7 @@ export function VizHero({
             suppress={overlaysOpen}
           />
         ) : (
-          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
+          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused || notice === 'flashing'} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
         )}
       </div>
       {showArtBg && !showVideo && track && <ArtBackdrop cover={track.cover} />}
@@ -710,6 +775,7 @@ export function VizHero({
       )}
       {!showVideo && <LyricsOverlay accent={accent} playback={playback} enabled={lyricsOverlayEnabled} track={track} />}
       {!showVideo && onOpenAudioSettings && <NoAudioChip accent={accent} onOpenSettings={onOpenAudioSettings} />}
+      {!showVideo && notice && onNoticeAnswer && <FlashNotice kind={notice} accent={accent} onAnswer={onNoticeAnswer} />}
       {!showVideo && audioDebug && <AudioDebugHud spectrumRef={spectrumRef} paused={paused} />}
       {/* VizOverlay (mode buttons + track info + immersive/📺 toggles) hides
        *  entirely when video mode is active. Otherwise its top button row
@@ -808,7 +874,7 @@ export function LyricsOverlay({
         position: 'absolute', top: 32, left: 0, right: 0,
         textAlign: 'center', pointerEvents: 'none',
         zIndex: 2,
-        animation: 'lyricsFade 400ms ease-out',
+        animation: 'lyrics-line-in var(--dur-slow) var(--ease-out)',
       }}
     >
       <div style={{
@@ -820,12 +886,6 @@ export function LyricsOverlay({
         letterSpacing: '-0.01em',
         maxWidth: '80%',
       }}>{line}</div>
-      <style>{`
-        @keyframes lyricsFade {
-          from { opacity: 0; transform: translateY(-6px); }
-          to   { opacity: 1; transform: translateY(0);    }
-        }
-      `}</style>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
 import { ModalPanel } from './ModalPanel';
+import { FlashingBadge, FlashNotice } from './FlashNotice';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -24,7 +25,7 @@ const VIZ_GALLERY_SECTIONS: { key: string; title: string; blurb: string }[] = [
 
 export function VizGallery({
   accent, accent2, spectrumRef, currentMode, onPick, onClose, onGetMore,
-  sensitivity = 1, smoothing = 0, autoGain = false, catalogRemoved,
+  sensitivity = 1, smoothing = 0, autoGain = false, catalogRemoved, held = false, onNoticeAnswer,
 }: {
   accent: string; accent2: string;
   spectrumRef?: MutableRefObject<SpectrumState>;
@@ -36,6 +37,9 @@ export function VizGallery({
   sensitivity?: number;
   autoGain?: boolean;
   smoothing?: number;
+  /** The flashing notice is unanswered: ask it here, and play nothing yet. */
+  held?: boolean;
+  onNoticeAnswer: (reduce: boolean) => void;
   /** The catalog removal list — see state/removedContent.ts. */
   catalogRemoved: string[];
 }) {
@@ -75,7 +79,7 @@ export function VizGallery({
   const focusedStyle = focused ? vizStyles.find((s) => s.id === focused) : null;
 
   return (
-    <ModalPanel label="Visualizer gallery" onClick={onClose} style={{
+    <ModalPanel page label="Visualizer gallery" onClick={onClose} style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-overlay, rgba(6,7,10,0.92))', backdropFilter: 'blur(20px)',
       overflowY: 'auto',
@@ -123,6 +127,12 @@ export function VizGallery({
           }}>Esc</button>
         </div>
 
+        {held && (
+          <div style={{ position: 'relative', height: 200, marginBottom: 28, borderRadius: 12, overflow: 'hidden' }}>
+            <FlashNotice kind="flashing" accent={accent} onAnswer={onNoticeAnswer} />
+          </div>
+        )}
+
         {/* Grouped by category (0.9.11) — the flat 40-card wall was the
             "organize the existing ones better" report. Order runs from the
             engines and readable instruments down to the painterly scenes;
@@ -160,7 +170,7 @@ export function VizGallery({
                     sensitivity={sensitivity}
                     autoGain={autoGain}
                     smoothing={smoothing}
-                    surfaceMounted={i < mountedCount || s.id === currentMode}
+                    surfaceMounted={!held && (i < mountedCount || s.id === currentMode)}
                     onPick={() => { onPick(s.id); onClose(); }}
                     onFocus={() => setFocused(s.id)}
                     catalogRemoved={catalogRemoved}
@@ -173,7 +183,7 @@ export function VizGallery({
       </div>
 
       {focusedStyle && (
-        <ModalPanel label={`${focusedStyle.label} preview`} onClick={() => setFocused(null)} style={{
+        <ModalPanel page label={`${focusedStyle.label} preview`} onClick={() => setFocused(null)} style={{
           position: 'fixed', inset: 0, zIndex: 100,
           background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(12px)',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
@@ -200,7 +210,9 @@ export function VizGallery({
             border: `1px solid ${accent}33`,
             boxShadow: `0 30px 80px -20px ${accent}66`,
           }}>
-            {focusedStyle.source === 'bundle' ? (
+            {held ? (
+              <BundleCard style={focusedStyle} accent={accent} accent2={accent2} />
+            ) : focusedStyle.source === 'bundle' ? (
               // One sandbox for one fullscreen preview — the concurrency
               // argument that keeps grid cards static does not apply here.
               <Suspense fallback={<BundleCard style={focusedStyle} accent={accent} accent2={accent2} />}>
@@ -247,7 +259,7 @@ function GalleryCard({
   const isBundle = style.source === 'bundle';
 
   return (
-    <div style={{
+    <div className="ui-card" style={{
       position: 'relative',
       borderRadius: 12, overflow: 'hidden',
       background: '#06070a',
@@ -260,18 +272,15 @@ function GalleryCard({
       // only changes colour; the accent ring is the overlay at the end of
       // this card, drawn INSIDE the clip on the same arc as the content.
       border: `1px solid ${active ? accent : 'rgba(255,255,255,0.06)'}`,
-      transition: 'border-color .15s, transform .15s',
       cursor: 'pointer',
     }}
     onMouseEnter={(e) => {
       setHovered(true);
       if (!active) e.currentTarget.style.borderColor = `${accent}66`;
-      e.currentTarget.style.transform = 'translateY(-2px)';
     }}
     onMouseLeave={(e) => {
       setHovered(false);
       if (!active) e.currentTarget.style.borderColor = 'rgba(255,255,255,0.06)';
-      e.currentTarget.style.transform = 'none';
     }}
     onClick={onPick}
     title={active ? undefined : `Apply ${style.label}`}>
@@ -343,13 +352,15 @@ function GalleryCard({
               background: accent, color: '#000',
               border: 'none', borderRadius: 5, cursor: 'pointer',
               opacity: hovered || applyFocused ? 1 : 0,
-              transition: 'opacity .12s',
+              transition: 'opacity var(--dur-fast)',
             }}>Apply</button>
         )}
       </div>
       <div style={{ padding: '14px 16px', display: 'flex', alignItems: 'baseline', gap: 12 }}>
         <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3 }}>{style.label}</div>
+          <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3, display: 'flex', alignItems: 'center', gap: 8 }}>
+            {style.label}{style.flashing && <FlashingBadge />}
+          </div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{style.desc}</div>
         </div>
         <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '.06em' }}>

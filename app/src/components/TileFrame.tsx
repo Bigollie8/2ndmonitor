@@ -85,6 +85,8 @@ export function TileFrame({
         // because the press itself can commit a number still being typed for
         // this tile. Capturing here too leaves a plain click on its own target.
         m.orig = rectRef.current;
+        // Grabbed while still gliding from an Auto-fit or Undo: land now.
+        elRef.current?.getAnimations().forEach((a) => a.cancel());
         try { elRef.current?.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
       }
       const orig = m.orig;
@@ -239,7 +241,7 @@ export function TileFrame({
         outlineOffset: 2,
         borderRadius: 14,
         boxShadow: (editing && selected) || highlight ? `0 0 0 1px ${accent}55, 0 0 40px -8px ${accent}aa` : 'none',
-        transition: 'outline-color .12s, box-shadow .12s',
+        transition: 'outline-color var(--dur-fast), box-shadow var(--dur-fast)',
         userSelect: editing ? 'none' : 'auto',
         cursor: editing ? 'grab' : 'auto',
       }}

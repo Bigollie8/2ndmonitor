@@ -137,6 +137,7 @@ export function UndoNotice({ label, accent, onUndo, onClose }: {
       display: 'flex', alignItems: 'center', gap: 12, padding: '10px 14px', borderRadius: 10,
       background: 'var(--surface-overlay, rgba(20,22,28,0.98))', color: '#fff', fontSize: 12.5,
       border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 12px 32px rgba(0,0,0,0.45)',
+      animation: 'toast-in var(--dur-base) var(--ease-out)',
     }}>
       <span>{label}</span>
       <SafetyButton label="Undo" accent={accent} onClick={onUndo} />

@@ -36,7 +36,7 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, accen
       const fraction = playbackFraction(playback, now);
       const ease = shownRef.current !== null && isSeek(shownRef.current, fraction, duration);
       shownRef.current = fraction;
-      const transition = ease ? 'transform 180ms ease' : 'none';
+      const transition = ease ? 'transform var(--dur-fast) var(--ease-standard)' : 'none';
       if (fillRef.current) {
         fillRef.current.style.transition = transition;
         fillRef.current.style.transform = `scaleX(${fraction})`;
@@ -75,10 +75,9 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, accen
       background: `rgba(255,255,255,${inline ? 0.15 : 0.1})`,
       borderRadius: 2, position: 'relative', overflow: 'hidden',
     }}>
-      <div ref={fillRef} style={{
-        position: 'absolute', inset: 0, transformOrigin: 'left',
-        background: `linear-gradient(90deg, ${accent2}, ${accent})`,
-      }} />
+      <div ref={fillRef} style={{ position: 'absolute', inset: 0, transformOrigin: 'left' }}>
+        <div className="accent-fill" style={{ '--fill-a': accent2, '--fill-b': accent } as React.CSSProperties} />
+      </div>
       {!inline && (
         // Full-width carrier, so a percentage translate is a share of the bar.
         <div ref={knobRef} style={{ position: 'absolute', inset: 0 }}>

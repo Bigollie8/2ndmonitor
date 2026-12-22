@@ -326,6 +326,9 @@ export interface FrameMessage {
   theme: VizTheme;
   track: VizTrackInfo | null;
   playback: VizPlayback | null;
+  /** The user asked for less motion (the system switch, or Settings). Bundles
+   *  should drop flashes, shakes and fast travel; ignoring it is allowed. */
+  reducedMotion?: boolean;
 }
 
 /** Re-posted on a short interval until the host answers with `init`, so the
@@ -345,4 +348,7 @@ export interface DataMessage { type: typeof MSG_DATA; payload: unknown }
 /** The canvas lost its WebGL context; the host answers with a fresh frame. */
 export interface ContextLostMessage { type: 'context-lost' }
 
-export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;
+/** The first frame since `init` has been drawn. */
+export interface PaintedMessage { type: 'painted' }
+
+export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage | PaintedMessage;
