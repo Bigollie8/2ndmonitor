@@ -25,7 +25,7 @@ test('setting a budget sets both limits, and an unlimited one clears them', () =
   setVizBudget(VIZ_BUDGETS.battery);
   assert.deepEqual(getVizBudget(), VIZ_BUDGETS.battery);
   assert.equal(getVizMaxPixels(), 2_073_600);
-  assert.deepEqual(getVizPerfHint(), { budgetMs: 3, minLevel: 2 }, 'the hint carries no pixel limit');
+  assert.deepEqual(getVizPerfHint(), { budgetMs: 0, minLevel: 2 }, 'the hint carries no pixel limit');
   setVizBudget(VIZ_BUDGETS.custom);
   assert.equal(getVizMaxPixels(), 0);
   assert.equal(getVizPerfHint(), NO_VIZ_PERF_HINT);
@@ -42,4 +42,9 @@ test('listeners hear about a change, not about the same budget again', () => {
   off();
   setVizBudget(VIZ_BUDGETS.battery);
   assert.equal(calls, 1);
+});
+
+test('no mode sends a GPU-time budget until the governor is known to settle', () => {
+  // See the comment on VIZ_BUDGETS. Changing this needs a measurement, not a guess.
+  for (const [mode, budget] of Object.entries(VIZ_BUDGETS)) assert.equal(budget.budgetMs, 0, mode);
 });

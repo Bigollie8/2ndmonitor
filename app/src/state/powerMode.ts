@@ -38,8 +38,9 @@ export interface PowerView {
 /** The caps while easing off: the Battery preset's own values. */
 export const EASE = { fps: 30, dpr: 1, audioHz: 15, ...VIZ_BUDGETS.battery };
 
-/** Lower a cap to the easing one. 0 means no cap at all. */
-const easeCap = (cap: number, eased: number) => cap > 0 ? Math.min(cap, eased) : eased;
+/** Lower a cap to the easing one. 0 means no cap at all, on either side: an
+ *  easing value of 0 leaves the cap as it is rather than lifting it. */
+const easeCap = (cap: number, eased: number) => !(eased > 0) ? cap : cap > 0 ? Math.min(cap, eased) : eased;
 
 export function easeFps(fps: number): number {
   return easeCap(fps, EASE.fps);

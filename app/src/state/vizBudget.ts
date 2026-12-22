@@ -33,13 +33,16 @@ export interface VizBudget extends VizPerfHint { maxPixels: number }
  *
  *  `custom` has no limit because the person set their own numbers.
  *
- *  Balanced gives no cost hint yet, on purpose. A hint below a bundle's own
- *  budget makes its governor lower quality sooner on a slow graphics card, which
- *  changes the picture on monitors where Balanced otherwise behaves as before.
- *  Whether that trade is worth making (6 ms was the candidate) is a decision
- *  for after the first baseline: see docs/performance/2026-12-22-companion-baseline.md. */
+ *  No mode sends a GPU-time budget yet, on purpose (`budgetMs` is 0 everywhere).
+ *  A budget makes a bundle's governor move between quality levels on its own,
+ *  and that governor can keep going down and up when one level saves more than
+ *  half the cost (scripts/viz-perf/governor-open-problem.test.mjs). Until that
+ *  is measured on real hardware the modes use only limits that cannot move by
+ *  themselves: pixels, and the best level allowed. The candidates were 6 ms for
+ *  Balanced and 3 ms for Battery and easing: see
+ *  docs/performance/2026-12-22-companion-baseline.md. */
 export const VIZ_BUDGETS: Readonly<Record<PerfMode, Readonly<VizBudget>>> = {
-  battery:  { maxPixels: 1920 * 1080, budgetMs: 3, minLevel: 2 },
+  battery:  { maxPixels: 1920 * 1080, budgetMs: 0, minLevel: 2 },
   balanced: { maxPixels: 2560 * 1440, budgetMs: 0, minLevel: 0 },
   high:     { maxPixels: 3840 * 2160, budgetMs: 0, minLevel: 0 },
   uncapped: { maxPixels: 0,           budgetMs: 0, minLevel: 0 },
