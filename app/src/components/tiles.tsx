@@ -9,9 +9,10 @@ import { ArtBackdrop } from './art-backdrop';
 import { getVizMaxFps } from './viz';
 import React, { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
+import { Redacted, useStreamerHides } from './Redacted';
 import type { Density, Track } from '../types';
 import type { Todo } from '../types';
-import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
+import { setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
 import { type Playback, type SpectrumState, mediaControls, useNowPlayingBlocked, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
 import { useLyrics, currentLineIndex, lyricsViewState, retryLyrics, trackKeyOf } from '../state/lyrics';
 import { checkSpotifyClientId } from '../state/spotifyId';
@@ -1155,33 +1156,18 @@ export function NotesTile({
   todos: Todo[];
   setTodos: (next: Todo[]) => void;
 }) {
+  const hideText = useStreamerHides('notes');
   const [draft, setDraft] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** Row whose due-time editor is open (0.9.8). */
   const [dueEditId, setDueEditId] = useState<string | null>(null);
-  /** In-app reminder banner text; null = hidden. In-app only by design —
-   *  no OS notification permission. */
-  const [reminder, setReminder] = useState<string | null>(null);
-
-  // A 30s clock drives urgency colors, the written-at fineprint, and the
-  // reminder check. Reminders fire once per deadline: markReminded stamps
-  // remindedAt through setTodos, so the next tick's pending list is empty.
+  // A 30s clock drives urgency colors and the written-at fineprint. The
+  // reminder itself is state/useReminders.ts, which runs without this tile.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
-  useEffect(() => {
-    const due = pendingReminders(todos, now);
-    if (!due.length) return;
-    setReminder(due.map((t) => t.text).join(' · '));
-    setTodos(markReminded(todos, new Set(due.map((t) => t.id)), now));
-  }, [todos, now, setTodos]);
-  useEffect(() => {
-    if (!reminder) return;
-    const id = setTimeout(() => setReminder(null), 12_000);
-    return () => clearTimeout(id);
-  }, [reminder]);
 
   // First-entered on top (0.9.13 — supersedes 0.9.8's newest-on-top reading
   // of the same thread), manual drag order once dragged, done sunk.
@@ -1250,27 +1236,6 @@ export function NotesTile({
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         display: 'flex', flexDirection: 'column', gap: 2,
       }}>
-        {reminder && (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px',
-            background: `${accent}1e`, border: `1px solid ${accent}66`, borderRadius: 5,
-            flexShrink: 0, marginBottom: 2,
-          }}>
-            <span style={{ fontSize: 10, color: accent, fontWeight: 700, flexShrink: 0 }}>⏰ Due now</span>
-            <span style={{
-              flex: 1, fontSize: 10.5, color: 'rgba(255,255,255,0.9)',
-              overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-            }}>{reminder}</span>
-            <button
-              onClick={() => setReminder(null)}
-              style={{
-                background: 'transparent', border: 'none', cursor: 'pointer',
-                color: 'rgba(255,255,255,0.6)', fontSize: 11, lineHeight: 1, padding: 0,
-              }}
-              aria-label="Dismiss reminder"
-            >×</button>
-          </div>
-        )}
         {todos.length === 0 && (
           <div style={{ color: 'var(--text-muted)' }}>No todos yet — type below to add.</div>
         )}
@@ -1345,13 +1310,13 @@ export function NotesTile({
                 {todo.done ? '✓' : ''}
               </button>
               <span
-                title={todo.text}
+                title={hideText ? undefined : todo.text}
                 style={{
                   flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                   textDecoration: todo.done ? 'line-through' : 'none',
                   color: todo.done ? 'var(--text-muted)' : 'rgba(255,255,255,0.85)',
                 }}
-              >{todo.text}</span>
+              >{hideText ? <Redacted /> : todo.text}</span>
               {(() => {
                 const urgency = todoUrgency(todo, now);
                 if (todo.dueAt == null || todo.done) return null;
@@ -1440,7 +1405,7 @@ export function NotesTile({
         {undo && (
           <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 4px 0', flexShrink: 0, color: 'rgba(255,255,255,0.6)' }}>
             <span style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
-              {undo.removed.length === 1 ? `Deleted “${undo.removed[0]!.text}”` : `Cleared ${undo.removed.length} completed`}
+              {undo.removed.length === 1 ? (hideText ? 'Deleted 1 todo' : `Deleted “${undo.removed[0]!.text}”`) : `Cleared ${undo.removed.length} completed`}
             </span>
             <button
               onClick={() => { setTodos(restoreTodos(todos, undo.removed)); setUndo(null); }}
@@ -1463,13 +1428,15 @@ export function NotesTile({
           <span style={{ color: accent, width: 13, textAlign: 'center', flexShrink: 0 }}>+</span>
           <input
             type="text"
-            value={draft}
+            value={hideText ? '' : draft}
+            readOnly={hideText}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (hideText) return;
               if (e.key === 'Enter') { e.preventDefault(); addTodo(); }
               else if (e.key === 'Escape') { e.preventDefault(); setDraft(''); }
             }}
-            placeholder="Add a todo…"
+            placeholder={hideText ? 'Turn off streamer mode to add a todo' : 'Add a todo…'}
             style={{
               flex: 1, background: 'transparent', border: 'none', outline: 'none',
               color: '#fff', fontFamily: 'inherit', fontSize: 11,

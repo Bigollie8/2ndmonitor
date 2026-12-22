@@ -91,6 +91,9 @@ export interface SettingsValues {
   videoBookmarks: Bookmark[];
   closeToTray: boolean;
   startInTray: boolean;
+  /** Hub-wide alerts — see state/alerts.ts. */
+  alertTodos: boolean;
+  alertPomodoro: boolean;
   /** Discord Rich Presence toggle (0.9.13). */
   discordRichPresence: boolean;
   discordPresenceAsked: boolean;
@@ -109,7 +112,7 @@ export interface SettingsValues {
   motion: string;
   /** Auto-hide top bar — slides away until the mouse hits the top edge. */
   autoHideTopBar: boolean;
-  /** Streamer mode — hides maps and location details in every tile. */
+  /** Streamer mode — hides location and private text; see state/streamer.ts. */
   streamerMode: boolean;
   /** Platform-wide clock format — every clock in the app (0.7.2 §3). */
   clockFormat: ClockFormatSetting;
@@ -460,7 +463,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-streamer', label: 'Streamer mode',
-          hint: "Hides maps and location details so screenshares can't reveal where you are",
+          hint: 'For screen shares. Hides maps and your location, Discord message previews, window titles, todos, scratchpads and Claude Code project names and messages. Everything else stays visible, including Discord names and servers',
           control: <Toggle checked={v.streamerMode} onChange={(c) => set('streamerMode', c)} accent={accent} />,
         },
       ],
@@ -682,6 +685,16 @@ export function SettingsWindow({
             hint: 'The red close button hides the window instead of quitting. Click the Dock or menu bar icon to bring it back; quit from either menu',
           } : {}),
           control: <Toggle checked={v.closeToTray} onChange={(c) => set('closeToTray', c)} accent={accent} />,
+        },
+        {
+          id: 'system-alert-todos', label: 'Todo reminders',
+          hint: 'When a todo is due, a card appears over the hub on any profile, with or without the Todos tile',
+          control: <Toggle checked={v.alertTodos} onChange={(c) => set('alertTodos', c)} accent={accent} />,
+        },
+        {
+          id: 'system-alert-pomodoro', label: 'Pomodoro alerts',
+          hint: 'A card when a focus or break ends. The timer runs either way; the chime is the bell in the Pomodoro tile',
+          control: <Toggle checked={v.alertPomodoro} onChange={(c) => set('alertPomodoro', c)} accent={accent} />,
         },
         {
           id: 'system-rich-presence', label: 'Discord Rich Presence',

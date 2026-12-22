@@ -1,6 +1,7 @@
 import React from 'react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useBrowserWebview } from '../state/browserWebview';
+import { clearOf, readAlertRect, subscribeNativeView } from '../state/nativeView';
 import { Launchpad } from './launchpad';
 
 export interface Bookmark {
@@ -106,12 +107,21 @@ export function BrowserPlayer({ enabled, currentUrl, bookmarks, onNavigate, onEx
   // rect really changed).
   useEffect(() => { measureRef.current(); });
 
+  // An alert card or dot inside this tile takes its place from the page, which
+  // keeps playing in the rest. Too little left: hidden, with its audio on.
+  const alertRect = useSyncExternalStore(subscribeNativeView, readAlertRect);
+  const room = useMemo(() => bounds && clearOf(bounds, alertRect), [bounds, alertRect]);
+  const crowdedOut = bounds !== null && room === null;
+
   const { error } = useBrowserWebview({
     enabled: webviewActive,
     url: currentUrl,
-    bounds,
-    hidden: suppress,
-    measure: () => bodyRef.current?.getBoundingClientRect() ?? null,
+    bounds: room ?? bounds,
+    hidden: suppress || crowdedOut,
+    measure: () => {
+      const rect = bodyRef.current?.getBoundingClientRect();
+      return rect ? clearOf(rect, readAlertRect()) ?? rect : null;
+    },
   });
 
   return (
@@ -124,7 +134,7 @@ export function BrowserPlayer({ enabled, currentUrl, bookmarks, onNavigate, onEx
         {currentUrl !== null && error && (
           <BrowserUnavailable error={error} onExit={onExit} />
         )}
-        {currentUrl !== null && !error && suppress && (
+        {currentUrl !== null && !error && (suppress || crowdedOut) && (
           <SuppressedNotice />
         )}
         {/* When currentUrl is set and no error and not suppressed, the native

@@ -52,6 +52,8 @@ export const SETTINGS_ROWS: readonly (readonly [id: string, pane: string, label:
   ['system-bookmarks', 'system', 'Streaming bookmarks'],
   ['system-licences', 'system', 'Open-source licences'],
   ['system-start-in-tray', 'system', 'Start hidden at sign-in'],
+  ['system-alert-todos', 'system', 'Todo reminders'],
+  ['system-alert-pomodoro', 'system', 'Pomodoro alerts'],
   ['shortcuts-global', 'shortcuts', 'Global shortcuts'],
   ['privacy-lyrics', 'privacy', 'Look up lyrics online'],
   ['privacy-lyrics-all', 'privacy', 'Lyrics: browsers and other apps'],

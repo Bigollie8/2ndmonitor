@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { checkDiscordClientId } from '../state/discordId';
 import { HFTile } from './tiles';
 import { TileEmpty, TileError } from './tileStates';
+import { Redacted, useStreamerHides } from './Redacted';
 import type { Density } from '../types';
 import {
   type DiscordGuild, type DiscordUser, type RpcNotification, type VoiceState,
@@ -525,6 +526,7 @@ function NotificationsSection({ notifications, accent }: { notifications: RpcNot
 
 function NotificationRow({ n, accent }: { n: RpcNotification; accent: string }) {
   const ago = humanizeAgo(Date.now() - n.timestamp_ms);
+  const hideText = useStreamerHides('discord');
   return (
     <div style={{
       display: 'flex', gap: 8, alignItems: 'flex-start',
@@ -538,12 +540,12 @@ function NotificationRow({ n, accent }: { n: RpcNotification; accent: string }) 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
           <span style={{ fontSize: 11, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {n.title || n.author || 'Notification'}
+            {hideText ? <Redacted width={80} /> : n.title || n.author || 'Notification'}
           </span>
           <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>{ago}</span>
         </div>
         <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {n.body}
+          {hideText ? <Redacted width={170} /> : n.body}
         </div>
       </div>
     </div>

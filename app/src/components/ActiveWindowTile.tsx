@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HFTile } from './tiles';
+import { Redacted, useStreamerHides } from './Redacted';
 import {
   AWAY_SECS,
   type DailyUsage,
@@ -17,6 +18,7 @@ const POLL_MS = 3 * 1000;
 const SAVE_MS = 30 * 1000;
 
 function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: string }) {
+  const hideText = useStreamerHides('activeWindow');
   const [usage, setUsage] = useState<DailyUsage>(loadUsage);
   /** Same value as the state, readable outside a render (the poll, the saves). */
   const usageRef = useRef(usage);
@@ -97,7 +99,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
               <span style={{
                 fontSize: 10, color: 'var(--text-muted)', flex: 1,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}>{current.title}</span>
+              }}>{hideText ? <Redacted /> : current.title}</span>
             )}
           </div>
         </div>

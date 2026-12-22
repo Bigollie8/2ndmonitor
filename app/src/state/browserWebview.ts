@@ -3,6 +3,7 @@ import { Webview } from '@tauri-apps/api/webview';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { isTauri } from './tauri';
 import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
+import { setNativeView, setNativeViewVisible, type ViewRect } from './nativeView';
 
 interface UseBrowserWebviewArgs {
   /** True iff a webview should currently exist (videoEnabled && currentUrl !== null). */
@@ -13,7 +14,7 @@ interface UseBrowserWebviewArgs {
   /** Viewport-pixel rect from the placeholder div. The hook reads it at create time
    *  via a ref so changes in rect VALUE don't thrash the create effect. The Task 4
    *  reposition effect handles value changes. */
-  bounds: DOMRect | null;
+  bounds: ViewRect | null;
   /** Overlay open: make the native surface invisible via Webview.hide()
    *  (0.8.6). This replaces BOTH earlier suppression mechanisms and their
    *  failure modes. Destroying the webview (pre-0.8.3, and again for
@@ -27,7 +28,7 @@ interface UseBrowserWebviewArgs {
   hidden: boolean;
   /** Reads the placeholder's rect right now. Used when an overlay closes: a tile
    *  moved in edit mode keeps its size, so nothing else reports the new place. */
-  measure?: () => DOMRect | null;
+  measure?: () => ViewRect | null;
 }
 
 export interface UseBrowserWebviewResult {
@@ -52,6 +53,13 @@ function enqueue(operation: () => Promise<void>): Promise<void> {
 // changes here alongside the main-webview call.
 let currentZoom = 1;
 let liveWebview: Webview | null = null;
+/** Whether liveWebview is showing, as last confirmed by hide() and show(). */
+let shown = true;
+function reportShown(wv: Webview, visible: boolean): void {
+  if (liveWebview !== wv) return;
+  shown = visible;
+  setNativeViewVisible(visible);
+}
 /** Hooks subscribe so a LIVE zoom change re-runs their reposition (0.9.7):
  *  the placeholder rect is measured in zoomed-CSS pixels but the native
  *  child webview is placed in window-logical pixels, so every position/size
@@ -75,11 +83,17 @@ function toLogical(cssPx: number): number {
   return Math.round(cssPx * currentZoom);
 }
 
-function placeWebview(wv: Webview, rect: DOMRect): Promise<unknown> {
+let lastPlace = 0;
+function placeWebview(wv: Webview, rect: ViewRect): Promise<unknown> {
+  const place = ++lastPlace;
   return Promise.all([
     wv.setPosition(new LogicalPosition(toLogical(rect.left), toLogical(rect.top))),
     wv.setSize(new LogicalSize(toLogical(rect.width), toLogical(rect.height))),
-  ]).catch((e: unknown) => {
+  ]).then(() => {
+    // Only what really happened is reported: a move that failed or was
+    // overtaken must not make a covered alert count as visible.
+    if (place === lastPlace && liveWebview === wv) setNativeView(rect, shown);
+  }).catch((e: unknown) => {
     // A failed reposition is recoverable on the next bounds change, and
     // "not found" only means the webview closed meanwhile. Unlike close(),
     // where a failure can leave a zombie webview.
@@ -113,7 +127,7 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
   const measureRef = useRef(measure);
   measureRef.current = measure;
   const webviewRef = useRef<Webview | null>(null);
-  const boundsRef = useRef<DOMRect | null>(bounds);
+  const boundsRef = useRef<ViewRect | null>(bounds);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -171,6 +185,8 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
         if (cancelled) return;
         webviewRef.current = wv;
         liveWebview = wv;
+        shown = true;
+        setNativeView(initial);
         if (currentZoom !== 1) {
           wv.setZoom(currentZoom).catch((e) => console.warn('browser-player zoom failed', e));
         }
@@ -185,7 +201,7 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
       cancelled = true;
       const wv = webviewRef.current;
       webviewRef.current = null;
-      if (liveWebview === wv) liveWebview = null;
+      if (wv && liveWebview === wv) { liveWebview = null; setNativeView(null); }
       setReady(false);
       void enqueue(async () => {
         if (owned) await owned.close().catch(logCloseError);
@@ -211,9 +227,15 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
     const reveal = async () => {
       const rect = measureRef.current?.();
       if (rect) await placeWebview(wv, rect);
-      if (!cancelled) await wv.show();
+      if (cancelled) return;
+      reportShown(wv, true);
+      await wv.show();
     };
-    (hidden ? wv.hide() : reveal()).catch((e: unknown) => {
+    const conceal = async () => {
+      await wv.hide();
+      if (!cancelled) reportShown(wv, false);
+    };
+    (hidden ? conceal() : reveal()).catch((e: unknown) => {
       const msg = String(e);
       if (!msg.includes('not found')) {
         console.error(`[browserWebview] ${hidden ? 'hide' : 'show'} failed (missing capability?):`, msg);

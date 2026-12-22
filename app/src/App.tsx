@@ -43,6 +43,7 @@ import type { Track, Profile, AccentTheme, VizMode, Density, Todo, WeatherLocati
 import {
   DEFAULT_POMODORO_STATE,
   DEFAULT_POMODORO_SETTINGS,
+  cleanPomodoro,
   type PomodoroState,
   type PomodoroSettings,
 } from './state/pomodoro';
@@ -75,6 +76,9 @@ import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, setTileConfig
 import { UpdateToast } from './components/UpdateToast';
 import { WhatsNewCard } from './components/WhatsNewCard';
 import { CloseChoiceDialog } from './components/CloseChoiceDialog';
+import { StreamerContext } from './components/Redacted';
+import { AlertLayer } from './components/AlertLayer';
+import { useReminders } from './state/useReminders';
 import { NoticeToast, UndoToast, type UndoOffer } from './components/UndoToast';
 import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
 import { withoutRemoval } from './state/removedContent';
@@ -303,6 +307,9 @@ interface TweakState extends Record<string, unknown> {
    *  'default', never crash. */
   surfaceTheme: string;
   todos: Todo[];
+  /** Hub-wide alerts for due todos and for Pomodoro phases. */
+  alertTodos: boolean;
+  alertPomodoro: boolean;
   weatherLocation: WeatherLocation;
   pomodoro: { state: PomodoroState; settings: PomodoroSettings };
   /** Virtual pet meters + timestamps — see state/pet.ts. Persisted JSON is
@@ -328,9 +335,9 @@ interface TweakState extends Record<string, unknown> {
    *  the mouse hits the top edge. Pinned open while any bar-anchored overlay
    *  is up — see state/topBar.ts. Off by default. */
   autoHideTopBar: boolean;
-  /** Streamer mode (0.7.1 §2): hides maps and location text so a screenshare
-   *  can't reveal where you are. Pure presentation — data, settings, and
-   *  polling are untouched. Off by default. */
+  /** Streamer mode (0.7.1 §2): hides maps, location text and the private text
+   *  listed in state/streamer.ts, so a screenshare can't reveal them. Pure
+   *  presentation — data, settings, and polling are untouched. Off by default. */
   streamerMode: boolean;
   /** Platform-wide clock format (0.7.2 §3). 'system' follows the OS locale —
    *  today's behavior, so existing installs see no change. */
@@ -418,6 +425,8 @@ const TWEAK_DEFAULTS: TweakState = {
   glassStrength: DEFAULT_GLASS_STRENGTH,
   surfaceTheme: 'default',
   todos: [],
+  alertTodos: true,
+  alertPomodoro: true,
   weatherLocation: PLACEHOLDER_LOCATION,
   pomodoro: {
     state: { ...DEFAULT_POMODORO_STATE },
@@ -483,6 +492,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
     loaded.vizSensitivityBySource = migrateSensitivity(loaded.vizSensitivityBySource);
   }
   migratePresence(loaded);
+  if (loaded.pomodoro !== undefined) loaded.pomodoro = cleanPomodoro(loaded.pomodoro);
   const profilesField = loaded.profiles;
   // True first launch: nothing was loaded from disk at all (no profiles, no
   // legacy layout, no todos). Used below to seed demo todos.
@@ -1612,6 +1622,12 @@ export default function App() {
     visualsPaused: visualsPausedUntil !== null,
     track: track && livePlayback?.playing ? [track.title, track.artist].filter(Boolean).join(' — ') : null,
   });
+  useReminders({
+    enabled: tweaksHydrated,
+    todos: t.todos, setTodos: (next) => setTweak('todos', next),
+    pomodoro: t.pomodoro, setPomodoroState: (state) => setTweak('pomodoro', { ...t.pomodoro, state }),
+    todoAlerts: t.alertTodos, pomodoroAlerts: t.alertPomodoro,
+  });
   // Pin/hide decision for the auto-hiding top bar. Pinned ⇒ never hidden.
   // Hiding does NOT reflow tiles: the bar overlays the same reserved space
   // when revealed (like the Windows taskbar) — CHROME_TOP_PX stays as-is.
@@ -2329,6 +2345,7 @@ export default function App() {
   };
 
   return (
+    <StreamerContext.Provider value={t.streamerMode}>
     <div style={{ width: '100vw', height: '100vh', background: 'transparent', overflow: 'hidden' }}>
       {/* ^ was '#000' — always covered by the opaque canvas below when glass
           is off, so 'transparent' is pixel-identical; with glass on it must
@@ -2971,6 +2988,7 @@ export default function App() {
       )}</Presence>
       {flash && <HubFlash key={flash.at} flash={flash} accent={accent} onDone={() => setFlash(null)} />}
       <Presence>{undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}</Presence>
+      <AlertLayer accent={accent} streamer={t.streamerMode} />
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (
         <WhatsNewCard
@@ -2984,6 +3002,7 @@ export default function App() {
         />
       )}
     </div>
+    </StreamerContext.Provider>
   );
 }
 
@@ -3173,7 +3192,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
       {streamerMode && (
         <button
           onClick={() => setStreamerMode(false)}
-          title="Streamer mode is on: location data is hidden. Click to turn it off"
+          title="Streamer mode is on: location, messages, window titles and notes are hidden. Click to turn it off"
           style={{ ...ghostButton, background: accent, color: '#000', border: '1px solid transparent', whiteSpace: 'nowrap' }}
         >⊘ Streamer</button>
       )}

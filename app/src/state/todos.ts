@@ -1,13 +1,17 @@
 // Todo due-time / reminder logic (0.9.8) — pure and node-tested; the
-// NotesTile feeds it (todos, now) and persists what it returns.
+// NotesTile and useReminders feed it (todos, now) and persist what it returns.
 //
-// Reminders are IN-APP only by choice (user's 0.9.8 answer): the tile shows
-// a banner when something comes due — no OS notification permission added.
+// Reminders are IN-APP only by choice (user's 0.9.8 answer): useReminders
+// raises a hub-wide alert (state/alerts.ts) when something comes due — no OS
+// notification permission added.
 
 import type { Todo } from '../types';
 
 /** Due within this window counts as "upcoming" (visually amber). */
 export const UPCOMING_MS = 60 * 60 * 1000;
+
+/** How far "Snooze" on a reminder moves the due time. */
+export const SNOOZE_MS = 10 * 60 * 1000;
 
 /** Most todos kept. Generous: it only stops an unbounded settings file. */
 export const MAX_TODOS = 300;
@@ -45,7 +49,7 @@ export function pendingReminders(todos: Todo[], nowMs: number): Todo[] {
   );
 }
 
-/** Stamp the fired reminders so they never re-fire. */
+/** Stamp reminders the user has seen so they never re-fire. */
 export function markReminded(todos: Todo[], firedIds: ReadonlySet<string>, nowMs: number): Todo[] {
   return todos.map((t) => (firedIds.has(t.id) ? { ...t, remindedAt: nowMs } : t));
 }

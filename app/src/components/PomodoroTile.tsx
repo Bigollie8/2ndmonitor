@@ -1,28 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
 import {
-  type PomodoroPhase,
   type PomodoroSettings,
   type PomodoroState,
   DEFAULT_POMODORO_SETTINGS,
+  PHASE_COLORS,
+  PHASE_LABELS,
   nextPhase,
   phaseDurationMs,
   tickRemainingMs,
   todayDateString,
 } from '../state/pomodoro';
 import type { Density } from '../types';
-
-const PHASE_COLORS: Record<PomodoroPhase, string> = {
-  focus: '#fb7185',
-  shortBreak: '#22d3ee',
-  longBreak: '#a78bfa',
-};
-
-const PHASE_LABELS: Record<PomodoroPhase, string> = {
-  focus: 'Focus',
-  shortBreak: 'Short break',
-  longBreak: 'Long break',
-};
 
 export interface PomodoroTileProps {
   density: Density;
@@ -38,7 +27,6 @@ export function PomodoroTile({
   density, accent, editing, state, setState, settings, setSettings,
 }: PomodoroTileProps) {
   const [, setTick] = useState(0);
-  const audioCtxRef = useRef<AudioContext | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
   // 1Hz re-render tick when running. Real time math comes from Date.now().
@@ -50,38 +38,6 @@ export function PomodoroTile({
 
   const now = Date.now();
   const remainingMs = tickRemainingMs(state, settings, now);
-
-  // Phase-end detection
-  useEffect(() => {
-    if (state.status !== 'running' || remainingMs > 0) return;
-    const today = todayDateString(now);
-    const wasFocus = state.phase === 'focus';
-    const newCount = state.todayDate === today
-      ? (wasFocus ? state.todayCount + 1 : state.todayCount)
-      : (wasFocus ? 1 : 0);
-    const np = nextPhase(state, settings);
-    setState({
-      ...state,
-      phase: np.phase,
-      cycleIndex: np.cycleIndex,
-      status: 'running',
-      startedAt: now,
-      pausedRemainingMs: 0,
-      todayCount: newCount,
-      todayDate: today,
-    });
-    if (settings.soundEnabled) playBeep(audioCtxRef);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [remainingMs, state.status]);
-
-  // Reset todayCount when date changes (idle/paused only — running case handled above)
-  useEffect(() => {
-    const today = todayDateString(now);
-    if (state.todayDate && state.todayDate !== today && state.status !== 'running') {
-      setState({ ...state, todayCount: 0, todayDate: today });
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.todayDate]);
 
   const handleStartPause = () => {
     if (state.status === 'running') {
@@ -135,7 +91,7 @@ export function PomodoroTile({
       <span style={{
         fontSize: 10, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      }}>{state.todayCount} today</span>
+      }}>{state.todayDate === todayDateString(now) ? state.todayCount : 0} today</span>
       <button
         onClick={() => setSettings({ ...settings, soundEnabled: !settings.soundEnabled })}
         title={settings.soundEnabled ? 'Sound on' : 'Sound off'}
@@ -337,30 +293,4 @@ function NumInput({ value, min, max, onChange }: { value: number; min: number; m
       }}
     />
   );
-}
-
-/** Brief beep via Web Audio API. AudioContext is lazily created on first call;
- *  must follow a user-initiated click for browser autoplay policy compliance.
- *  The Start button counts as a user interaction. */
-function playBeep(ctxRef: React.MutableRefObject<AudioContext | null>) {
-  try {
-    if (!ctxRef.current) {
-      const Ctx = (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext);
-      ctxRef.current = new Ctx();
-    }
-    const ctx = ctxRef.current;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.value = 880;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    const now = ctx.currentTime;
-    gain.gain.setValueAtTime(0.15, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
-    osc.start(now);
-    osc.stop(now + 0.2);
-  } catch (err) {
-    console.warn('pomodoro beep failed', err);
-  }
 }
