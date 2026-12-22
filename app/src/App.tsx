@@ -751,15 +751,17 @@ export default function App() {
 
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
+  // Like the other pushes below it waits for the saved settings, or every launch
+  // would first send the defaults.
   useEffect(() => {
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('set_close_to_tray', { enabled: t.closeToTray });
       } catch { /* browser dev — no tauri */ }
     })();
-  }, [t.closeToTray]);
+  }, [tweaksHydrated, t.closeToTray]);
 
   // Liquid glass: stamp the surface tokens on :root immediately (cheap — this
   // is what makes the strength slider feel live) and mirror the acrylic state
@@ -794,9 +796,10 @@ export default function App() {
     const glassSurfaces = computeSurfaces(t.glassEnabled, t.glassStrength);
     applySurfaces(glassSurfaces);
     applySurfaceTheme(resolveSurfaceTheme(t.surfaceTheme), glassSurfaces !== null);
+    if (!tweaksHydrated) return;
     const timer = setTimeout(() => { void applyGlassNow(); }, 150);
     return () => clearTimeout(timer);
-  }, [t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
+  }, [tweaksHydrated, t.glassEnabled, t.glassStrength, t.surfaceTheme, applyGlassNow]);
 
   // Re-assert acrylic when the window regains focus (0.8.3). Users reported
   // glass dropping out after clicking away to another app and back.
@@ -1038,7 +1041,7 @@ export default function App() {
   useEffect(() => {
     // PC-wide state the desktop owns: a phone's own settings must not
     // overwrite it (same for the audio source, weather location, seeding).
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     const id = window.setTimeout(() => {
       void (async () => {
         try {
@@ -1048,21 +1051,21 @@ export default function App() {
       })();
     }, 150);
     return () => window.clearTimeout(id);
-  }, [t.eqEnabled, t.eqBands]);
+  }, [tweaksHydrated, t.eqEnabled, t.eqBands]);
 
   // Push the chosen audio source to Rust whenever it changes. The tweak
   // store stays the single source of truth; Rust is a follower here — the
   // real outcome (fell back to mix, unsupported, etc.) comes back on the
   // `audio:source` event, not from this call, so failures are swallowed.
   useEffect(() => {
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
         await invoke('audio_set_source', { source: t.vizAudioSource });
       } catch { /* browser dev — no tauri, or capture not running yet */ }
     })();
-  }, [t.vizAudioSource]);
+  }, [tweaksHydrated, t.vizAudioSource]);
 
   // Boot seeding (Critical 1 of the whole-branch review — see spec §5).
   // `seed_sync` installs every seed bundle shipped in resources that isn't
@@ -1209,11 +1212,11 @@ export default function App() {
     // Whenever the saved location changes (including initial load from disk),
     // tell Rust so the next emit is for the right city. The weather poller is
     // PC-wide, so a phone shows the PC's location rather than moving it.
-    if (isPhone) return;
+    if (isPhone || !tweaksHydrated) return;
     void import('./state/weatherLocation').then(({ pushLocationToRust }) =>
       pushLocationToRust(t.weatherLocation),
     );
-  }, [t.weatherLocation]);
+  }, [tweaksHydrated, t.weatherLocation]);
 
   // Phone companion (desktop side): run the commands paired phones relay
   // through this webview. See src/phone/relay.ts.
@@ -1396,10 +1399,12 @@ export default function App() {
    *  earlier in the component body than either value is declared (0.8.4). */
   const nudgeCtxRef = useRef({ canvas, topInsetPx });
   nudgeCtxRef.current = { canvas, topInsetPx };
+  // Stands in until the saved profiles load (or starters are seeded). Empty on
+  // purpose: whatever it holds is mounted for a moment on every launch.
   const fallbackProfile = useMemo<Profile>(() => ({
     id: '_fallback', name: 'Default', color: '#a78bfa',
-    landscape: { tiles: ALL_TILE_TYPES.map((type) => ({ instanceId: newId(), type, rect: DEFAULT_LANDSCAPE_LAYOUT[type] })) },
-    portrait:  { tiles: ALL_TILE_TYPES.map((type) => ({ instanceId: newId(), type, rect: DEFAULT_PORTRAIT_LAYOUT[type] })) },
+    landscape: { tiles: [] },
+    portrait: { tiles: [] },
   }), []);
   const activeProfile: Profile = t.profiles.find((p) => p.id === t.activeProfileId) ?? t.profiles[0] ?? fallbackProfile;
   const activeOrientation = activeProfile[orientation];
