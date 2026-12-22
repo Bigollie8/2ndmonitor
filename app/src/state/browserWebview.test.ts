@@ -51,3 +51,55 @@ test('browser webview serializes late create/close and keeps overlay sessions al
   await act(async () => { tree.unmount(); await settle(); finishClose(); await settle(); });
   Reflect.deleteProperty(globalThis, 'window');
 });
+
+test('coming back from an overlay moves the webview to its tile before showing it', async () => {
+  const calls: { command: string; args: { value?: unknown } }[] = [];
+  let holdMove: (() => void) | null = null;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    __TAURI_INTERNALS__: {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      invoke(command: string, args: { value?: unknown }) {
+        calls.push({ command, args });
+        if (holdMove && command.endsWith('set_webview_position')) {
+          return new Promise<void>(resolve => { holdMove = resolve; });
+        }
+        return Promise.resolve();
+      },
+    },
+  } });
+  const { useBrowserWebview } = await import('./browserWebview');
+  const rect = (left: number) => ({ left, top: 0, width: 800, height: 600 }) as DOMRect;
+  const bounds = rect(0);
+  let hidden = false, tileLeft = 0;
+  function Probe() {
+    useBrowserWebview({ enabled: true, url: 'https://example.com', hidden, bounds, measure: () => rect(tileLeft) });
+    return null;
+  }
+  const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  const names = () => calls.map(c => c.command.split('|')[1]);
+  let tree!: ReactTestRenderer;
+  await act(async () => { tree = create(createElement(Probe)); await settle(); });
+  hidden = true;
+  await act(async () => { tree.update(createElement(Probe)); await settle(); });
+  assert.equal(names().at(-1), 'webview_hide');
+  // Same size, new place: no ResizeObserver, no window resize.
+  tileLeft = 500; hidden = false; calls.length = 0; holdMove = () => {};
+  await act(async () => { tree.update(createElement(Probe)); await settle(); });
+  assert.ok(!names().includes('webview_show'), 'not shown while still at the old spot');
+  assert.match(JSON.stringify(calls.find(c => c.command.endsWith('set_webview_position'))!.args), /500/);
+  const move = holdMove as () => void; holdMove = null;
+  await act(async () => { move(); await settle(); });
+  assert.equal(names().at(-1), 'webview_show');
+  // An overlay that opens again while the move is in flight wins.
+  hidden = true;
+  await act(async () => { tree.update(createElement(Probe)); await settle(); });
+  hidden = false; holdMove = () => {};
+  await act(async () => { tree.update(createElement(Probe)); await settle(); });
+  hidden = true;
+  await act(async () => { tree.update(createElement(Probe)); await settle(); });
+  const late = holdMove as () => void; holdMove = null;
+  await act(async () => { late(); await settle(); });
+  assert.equal(names().at(-1), 'webview_hide');
+  await act(async () => { tree.unmount(); await settle(); });
+  Reflect.deleteProperty(globalThis, 'window');
+});

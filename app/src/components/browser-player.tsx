@@ -70,6 +70,7 @@ export function BrowserPlayer({ enabled, currentUrl, bookmarks, onNavigate, onEx
   // window resize. The hook's reposition effect runs on every bounds change, so
   // we memoize on rect-value equality here to avoid per-frame IPC during a
   // sustained drag (e.g., the user dragging the window edge).
+  const measureRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!webviewActive) { setBounds(null); return; }
     const el = bodyRef.current;
@@ -90,20 +91,27 @@ export function BrowserPlayer({ enabled, currentUrl, bookmarks, onNavigate, onEx
       });
     };
     measure();
+    measureRef.current = measure;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     window.addEventListener('resize', measure);
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', measure);
+      measureRef.current = () => {};
     };
   }, [webviewActive]);
+  // A tile that moves without changing size triggers neither observer. Every
+  // layout change re-renders the canvas, so look again then (a no-op unless the
+  // rect really changed).
+  useEffect(() => { measureRef.current(); });
 
   const { error } = useBrowserWebview({
     enabled: webviewActive,
     url: currentUrl,
     bounds,
     hidden: suppress,
+    measure: () => bodyRef.current?.getBoundingClientRect() ?? null,
   });
 
   return (
