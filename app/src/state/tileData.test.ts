@@ -43,6 +43,27 @@ test('a removed tile keeps its data for 30 days, and gets it back if it returns'
   assert.deepEqual(store.saved({ profiles: [] }, 3001 + KEEP_GONE_MS), {});
 });
 
+test('restoring one profile brings back its notes, and undo returns the current ones', () => {
+  const store = createTileData(none);
+  const restored = { ...profile(pad('missing'), pad('edited')), phone: { tiles: [pad('phone')] } };
+  const now = { profiles: [profile(pad('edited')), { ...profile(pad('other')), id: 'q' }] };
+  store.set('edited', 'scratchpad', 'new text');
+  store.set('other', 'scratchpad', 'mine');
+  const before = { ...now, ...store.saved(now) };
+  let redraws = 0;
+  store.subscribe(() => { redraws++; });
+  store.takeProfile(restored, Object.fromEntries(
+    ['missing', 'edited', 'phone', 'other'].map((id) => [id, { type: 'scratchpad', value: `backup ${id}` }]),
+  ));
+  assert.deepEqual(['missing', 'edited', 'phone', 'other'].map(store.get), ['backup missing', 'backup edited', 'backup phone', 'mine']);
+  assert.equal(redraws, 1);
+  store.take(before);
+  assert.deepEqual(['edited', 'other'].map(store.get), ['new text', 'mine']);
+  // A backup from before notes were saved leaves the current text.
+  store.takeProfile(restored, undefined);
+  assert.equal(store.get('edited'), 'new text');
+});
+
 test('an export has the notes on screen, but no settings of installed tiles', () => {
   const store = createTileData(none);
   const values = { profiles: [profile(pad('a'), { ...pad('b'), type: 'bundle:x' })] };

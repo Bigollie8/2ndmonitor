@@ -1651,14 +1651,15 @@ export default function App() {
     setShowBackups(false);
     offerSettingsUndo({ label: 'Backup restored.', before, at: Date.now() });
   };
-  const restoreProfile = async (profile: Profile) => {
+  const restoreProfile = async (profile: Profile, savedTileData: unknown) => {
     await createBackup('restore');
-    tileData.adoptProfile(profile);
+    const before = { ...t, ...tileData.saved(t) };
+    tileData.takeProfile(profile, savedTileData);
     setProfiles(t.profiles.some((p) => p.id === profile.id)
       ? t.profiles.map((p) => (p.id === profile.id ? profile : p))
       : [...t.profiles, profile]);
     setShowBackups(false);
-    offerSettingsUndo({ label: `Profile “${profile.name}” restored.`, before: t, at: Date.now() });
+    offerSettingsUndo({ label: `Profile “${profile.name}” restored.`, before, at: Date.now() });
   };
   const removeTileByType = (type: TileType) => {
     const inst = findInstance(activeOrientation.tiles, type);

@@ -65,7 +65,7 @@ export function createTileData(legacy: (tile: Placed) => unknown = readLegacy) {
     return kept.length ? { tileData: Object.fromEntries(kept) } : {};
   };
 
-  return {
+  const store = {
     /** Take the data out of a settings object that is about to become App's
      *  state. Entries it brings win; anything it does not mention stays. */
     take(raw: Raw): Raw {
@@ -77,9 +77,12 @@ export function createTileData(legacy: (tile: Placed) => unknown = readLegacy) {
       for (const fn of views) fn();
       return rest;
     },
-    /** For a profile that reaches App's state without passing through `take`. */
-    adoptProfile(profile: unknown): void {
-      adopt(placedIn([profile]));
+    /** Bring back what one profile's tiles held in a backup. `data` is the
+     *  backup's whole `tileData`; tiles of its other profiles are left alone. */
+    takeProfile(profile: unknown, data: unknown): void {
+      const placed = new Set(placedIn([profile]).map((t) => t.instanceId));
+      const own = Object.entries(isObject(data) ? data : {}).filter(([id]) => placed.has(id));
+      store.take({ profiles: [profile], tileData: Object.fromEntries(own) });
     },
     /** The part to add to a save. Starts and ends the grace period of data
      *  whose tile is gone. */
@@ -120,6 +123,7 @@ export function createTileData(legacy: (tile: Placed) => unknown = readLegacy) {
       return () => { if (requestSave === fn) requestSave = null; };
     },
   };
+  return store;
 }
 
 export type TileDataStore = ReturnType<typeof createTileData>;

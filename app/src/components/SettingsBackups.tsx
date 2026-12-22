@@ -57,7 +57,8 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
   current: Current;
   migrate: Migrate;
   onRestoreAll: (values: Raw) => Promise<void>;
-  onRestoreProfile: (profile: Profile) => Promise<void>;
+  /** `tileData` is what the backup holds for the tiles of all its profiles. */
+  onRestoreProfile: (profile: Profile, tileData: unknown) => Promise<void>;
   onClose: () => void;
 }) {
   const [backups, setBackups] = useState<SettingsBackup[] | null>(null);
@@ -110,7 +111,7 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
             {open?.id === b.id && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 10 }}>
                 {((open.values.profiles as Profile[] | undefined) ?? []).map((p) => (
-                  <ProfilePreview key={p.id} profile={p} accent={accent} busy={busy} onRestore={() => { void run(() => onRestoreProfile(p)); }} />
+                  <ProfilePreview key={p.id} profile={p} accent={accent} busy={busy} onRestore={() => { void run(() => onRestoreProfile(p, open.values.tileData)); }} />
                 ))}
               </div>
             )}
