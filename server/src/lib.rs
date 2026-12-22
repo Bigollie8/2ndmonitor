@@ -21,6 +21,7 @@ pub mod shouts;
 pub mod invites;
 pub mod notify;
 pub mod observe;
+pub mod ops;
 pub mod page;
 pub mod roles;
 pub mod social;

@@ -1,16 +1,40 @@
 //! Marketplace server for Second-Monitor Hub.
-//! `cargo run` starts it locally; see server/README.md for deployment.
+//!   hub-marketplace                  serve (what runs in production)
+//!   hub-marketplace init             create the signing key and database, once
+//!   hub-marketplace backup <folder>  checked copy of the database, while serving
+//!   hub-marketplace pubkey           the public key the app has to pin
+//! See server/README.md for running it locally and for deployment.
 
-use hub_marketplace::{build_state, housekeeping, router, state::Config};
+use hub_marketplace::{build_state, housekeeping, keys, ops, router, state::Config};
 
 #[tokio::main]
 async fn main() {
     let cfg = Config::from_env();
     hub_marketplace::observe::log_sqlite_errors();
-    std::fs::create_dir_all(&cfg.data_dir).expect("create data dir");
-    let conn = rusqlite::Connection::open(cfg.data_dir.join("marketplace.db")).expect("open db");
-    let seed = hub_marketplace::keys::load_or_generate(&cfg.data_dir);
-    println!("index signing pubkey: {}", hub_marketplace::keys::pubkey_hex(&seed));
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        [] | ["serve"] => {}
+        ["init"] => {
+            let seed = ops::init(&cfg).unwrap_or_else(|e| stop(&e));
+            println!("ready: {}", cfg.data_dir.display());
+            println!("index signing pubkey: {}", keys::pubkey_hex(&seed));
+            return;
+        }
+        ["pubkey"] => {
+            let seed = keys::load(&cfg.data_dir, None).unwrap_or_else(|e| stop(&e));
+            println!("{}", keys::pubkey_hex(&seed));
+            return;
+        }
+        ["backup", folder] => {
+            let (file, bundles) = ops::backup(&cfg, folder.as_ref()).unwrap_or_else(|e| stop(&e));
+            println!("{} ({bundles} published bundles)", file.display());
+            return;
+        }
+        _ => stop("usage: hub-marketplace [serve | init | pubkey | backup <folder>]"),
+    }
+
+    let (conn, seed) = ops::open(&cfg).unwrap_or_else(|e| stop(&e));
+    println!("index signing pubkey: {}", keys::pubkey_hex(&seed));
     let state = build_state(cfg.clone(), conn, seed);
     housekeeping(state.clone());
 
@@ -28,6 +52,11 @@ async fn main() {
         eprintln!("[db] checkpoint on shutdown: {e}");
     }
     println!("stopped");
+}
+
+fn stop(why: &str) -> ! {
+    eprintln!("hub-marketplace: {why}");
+    std::process::exit(1)
 }
 
 /// Resolves on Ctrl-C, or on the SIGTERM that systemd and Docker send. New

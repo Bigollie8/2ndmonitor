@@ -71,10 +71,13 @@ pub async fn health() -> Json<Value> {
 
 /// The server can do its job: the database answers and the index can be built.
 /// An empty store is ready — a new or freshly restored server has to be able
-/// to come up — so the count is reported rather than judged.
+/// to come up — so the count is reported rather than judged. The public key is
+/// here too: comparing it with the one the app pins is how to tell, from
+/// outside, that this is the right store.
 pub async fn ready(State(state): State<AppState>) -> (StatusCode, Json<Value>) {
+    let pubkey = crate::keys::pubkey_hex(&state.signing_seed);
     match crate::index::index_entries(&state.db.lock()) {
-        Ok(entries) => (StatusCode::OK, Json(json!({ "ok": true, "listed": entries.len() }))),
+        Ok(entries) => (StatusCode::OK, Json(json!({ "ok": true, "listed": entries.len(), "pubkey": pubkey }))),
         Err(_) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "ok": false }))),
     }
 }

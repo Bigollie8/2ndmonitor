@@ -6,6 +6,7 @@
 //!   TRUSTED_PROXIES    comma-separated addresses or ranges whose
 //!                      X-Forwarded-For is believed (default: loopback)
 //!   SERVER_DATA_DIR    sqlite db + signing key location (default ./data)
+//!   EXPECTED_PUBKEY    public key the app pins; refuse to start with another
 //!   ADMIN_TOKEN        bearer token for /admin — unset ⇒ admin endpoints 403
 //!   ANTHROPIC_API_KEY  enables the AI review pipeline step
 //!   SMTP_URL           reserved for a mail relay; unset ⇒ dev mode (links
@@ -23,6 +24,8 @@ pub struct Config {
     /// limit; in the other, all visitors share a single one.
     pub trusted_proxies: Vec<crate::limits::Net>,
     pub data_dir: std::path::PathBuf,
+    /// See keys.rs.
+    pub expected_pubkey: Option<String>,
     pub admin_token: Option<String>,
     pub anthropic_api_key: Option<String>,
     pub smtp_url: Option<String>,
@@ -55,6 +58,7 @@ impl Config {
                 .map(|s| crate::limits::Net::parse(s).unwrap_or_else(|e| panic!("TRUSTED_PROXIES: {e}")))
                 .collect(),
             data_dir: std::env::var("SERVER_DATA_DIR").unwrap_or_else(|_| "./data".into()).into(),
+            expected_pubkey: std::env::var("EXPECTED_PUBKEY").ok().filter(|s| !s.trim().is_empty()),
             admin_token: std::env::var("ADMIN_TOKEN").ok().filter(|s| !s.is_empty()),
             anthropic_api_key: std::env::var("ANTHROPIC_API_KEY").ok().filter(|s| !s.is_empty()),
             smtp_url: std::env::var("SMTP_URL").ok().filter(|s| !s.is_empty()),
@@ -80,6 +84,7 @@ impl Config {
             bind_addr: std::net::Ipv4Addr::LOCALHOST.into(),
             trusted_proxies: vec![crate::limits::Net::parse("127.0.0.1").expect("loopback")],
             data_dir: std::env::temp_dir().join("hub-marketplace-test"),
+            expected_pubkey: None,
             admin_token: Some("test-admin".into()),
             anthropic_api_key: None,
             smtp_url: None,
