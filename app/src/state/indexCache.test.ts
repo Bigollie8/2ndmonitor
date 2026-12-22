@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheKeyFor, readCachedIndex, writeCachedIndex, clearCachedIndex } from './indexCache';
+import { cacheKeyFor, readCachedIndex, readCachedEtag, writeCachedIndex, clearCachedIndex } from './indexCache';
 
 // Minimal localStorage stand-in: these tests run in node, not a browser.
 const store = new Map<string, string>();
@@ -47,4 +47,27 @@ test('an oversized body is not cached, so localStorage cannot be filled', () => 
   store.clear();
   writeCachedIndex('x'.repeat(3_000_000), 'https://a.example');
   assert.equal(readCachedIndex('https://a.example'), null);
+});
+
+test('a tag is only ever offered for the body it came with', () => {
+  store.clear();
+  const url = 'https://a.example';
+  writeCachedIndex('one', url, '"1"');
+  assert.equal(readCachedEtag(url), '"1"');
+  assert.equal(readCachedEtag('https://b.example'), null);
+
+  // A body that could not be saved: the old one stays, and must not be
+  // confirmed as current by the new tag.
+  const real = localStorage.setItem;
+  localStorage.setItem = () => { throw new Error('quota'); };
+  writeCachedIndex('two', url, '"2"');
+  localStorage.setItem = real;
+  assert.equal(readCachedIndex(url), 'one');
+  assert.equal(readCachedEtag(url), null);
+
+  writeCachedIndex('three', url);
+  assert.equal(readCachedEtag(url), null);
+  writeCachedIndex('four', url, '"4"');
+  clearCachedIndex(url);
+  assert.equal(readCachedEtag(url), null);
 });

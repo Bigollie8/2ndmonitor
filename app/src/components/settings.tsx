@@ -22,7 +22,7 @@ import { getStoredUrl } from '../state/homeAssistant';
 import { searchSettings } from '../state/settingsSearch';
 import { IS_MAC, shortcutLabel } from '../state/platform';
 import {
-  LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
+  DEFAULT_URL, DEFAULT_PUBKEYS, cfgUrl, cfgPubkeys, isDefaultServer, saveServer,
 } from '../state/marketplaceConfig';
 import { PresetCloudSync } from './PresetCloudSync';
 import { PhonePanel } from './PhonePanel';
@@ -1236,7 +1236,7 @@ function AutostartSwitch({ accent }: { accent: string }) {
 function MarketplaceServerEditor({ accent }: { accent: string }) {
   const fieldId = useId();
   const [url, setUrl] = useState(cfgUrl);
-  const [pubkey, setPubkey] = useState(cfgPubkey);
+  const [pubkey, setPubkey] = useState(() => cfgPubkeys()[0]);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -1252,17 +1252,15 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
       setSaved(false);
       return;
     }
-    localStorage.setItem(LS_URL, url.trim());
-    localStorage.setItem(LS_PUBKEY, pubkey.trim());
+    saveServer(url, pubkey);
     setError('');
     setSaved(true);
   };
 
   const reset = () => {
-    localStorage.removeItem(LS_URL);
-    localStorage.removeItem(LS_PUBKEY);
+    saveServer(DEFAULT_URL, DEFAULT_PUBKEYS[0]);
     setUrl(DEFAULT_URL);
-    setPubkey(DEFAULT_PUBKEY);
+    setPubkey(DEFAULT_PUBKEYS[0]);
     setError('');
     setSaved(true);
   };

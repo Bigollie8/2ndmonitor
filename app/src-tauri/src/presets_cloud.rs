@@ -6,7 +6,7 @@
 //! conflict).
 //!
 //! Auth rides marketplace.rs's existing plumbing unchanged: the session token
-//! is resolved Rust-side from the secret store (`session_token`) and attached
+//! is resolved Rust-side from the secret store (`with_session`) and attached
 //! by `get_capped_auth`/`post_capped_json` (https-only, redirects(0), capped
 //! reads). The token never crosses IPC in either direction.
 //!
@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Runtime};
 
-use crate::marketplace::{get_capped_auth, post_capped_json, session_token};
+use crate::marketplace::{get_capped_auth, post_capped_json, with_session};
 use crate::presets::{is_safe_name, presets_dir};
 
 /// Mirrors the server's per-file cap; also applied to pulled content so a bad
@@ -125,8 +125,9 @@ fn plan_pull(local: &[(String, String)], cloud: &[CloudPreset]) -> (Vec<String>,
     (download, conflicts)
 }
 
-fn fetch_manifest(url: &str, token: &str) -> Result<Vec<CloudPreset>, String> {
-    let (status, body) = get_capped_auth(&format!("{url}/account/presets"), LIST_CAP, token)?;
+fn fetch_manifest<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<Vec<CloudPreset>, String> {
+    let (status, body) =
+        with_session(app, |token| get_capped_auth(&format!("{url}/account/presets"), LIST_CAP, token))?;
     if status != 200 {
         return Err(server_error("list", status, &body));
     }
@@ -164,8 +165,7 @@ pub async fn presets_cloud_list<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<Vec<CloudPreset>, String> {
-    let token = session_token(&app)?;
-    tauri::async_runtime::spawn_blocking(move || fetch_manifest(&url, &token))
+    tauri::async_runtime::spawn_blocking(move || fetch_manifest(&app, &url))
         .await
         .map_err(|e| format!("task failed: {e}"))?
 }
@@ -175,13 +175,12 @@ pub async fn presets_cloud_push<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<PushResult, String> {
-    let token = session_token(&app)?;
     let dir = presets_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let files = local_files(&dir)?;
         let hashed: Vec<(String, String)> =
             files.iter().map(|(n, b)| (n.clone(), sha_hex(b))).collect();
-        let cloud = fetch_manifest(&url, &token)?;
+        let cloud = fetch_manifest(&app, &url)?;
         let to_upload = plan_push(&hashed, &cloud);
         let mut uploaded = 0;
         for name in &to_upload {
@@ -190,12 +189,9 @@ pub async fn presets_cloud_push<R: Runtime>(
                 "file": name,
                 "content": base64::engine::general_purpose::STANDARD.encode(bytes),
             });
-            let (status, resp) = post_capped_json(
-                &format!("{url}/account/presets"),
-                &body,
-                LIST_CAP,
-                Some(&token),
-            )?;
+            let (status, resp) = with_session(&app, |token| {
+                post_capped_json(&format!("{url}/account/presets"), &body, LIST_CAP, Some(token))
+            })?;
             if status != 200 {
                 // Stop at the first failure (quota, most likely) rather than
                 // hammering the same wall N more times; report what landed.
@@ -218,23 +214,19 @@ pub async fn presets_cloud_pull<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<PullResult, String> {
-    let token = session_token(&app)?;
     let dir = presets_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let files = local_files(&dir)?;
         let hashed: Vec<(String, String)> =
             files.iter().map(|(n, b)| (n.clone(), sha_hex(b))).collect();
-        let cloud = fetch_manifest(&url, &token)?;
+        let cloud = fetch_manifest(&app, &url)?;
         let (to_download, conflicts) = plan_pull(&hashed, &cloud);
         let mut downloaded = 0;
         for name in &to_download {
             let body = serde_json::json!({ "file": name });
-            let (status, resp) = post_capped_json(
-                &format!("{url}/account/presets/get"),
-                &body,
-                CONTENT_CAP,
-                Some(&token),
-            )?;
+            let (status, resp) = with_session(&app, |token| {
+                post_capped_json(&format!("{url}/account/presets/get"), &body, CONTENT_CAP, Some(token))
+            })?;
             if status != 200 {
                 return Err(format!(
                     "{} (after restoring {downloaded} of {})",
