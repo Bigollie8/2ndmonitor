@@ -322,8 +322,11 @@ interface TweakState extends Record<string, unknown> {
  *  finishes first, short enough that a hung invoke is a blink, not a session. */
 const SEED_SETTLE_WATCHDOG_MS = 8_000;
 
-/** Below the old minimum window height, so nobody's existing window changes. */
+/** In px before interface scale. Windows this short were not possible before
+ *  0.9.24, so nobody's existing window changes. */
 const SHORT_CANVAS_PX = 540;
+
+const clampScale = (scale: number) => Math.max(0.75, Math.min(1.5, scale || 1));
 
 const TWEAK_DEFAULTS: TweakState = {
   // Bars is a bundle now, not a built-in — this names the seed zip that
@@ -996,11 +999,12 @@ export default function App() {
   // zoom itself applies once, when the value settles. Also propagated to
   // the browser-player CHILD webview (0.9.6, "scaling for the media hub
   // doesnt apply") — children never inherit the main webview's zoom.
+  const [appliedScale, setAppliedScale] = useState(1);
   useEffect(() => {
     const id = window.setTimeout(() => {
       void (async () => {
         try {
-          const factor = Math.max(0.75, Math.min(1.5, t.uiScale || 1));
+          const factor = clampScale(t.uiScale);
           // Counter-scale for chrome that must stay a CONSTANT apparent size
           // while the dashboard zooms — the Settings panel consumes this so
           // adjusting the slider doesn't resize the very surface holding it
@@ -1011,6 +1015,7 @@ export default function App() {
           const { getCurrentWebview } = await import('@tauri-apps/api/webview');
           await getCurrentWebview().setZoom(factor);
           setBrowserPlayerZoom(factor);
+          setAppliedScale(factor);
         } catch { /* browser dev — no tauri */ }
       })();
     }, 150);
@@ -1141,16 +1146,23 @@ export default function App() {
     // and every visibility event is handled twice for the life of the app.
     let cancelled = false;
     let un: (() => void) | undefined;
+    let closed = false;
     (async () => {
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const off = await listen<boolean>('hub://window-visibility', (e) => {
+        const offClosed = await listen('hub://closed-to-tray', () => { closed = true; });
+        if (cancelled) { offClosed(); return; }
+        un = offClosed;
+        const offVisible = await listen<boolean>('hub://window-visibility', (e) => {
           setWindowHidden(!e.payload);
           // Alt+F4 and the taskbar close without passing our own X button, so
-          // Rust hides the window unasked. Explain it once it is back.
+          // Rust hides the window unasked. Explain it once it is back. Not
+          // after a start in the tray or a minimize: nobody closed anything.
           const live = liveTweaksRef.current;
-          if (e.payload && !isPhone && live.closeToTray && !live.closeChoiceMade) setCloseChoice('returned');
+          if (e.payload && closed && live.closeToTray && !live.closeChoiceMade) setCloseChoice('returned');
+          if (e.payload) closed = false;
         });
+        const off = () => { offClosed(); offVisible(); };
         if (cancelled) { off(); return; }
         un = off;
       } catch { /* browser dev — no tauri */ }
@@ -1421,9 +1433,12 @@ export default function App() {
     showSwitcher, showOnboarding,
     showShortcuts, menuOpen: topBarMenuOpen,
   });
+  // The larger of the wanted and the applied scale: while the two differ, a
+  // window that is tall enough must not lose its bar for a moment.
+  const zoom = Math.max(appliedScale, clampScale(t.uiScale));
   // A display this short (a bar display, 480 px tall) has no room for a
   // permanent bar, so it hides there whatever the setting says.
-  const autoHideTopBar = t.autoHideTopBar || (!isPhone && canvas.h < SHORT_CANVAS_PX);
+  const autoHideTopBar = t.autoHideTopBar || (!isPhone && canvas.h * zoom < SHORT_CANVAS_PX);
   const topBarHidden = autoHideTopBar && !topBarPinned && !topBarRevealed;
   // 0.7.2 §2: when auto-hide is on, the top-chrome band is free for tiles —
   // clamps/placement use 0 inset. When it's off, the bar is always painted so
