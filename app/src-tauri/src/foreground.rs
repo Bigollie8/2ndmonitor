@@ -20,6 +20,34 @@ pub struct ForegroundInfo {
     /// PID of the foreground process — useful for the frontend to dedupe rapid
     /// title changes inside the same app (e.g., browser tab switches).
     pub pid: u32,
+    /// Seconds since the last keyboard or mouse input, so the tile can stop
+    /// crediting the front app once nobody is there. 0 when unknown.
+    pub idle_secs: u32,
+}
+
+#[cfg(windows)]
+fn idle_secs() -> u32 {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
+    // Declared here because it is the only thing we'd need the
+    // Win32_System_SystemInformation feature for.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetTickCount() -> u32;
+    }
+    let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: `info` is a valid LASTINPUTINFO with its size set.
+    unsafe {
+        if !GetLastInputInfo(&mut info).as_bool() {
+            return 0;
+        }
+        idle_from_ticks(GetTickCount(), info.dwTime)
+    }
+}
+
+/// Both counters are 32-bit milliseconds since boot and wrap every 49.7 days.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn idle_from_ticks(now: u32, last_input: u32) -> u32 {
+    now.wrapping_sub(last_input) / 1000
 }
 
 #[tauri::command]
@@ -28,7 +56,7 @@ pub fn foreground_get() -> ForegroundInfo {
     unsafe {
         let hwnd: HWND = GetForegroundWindow();
         if hwnd.is_invalid() {
-            return ForegroundInfo::default();
+            return ForegroundInfo { idle_secs: idle_secs(), ..Default::default() };
         }
         // Window title.
         let len = GetWindowTextLengthW(hwnd) as usize;
@@ -50,7 +78,7 @@ pub fn foreground_get() -> ForegroundInfo {
             String::new()
         };
 
-        ForegroundInfo { process_name, window_title: title, pid }
+        ForegroundInfo { process_name, window_title: title, pid, idle_secs: idle_secs() }
     }
     #[cfg(target_os = "macos")]
     {
@@ -85,6 +113,18 @@ mod macos {
 
     use super::ForegroundInfo;
 
+    #[link(name = "ApplicationServices", kind = "framework")]
+    extern "C" {
+        fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
+    }
+
+    fn idle_secs() -> u32 {
+        const COMBINED_SESSION_STATE: i32 = 0;
+        const ANY_INPUT_EVENT: u32 = u32::MAX;
+        // SAFETY: takes two plain values, needs no permission; `as` saturates.
+        unsafe { CGEventSourceSecondsSinceLastEventType(COMBINED_SESSION_STATE, ANY_INPUT_EVENT) as u32 }
+    }
+
     pub fn foreground_get() -> ForegroundInfo {
         // SAFETY: `sharedWorkspace`, `frontmostApplication`, `localizedName`
         // and `processIdentifier` are simple read-only Objective-C message
@@ -109,7 +149,19 @@ mod macos {
                 // scope here. The frontend already tolerates an empty title.
                 window_title: String::new(),
                 pid: pid as u32,
+                idle_secs: idle_secs(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::idle_from_ticks;
+
+    #[test]
+    fn idle_time_survives_the_tick_counter_wrapping() {
+        assert_eq!(idle_from_ticks(10_000, 4_000), 6);
+        assert_eq!(idle_from_ticks(2_000, u32::MAX - 2_999), 5);
     }
 }
