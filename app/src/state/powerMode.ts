@@ -41,12 +41,17 @@ export function easeFps(fps: number): number {
   return fps > 0 ? Math.min(fps, EASE.fps) : EASE.fps;
 }
 
-/** Fullscreen in these is a video or a slideshow. */
+/** Fullscreen in these is a video, a slideshow, or somebody at work: a terminal
+ *  or an editor without a title bar fills its monitor exactly as a borderless
+ *  game does, and can sit there all day. */
 const NOT_GAMES = new Set([
   'chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi', 'arc', 'zen', 'librewolf', 'chromium',
   'vlc', 'mpv', 'mpc-hc', 'mpc-hc64', 'mpc-be64', 'potplayermini64', 'wmplayer', 'video.ui',
   'microsoft.media.player', 'netflix', 'plex', 'plexamp', 'jellyfinmediaplayer', 'kodi', 'stremio',
   'powerpnt', 'obs64', 'mstsc', 'vmconnect',
+  'wezterm-gui', 'windowsterminal', 'alacritty', 'kitty', 'mintty', 'conhost', 'hyper', 'tabby', 'warp', 'ghostty',
+  'code', 'code - insiders', 'cursor', 'windsurf', 'zed', 'devenv', 'sublime_text', 'notepad++', 'nvim-qt', 'neovide',
+  'idea64', 'pycharm64', 'webstorm64', 'clion64', 'rider64', 'goland64', 'rustrover64', 'studio64',
 ]);
 
 const appName = (name: string) => name.trim().toLowerCase().replace(/\.exe$/, '');

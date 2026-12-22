@@ -46,3 +46,12 @@ test('easing never raises a frame cap', () => {
   assert.equal(easeFps(120), 30);
   assert.equal(easeFps(20), 20, 'a lower custom cap stays');
 });
+
+test('a terminal or editor that fills a monitor is not a game', () => {
+  // A borderless terminal on the other screen is how some people work all day.
+  for (const app of ['wezterm-gui', 'windowsterminal', 'alacritty', 'kitty', 'code', 'cursor', 'zed', 'devenv', 'idea64', 'sublime_text']) {
+    assert.deepEqual(resolvePower(playing(app), settings, null), { level: 'full', chip: null }, app);
+  }
+  // Like a fullscreen video, it still hides a dashboard it sits on top of.
+  assert.equal(resolvePower(playing('wezterm-gui', true), settings, null).level, 'pause');
+});
