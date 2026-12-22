@@ -160,6 +160,9 @@ export function AccountSignIn({ accent }: { accent: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 460 }}>
+      {state.status === 'signed-out' && state.ended && (
+        <div role="status" style={{ color: '#fbbf24', fontSize: 11 }}>Your session ended. Sign in again.</div>
+      )}
       <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
         {mode === 'register' ? 'Creating an account on' : 'Signing in to'}{' '}
         <span style={{ fontFamily: MONO, color: accent }}>{targetHost}</span>

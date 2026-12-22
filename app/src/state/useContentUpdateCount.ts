@@ -59,9 +59,10 @@ export function useContentUpdateCount(args: {
     const check = async () => {
       if (cancelled || document.hidden || Date.now() - last < DAY_MS) return;
       last = Date.now();
-      const index = await fetchLiveIndex();
+      const live = await fetchLiveIndex();
       // Offline: try again on the next tick rather than tomorrow.
-      if (!index) { last = 0; return; }
+      if (!live.ok) { last = 0; return; }
+      const index = live.bundles;
       indexRef.current = index;
       const n = await countAgainst(index, removedRef.current).catch(() => null);
       if (!cancelled && n !== null) setCount(n);

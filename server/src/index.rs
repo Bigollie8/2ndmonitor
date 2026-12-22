@@ -4,12 +4,18 @@
 //! raw substring, so canonicalization is trivially stable.
 
 use crate::db::{db_err, now};
+use crate::httpcache;
 use crate::keys::{pubkey_hex, sign_hex};
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::Response;
+use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Author display fallback when no `display_name` is set: the same masked email
 /// the `author` field has always carried, so an author page has a title on day
@@ -196,9 +202,88 @@ pub fn within_budget(
     tx.commit().map_err(failed)
 }
 
-pub async fn index_json(State(state): State<AppState>) -> Result<Response, StatusCode> {
-    let bundles: Vec<Value> =
-        index_entries(&state.db.lock())?.into_iter().map(|(_, entry)| entry).collect();
+/// How old a built index may get. Changes made through this server show at
+/// once (see `IndexCache::watch`); this is for install counts, and for edits
+/// somebody makes to the database file by hand.
+const MAX_AGE: Duration = Duration::from_secs(60);
+
+struct Built {
+    generation: u64,
+    at: Instant,
+    /// Of the bundles alone: `generated_at` differs on every build, and must
+    /// not make an unchanged catalogue look like a new one.
+    etag: String,
+    body: Vec<u8>,
+    gzip: Vec<u8>,
+}
+
+#[derive(Default)]
+pub struct IndexCache {
+    /// Moves whenever a row the index is made of changes.
+    generation: Arc<AtomicU64>,
+    built: Mutex<Option<Arc<Built>>>,
+    /// Downloads not yet in the database. Writing each one as it happened
+    /// made every install a new index.
+    downloads: Mutex<HashMap<(String, String), i64>>,
+}
+
+impl IndexCache {
+    /// Have SQLite say when one of the index's three tables changes. Asking
+    /// every handler that can change a name, a handle, a suspension or a
+    /// bundle to remember this cache would work until somebody adds one.
+    pub fn watch(&self, conn: &rusqlite::Connection) {
+        let generation = self.generation.clone();
+        conn.update_hook(Some(move |_, _: &str, table: &str, _| {
+            if matches!(table, "bundles" | "bundle_media" | "users") {
+                generation.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+    }
+
+    fn count_download(&self, id: &str, version: &str) {
+        *self.downloads.lock().entry((id.to_string(), version.to_string())).or_default() += 1;
+    }
+
+    /// Write the counted downloads down. What cannot be written is dropped:
+    /// it is a counter, not worth failing a request over.
+    pub fn save_downloads(&self, db: &rusqlite::Connection) {
+        let counted = std::mem::take(&mut *self.downloads.lock());
+        if counted.is_empty() {
+            return;
+        }
+        let saved = db.unchecked_transaction().and_then(|tx| {
+            for ((id, version), n) in &counted {
+                tx.execute(
+                    "UPDATE bundles SET downloads = downloads + ?1 WHERE id = ?2 AND version = ?3",
+                    rusqlite::params![n, id, version],
+                )?;
+            }
+            tx.commit()
+        });
+        if let Err(e) = saved {
+            eprintln!("[index] saving download counts: {e}");
+        }
+    }
+}
+
+fn current_index(state: &AppState) -> Result<Arc<Built>, StatusCode> {
+    // Held while building, so visitors who arrive meanwhile wait for that one
+    // build instead of each starting their own. Always taken before the
+    // database lock, never after it.
+    let mut slot = state.index.built.lock();
+    if let Some(built) = slot.as_ref() {
+        if built.generation == state.index.generation.load(Ordering::SeqCst) && built.at.elapsed() < MAX_AGE {
+            return Ok(built.clone());
+        }
+    }
+    let (generation, entries) = {
+        let db = state.db.lock();
+        state.index.save_downloads(&db);
+        // Read after saving, which moves it, and under the lock, so nothing
+        // can change between this and the rows it vouches for.
+        (state.index.generation.load(Ordering::SeqCst), index_entries(&db)?)
+    };
+    let bundles: Vec<Value> = entries.into_iter().map(|(_, entry)| entry).collect();
 
     // Serialize the array ONCE; sign that exact string; embed it verbatim.
     let bundles_str = serde_json::to_string(&bundles).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -209,13 +294,32 @@ pub async fn index_json(State(state): State<AppState>) -> Result<Response, Statu
         bundles_str,
         pubkey_hex(&state.signing_seed),
         sig
-    );
-    Ok((
-        // CORS for the whole router lives in lib.rs (CorsLayer).
-        [(header::CONTENT_TYPE, "application/json")],
-        body,
     )
-        .into_response())
+    .into_bytes();
+    let built = Arc::new(Built {
+        generation,
+        at: Instant::now(),
+        // The signature is part of it: the same bundles under a new key are
+        // not the same document.
+        etag: httpcache::etag_of(format!("{bundles_str}{sig}").as_bytes()),
+        gzip: httpcache::gzip(&body).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+        body,
+    });
+    *slot = Some(built.clone());
+    Ok(built)
+}
+
+pub async fn index_json(State(state): State<AppState>, headers: HeaderMap) -> Result<Response, StatusCode> {
+    let built = current_index(&state)?;
+    // CORS for the whole router lives in lib.rs (CorsLayer).
+    let mut res = httpcache::respond(&headers, &built.etag, "application/json", || {
+        if httpcache::accepts_gzip(&headers) { built.gzip.clone() } else { built.body.clone() }
+    });
+    res.headers_mut().insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
+    if res.status() == StatusCode::OK && httpcache::accepts_gzip(&headers) {
+        res.headers_mut().insert(header::CONTENT_ENCODING, header::HeaderValue::from_static("gzip"));
+    }
+    Ok(res)
 }
 
 /// Preserved for 0.7.x clients, which fetch this path directly. Prefers
@@ -223,6 +327,7 @@ pub async fn index_json(State(state): State<AppState>) -> Result<Response, Statu
 /// which is what every bundle published before Market v2 carries.
 pub async fn preview(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((id, version)): Path<(String, String)>,
 ) -> Result<Response, StatusCode> {
     let db = state.db.lock();
@@ -234,7 +339,8 @@ pub async fn preview(
         rusqlite::params![id, version],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?)),
     ) {
-        return Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response());
+        let etag = httpcache::etag_of(&bytes);
+        return Ok(httpcache::respond(&headers, &etag, &mime, || bytes));
     }
     let bytes: Vec<u8> = db
         .query_row(
@@ -245,35 +351,37 @@ pub async fn preview(
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
     let mime = crate::submit::sniff_image(&bytes).ok_or(StatusCode::NOT_FOUND)?;
-    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+    let etag = httpcache::etag_of(&bytes);
+    Ok(httpcache::respond(&headers, &etag, mime, || bytes))
 }
 
 pub async fn download(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((id, version)): Path<(String, String)>,
 ) -> Result<Response, StatusCode> {
-    let db = state.db.lock();
-    let zip: Vec<u8> = db
+    let (zip, sha256): (Vec<u8>, Option<String>) = state
+        .db
+        .lock()
         .query_row(
-            "SELECT b.zip FROM bundles b JOIN users u ON u.id = b.author_id
+            "SELECT b.zip, b.sha256 FROM bundles b JOIN users u ON u.id = b.author_id
              WHERE b.id = ?1 AND b.version = ?2 AND b.status = 'approved' AND u.suspended = 0 AND b.zip IS NOT NULL",
             rusqlite::params![id, version],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    let _ = db.execute(
-        "UPDATE bundles SET downloads = downloads + 1 WHERE id = ?1 AND version = ?2",
-        rusqlite::params![id, version],
-    );
-    Ok((
-        [
-            (header::CONTENT_TYPE, "application/zip".to_string()),
-            (
-                header::CONTENT_DISPOSITION,
-                format!("attachment; filename=\"{id}-{version}.zip\""),
-            ),
-        ],
-        zip,
-    )
-        .into_response())
+    // Not marked as cacheable for ever, though a version never changes: a
+    // proxy would go on handing out one that has been taken down.
+    let etag = match sha256 {
+        Some(sha) => format!("\"{sha}\""),
+        None => httpcache::etag_of(&zip),
+    };
+    let mut res = httpcache::respond(&headers, &etag, "application/zip", || zip);
+    if res.status() == StatusCode::OK {
+        state.index.count_download(&id, &version);
+        let name = format!("attachment; filename=\"{id}-{version}.zip\"");
+        let name = name.parse().map_err(|_| StatusCode::NOT_FOUND)?;
+        res.headers_mut().insert(header::CONTENT_DISPOSITION, name);
+    }
+    Ok(res)
 }

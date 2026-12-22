@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Build, start, and check the new version. If it does not become ready, put
 # the previous one back.
+#   ./deploy.sh --first-run    the same, after creating the signing key and an
+#                              empty database. Once, on a new machine only: the
+#                              server refuses to start without them, so that an
+#                              unmounted volume is noticed.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -21,6 +25,9 @@ if docker image inspect hub-marketplace:current >/dev/null 2>&1; then
 fi
 
 docker compose build
+if [ "${1:-}" = --first-run ]; then
+  docker compose run --rm server hub-marketplace init
+fi
 docker compose up -d
 
 if ready; then

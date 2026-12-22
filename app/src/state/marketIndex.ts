@@ -5,20 +5,69 @@
 // two reads without mounting a catalog.
 // ─────────────────────────────────────────────────────────────────────────────
 import type { IndexBundle } from './catalog';
-import { cfgUrl, cfgPubkey } from './marketplaceConfig';
-import { readCachedIndex, writeCachedIndex, clearCachedIndex } from './indexCache';
+import { cfgUrl, cfgPubkeys } from './marketplaceConfig';
+import { readCachedIndex, readCachedEtag, writeCachedIndex, clearCachedIndex } from './indexCache';
 
-/** Null on any failure. A good answer is cached on the way through. */
-export async function fetchLiveIndex(): Promise<IndexBundle[] | null> {
+/** Why there is no live index. The names are `IndexErrorKind` in
+ *  marketplace.rs. */
+export type IndexFailure = 'unreachable' | 'http' | 'signature' | 'malformed';
+
+/** Reads what the native side threw. Anything unrecognised counts as
+ *  unreachable: that is the one with a Retry button. */
+export function indexFailureOf(error: unknown): IndexFailure {
+  const kind = (error as { kind?: unknown } | null)?.kind;
+  return kind === 'http' || kind === 'signature' || kind === 'malformed' ? kind : 'unreachable';
+}
+
+/** What to tell the user, and whether trying again could help. A key the app
+ *  does not know stays unknown however often it is asked. */
+export function describeFailure(failure: IndexFailure, officialServer: boolean): {
+  text: string;
+  action: 'retry' | 'update' | null;
+} {
+  switch (failure) {
+    case 'signature':
+      return officialServer
+        ? { text: 'This version of the app does not recognise the marketplace key. Update the app.', action: 'update' }
+        : { text: 'The signing key saved in Settings > Marketplace does not match this server.', action: null };
+    case 'http':
+      return { text: 'The marketplace is having trouble right now.', action: 'retry' };
+    case 'malformed':
+      return { text: 'The marketplace sent something this app cannot read.', action: 'retry' };
+    default:
+      return { text: 'The marketplace could not be reached.', action: 'retry' };
+  }
+}
+
+export type LiveIndex =
+  | { ok: true; bundles: IndexBundle[] }
+  | { ok: false; failure: IndexFailure };
+
+type IndexAnswer =
+  | { notModified: true }
+  | { notModified?: undefined; body: string; value: { bundles: IndexBundle[] }; etag: string | null };
+
+/** A good answer is cached on the way through. When the server says the cached
+ *  copy is still current, that copy is the answer. */
+export async function fetchLiveIndex(): Promise<LiveIndex> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
-    const res = await invoke<{ body: string; value: { bundles: IndexBundle[] } }>(
-      'marketplace_fetch_index_body', { url: cfgUrl(), pubkey: cfgPubkey() },
+    const url = cfgUrl();
+    const ask = (etag: string | null) => invoke<IndexAnswer>(
+      'marketplace_fetch_index_body', { url, pubkeys: cfgPubkeys(), etag },
     );
-    writeCachedIndex(res.body, cfgUrl());
-    return res.value.bundles ?? [];
-  } catch {
-    return null;
+    let res = await ask(readCachedEtag(url));
+    if (res.notModified) {
+      const bundles = await readVerifiedCache();
+      if (bundles) return { ok: true, bundles };
+      // The copy did not verify and is gone, so fetch a whole one.
+      res = await ask(null);
+      if (res.notModified) return { ok: false, failure: 'malformed' };
+    }
+    writeCachedIndex(res.body, url, res.etag);
+    return { ok: true, bundles: res.value.bundles ?? [] };
+  } catch (e) {
+    return { ok: false, failure: indexFailureOf(e) };
   }
 }
 
@@ -29,7 +78,7 @@ export async function readVerifiedCache(): Promise<IndexBundle[] | null> {
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     const value = await invoke<{ bundles: IndexBundle[] }>(
-      'marketplace_verify_index_body', { body: cached, pubkey: cfgPubkey() },
+      'marketplace_verify_index_body', { body: cached, pubkeys: cfgPubkeys() },
     );
     return value.bundles ?? [];
   } catch {

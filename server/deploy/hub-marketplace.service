@@ -1,6 +1,10 @@
 # For a Linux host without Docker. Install as
 # /etc/systemd/system/hub-marketplace.service, after:
 #   sudo useradd --system --no-create-home hub-marketplace
+#   sudo install -d -m 700 -o hub-marketplace /var/lib/hub-marketplace
+# and, on a new machine only, to create the signing key and database:
+#   sudo -u hub-marketplace SERVER_DATA_DIR=/var/lib/hub-marketplace \
+#     /opt/hub-marketplace/hub-marketplace init
 [Unit]
 Description=Hub Marketplace
 After=network-online.target

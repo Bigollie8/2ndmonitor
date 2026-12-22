@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchShouts, postShout, type Shout } from '../state/community';
 import { avatarSrc } from '../state/avatarUrl';
 import { report, setBlock } from '../state/social';
+import { Offline } from './Offline';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const MAX = 240;
@@ -24,6 +25,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [failed, setFailed] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -31,9 +33,10 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
     try {
       const { shouts: list } = await fetchShouts();
       setShouts(list);
+      setFailed(false);
     } catch {
       // A dead fetch leaves the last window on screen rather than blanking it.
-      setShouts((prev) => prev ?? []);
+      setFailed(true);
     }
   };
 
@@ -61,7 +64,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
   }, [cooldownLeft]);
 
   const send = async () => {
-    if (busy || !draft.trim() || cooldownLeft > 0) return;
+    if (busy || failed || !draft.trim() || cooldownLeft > 0) return;
     setBusy(true); setError('');
     try {
       await postShout(draft);
@@ -102,7 +105,9 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
       }}>Shoutbox</div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '10px 14px', minHeight: 0 }}>
-        {shouts == null ? (
+        {shouts == null && failed ? (
+          <Offline what="The shoutbox" onRetry={() => void load()} />
+        ) : shouts == null ? (
           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading…</div>
         ) : shouts.length === 0 ? (
           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
@@ -146,6 +151,11 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
         )}
       </div>
 
+      {failed && shouts != null && (
+        <div role="status" style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '0 14px 6px' }}>
+          Offline. These are the last shouts that arrived.
+        </div>
+      )}
       {error && <div style={{ fontSize: 10.5, color: '#fb7185', padding: '0 14px 6px' }}>{error}</div>}
       {note && <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '0 14px 6px' }}>{note}</div>}
 
@@ -166,12 +176,12 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
             />
             <button
               onClick={() => void send()}
-              disabled={busy || !draft.trim() || over || cooldownLeft > 0}
+              disabled={busy || !draft.trim() || over || failed || cooldownLeft > 0}
               style={{
                 padding: '5px 11px', fontSize: 10.5, fontWeight: 700, borderRadius: 6,
                 background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
-                cursor: busy || !draft.trim() || over || cooldownLeft > 0 ? 'not-allowed' : 'pointer',
-                opacity: busy || !draft.trim() || over || cooldownLeft > 0 ? 0.5 : 1,
+                cursor: busy || !draft.trim() || over || failed || cooldownLeft > 0 ? 'not-allowed' : 'pointer',
+                opacity: busy || !draft.trim() || over || failed || cooldownLeft > 0 ? 0.5 : 1,
                 whiteSpace: 'nowrap',
               }}
             >Shout</button>

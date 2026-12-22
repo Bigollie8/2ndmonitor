@@ -389,3 +389,48 @@ async fn an_address_that_was_never_confirmed_can_be_registered_again_once_the_li
     let (st, _) = post_json(&app, "/auth/register", mine).await;
     assert_eq!(st, StatusCode::CONFLICT);
 }
+
+/// Hashing a password takes a good part of a second. On this one-threaded test
+/// runtime, doing it on the request's own thread would let nothing else run
+/// until it was over.
+#[tokio::test]
+async fn other_requests_are_answered_while_a_password_is_hashed() {
+    use tower::ServiceExt;
+    let app = hub_marketplace::router(hub_marketplace::test_state());
+    let request = |method: &str, uri: &str, body: &str| {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    };
+    let signing_up = tokio::spawn(
+        app.clone().oneshot(request("POST", "/auth/register", r#"{"email":"slow@x.y","password":"hunter22"}"#)),
+    );
+    // Lets the sign-up run until it has to wait for something.
+    tokio::task::yield_now().await;
+    let res = app.oneshot(request("GET", "/health", "")).await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(!signing_up.is_finished(), "the sign-up ran to its end before anything else could");
+    assert_eq!(signing_up.await.unwrap().unwrap().status(), 200);
+}
+
+/// The app throws its session away on a 401, so only a session that is really
+/// over may get one.
+#[tokio::test]
+async fn a_database_error_does_not_look_like_an_expired_session() {
+    use tower::ServiceExt;
+    let state = hub_marketplace::test_state();
+    let app = hub_marketplace::router(state.clone());
+    let whoami = || {
+        axum::http::Request::builder()
+            .uri("/auth/whoami")
+            .header("authorization", "Bearer nobody")
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    assert_eq!(app.clone().oneshot(whoami()).await.unwrap().status(), 401);
+    state.db.lock().execute("ALTER TABLE tokens RENAME TO gone", []).unwrap();
+    assert_eq!(app.oneshot(whoami()).await.unwrap().status(), 500);
+}

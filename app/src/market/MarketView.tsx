@@ -15,7 +15,9 @@ import { sortItems, type SortMode } from '../state/catalogSort';
 import { searchItems } from '../components/catalogSearch';
 import { buildShelves } from '../state/catalogShelves';
 import { buildRail } from '../components/catalogRail';
-import { cfgUrl } from '../state/marketplaceConfig';
+import { cfgUrl, isDefaultServer } from '../state/marketplaceConfig';
+import { describeFailure } from '../state/marketIndex';
+import { UpdateCheckRow } from '../components/UpdateCheckRow';
 import { MarketHeader } from './MarketHeader';
 import { MarketSidebar, MarketKindStrip } from './MarketSidebar';
 import { FilterChips } from './FilterChips';
@@ -106,6 +108,7 @@ export function MarketView({
     },
   );
   const data = useCatalogData({ catalogRemoved, holdLive: true });
+  const failure = describeFailure(data.indexFailure, isDefaultServer());
   const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const onResize = () => setWidth(window.innerWidth);
@@ -594,7 +597,7 @@ export function MarketView({
       ) : shelves.length === 0 ? (
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '28px 0' }}>
           {data.status === 'offline'
-            ? 'The marketplace could not be reached. Everything you have installed still works. '
+            ? `${failure.text} Everything you have installed still works. `
             : 'Nothing to show yet — the marketplace has no approved bundles this app can see. '}
           <button
             onClick={() => dispatch({ type: 'open-shelf', facets: { ...EMPTY_FACETS, installed: true }, sort: 'name' })}
@@ -726,10 +729,11 @@ export function MarketView({
         }}>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', flex: 1 }}>
             {data.indexUnreachable
-              ? 'The marketplace could not be reached.'
-              : 'The marketplace could not be reached. This is the last copy saved on this PC.'}
+              ? failure.text
+              : `${failure.text} This is the last copy saved on this computer.`}
           </span>
-          <button
+          {failure.action === 'update' && <UpdateCheckRow accent={accent} />}
+          {failure.action === 'retry' && <button
             onClick={() => void data.retryIndex()}
             disabled={data.retrying}
             style={{
@@ -739,7 +743,7 @@ export function MarketView({
               cursor: data.retrying ? 'not-allowed' : 'pointer',
               opacity: data.retrying ? 0.55 : 1,
             }}
-          >{data.retrying ? 'Retrying…' : 'Retry'}</button>
+          >{data.retrying ? 'Retrying…' : 'Retry'}</button>}
         </div>
       )}
 

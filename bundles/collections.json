@@ -1,0 +1,37 @@
+[
+  {
+    "slug": "start-here",
+    "title": "Start here",
+    "blurb": "A first look at what the dashboard can do.",
+    "sort": 0,
+    "items": ["aurora", "vinyl", "strings", "spectrogram", "shaderlab", "tile-githubprs"]
+  },
+  {
+    "slug": "quiet-scenes",
+    "title": "Quiet scenes",
+    "blurb": "Slow, soft, and easy to leave running all day.",
+    "sort": 1,
+    "items": ["fireplace", "rainstorm", "koipond", "jellyfish", "silk", "smoke", "stainedglass"]
+  },
+  {
+    "slug": "read-the-music",
+    "title": "Read the music",
+    "blurb": "Meters and analysers for people who want to see what they hear.",
+    "sort": 2,
+    "items": ["console", "vectorscope", "chroma", "equalizer", "beatlab", "notebars", "freqgrid"]
+  },
+  {
+    "slug": "old-hardware",
+    "title": "Old hardware",
+    "blurb": "Tape, vinyl, phosphor and chunky pixels.",
+    "sort": 3,
+    "items": ["cassette", "vinyl", "scope", "pixelled", "ascii", "neonbars"]
+  },
+  {
+    "slug": "something-new-daily",
+    "title": "Something new every day",
+    "blurb": "Small tiles that are different each time you look.",
+    "sort": 4,
+    "items": ["tile-onthisday", "tile-quote", "tile-randomwiki", "tile-dictionary", "tile-dailychallenge", "tile-birds"]
+  }
+]

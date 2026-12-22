@@ -1,5 +1,5 @@
-# The planned home for this is the Mac mini, under Docker Desktop.
-# First run: cp .env.example .env, fill it in, then ./deploy.sh
+# For a machine with Docker. The Mac mini does not use this: see mac/.
+# First run: cp .env.example .env, fill it in, then ./deploy.sh --first-run
 name: hub-marketplace
 services:
   server:

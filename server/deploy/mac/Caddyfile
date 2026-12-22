@@ -1,0 +1,9 @@
+# The store's public door. Caddy gets and renews the certificate by itself, and
+# replaces any X-Forwarded-For a visitor sends with the address it saw, which
+# is what the server's rate limits rely on.
+#
+# Forward ports 80 and 443 to this Mac BEFORE starting Caddy: every start
+# without them is a failed certificate attempt, and those are rationed.
+market.basedsecurity.net {
+	reverse_proxy 127.0.0.1:8787
+}

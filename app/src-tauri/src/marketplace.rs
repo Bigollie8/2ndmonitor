@@ -14,7 +14,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Manager, Runtime};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 const FETCH_CAP: usize = 1_048_576; // 1 MiB — enforced ceiling for the index fetch, via get_capped.
 // 4 MiB per bundle — enforced ceiling for a bundle download, via get_capped
@@ -76,23 +77,75 @@ fn shared_agent() -> &'static ureq::Agent {
 /// would have failed here first, with a misleading "response too large"
 /// rather than the intended 4 MiB ceiling.
 fn get_capped(url: &str, cap: usize) -> Result<Vec<u8>, String> {
-    if !url.starts_with("https://") {
-        return Err("only https URLs are allowed".into());
+    download(url, cap).map_err(FetchError::into_message)
+}
+
+/// Why a fetch gave nothing. The text is for the log and for error lines; the
+/// variant is for deciding what to do about it.
+#[derive(Debug)]
+enum FetchError {
+    /// No answer: offline, DNS, refused, timed out, cut off half way.
+    Unreachable(String),
+    /// The server answered with an error.
+    Status(u16, String),
+    /// It answered with something we will not use.
+    Unusable(String),
+}
+
+impl FetchError {
+    fn into_message(self) -> String {
+        match self {
+            FetchError::Unreachable(m) | FetchError::Status(_, m) | FetchError::Unusable(m) => m,
+        }
     }
-    let resp = shared_agent()
-        .get(url)
-        .timeout(std::time::Duration::from_secs(10))
-        .call()
-        .map_err(|e| format!("request failed: {e}"))?;
+    /// The server is away or broken, as opposed to having said no.
+    fn is_outage(&self) -> bool {
+        matches!(self, FetchError::Unreachable(_) | FetchError::Status(500..=599, _))
+    }
+}
+
+/// `get_capped`, for callers that need to know what went wrong.
+fn download(url: &str, cap: usize) -> Result<Vec<u8>, FetchError> {
+    match fetch_if_changed(url, cap, None)? {
+        Some((body, _)) => Ok(body),
+        None => Err(FetchError::Unusable("the server sent no content".into())),
+    }
+}
+
+/// The body and its ETag, or `None` when the server says the copy that
+/// `etag` came with is still current.
+fn fetch_if_changed(
+    url: &str,
+    cap: usize,
+    etag: Option<&str>,
+) -> Result<Option<(Vec<u8>, Option<String>)>, FetchError> {
+    if !url.starts_with("https://") {
+        return Err(FetchError::Unusable("only https URLs are allowed".into()));
+    }
+    let mut req = shared_agent().get(url).timeout(std::time::Duration::from_secs(10));
+    if let Some(etag) = etag {
+        req = req.set("If-None-Match", etag);
+    }
+    let resp = req.call().map_err(|e| {
+        let message = format!("request failed: {e}");
+        match e {
+            ureq::Error::Status(code, _) => FetchError::Status(code, message),
+            ureq::Error::Transport(_) => FetchError::Unreachable(message),
+        }
+    })?;
+    if resp.status() == 304 {
+        return Ok(None);
+    }
+    let etag = resp.header("etag").map(str::to_string);
     let mut buf = Vec::new();
     resp.into_reader()
         .take((cap + 1) as u64)
         .read_to_end(&mut buf)
-        .map_err(|e| format!("read failed: {e}"))?;
+        .map_err(|e| FetchError::Unreachable(format!("read failed: {e}")))?;
     if buf.len() > cap {
-        return Err("response too large".into());
+        return Err(FetchError::Unusable("response too large".into()));
     }
-    Ok(buf)
+    Ok(Some((buf, etag)))
 }
 
 // ---------------------------------------------------------------------------
@@ -252,6 +305,54 @@ pub(crate) fn session_token<R: Runtime>(app: &AppHandle<R>) -> Result<String, St
         .ok()
         .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_string))
         .ok_or_else(|| "not signed in".to_string())
+}
+
+/// What every signed-in action says once the server no longer knows the
+/// session: it lasts 30 days, and a rebuilt server knows none.
+const SESSION_OVER: &str = "Your session ended. Sign in again.";
+
+/// Set when a session ended by itself, so the sign-in form can say why it is
+/// there. Cleared by signing in or out.
+static SESSION_ENDED: AtomicBool = AtomicBool::new(false);
+
+/// Run one request with the stored session. Every authenticated call goes
+/// through here, so that a session the server has dropped is dropped here too
+/// instead of leaving the app looking signed in while nothing works.
+///
+/// Only for requests that carry the session. A 401 from `/auth/login` means a
+/// wrong password.
+pub(crate) fn with_session<R: Runtime>(
+    app: &AppHandle<R>,
+    request: impl FnOnce(&str) -> Result<(u16, Vec<u8>), String>,
+) -> Result<(u16, Vec<u8>), String> {
+    let token = session_token(app)?;
+    unless_session_over(request(&token), || {
+        // Somebody who signed in again while this was on its way keeps the
+        // new session.
+        if session_token(app).as_deref() != Ok(token.as_str()) {
+            return;
+        }
+        if let Err(e) = crate::secrets::secret_delete_inner(app, SESSION_SECRET_KEY) {
+            eprintln!("marketplace: could not forget an ended session: {e}");
+        }
+        SESSION_ENDED.store(true, Ordering::SeqCst);
+        let _ = app.emit("marketplace-auth:changed", ());
+    })
+}
+
+/// The decision in `with_session`. Only the server saying so ends a session:
+/// being offline, or a server in trouble, says nothing about it.
+fn unless_session_over(
+    answer: Result<(u16, Vec<u8>), String>,
+    end: impl FnOnce(),
+) -> Result<(u16, Vec<u8>), String> {
+    match answer {
+        Ok((401, _)) => {
+            end();
+            Err(SESSION_OVER.into())
+        }
+        other => other,
+    }
 }
 
 /// Authenticated GET. Same https-only and redirects(0) reasoning as
@@ -513,7 +614,9 @@ pub async fn marketplace_login<R: Runtime>(
         "email_masked": mask_email(&email),
     })
     .to_string();
-    crate::secrets::secret_set_inner(&app, SESSION_SECRET_KEY, &stored)
+    crate::secrets::secret_set_inner(&app, SESSION_SECRET_KEY, &stored)?;
+    SESSION_ENDED.store(false, Ordering::SeqCst);
+    Ok(())
 }
 
 /// Clears the stored session and tells the server to end it. Idempotent —
@@ -529,6 +632,7 @@ pub async fn marketplace_logout<R: Runtime>(app: AppHandle<R>, url: String) -> R
 fn marketplace_logout_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<(), String> {
     let token = session_token(&app).ok();
     let cleared = crate::secrets::secret_delete_inner(&app, SESSION_SECRET_KEY);
+    SESSION_ENDED.store(false, Ordering::SeqCst);
     // Forgetting the token here would leave it working for anyone who has a
     // copy, for up to 30 days. On its own thread and best effort: signing out
     // has to be instant and has to work offline.
@@ -559,6 +663,8 @@ pub struct MarketplaceSessionStatus {
     #[serde(rename = "signedIn")]
     pub signed_in: bool,
     pub email: Option<String>,
+    /// Signed out because the session ran out, not because anybody asked.
+    pub ended: bool,
 }
 
 /// True when a stored session blob parses and carries a non-empty `token`.
@@ -597,15 +703,15 @@ fn marketplace_session_status_blocking<R: Runtime>(
     app: AppHandle<R>,
 ) -> Result<MarketplaceSessionStatus, String> {
     let Some(raw) = crate::secrets::secret_get_inner(&app, SESSION_SECRET_KEY) else {
-        return Ok(MarketplaceSessionStatus { signed_in: false, email: None });
+        return Ok(MarketplaceSessionStatus { signed_in: false, email: None, ended: SESSION_ENDED.load(Ordering::SeqCst) });
     };
     if !session_blob_has_token(&raw) {
-        return Ok(MarketplaceSessionStatus { signed_in: false, email: None });
+        return Ok(MarketplaceSessionStatus { signed_in: false, email: None, ended: SESSION_ENDED.load(Ordering::SeqCst) });
     }
     let email = serde_json::from_str::<serde_json::Value>(&raw)
         .ok()
         .and_then(|v| v.get("email_masked").and_then(|e| e.as_str()).map(str::to_string));
-    Ok(MarketplaceSessionStatus { signed_in: true, email })
+    Ok(MarketplaceSessionStatus { signed_in: true, email, ended: false })
 }
 
 // ---------------------------------------------------------------------------
@@ -723,18 +829,11 @@ pub async fn marketplace_post_review<R: Runtime>(
     if body.chars().count() > 1000 {
         return Err("review must be at most 1000 characters".into());
     }
-    let raw = crate::secrets::secret_get_inner(&app, SESSION_SECRET_KEY)
-        .ok_or_else(|| "not signed in".to_string())?;
-    let token = serde_json::from_str::<serde_json::Value>(&raw)
-        .ok()
-        .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_string))
-        .ok_or_else(|| "not signed in".to_string())?;
-
     let base = url.trim_end_matches('/');
     let endpoint = format!("{base}/reviews");
     let payload = serde_json::json!({ "id": id, "body": body });
     let (status, buf) = tauri::async_runtime::spawn_blocking(move || {
-        post_capped_json(&endpoint, &payload, AUTH_CAP, Some(&token))
+        with_session(&app, |token| post_capped_json(&endpoint, &payload, AUTH_CAP, Some(token)))
     })
     .await
     .map_err(|e| format!("review task failed: {e}"))??;
@@ -798,9 +897,8 @@ fn marketplace_staff_whoami_blocking<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/admin/whoami"), Some(token))
+    get_mine(&app, &format!("{base}/admin/whoami"))
 }
 
 #[tauri::command]
@@ -819,7 +917,6 @@ fn marketplace_staff_users_blocking<R: Runtime>(
     url: String,
     query: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
     let q = query.unwrap_or_default();
     let endpoint = if q.trim().is_empty() {
@@ -827,7 +924,7 @@ fn marketplace_staff_users_blocking<R: Runtime>(
     } else {
         format!("{base}/admin/users?q={}", urlencoding::encode(q.trim()))
     };
-    get_social(&endpoint, Some(token))
+    get_mine(&app, &endpoint)
 }
 
 #[tauri::command]
@@ -844,9 +941,8 @@ fn marketplace_staff_reports_blocking<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/admin/reports"), Some(token))
+    get_mine(&app, &format!("{base}/admin/reports"))
 }
 
 /// The moderation log.
@@ -864,9 +960,8 @@ fn marketplace_staff_audit_blocking<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/admin/audit"), Some(token))
+    get_mine(&app, &format!("{base}/admin/audit"))
 }
 
 /// Reverse one logged action. The server works out the inverse from what it
@@ -945,14 +1040,13 @@ fn marketplace_create_invite_blocking<R: Runtime>(
     max_uses: Option<i64>,
     expires_in_days: Option<i64>,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
     let body = serde_json::json!({
         "note": note.unwrap_or_default(),
         "maxUses": max_uses.unwrap_or(1),
         "expiresInDays": expires_in_days,
     });
-    let (status, buf) = post_capped_json(&format!("{base}/admin/invites"), &body, AUTH_CAP, Some(&token))?;
+    let (status, buf) = with_session(&app, |token| post_capped_json(&format!("{base}/admin/invites"), &body, AUTH_CAP, Some(token)))?;
     let text = String::from_utf8_lossy(&buf).into_owned();
     if !(200..300).contains(&status) {
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
@@ -974,9 +1068,8 @@ fn marketplace_list_invites_blocking<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/admin/invites"), Some(token))
+    get_mine(&app, &format!("{base}/admin/invites"))
 }
 
 /// Your inbox, with the unread count for the badge.
@@ -994,9 +1087,8 @@ fn marketplace_notifications_blocking<R: Runtime>(
     app: AppHandle<R>,
     url: String,
 ) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/notifications"), Some(token))
+    get_mine(&app, &format!("{base}/notifications"))
 }
 
 /// Mark one notification read, or all of them when `id` is absent.
@@ -1044,14 +1136,13 @@ fn marketplace_delete_comment_blocking<R: Runtime>(
     url: String,
     id: i64,
 ) -> Result<(), String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    let (status, buf) = delete_capped_json(
+    let (status, buf) = with_session(&app, |token| delete_capped_json(
         &format!("{base}/comments/mine"),
         &serde_json::json!({ "id": id }),
         AUTH_CAP,
-        &token,
-    )?;
+        token,
+    ))?;
     if !(200..300).contains(&status) {
         let text = String::from_utf8_lossy(&buf).into_owned();
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
@@ -1161,7 +1252,7 @@ fn marketplace_fetch_topics_blocking<R: Runtime>(
     } else {
         format!("{base}/topics?{}", params.join("&"))
     };
-    get_social(&endpoint, session_token(&app).ok())
+    get_social(&app, &endpoint)
 }
 
 #[tauri::command]
@@ -1221,7 +1312,7 @@ fn marketplace_fetch_replies_blocking<R: Runtime>(
     topic_id: i64,
 ) -> Result<serde_json::Value, String> {
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/topics/replies?topicId={topic_id}"), session_token(&app).ok())
+    get_social(&app, &format!("{base}/topics/replies?topicId={topic_id}"))
 }
 
 #[tauri::command]
@@ -1270,7 +1361,7 @@ fn marketplace_fetch_shouts_blocking<R: Runtime>(
     url: String,
 ) -> Result<serde_json::Value, String> {
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/shouts"), session_token(&app).ok())
+    get_social(&app, &format!("{base}/shouts"))
 }
 
 #[tauri::command]
@@ -1302,16 +1393,23 @@ fn marketplace_post_shout_blocking<R: Runtime>(
 /// Shared shape for the social GETs: attach the session when one exists,
 /// go anonymous otherwise. Counts are public; "is it mine / am I following"
 /// needs the token; a signed-out browse must still get the numbers.
-fn get_social(url: &str, token: Option<String>) -> Result<serde_json::Value, String> {
-    let (status, buf) = match token {
-        Some(t) => get_capped_auth(url, FETCH_CAP, &t)?,
-        None => get_capped_status(url, FETCH_CAP)?,
+fn get_social<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<serde_json::Value, String> {
+    let (status, buf) = if session_token(app).is_ok() {
+        with_session(app, |token| get_capped_auth(url, FETCH_CAP, token))?
+    } else {
+        get_capped_status(url, FETCH_CAP)?
     };
     let text = String::from_utf8_lossy(&buf).into_owned();
     if !(200..300).contains(&status) {
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
     }
     serde_json::from_str(&text).map_err(|e| format!("not JSON: {e}"))
+}
+
+/// `get_social` for what only makes sense signed in.
+fn get_mine<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<serde_json::Value, String> {
+    session_token(app)?;
+    get_social(app, url)
 }
 
 /// POST with the session token, surfacing the server's own error words —
@@ -1321,8 +1419,7 @@ fn post_social<R: Runtime>(
     url: &str,
     body: &serde_json::Value,
 ) -> Result<(), String> {
-    let token = session_token(app)?;
-    let (status, buf) = post_capped_json(url, body, AUTH_CAP, Some(&token))?;
+    let (status, buf) = with_session(app, |token| post_capped_json(url, body, AUTH_CAP, Some(token)))?;
     if !(200..300).contains(&status) {
         let text = String::from_utf8_lossy(&buf).into_owned();
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
@@ -1357,7 +1454,7 @@ fn marketplace_follow_status_blocking<R: Runtime>(
         return Err("invalid handle".into());
     }
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/follows?handle={handle}"), session_token(&app).ok())
+    get_social(&app, &format!("{base}/follows?handle={handle}"))
 }
 
 #[tauri::command]
@@ -1394,9 +1491,8 @@ pub async fn marketplace_follows_mine<R: Runtime>(app: AppHandle<R>, url: String
 }
 
 fn marketplace_follows_mine_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/follows/mine"), Some(token))
+    get_mine(&app, &format!("{base}/follows/mine"))
 }
 
 /// Public per-bundle favourite counts plus the caller's own list.
@@ -1409,7 +1505,7 @@ pub async fn marketplace_fetch_favourites<R: Runtime>(app: AppHandle<R>, url: St
 
 fn marketplace_fetch_favourites_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<serde_json::Value, String> {
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/favourites"), session_token(&app).ok())
+    get_social(&app, &format!("{base}/favourites"))
 }
 
 #[tauri::command]
@@ -1447,9 +1543,8 @@ pub async fn marketplace_fetch_feed<R: Runtime>(app: AppHandle<R>, url: String) 
 }
 
 fn marketplace_fetch_feed_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/feed"), Some(token))
+    get_mine(&app, &format!("{base}/feed"))
 }
 
 /// Comments on one bundle. The session rides along when present so the
@@ -1475,7 +1570,7 @@ fn marketplace_fetch_comments_blocking<R: Runtime>(
         return Err("invalid bundle id".into());
     }
     let base = url.trim_end_matches('/');
-    get_social(&format!("{base}/comments?id={id}"), session_token(&app).ok())
+    get_social(&app, &format!("{base}/comments?id={id}"))
 }
 
 #[tauri::command]
@@ -1601,13 +1696,12 @@ fn marketplace_publish_layout_blocking<R: Runtime>(
     // previewless bundle.
     preview: Option<String>,
 ) -> Result<(), String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
     let mut body = serde_json::json!({ "kind": "layout", "manifest": manifest, "code": layout });
     if let Some(p) = preview.filter(|p| !p.is_empty()) {
         body["preview"] = serde_json::Value::String(p);
     }
-    let (status, buf) = post_capped_json(&format!("{base}/submissions"), &body, AUTH_CAP, Some(&token))?;
+    let (status, buf) = with_session(&app, |token| post_capped_json(&format!("{base}/submissions"), &body, AUTH_CAP, Some(token)))?;
     if !(200..300).contains(&status) {
         let text = String::from_utf8_lossy(&buf).into_owned();
         return Err(if text.trim().is_empty() { format!("publish failed: HTTP {status}") } else { text });
@@ -1647,9 +1741,8 @@ pub async fn marketplace_account_get<R: Runtime>(app: AppHandle<R>, url: String)
 }
 
 fn marketplace_account_get_blocking<R: Runtime>(app: AppHandle<R>, url: String) -> Result<serde_json::Value, String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    let (status, buf) = get_capped_auth(&format!("{base}/account"), FETCH_CAP, &token)?;
+    let (status, buf) = with_session(&app, |token| get_capped_auth(&format!("{base}/account"), FETCH_CAP, token))?;
     let text = String::from_utf8_lossy(&buf).into_owned();
     if !(200..300).contains(&status) {
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
@@ -1674,10 +1767,9 @@ fn marketplace_claim_handle_blocking<R: Runtime>(
     url: String,
     handle: String,
 ) -> Result<(), String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
     let body = serde_json::json!({ "handle": handle });
-    let (status, buf) = post_capped_json(&format!("{base}/account/handle"), &body, AUTH_CAP, Some(&token))?;
+    let (status, buf) = with_session(&app, |token| post_capped_json(&format!("{base}/account/handle"), &body, AUTH_CAP, Some(token)))?;
     if !(200..300).contains(&status) {
         let text = String::from_utf8_lossy(&buf).into_owned();
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
@@ -1703,9 +1795,8 @@ fn marketplace_account_patch_blocking<R: Runtime>(
     url: String,
     patch: serde_json::Value,
 ) -> Result<(), String> {
-    let token = session_token(&app)?;
     let base = url.trim_end_matches('/');
-    let (status, buf) = patch_capped_json(&format!("{base}/account"), &patch, AUTH_CAP, &token)?;
+    let (status, buf) = with_session(&app, |token| patch_capped_json(&format!("{base}/account"), &patch, AUTH_CAP, token))?;
     if !(200..300).contains(&status) {
         let text = String::from_utf8_lossy(&buf).into_owned();
         return Err(if text.trim().is_empty() { format!("HTTP {status}") } else { text });
@@ -1739,18 +1830,11 @@ pub async fn marketplace_rate<R: Runtime>(
     if !stars_in_range(stars) {
         return Err("stars must be an integer from 1 to 5".into());
     }
-    let raw = crate::secrets::secret_get_inner(&app, SESSION_SECRET_KEY)
-        .ok_or_else(|| "not signed in".to_string())?;
-    let token = serde_json::from_str::<serde_json::Value>(&raw)
-        .ok()
-        .and_then(|v| v.get("token").and_then(|t| t.as_str()).map(str::to_string))
-        .ok_or_else(|| "not signed in".to_string())?;
-
     let base = url.trim_end_matches('/');
     let endpoint = format!("{base}/ratings");
     let body = serde_json::json!({ "id": id, "stars": stars });
     let (status, buf) = tauri::async_runtime::spawn_blocking(move || {
-        post_capped_json(&endpoint, &body, AUTH_CAP, Some(&token))
+        with_session(&app, |token| post_capped_json(&endpoint, &body, AUTH_CAP, Some(token)))
     })
     .await
     .map_err(|e| format!("rating task failed: {e}"))??;
@@ -1782,35 +1866,81 @@ pub async fn marketplace_fetch_collections(url: String) -> Result<serde_json::Va
 
 /// Async + `spawn_blocking` — see `marketplace_fetch_ratings`'s doc comment.
 #[tauri::command]
-pub async fn marketplace_fetch_index(url: String, pubkey: String) -> Result<serde_json::Value, String> {
+pub async fn marketplace_fetch_index(url: String, pubkeys: Vec<String>) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let base = url.trim_end_matches('/');
         let body_bytes = get_capped(&format!("{base}/index.json"), FETCH_CAP)?;
         let body = String::from_utf8(body_bytes).map_err(|_| "index not UTF-8".to_string())?;
-        verify_body(&body, &pubkey)
+        verify_body(&body, &pubkeys).map_err(|e| e.message)
     })
     .await
     .map_err(|e| format!("fetch task failed: {e}"))?
+}
+
+/// Why there is no index. The store needs to tell these apart: "try again" is
+/// useless advice when the app no longer recognises the server's key.
+#[derive(Debug, Serialize)]
+pub struct IndexError {
+    pub kind: IndexErrorKind,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexErrorKind {
+    /// No answer at all.
+    Unreachable,
+    /// The server answered with an error.
+    Http,
+    /// Signed with a key this app does not trust, or altered on the way.
+    Signature,
+    /// Not an index.
+    Malformed,
+}
+
+impl IndexError {
+    fn new(kind: IndexErrorKind, message: impl Into<String>) -> Self {
+        IndexError { kind, message: message.into() }
+    }
+}
+
+impl From<FetchError> for IndexError {
+    fn from(e: FetchError) -> Self {
+        let kind = match e {
+            FetchError::Unreachable(_) => IndexErrorKind::Unreachable,
+            FetchError::Status(..) => IndexErrorKind::Http,
+            FetchError::Unusable(_) => IndexErrorKind::Malformed,
+        };
+        IndexError::new(kind, e.into_message())
+    }
 }
 
 /// Same fetch and verification as `marketplace_fetch_index`, but also returns
 /// the RAW BODY so the frontend can cache it verbatim. Caching the parsed
 /// value would be useless: `index.rs` signs the exact serialized `bundles`
 /// substring, so a re-serialized copy could not be verified again.
+///
+/// `etag` is the one that came with the cached body. If that is still current
+/// the answer is `{ "notModified": true }` and nothing is downloaded.
 #[tauri::command]
 pub async fn marketplace_fetch_index_body(
     url: String,
-    pubkey: String,
-) -> Result<serde_json::Value, String> {
+    pubkeys: Vec<String>,
+    etag: Option<String>,
+) -> Result<serde_json::Value, IndexError> {
     tauri::async_runtime::spawn_blocking(move || {
         let base = url.trim_end_matches('/');
-        let body_bytes = get_capped(&format!("{base}/index.json"), FETCH_CAP)?;
-        let body = String::from_utf8(body_bytes).map_err(|_| "index not UTF-8".to_string())?;
-        let value = verify_body(&body, &pubkey)?;
-        Ok(serde_json::json!({ "body": body, "value": value }))
+        let fetched = fetch_if_changed(&format!("{base}/index.json"), FETCH_CAP, etag.as_deref())?;
+        let Some((bytes, etag)) = fetched else {
+            return Ok(serde_json::json!({ "notModified": true }));
+        };
+        let body = String::from_utf8(bytes)
+            .map_err(|_| IndexError::new(IndexErrorKind::Malformed, "index not UTF-8"))?;
+        let value = verify_body(&body, &pubkeys)?;
+        Ok(serde_json::json!({ "body": body, "value": value, "etag": etag }))
     })
     .await
-    .map_err(|e| format!("fetch task failed: {e}"))?
+    .map_err(|e| IndexError::new(IndexErrorKind::Unreachable, format!("fetch task failed: {e}")))?
 }
 
 /// Re-verifies a body the frontend cached earlier. A cached index is not
@@ -1820,9 +1950,9 @@ pub async fn marketplace_fetch_index_body(
 #[tauri::command]
 pub async fn marketplace_verify_index_body(
     body: String,
-    pubkey: String,
+    pubkeys: Vec<String>,
 ) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || verify_body(&body, &pubkey))
+    tauri::async_runtime::spawn_blocking(move || verify_body(&body, &pubkeys).map_err(|e| e.message))
         .await
         .map_err(|e| format!("verify task failed: {e}"))?
 }
@@ -1836,16 +1966,23 @@ pub async fn marketplace_verify_index_body(
 /// so returning the outer parse let a forged second list ride in behind a
 /// genuine signature. Everything else in the body (`generated_at`, ...) is
 /// unsigned, so it is deliberately not handed back.
-fn verify_body(body: &str, pubkey: &str) -> Result<serde_json::Value, String> {
+///
+/// Any one of `pubkeys` will do. The app ships with more than one so that the
+/// server can change keys without cutting off everybody who has not updated.
+fn verify_body(body: &str, pubkeys: &[String]) -> Result<serde_json::Value, IndexError> {
+    let malformed = |m: String| IndexError::new(IndexErrorKind::Malformed, m);
     let v: serde_json::Value =
-        serde_json::from_str(body).map_err(|e| format!("index not JSON: {e}"))?;
-    let sig = v.get("sig").and_then(|s| s.as_str()).ok_or("index missing sig")?;
-    let bundles_str = extract_bundles_str(body).ok_or("index malformed")?;
-    if !verify_index(bundles_str, sig, pubkey) {
-        return Err("index signature does not verify — wrong key or tampered index".into());
+        serde_json::from_str(body).map_err(|e| malformed(format!("index not JSON: {e}")))?;
+    let sig = v.get("sig").and_then(|s| s.as_str()).ok_or_else(|| malformed("index missing sig".into()))?;
+    let bundles_str = extract_bundles_str(body).ok_or_else(|| malformed("index malformed".into()))?;
+    if !pubkeys.iter().any(|key| verify_index(bundles_str, sig, key)) {
+        return Err(IndexError::new(
+            IndexErrorKind::Signature,
+            "index signature does not verify — wrong key or tampered index",
+        ));
     }
     let bundles: serde_json::Value =
-        serde_json::from_str(bundles_str).map_err(|e| format!("index not JSON: {e}"))?;
+        serde_json::from_str(bundles_str).map_err(|e| malformed(format!("index not JSON: {e}")))?;
     Ok(serde_json::json!({ "bundles": bundles }))
 }
 
@@ -2100,37 +2237,42 @@ pub fn install_bundle_zip<R: Runtime>(
     Ok(())
 }
 
+/// Where the bytes to install came from, which decides how they are checked.
+#[derive(Debug, PartialEq)]
+enum ZipSource {
+    /// Must match the sha256 in the signed index.
+    Downloaded(Vec<u8>),
+    /// Shipped inside this app, so covered by the signature on its installer.
+    /// Its zip was packed by another tool than the server's, so its bytes
+    /// never match the index even though its files are the same.
+    Seed(Vec<u8>),
+}
+
 /// Decides which bytes `marketplace_install` should proceed with: the
-/// network's, or — only on network failure — the seed's. Pulled out as a
+/// network's, or, only while the server is away, the seed's. Pulled out as a
 /// pure function (no `AppHandle`, no I/O) so this decision is unit-testable
 /// without a live app or a network seam, the same shape `plan_seeds` (Task 5)
 /// used to make the seed-install decision testable independent of the real
 /// directory walk.
 ///
-/// `seed_lookup` is only invoked in the `Err` arm — a `FnOnce` closure that
-/// panics or sets a flag when called lets a test prove a successful fetch
-/// never consults the seed at all, not just that it doesn't end up using it.
+/// A server that answers "no such bundle" is not away: it may have been taken
+/// down, and the copy in the app must not be a way around that.
 ///
-/// On fetch failure with no matching seed, the ORIGINAL network error is
-/// returned verbatim (not a substituted "no seed" message) — the caller
-/// needs the real failure reason (offline vs. server error vs. bad request),
-/// and a seed simply not existing for this id@version is not itself
-/// noteworthy.
-///
-/// Deliberately does NOT verify the returned bytes — sha256 verification
-/// stays the caller's job, downstream of this function, so it can never be
-/// bypassed no matter how many byte sources this function grows to choose
-/// between.
+/// With no matching seed, the ORIGINAL network error is returned verbatim
+/// (not a substituted "no seed" message) — the caller needs the real failure
+/// reason (offline vs. server error vs. bad request), and a seed simply not
+/// existing for this id@version is not itself noteworthy.
 fn resolve_zip_bytes(
-    fetched: Result<Vec<u8>, String>,
+    fetched: Result<Vec<u8>, FetchError>,
     seed_lookup: impl FnOnce() -> Option<Vec<u8>>,
-) -> Result<Vec<u8>, String> {
+) -> Result<ZipSource, String> {
     match fetched {
-        Ok(bytes) => Ok(bytes),
-        Err(net_err) => match seed_lookup() {
-            Some(bytes) => Ok(bytes),
-            None => Err(net_err),
+        Ok(bytes) => Ok(ZipSource::Downloaded(bytes)),
+        Err(e) if e.is_outage() => match seed_lookup() {
+            Some(bytes) => Ok(ZipSource::Seed(bytes)),
+            None => Err(e.into_message()),
         },
+        Err(e) => Err(e.into_message()),
     }
 }
 
@@ -2167,29 +2309,25 @@ fn marketplace_install_blocking<R: Runtime>(
     approved: &[String],
 ) -> Result<(), String> {
     let base = url.trim_end_matches('/');
-    // Offline reinstall: a network failure (no connection, server down, plane
-    // wifi) falls back to the seed copy shipped in resources, if one exists
+    // Offline reinstall: while the server is away (no connection, server down,
+    // plane wifi), the seed copy shipped in resources is used if one exists
     // for this EXACT id@version — see `seed_zip_for`'s doc for why a stale
-    // seed can never satisfy a different version. `resolve_zip_bytes` only
-    // calls the seed closure when the fetch failed, so a successful fetch
-    // always wins and is never silently replaced by stale seed content. The
-    // bytes it returns — from either source — still go through the sha256
-    // check below exactly like a download; verification is not relaxed for
-    // seeds, so a corrupted or tampered seed zip fails the same way a
-    // corrupted download would.
-    let zip_bytes = resolve_zip_bytes(
-        get_capped(&format!("{base}/bundle/{id}/{version}"), ZIP_CAP),
+    // seed can never satisfy a different version. A successful fetch always
+    // wins and is never silently replaced by stale seed content.
+    let (zip_bytes, origin) = match resolve_zip_bytes(
+        download(&format!("{base}/bundle/{id}/{version}"), ZIP_CAP),
         || crate::seed::seed_zip_for(app, kind, id, version),
-    )?;
-    if zip_bytes.len() > ZIP_CAP {
-        return Err("bundle too large".into());
-    }
-    let got = hex::encode(Sha256::digest(&zip_bytes));
-    if got != sha256 {
-        return Err("bundle hash does not match the signed index — refusing to install".into());
-    }
+    )? {
+        ZipSource::Downloaded(bytes) => {
+            if hex::encode(Sha256::digest(&bytes)) != sha256 {
+                return Err("bundle hash does not match the signed index — refusing to install".into());
+            }
+            (bytes, "marketplace")
+        }
+        ZipSource::Seed(bytes) => (bytes, "seed"),
+    };
 
-    install_bundle_zip(app, kind, id, version, &zip_bytes, "marketplace", Some(approved))
+    install_bundle_zip(app, kind, id, version, &zip_bytes, origin, Some(approved))
 }
 
 /// The server's own ceiling for a layout payload is 64 KiB (submit.rs).
@@ -2675,16 +2813,61 @@ mod tests {
         let sig = hex::encode(sk.sign(good.as_bytes()).to_bytes());
 
         let honest = format!(r#"{{"generated_at":1,"bundles":{good},"pubkey":"{pubkey}","sig":"{sig}"}}"#);
-        let v = verify_body(&honest, &pubkey).unwrap();
+        let keys = [pubkey.clone()];
+        let v = verify_body(&honest, &keys).unwrap();
         assert_eq!(v["bundles"][0]["id"], "good");
 
         let forged = format!(
             r#"{{"generated_at":1,"bundles":{good},"pubkey":"{pubkey}","sig":"{sig}","bundles":[{{"id":"evil"}}]}}"#
         );
         // Rejecting outright would be fine too; using the forged list is not.
-        if let Ok(v) = verify_body(&forged, &pubkey) {
+        if let Ok(v) = verify_body(&forged, &keys) {
             assert_eq!(v, serde_json::json!({ "bundles": [{ "id": "good", "sha256": "aa" }] }));
         }
+    }
+
+    /// The server's key can change without a new app only if the app already
+    /// trusts the next one.
+    #[test]
+    fn an_index_signed_by_any_trusted_key_is_accepted() {
+        let spare = SigningKey::from_bytes(&[4u8; 32]);
+        let key_of = |sk: &SigningKey| hex::encode(sk.verifying_key().to_bytes());
+        let active = key_of(&SigningKey::from_bytes(&[3u8; 32]));
+        let sig = hex::encode(spare.sign(b"[]").to_bytes());
+        let body = format!(r#"{{"generated_at":1,"bundles":[],"pubkey":"x","sig":"{sig}"}}"#);
+
+        assert!(verify_body(&body, &[active.clone(), key_of(&spare)]).is_ok());
+        assert_eq!(verify_body(&body, &[active]).unwrap_err().kind, IndexErrorKind::Signature);
+        assert_eq!(verify_body(&body, &[]).unwrap_err().kind, IndexErrorKind::Signature);
+    }
+
+    /// Each of these is told to the user differently.
+    #[test]
+    fn a_missing_index_says_which_kind_of_missing() {
+        let kind = |e: FetchError| IndexError::from(e).kind;
+        assert_eq!(kind(FetchError::Unreachable("offline".into())), IndexErrorKind::Unreachable);
+        assert_eq!(kind(FetchError::Status(503, "503".into())), IndexErrorKind::Http);
+        assert_eq!(kind(FetchError::Unusable("huge".into())), IndexErrorKind::Malformed);
+        assert_eq!(verify_body("<html>", &[]).unwrap_err().kind, IndexErrorKind::Malformed);
+        assert_eq!(verify_body("{}", &[]).unwrap_err().kind, IndexErrorKind::Malformed);
+        // What the frontend reads.
+        let sent = serde_json::to_value(IndexError::new(IndexErrorKind::Signature, "m")).unwrap();
+        assert_eq!(sent, serde_json::json!({ "kind": "signature", "message": "m" }));
+    }
+
+    #[test]
+    fn only_the_server_saying_so_ends_a_session() {
+        let ended = |answer: Result<(u16, Vec<u8>), String>| {
+            let mut ended = false;
+            let out = unless_session_over(answer, || ended = true);
+            (ended, out)
+        };
+        assert_eq!(ended(Ok((401, vec![]))), (true, Err(SESSION_OVER.to_string())));
+        for status in [200, 403, 429, 500, 503] {
+            assert_eq!(ended(Ok((status, vec![1]))), (false, Ok((status, vec![1]))));
+        }
+        let offline = || Err("request failed: timed out".to_string());
+        assert_eq!(ended(offline()), (false, offline()));
     }
 
     #[test]
@@ -2798,31 +2981,36 @@ mod tests {
         let got = resolve_zip_bytes(Ok(vec![1, 2, 3]), || {
             panic!("seed_lookup must not be called when the fetch succeeded")
         });
-        assert_eq!(got, Ok(vec![1, 2, 3]));
+        assert_eq!(got, Ok(ZipSource::Downloaded(vec![1, 2, 3])));
+    }
+
+    fn away() -> FetchError {
+        FetchError::Unreachable("connection refused".into())
+    }
+
+    /// Marked as a seed, because its bytes can never match the index: the two
+    /// zips are packed by different tools. Before this was told apart, every
+    /// offline install failed on the hash check.
+    #[test]
+    fn resolve_zip_bytes_falls_back_to_the_seed_while_the_server_is_away() {
+        for e in [away(), FetchError::Status(503, "503".into())] {
+            assert_eq!(resolve_zip_bytes(Err(e), || Some(vec![9])), Ok(ZipSource::Seed(vec![9])));
+        }
     }
 
     #[test]
-    fn resolve_zip_bytes_falls_back_to_the_seed_on_fetch_failure() {
-        let got = resolve_zip_bytes(Err("connection refused".into()), || Some(vec![9, 9, 9]));
-        assert_eq!(got, Ok(vec![9, 9, 9]));
+    fn resolve_zip_bytes_does_not_bring_back_a_withdrawn_bundle() {
+        for e in [FetchError::Status(404, "gone".into()), FetchError::Unusable("response too large".into())] {
+            let got = resolve_zip_bytes(Err(e), || panic!("the server has answered"));
+            assert!(got.is_err());
+        }
     }
 
     #[test]
     fn resolve_zip_bytes_propagates_the_original_network_error_when_no_seed_exists() {
         // Not a substituted "no seed" message — the caller needs the real
         // failure reason (offline vs. server error vs. bad request).
-        let got = resolve_zip_bytes(Err("connection refused".into()), || None);
-        assert_eq!(got, Err("connection refused".to_string()));
-    }
-
-    #[test]
-    fn resolve_zip_bytes_hands_seed_bytes_onward_unmodified() {
-        // The bytes chosen here are exactly what the caller's sha256 check
-        // sees — resolve_zip_bytes must not touch, hash, or otherwise
-        // transform them; verification stays the caller's job.
-        let seed_bytes = vec![0xDE, 0xAD, 0xBE, 0xEF];
-        let got = resolve_zip_bytes(Err("timed out".into()), || Some(seed_bytes.clone()));
-        assert_eq!(got, Ok(seed_bytes));
+        assert_eq!(resolve_zip_bytes(Err(away()), || None), Err("connection refused".to_string()));
     }
 
     fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
@@ -3139,10 +3327,10 @@ mod tests {
         // field. Serializing it and checking the key set catches a future
         // edit that adds one just as reliably as a doc comment, and doesn't
         // rely on anyone re-reading the doc comment before doing it.
-        let status = MarketplaceSessionStatus { signed_in: true, email: Some("oli***".into()) };
+        let status = MarketplaceSessionStatus { signed_in: true, email: Some("oli***".into()), ended: false };
         let v = serde_json::to_value(&status).unwrap();
         let mut keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
-        assert_eq!(keys, vec!["email", "signedIn"]);
+        assert_eq!(keys, vec!["email", "ended", "signedIn"]);
     }
 }

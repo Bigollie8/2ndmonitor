@@ -151,7 +151,10 @@ pub async fn delete(
         .lock()
         .query_row("SELECT pass_hash FROM users WHERE id = ?1", [user], |r| r.get(0))
         .map_err(failed)?;
-    if !crate::auth::password_matches(&hash, &body.password) {
+    let matches = crate::auth::password_matches(hash, body.password)
+        .await
+        .map_err(|s| (s, "could not check your password".to_string()))?;
+    if !matches {
         crate::limits::record(&state, &guesser, "login-failed");
         return Err((StatusCode::FORBIDDEN, "that is not your password".into()));
     }

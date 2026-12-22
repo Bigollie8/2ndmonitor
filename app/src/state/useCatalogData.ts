@@ -25,7 +25,7 @@ import { useMarketplaceAuth } from './marketplaceAuth';
 import { cfgUrl } from './marketplaceConfig';
 import { getSecret, bundleSecretKey } from './secrets';
 import { retryFailedPreviews } from '../components/previewCache';
-import { fetchLiveIndex, readVerifiedCache, indexHasNews } from './marketIndex';
+import { fetchLiveIndex, readVerifiedCache, indexHasNews, type IndexFailure } from './marketIndex';
 import { buildVersionHistory, dateMapOf, type BundleHistory } from './catalogVersions';
 import type { DateMap } from './catalogSort';
 import { parseCollections, type Collection } from './catalogShelves';
@@ -54,6 +54,8 @@ export interface CatalogData {
    *  was exactly a timed-out fetch showing a red banner over content that was
    *  fine. */
   usingCache: boolean;
+  /** Why, when either of the two above is set. See `describeFailure`. */
+  indexFailure: IndexFailure;
   retrying: boolean;
   /** The running app version, for `isCompatible`. `'0.0.0'` until Tauri
    *  answers — `isCompatible` fails open, so an unknown version never blocks
@@ -113,6 +115,7 @@ export function useCatalogData(args: {
   // banner over an empty grid even though every local item was fine.
   const [indexUnreachable, setIndexUnreachable] = useState(false);
   const [usingCache, setUsingCache] = useState(false);
+  const [indexFailure, setIndexFailure] = useState<IndexFailure>('unreachable');
   const [retrying, setRetrying] = useState(false);
   const [appVersion, setAppVersion] = useState('0.0.0');
 
@@ -208,16 +211,18 @@ export function useCatalogData(args: {
     });
     void fetchLiveIndex().then(async (live) => {
       await disk;
-      if (live) {
+      if (live.ok) {
         if (cancelled) return;
         liveSettled = true;
-        if (holdLive && shown) setPending({ bundles: live, news: indexHasNews(shown, live) });
-        else { shown = live; showLive(live); }
+        const { bundles } = live;
+        if (holdLive && shown) setPending({ bundles, news: indexHasNews(shown, bundles) });
+        else { shown = bundles; showLive(bundles); }
         return;
       }
       // The live fetch can fail before the cache has been verified.
       await cached;
       if (cancelled) return;
+      setIndexFailure(live.failure);
       if (shown) setUsingCache(true);
       else { setStatus('offline'); setIndexUnreachable(true); }
     });
@@ -230,9 +235,11 @@ export function useCatalogData(args: {
   const retryIndex = useCallback(async () => {
     setRetrying(true);
     const live = await fetchLiveIndex();
-    if (live) {
-      showLive(live);
+    if (live.ok) {
+      showLive(live.bundles);
       retryFailedPreviews();
+    } else {
+      setIndexFailure(live.failure);
     }
     setRetrying(false);
   }, [showLive]);
@@ -298,7 +305,7 @@ export function useCatalogData(args: {
   return {
     items, index, indexByKey, history, dates, collections,
     status, hasNews: pending?.news === true, applyPending,
-    indexUnreachable, usingCache, retrying, appVersion, signedIn,
+    indexUnreachable, usingCache, indexFailure, retrying, appVersion, signedIn,
     ratings, setRatings, refreshInstalled, retryIndex,
   };
 }

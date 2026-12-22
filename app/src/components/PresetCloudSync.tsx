@@ -44,7 +44,9 @@ export function PresetCloudSync({ accent }: { accent: string }) {
   }
   if (auth.status === 'checking') return null;
   if (auth.status !== 'signed-in') {
-    return <Hint text="Sign in to the marketplace (Community tab) to back up your presets." />;
+    return <Hint text={auth.status === 'signed-out' && auth.ended
+      ? 'Your marketplace session ended. Sign in again (Community tab) to back up your presets.'
+      : 'Sign in to the marketplace (Community tab) to back up your presets.'} />;
   }
 
   const run = async (which: 'push' | 'pull') => {

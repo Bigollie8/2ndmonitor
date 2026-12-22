@@ -1,7 +1,7 @@
 // scripts/bundles.mjs
 // Validate, zip and publish bundles in bundles/<id>/ to the marketplace.
 //   node scripts/bundles.mjs build            # validate + zip all
-//   node scripts/bundles.mjs publish [id...]  # build, then submit
+//   node scripts/bundles.mjs publish [id...]  # validate, then submit
 //   node scripts/bundles.mjs seed             # validate + zip all into
 //                                              # app/src-tauri/resources/seed/<kind>/
 //
@@ -35,8 +35,8 @@
 // The server rejects a duplicate id@version outright (`INSERT OR IGNORE`
 // affecting 0 rows -> 409), regardless of the prior row's status; republishing
 // after a fix requires a version bump. This script skips ids/versions already
-// present in the live (approved) index rather than failing the run, but a
-// prior *pending* submission of the same id@version will still 409 here.
+// present in the live (approved) index, and counts that 409 as "already
+// there", so a run that stopped half way can simply be started again.
 import { readdirSync, readFileSync, mkdirSync, existsSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,6 +64,11 @@ const JPEG_MAGIC = [0xff, 0xd8, 0xff];
 function startsWithMagic(buf, magic) {
   return buf.length >= magic.length && magic.every((b, i) => buf[i] === b);
 }
+
+/** A bundle's text as it is published: always LF. The server hashes what it is
+ *  sent, so the same bundle published from a Windows and from a Mac checkout
+ *  has to be the same bytes. */
+const readText = (id, file) => readFileSync(join(BUNDLES, id, file), 'utf8').replaceAll('\r\n', '\n');
 
 /** Reads bundles/<id>/preview.png if present and validates it against the
  *  server's exact rules (PNG or JPEG magic number, non-empty, <= 256 KiB of
@@ -240,7 +245,7 @@ for (const id of ids) {
   try {
     const { m, kind, codeFile } = validate(id);
     let path = null;
-    if (cmd === 'build' || cmd === 'publish') {
+    if (cmd === 'build') {
       path = zip(id, m.version, codeFile);
     } else if (cmd === 'seed') {
       // Defense in depth: reject anything parse_seed_path/is_safe_id/
@@ -301,16 +306,16 @@ if (cmd === 'publish') {
     // validate()'s shallow JSON checks) but must never be published, since a
     // published preset with no preview is indistinguishable from one nobody got
     // around to generating a preview for. One gate-rejected preset must not
-    // block the rest of the batch — same isolation principle as the
-    // bad-preview handling a few lines below.
+    // block the rest of the batch, and is no failure either: some presets
+    // render black for good. Only asking for one by name and not getting it is.
     if (b.kind === 'preset' && !existsSync(join(BUNDLES, b.id, 'preview.png'))) {
-      console.error(`✗ ${b.id}: preset has no preview.png (render-gate reject) — not publishing`);
-      process.exitCode = 1;
+      console.log(`- ${b.id}: preset has no preview.png (render-gate reject), not publishing`);
+      if (only.length) process.exitCode = 1;
       continue;
     }
 
-    const manifest = readFileSync(join(BUNDLES, b.id, 'manifest.json'), 'utf8');
-    const code = readFileSync(join(BUNDLES, b.id, b.codeFile), 'utf8');
+    const manifest = readText(b.id, 'manifest.json');
+    const code = readText(b.id, b.codeFile);
 
     // bundles/<id>/preview.png never enters the zip (the installer's entry
     // allowlist would reject it) — it travels only as this JSON field. Skip
@@ -340,12 +345,25 @@ if (cmd === 'publish') {
     // (they're stored/validated differently from a visualizer's main.js or a
     // tile's view.json). Every other kind keeps sending `code` unchanged.
     const payload = b.kind === 'preset' ? { preset_json: code } : { code };
-    const res = await fetch(`${SERVER}/submissions`, {
+    const submit = () => fetch(`${SERVER}/submissions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: b.kind, manifest, ...payload, ...(preview ? { preview } : {}) }),
     });
-    if (!res.ok) {
+    let res = await submit();
+    // Submissions are limited per minute, and a full catalogue is well past
+    // that. A wait longer than this is the hourly allowance of an account
+    // without a staff role, which is worth stopping for.
+    for (let tries = 0; res.status === 429 && tries < 5; tries++) {
+      const wait = Number(res.headers.get('retry-after') ?? 60);
+      if (wait > 120) break;
+      console.log(`  waiting ${wait}s, the server limits submissions`);
+      await new Promise((done) => setTimeout(done, wait * 1000));
+      res = await submit();
+    }
+    if (res.status === 409) {
+      console.log(`- ${b.id}@${b.version} already submitted, skipping`);
+    } else if (!res.ok) {
       console.error(`✗ ${b.id}: ${res.status} ${await res.text()}`);
       process.exitCode = 1;
     } else {
