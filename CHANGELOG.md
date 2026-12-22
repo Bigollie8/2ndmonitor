@@ -5,6 +5,22 @@ All notable changes to 2ndMonitor are documented here. Format follows
 
 ## [Unreleased]
 
+### Visualizers
+- **54 visualizers rebuilt.** Most are now real 3D scenes with light, glass, metal
+  and reflections: a turntable in a listening room, a tape deck, a koi pond, a
+  thunderstorm, a night skyline over water. The meters are sharper and easier to
+  read. They take their colors from the album cover and stay calm when nothing
+  is playing. Installed copies update by themselves.
+- **Six new ones.** Valves is a glowing valve amplifier, Music Box plucks a steel
+  comb with the spectrum, Ferrofluid raises black liquid into spikes, Pin Screen
+  presses the album cover into thousands of pins, Colonnade walks you down a
+  vaulted hall, and Murmuration flocks thousands of starlings at dusk.
+- **Made for long sessions.** They lower their own detail when the graphics card
+  falls behind, move less when Reduced motion is on, and fall back to a simpler
+  drawing on a PC without WebGL2.
+- Beatgrid, Frequency Grid, Strings, Terrain and Vectorscope look as before for
+  now.
+
 ### Added
 - **Find anything with Ctrl+K** (Command+K on a Mac): tiles, settings, profiles,
   visualizers and actions. Highlight a visualizer to try it on; it is kept only
