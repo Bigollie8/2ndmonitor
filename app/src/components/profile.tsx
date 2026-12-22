@@ -11,6 +11,7 @@ import { TILE_META } from '../state/tileMeta';
 import { createBackupQuietly } from '../state/settingsBackups';
 import { isPhone } from '../phone/env';
 import type { BuiltinTileType } from '../state/layout';
+import { shortcutLabel } from '../state/platform';
 
 const CARD_PALETTE = [
   '#a78bfa', '#f59e0b', '#22d3ee', '#22c55e',
@@ -162,7 +163,7 @@ export function ProfileSwitcher({
   const applyImport = (choice: { mode: 'new' } | { mode: 'overwrite'; profileId: string }) => {
     if (!importPending) return;
     if (choice.mode === 'overwrite') {
-      // Keep the id so activeProfileId (and ⌘1/2/3 order) stays valid.
+      // Keep the id so activeProfileId (and the profile shortcut order) stays valid.
       setProfiles(profiles.map((p) => (p.id === choice.profileId
         ? { ...p, name: importPending.name, color: importPending.color, landscape: importPending.landscape, portrait: importPending.portrait }
         : p)));
@@ -188,15 +189,16 @@ export function ProfileSwitcher({
       }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginBottom: 8 }}>
           <h2 style={{ fontSize: 28, margin: 0, fontWeight: 700, letterSpacing: '-0.02em' }}>Switch profile</h2>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>⌘ + 1 / 2 / 3</span>
+          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{shortcutLabel('mod+1-9')}</span>
         </div>
         <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.55)', margin: '0 0 32px 0' }}>
           Each profile owns its own tile layout and visibility. Other settings (todos, weather, viz) stay shared across profiles.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20 }}>
-          {profiles.map((p) => (
+          {profiles.map((p, i) => (
             <ProfileCard
               key={p.id}
+              shortcut={i < 9 ? shortcutLabel(`mod+${i + 1}`) : undefined}
               profile={p}
               accent={accent}
               active={p.id === activeProfileId}
@@ -334,8 +336,10 @@ export function ProfileSwitcher({
 }
 
 function ProfileCard({
-  profile, accent, active, canDelete, onSelect, onRename, onRecolor, onDelete, onExport,
+  shortcut, profile, accent, active, canDelete, onSelect, onRename, onRecolor, onDelete, onExport,
 }: {
+  /** The keys that switch to this profile; only the first nine have any. */
+  shortcut?: string;
   profile: Profile;
   accent: string;
   active: boolean;
@@ -443,7 +447,7 @@ function ProfileCard({
           >🗑</button>
         </div>
         <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
-          {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}
+          {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}{shortcut && ` · ${shortcut}`}
         </div>
       </div>
     </div>

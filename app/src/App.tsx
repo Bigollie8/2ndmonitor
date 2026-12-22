@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TileType, BuiltinTileType, Layout, TileInstance, OrientationLayout, Orientation, Rect } from './state/layout';
 import {
   DEFAULT_LANDSCAPE_LAYOUT,
@@ -24,12 +24,13 @@ import {
   remapRetiredTileType,
   repairPileTiles,
   reclampProfilesBelowChrome,
-  SNAP_FRAC,
-  clampRectFrac,
+  moveRectFrac,
+  nudgeStep,
   renderRectFrac,
 } from './state/layout';
 import { seedStarterProfiles, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
+import { topOverlay, type OverlayKind } from './state/overlays';
 import { convergeOnRect } from './state/f11';
 import { redactLocation } from './state/streamer';
 import { isBundleTile, bundleIdOf } from './tiles/tileRegistry';
@@ -76,7 +77,8 @@ import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps 
 import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
-import { IS_MAC } from './state/platform';
+import { IS_MAC, shortcutLabel } from './state/platform';
+import { SHORTCUTS, matchesShortcut } from './state/shortcuts';
 import { setBrowserPlayerZoom } from './state/browserWebview';
 import { F11DiagnosticCard } from './components/F11DiagnosticCard';
 import { useVizStyles } from './components/useVizStyles';
@@ -108,10 +110,6 @@ import { parseStreamDeckConfig } from './state/actions';
 // './components/tiles' (Spotify/Notes/Sysmon — entangled with boot), VizHero,
 // TileFrame, EditModeOverlay, ContentLibrary, ProfileSwitcher, Onboarding,
 // SettingsWindow (see imports above/below).
-/** Shift+arrow step in canvas fractions — roughly one pixel at the design
- *  width, for the last nudge after the grid step has got you close (0.8.4). */
-const FINE_NUDGE_FRAC = 1 / 2560;
-
 const VizGallery = lazy(() => import('./components/viz-gallery').then((m) => ({ default: m.VizGallery })));
 const ClaudeCodeTile = lazy(() => import('./components/claude-tile').then((m) => ({ default: m.ClaudeCodeTile })));
 const DiscordTile = lazy(() => import('./components/discord-tile').then((m) => ({ default: m.DiscordTile })));
@@ -272,6 +270,8 @@ interface TweakState extends Record<string, unknown> {
   editSnap: boolean;
   editGuides: boolean;
   editGrid: boolean;
+  /** The edit-mode shortcut hint has been dismissed. */
+  editHintSeen: boolean;
 }
 
 /** How long the viz surface will wait for boot seeding before giving up and
@@ -340,6 +340,7 @@ const TWEAK_DEFAULTS: TweakState = {
   editSnap: true,
   editGuides: true,
   editGrid: true,
+  editHintSeen: false,
 };
 
 
@@ -568,6 +569,7 @@ export default function App() {
   const saveProfiles = useCallback((profiles: Profile[]) => setTweak('profiles', profiles), [setTweak]);
   const layoutHistory = useLayoutHistory(t.profiles, saveProfiles, tweaksHydrated);
   const setProfiles = layoutHistory.setProfiles;
+  const endLayoutGroup = layoutHistory.endGroup;
   // Gain for whatever vizAudioSource currently points at — falls back to
   // DEFAULT_SENSITIVITY the first time a given source is picked.
   const vizSensitivity = effectiveSensitivity(t.vizSensitivityBySource, t.vizAudioSource);
@@ -1245,6 +1247,40 @@ export default function App() {
     return () => { cancelled = true; un?.(); };
   }, []);
 
+  // Open state and Esc action for every panel in state/overlays.ts. Read by the
+  // key listener through a ref, so a panel missing from its deps cannot leave
+  // it acting on old state (Esc ignored four panels that way).
+  const openPanel = topOverlay({
+    settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
+    admin: showAdmin, profile: showProfile, market: showMarket,
+    library: showContentLibrary, community: showCommunity,
+  });
+  const openPanelRef = useRef(openPanel);
+  openPanelRef.current = openPanel;
+  /** Ends the current nudge run. A ref: every nudge re-binds the listener. */
+  const nudgeIdleRef = useRef<ReturnType<typeof setTimeout>>();
+  const closePanel: Record<OverlayKind, () => void> = {
+    settings: () => setShowSettings(false),
+    onboarding: () => {
+      // Esc counts as "skip setup" — without marking done, the fresh-install
+      // auto-trigger would re-open onboarding on every launch.
+      setTweak('onboardingDone', true);
+      setShowOnboarding(false);
+    },
+    gallery: () => setShowGallery(false),
+    switcher: () => setShowSwitcher(false),
+    shortcuts: () => setShowShortcuts(false),
+    notifications: () => setShowNotifications(false),
+    admin: () => setShowAdmin(false),
+    profile: () => setShowProfile(false),
+    // The store owns its own Esc (it pops one browse level at a time and
+    // closes only at the root — see MarketView's capture-phase handler).
+    market: () => {},
+    library: () => setShowContentLibrary(false),
+    community: () => setShowCommunity(false),
+  };
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const cmd = e.metaKey || e.ctrlKey;
@@ -1254,19 +1290,18 @@ export default function App() {
       // Arrow keys nudge the selected tile while editing (0.8.4). Placed
       // before every other binding so a held arrow can't fall through to a
       // profile/overlay shortcut, and gated on `editing` so typing in a tile's
-      // own input still moves the caret.
-      if (editMode && selectedInstanceId && !editing && !cmd
+      // own input still moves the caret. Controls that use the arrows
+      // themselves keep them, and an open panel keeps its scrolling.
+      const usesArrows = editing || !!target?.closest?.('select, [role="slider"], [role="listbox"]');
+      if (editMode && selectedInstanceId && !usesArrows && !cmd && !openPanelRef.current
           && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         // One snap cell by default; Shift gives a fine step for the last
-        // pixel or two. Both go through clampRectFrac, so a nudged tile obeys
+        // pixel or two. Both go through moveRectFrac, so a nudged tile obeys
         // exactly the same bounds (and top inset) as a dragged one.
         const { canvas: nudgeCanvas, topInsetPx: nudgeInset } = nudgeCtxRef.current;
-        const stepX = e.shiftKey ? FINE_NUDGE_FRAC : SNAP_FRAC;
-        // Rects are fractions of a non-square canvas, so an equal-looking
-        // vertical step needs the aspect correction — otherwise Up/Down moves
-        // visibly further than Left/Right.
-        const stepY = stepX * (nudgeCanvas.w / Math.max(1, nudgeCanvas.h));
+        const stepX = nudgeStep('x', nudgeCanvas, e.shiftKey);
+        const stepY = nudgeStep('y', nudgeCanvas, e.shiftKey);
         const dx = e.key === 'ArrowLeft' ? -stepX : e.key === 'ArrowRight' ? stepX : 0;
         const dy = e.key === 'ArrowUp' ? -stepY : e.key === 'ArrowDown' ? stepY : 0;
         // Read the live layout through the refs rather than the closure: this
@@ -1276,31 +1311,36 @@ export default function App() {
         const tiles = activeOrientationRef.current.tiles;
         const inst = tiles.find((x) => x.instanceId === selectedInstanceId);
         if (inst) {
-          const moved = clampRectFrac(
-            { ...inst.rect, x: inst.rect.x + dx, y: inst.rect.y + dy },
+          clearTimeout(nudgeIdleRef.current);
+          // From the rect as painted (what a drag starts from), not the raw
+          // saved one, which can sit under the chrome on a smaller monitor.
+          const shown = renderRectFrac(inst.rect, nudgeCanvas, nudgeInset);
+          const moved = moveRectFrac(
+            { ...shown, x: shown.x + dx, y: shown.y + dy },
             nudgeCanvas,
             nudgeInset,
           );
           updateActiveOrientationRef.current({
             tiles: updateInstance(tiles, selectedInstanceId, { rect: moved }),
-          });
+          }, `nudge:${selectedInstanceId}`);
         }
         return;
       }
-      if (editMode && !editing && cmd && (e.key.toLowerCase() === 'z' || e.key.toLowerCase() === 'y')) {
+      const redo = matchesShortcut(e, 'redo');
+      if (editMode && !editing && (redo || matchesShortcut(e, 'undo'))) {
         e.preventDefault();
-        layoutActionsRef.current(e.key.toLowerCase() === 'y' || e.shiftKey ? 'redo' : 'undo');
+        layoutActionsRef.current(redo ? 'redo' : 'undo');
         return;
       }
-      if (cmd && e.key === 'e') { e.preventDefault(); setEditMode((m) => !m); }
-      else if (cmd && e.key === ',') { e.preventDefault(); setShowSettings((s) => !s); }
-      else if (cmd && (e.key === '1' || e.key === '2' || e.key === '3')) {
+      if (matchesShortcut(e, 'edit')) { e.preventDefault(); setEditMode((m) => !m); }
+      else if (matchesShortcut(e, 'settings')) { e.preventDefault(); setShowSettings((s) => !s); }
+      else if (matchesShortcut(e, 'profile')) {
         e.preventDefault();
         const idx = parseInt(e.key, 10) - 1;
         const p = t.profiles[idx];
         if (p) selectProfileManually(p.id);
       }
-      else if (e.key === 'F11') {
+      else if (matchesShortcut(e, 'fullscreen')) {
         // True window fullscreen — the Windows taskbar disappears on this
         // monitor while active. Deliberately NOT persisted: the app always
         // starts windowed. Guarded dynamic import, same pattern as the other
@@ -1310,39 +1350,21 @@ export default function App() {
         void toggleFullscreen();
       }
       else if (e.key === 'Escape') {
-        // The store is the topmost surface and owns its own Esc (it pops one
-        // browse level at a time and closes only at the root — see
-        // MarketView's capture-phase handler), so App must not also act.
-        if (showMarket) { /* MarketView owns Esc */ }
-        else if (showProfile) setShowProfile(false);
-        else if (showNotifications) setShowNotifications(false);
-        else if (showAdmin) setShowAdmin(false);
-        else if (showCommunity) setShowCommunity(false);
-        else if (showShortcuts) setShowShortcuts(false);
-        else if (showContentLibrary) setShowContentLibrary(false);
-        else if (showSettings) setShowSettings(false);
-        else if (showGallery) setShowGallery(false);
-        else if (showSwitcher) setShowSwitcher(false);
-        else if (showOnboarding) {
-          // Esc counts as "skip setup" — without marking done, the fresh-install
-          // auto-trigger would re-open onboarding on every launch.
-          setTweak('onboardingDone', true);
-          setShowOnboarding(false);
-        }
+        if (openPanelRef.current) closePanel[openPanelRef.current]();
         else if (editMode) setEditMode(false);
       }
-      else if (!editing && !cmd && e.key === '?') {
+      else if (!editing && matchesShortcut(e, 'help')) {
         // Toggle the shortcut cheat sheet. Opens only when no other modal is
         // up (it would z-fight and confuse the Esc cascade); "?" again closes.
-        if (showShortcuts) {
+        if (openPanelRef.current === 'shortcuts') {
           e.preventDefault();
           setShowShortcuts(false);
-        } else if (!showContentLibrary && !showSettings && !showGallery && !showSwitcher && !showOnboarding) {
+        } else if (!openPanelRef.current) {
           e.preventDefault();
           setShowShortcuts(true);
         }
       }
-      else if (!editing && !cmd && (e.key === 'v' || e.key === 'V')) {
+      else if (!editing && matchesShortcut(e, 'viz')) {
         // Guard on vizStylesLoaded — same root cause as the Critical fixed in
         // Task 9. Before visualizers_list resolves, a `bundle:` t.vizMode has
         // no match in `ids`, so indexOf is -1 and (−1+1)%len lands on index 0
@@ -1360,9 +1382,23 @@ export default function App() {
         setTweak('vizMode', ids[(i + 1) % ids.length] ?? ids[0] ?? t.vizMode);
       }
     };
+    // A run of nudges is one undo step; it ends 600ms after the arrow is let go
+    // (timed from keyup, since the OS repeat delay alone can exceed that), or
+    // when another tile is selected or edited (see LayoutHistory.record).
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!e.key.startsWith('Arrow')) return;
+      clearTimeout(nudgeIdleRef.current);
+      nudgeIdleRef.current = setTimeout(endLayoutGroup, 600);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showSwitcher, editMode, showOnboarding, showGallery, showSettings, showContentLibrary, showShortcuts, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', endLayoutGroup);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', endLayoutGroup);
+    };
+  }, [editMode, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
     // Arrow-key nudge (0.8.4). Everything else it needs (live tiles, canvas,
     // top inset) is read through refs, because those are declared further down
     // the component body than this listener is bound.
@@ -1382,13 +1418,10 @@ export default function App() {
    *  the video.
    *
    *  Derived once rather than hand-enumerated at each call site: that list has
-   *  already been wrong twice (0.7.3 added `showSettings`; 0.8.1 found
-   *  `showSwitcher`, `showOnboarding` and `showShortcuts` still missing). Add
-   *  new overlays HERE and every consumer stays correct. Distinct from
-   *  `overlaysOpen` above, which is only the top-bar pin predicate. */
-  const anyOverlayOpen = showGallery || editMode || showContentLibrary
-    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts
-    || showProfile || showCommunity || showAdmin || showNotifications;
+   *  already been wrong three times. Add new overlays to state/overlays.ts and
+   *  every consumer stays correct. Distinct from `overlaysOpen` above, which
+   *  is only the top-bar pin predicate. */
+  const anyOverlayOpen = editMode || openPanel !== null;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
@@ -1401,7 +1434,7 @@ export default function App() {
   // when revealed (like the Windows taskbar) — CHROME_TOP_PX stays as-is.
   const topBarPinned = shouldPinTopBar({
     editMode, showSettings,
-    showContentLibrary: showContentLibrary || showMarket || showProfile || showCommunity || showAdmin,
+    showContentLibrary: showContentLibrary || showMarket || showProfile || showCommunity || showAdmin || showNotifications,
     showSwitcher, showOnboarding,
     showShortcuts, menuOpen: topBarMenuOpen,
   });
@@ -1425,7 +1458,7 @@ export default function App() {
   const activeOrientation = activeProfile[orientation];
   const layoutActionsRef = useRef<(direction: 'undo' | 'redo') => void>(() => {});
   layoutActionsRef.current = direction => {
-    if (showSwitcher || showSettings || showContentLibrary || showMarket || showOnboarding || showGallery || showProfile || showCommunity || showAdmin || showNotifications || showShortcuts) return;
+    if (openPanel) return;
     layoutHistory.move(activeProfile.id, orientation, direction);
   };
   const [checkpointNotice, setCheckpointNotice] = useState('');
@@ -1437,19 +1470,20 @@ export default function App() {
     if (selectedInstanceId && activeOrientation.tiles.some((t) => t.instanceId === selectedInstanceId)) return;
     setSelectedInstanceId(activeOrientation.tiles[0]?.instanceId ?? '');
   }, [activeOrientation.tiles, selectedInstanceId]);
-  const updateActiveProfile = (patch: Partial<Profile>) => {
+  // `group`: consecutive edits with the same one share an undo step.
+  const updateActiveProfile = (patch: Partial<Profile>, group?: string) => {
     setProfiles(t.profiles.map((p) =>
       p.id === activeProfile.id ? { ...p, ...patch } : p
-    ));
+    ), group);
   };
   // Phone companion: this profile's phone list (derived from portrait until
   // the phone first edits it).
   const phoneTiles: PhoneTile[] = activeProfile.phone?.tiles ?? phoneTilesFrom(activeProfile.portrait.tiles);
   const setPhoneTiles = (next: PhoneTile[]) => updateActiveProfile({ phone: { tiles: next } });
-  const updateActiveOrientation = (patch: Partial<OrientationLayout>) => {
+  const updateActiveOrientation = (patch: Partial<OrientationLayout>, group?: string) => {
     updateActiveProfile({
       [orientation]: { ...activeOrientation, ...patch },
-    } as Partial<Profile>);
+    } as Partial<Profile>, group);
   };
   // Settings → Import, after the user has read what it will change. Rejects,
   // with nothing changed, when the current settings could not be copied first.
@@ -2079,8 +2113,8 @@ export default function App() {
                   setCheckpointNotice('Tiles auto-fitted');
                 } catch (error) { setCheckpointNotice(String(error instanceof Error ? error.message : error)); }
               }}>Auto-fit</button>
-              <button disabled={!historyAvailable.undo} onClick={() => layoutActionsRef.current('undo')} title="Undo (Ctrl/⌘ Z)">Undo</button>
-              <button disabled={!historyAvailable.redo} onClick={() => layoutActionsRef.current('redo')} title="Redo (Ctrl/⌘ Shift Z)">Redo</button>
+              <button disabled={!historyAvailable.undo} onClick={() => layoutActionsRef.current('undo')} title={`Undo (${shortcutLabel('mod+Z')})`}>Undo</button>
+              <button disabled={!historyAvailable.redo} onClick={() => layoutActionsRef.current('redo')} title={`Redo (${shortcutLabel('mod+Shift+Z')})`}>Redo</button>
               <button onClick={() => { updateActiveProfile({ layoutCheckpoints: { ...activeProfile.layoutCheckpoints, [orientation]: structuredClone(activeOrientation) } }); setCheckpointNotice('Checkpoint saved'); }} title="Keep this arrangement for recovery after a restart">Save checkpoint</button>
               <button disabled={!activeProfile.layoutCheckpoints?.[orientation]} onClick={() => {
                 const saved = activeProfile.layoutCheckpoints?.[orientation];
@@ -2105,6 +2139,7 @@ export default function App() {
             setShowGuides={(v) => setTweak('editGuides', v)}
             showGrid={t.editGrid}
             setShowGrid={(v) => setTweak('editGrid', v)}
+            onDismissHint={t.editHintSeen ? undefined : () => setTweak('editHintSeen', true)}
             profileName={activeProfile.name}
             catalogRemoved={t.catalogRemoved}
             topInsetPx={topInsetPx}
@@ -2565,7 +2600,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'rgba(255,255,255,0.35)',
           fontWeight: 500, letterSpacing: '.03em',
-        }}>⌘E</span>
+        }}>{shortcutLabel('mod+E')}</span>
       </button>
       <button
         onClick={() => setStreamerMode(!streamerMode)}
@@ -2604,13 +2639,13 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         onClick={onCommunity}
         title="Community — creators, forum, shoutbox"
         style={{ ...ghostButton, padding: '5px 9px' }}
-      >⌘</button>
+      >❖</button>
       <button
         onClick={onProfile}
         title="Your profile — marketplace account, creators you follow, favourites"
         style={{ ...ghostButton, padding: '5px 9px', color: accent }}
       >☺</button>
-      <button onClick={onSettings} title="Settings (⌘,)" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
+      <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
@@ -2756,16 +2791,6 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
   );
 }
 
-const SHORTCUT_ROWS: ReadonlyArray<readonly [string, string]> = [
-  ['V', 'Cycle visualizer style'],
-  ['⌘E', 'Edit layout'],
-  ['⌘,', 'Settings'],
-  ['⌘1/2/3', 'Switch profile'],
-  ['F11', 'Fullscreen'],
-  ['Esc', 'Close overlays'],
-  ['?', 'This overlay'],
-];
-
 /** Centered keyboard-shortcut cheat sheet. Opened by "?" or the ⋯ menu;
  *  closed by Esc (front of App's cascade), "?" again, or backdrop click. */
 function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => void }) {
@@ -2781,7 +2806,7 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 420, maxWidth: 'calc(100vw - 48px)',
+          width: 420, maxWidth: 'calc(100vw - 48px)', maxHeight: 'calc(100vh - 48px)', overflowY: 'auto',
           background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.08)',
           borderRadius: 12, padding: '18px 20px 10px',
           boxShadow: '0 24px 80px rgba(0,0,0,0.6)',
@@ -2797,20 +2822,25 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
             borderRadius: 4, padding: '1px 7px',
           }}>?</span>
         </div>
-        {SHORTCUT_ROWS.map(([keys, desc], i) => (
-          <div key={keys} style={{
-            display: 'flex', alignItems: 'center', gap: 14, padding: '9px 0',
+        {(['Everywhere', 'Editing'] as const).map((group) => (
+          <Fragment key={group}>
+          <div style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'rgba(255,255,255,0.4)', padding: '10px 0 4px' }}>{group}</div>
+          {SHORTCUTS.filter((s) => s.group === group).map(({ id, combos, desc }, i) => (
+          <div key={id} style={{
+            display: 'flex', alignItems: 'center', gap: 14, padding: '7px 0',
             borderTop: i === 0 ? 'none' : '1px solid rgba(255,255,255,0.05)',
           }}>
             <span style={{
-              minWidth: 64, textAlign: 'center',
+              minWidth: 128, textAlign: 'center',
               fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               color: 'rgba(255,255,255,0.85)',
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
               borderRadius: 5, padding: '3px 8px',
-            }}>{keys}</span>
+            }}>{shortcutLabel(combos[0])}</span>
             <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)' }}>{desc}</span>
           </div>
+          ))}
+          </Fragment>
         ))}
       </div>
     </div>
@@ -2937,7 +2967,7 @@ function BottomStatus({
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
       <span style={{ color: 'rgba(255,255,255,0.25)' }}>·</span>
-      <span>⌘E edit · V cycle viz · ⌘1/2/3 profile</span>
+      <span>{shortcutLabel('mod+E')} edit · V cycle viz · {shortcutLabel('mod+1-9')} profile</span>
     </div>
   );
 }

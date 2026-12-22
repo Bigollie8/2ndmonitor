@@ -31,6 +31,31 @@ test('undo removal restores the tile; new edits invalidate redo and history is b
   assert.equal(count, 50);
   h.retain(new Set()); assert.equal(h.available('p', 'landscape').undo, false);
 });
+test('a grouped run of edits is one undo step and leaves earlier history alone', () => {
+  const h = new LayoutHistory();
+  h.record('p', 'landscape', layout(0), layout(.1));
+  for (let n = 10; n < 80; n++) h.record('p', 'landscape', layout(n / 100), layout((n + 1) / 100), 'nudge:a');
+  const undone = h.move('p', 'landscape', layout(.8), 'undo')!;
+  assert.equal(undone.tiles[0]!.rect.x, .1);
+  assert.equal(h.move('p', 'landscape', undone, 'undo')!.tiles[0]!.rect.x, 0);
+});
+test('a group ends on another edit, another token, undo or endGroup', () => {
+  const steps = (between: (h: LayoutHistory) => void, token = 'nudge:a') => {
+    const h = new LayoutHistory();
+    h.record('p', 'landscape', layout(.1), layout(.2), 'nudge:a');
+    between(h);
+    h.record('p', 'landscape', layout(.3), layout(.4), token);
+    let count = 0; while (h.move('p', 'landscape', layout(0), 'undo')) count++;
+    return count;
+  };
+  assert.equal(steps(() => {}), 1);
+  // A live-data write in the middle of a run is not a layout edit.
+  assert.equal(steps(h => h.record('p', 'landscape', layout(.2), layout(.2))), 1);
+  assert.equal(steps(h => h.endGroup()), 2);
+  assert.equal(steps(() => {}, 'nudge:b'), 2);
+  assert.equal(steps(h => h.record('p', 'landscape', layout(.2), layout(.3))), 3);
+  assert.equal(steps(h => { h.move('p', 'landscape', layout(.2), 'undo'); }), 1);
+});
 test('live configuration updates do not create undo steps', () => {
   const h = new LayoutHistory(); const next = layout(.1); next.tiles[0]!.config = { text: 'new' };
   h.record('p', 'landscape', layout(.1), next);

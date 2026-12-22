@@ -308,6 +308,75 @@ export function clampRectFrac(
   return { x, y, w, h };
 }
 
+/** Keep a MOVED rect on the canvas by stopping it at the edges. Unlike
+ *  `clampRectFrac` (resize / size entry), the size is preserved: that one trims
+ *  width and height to fit, which squashed a tile pushed against the right or
+ *  bottom edge. No minimum is enforced either — `renderRectFrac` legitimately
+ *  shows smaller tiles on small canvases and a move must not inflate them. */
+export function moveRectFrac(
+  r: Rect,
+  canvasPx: { w: number; h: number },
+  topInsetPx: number = CHROME_TOP_PX,
+): Rect {
+  const topF = topInsetPx / canvasPx.h;
+  const botLimit = 1 - CHROME_BOTTOM_PX / canvasPx.h;
+  const w = Math.min(r.w, 1);
+  const h = Math.min(r.h, botLimit - topF);
+  return {
+    x: Math.max(0, Math.min(1 - w, r.x)),
+    y: Math.max(topF, Math.min(botLimit - h, r.y)),
+    w, h,
+  };
+}
+
+export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+/** Resize by dragging one edge or corner. Works on edges, not x/y/w/h: only
+ *  the edges named by `edge` are moved, snapped and clamped, so the rest of the
+ *  tile cannot shift — including when it starts off the snap grid. */
+export function resizeRectFrac(
+  orig: Rect,
+  edge: ResizeEdge,
+  dx: number,
+  dy: number,
+  canvasPx: { w: number; h: number },
+  { snap, topInsetPx = CHROME_TOP_PX }: { snap: boolean; topInsetPx?: number },
+): Rect {
+  const at = snap ? snapFrac : (v: number) => v;
+  // A tile already under the minimum (see renderRectFrac) keeps its size as its
+  // own floor instead of jumping up to the minimum on the first pointer move.
+  const minW = Math.min(orig.w, MIN_SIZE_PX.w / canvasPx.w);
+  const minH = Math.min(orig.h, MIN_SIZE_PX.h / canvasPx.h);
+  const right = orig.x + orig.w;
+  const bottom = orig.y + orig.h;
+  const next = { ...orig };
+  if (edge.includes('e')) {
+    next.w = Math.max(minW, Math.min(1, at(right + dx)) - orig.x);
+  } else if (edge.includes('w')) {
+    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx)));
+    next.w = right - next.x;
+  }
+  if (edge.includes('s')) {
+    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy)) - orig.y);
+  } else if (edge.includes('n')) {
+    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy)));
+    next.h = bottom - next.y;
+  }
+  return next;
+}
+
+/** Fine arrow-key step (Shift): one pixel at the 2560px design width. */
+const FINE_NUDGE_FRAC = 1 / 2560;
+
+/** Arrow-key step along one axis. A normal nudge is exactly one drag-snap cell
+ *  (the snap grid is SNAP_FRAC on both axes), so a nudged tile stays on the grid
+ *  a dragged one lands on. The fine step is off-grid by design, so it is
+ *  aspect-corrected to cover the same distance either way. */
+export function nudgeStep(axis: 'x' | 'y', canvasPx: { w: number; h: number }, fine: boolean): number {
+  if (!fine) return SNAP_FRAC;
+  return axis === 'x' ? FINE_NUDGE_FRAC : FINE_NUDGE_FRAC * (canvasPx.w / Math.max(1, canvasPx.h));
+}
+
 /** Snap a fractional value to `SNAP_FRAC` increments. */
 export function snapFrac(v: number): number {
   return Math.round(v / SNAP_FRAC) * SNAP_FRAC;

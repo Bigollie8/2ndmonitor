@@ -3,6 +3,7 @@ import { ProfilePreview } from './profile';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
 import type { WeatherLocation } from '../types';
+import { shortcutLabel } from '../state/platform';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -248,7 +249,7 @@ function OnbProfile({ accent, profiles, value, setValue }: {
   return (
     <div style={{ maxWidth: 1200, width: '100%' }}>
       <h1 style={{ fontSize: 40, fontWeight: 700, margin: '0 0 8px 0', letterSpacing: '-0.02em', textAlign: 'center' }}>Pick a starter layout</h1>
-      <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.5)', margin: '0 0 36px 0', textAlign: 'center' }}>You can have multiple profiles and switch with ⌘1/2/3. Customize anytime.</p>
+      <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.5)', margin: '0 0 36px 0', textAlign: 'center' }}>You can have multiple profiles and switch with {shortcutLabel('mod+1-9')}. Customize anytime.</p>
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, cards.length)}, 1fr)`, gap: 18 }}>
         {cards.map((p) => (
           <button key={p.id} onClick={() => setValue(p.id)} style={{
@@ -296,8 +297,8 @@ function OnbReady({ accent, profile, profiles }: {
         border: '1px solid rgba(255,255,255,0.06)', textAlign: 'left',
         display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12,
       }}>
-        <KbHint k="⌘ E" desc="Toggle edit mode" />
-        <KbHint k="⌘ 1/2/3" desc="Switch profiles" />
+        <KbHint k={shortcutLabel('mod+E')} desc="Toggle edit mode" />
+        <KbHint k={shortcutLabel('mod+1-9')} desc="Switch profiles" />
         <KbHint k="V" desc="Cycle viz mode" />
         <KbHint k="Esc" desc="Close any overlay" />
       </div>

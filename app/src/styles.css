@@ -32,6 +32,13 @@ button {
   font-family: inherit;
 }
 
+/* Edit mode: pointer events over an iframe go to its document, never ours, so
+   a sandboxed visualizer could not be selected or dragged by its body and a
+   drag crossing one stalled. See TileFrame. */
+[data-tile-editing] iframe {
+  pointer-events: none;
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
