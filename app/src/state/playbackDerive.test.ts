@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveNextPlayback, tickSignature } from './playbackDerive';
+import { deriveNextPlayback, nextArt, tickSignature } from './playbackDerive';
 import type { Playback } from './tauri';
 
 const pb = (over: Partial<Playback> = {}): Playback => ({
@@ -73,15 +73,26 @@ test('small backward drift is ignored; >15s backward seek re-anchors', () => {
 
 // ── the leak guard: unchanged ticks produce identical signatures ─────────────
 
-test('tickSignature is stable across identical ticks and cheap about art', () => {
+test('tickSignature is stable across identical ticks and sees art arrive', () => {
   const p = {
     has_session: true, title: 'A', artist: 'B', album: 'C',
     playing: false, position: 42, duration: 300,
-    source_app_id: 'msedge', art_data_url: 'x'.repeat(250_000),
+    source_app_id: 'msedge', art_id: null, art_pending: true,
   };
-  const sig1 = tickSignature(p);
-  const sig2 = tickSignature({ ...p, art_data_url: 'x'.repeat(250_000) });
-  assert.equal(sig1, sig2, 'identical paused ticks match — setState is skipped');
-  assert.ok(sig1.length < 200, 'signature stays tiny regardless of art size');
-  assert.notEqual(sig1, tickSignature({ ...p, position: 43 }), 'progress still gets through');
+  const sig = tickSignature(p);
+  assert.equal(sig, tickSignature({ ...p }), 'identical paused ticks match — setState is skipped');
+  assert.notEqual(sig, tickSignature({ ...p, position: 43 }), 'progress still gets through');
+  assert.notEqual(sig, tickSignature({ ...p, art_pending: false }), 'settled without a cover');
+  assert.notEqual(sig, tickSignature({ ...p, art_pending: false, art_id: 'a1' }), 'cover arrived');
+});
+
+test('nextArt holds the old cover only while the new one is on its way', () => {
+  const held = { id: 'a1', url: 'data:a' };
+  const s = { has_session: true };
+  assert.deepEqual(nextArt(held, { ...s, art_id: 'a1' }), { held, fetchId: null }, 'same cover: no fetch');
+  assert.deepEqual(nextArt(held, { ...s, art_id: null, art_pending: true }), { held, fetchId: null });
+  assert.deepEqual(nextArt(held, { ...s, art_id: 'b2' }), { held, fetchId: 'b2' });
+  assert.deepEqual(nextArt(held, { ...s, art_id: null, art_pending: false }), { held: null, fetchId: null },
+    'a track without a cover does not keep the previous one');
+  assert.deepEqual(nextArt(held, { has_session: false }), { held: null, fetchId: null });
 });

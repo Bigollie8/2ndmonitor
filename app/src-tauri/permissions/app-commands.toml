@@ -72,7 +72,9 @@ commands.allow = [
   "position_tile",
   "close_tile",
 
-  # nowplaying — SMTC transport controls (src/state/tauri.ts).
+  # nowplaying — replay, cover fetch and SMTC transport controls (src/state/tauri.ts).
+  "nowplaying_current",
+  "nowplaying_art",
   "media_toggle",
   "media_next",
   "media_previous",

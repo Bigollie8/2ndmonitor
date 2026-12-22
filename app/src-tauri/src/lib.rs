@@ -118,6 +118,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             webtiles::position_tile,
             webtiles::close_tile,
+            nowplaying::nowplaying_current,
+            nowplaying::nowplaying_art,
             nowplaying::media_toggle,
             nowplaying::media_next,
             nowplaying::media_previous,

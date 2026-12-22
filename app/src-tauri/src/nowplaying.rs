@@ -28,6 +28,7 @@
 
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -39,14 +40,108 @@ pub struct NowPlaying {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
-    /// Data-URL of the thumbnail. Only included when the (title, artist, album)
-    /// changes — frontend keeps the previous one across position-only updates.
-    pub art_data_url: Option<String>,
+    /// Identifies this track's cover; the image itself (up to several MB) is
+    /// fetched once with `nowplaying_art`, never carried by the tick. None
+    /// when the track has no cover, or while `art_pending`.
+    pub art_id: Option<String>,
+    /// True while a new track settles and its thumbnail has not been opened
+    /// yet (see `ThumbnailGate`), so the UI can hold the old cover for those
+    /// moments instead of flashing the placeholder.
+    pub art_pending: bool,
     /// Application User Model ID of the GSMTC source — e.g. "Spotify.exe",
     /// "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", "msedge". The frontend uses
     /// this to label the platform pill and gate platform-specific UI (queue,
     /// volume control). Empty string when no session.
     pub source_app_id: String,
+}
+
+impl NowPlaying {
+    fn track_key(&self) -> String {
+        format!("{}\0{}\0{}", self.title, self.artist, self.album)
+    }
+}
+
+/// What one poll saw. `art` is `Some` only on the poll that opened the
+/// thumbnail, and then holds the image as a data URL if there was one.
+#[derive(Default)]
+pub struct Polled {
+    np: NowPlaying,
+    art: Option<Option<String>>,
+}
+
+/// The last opened thumbnail, tied to the track it was opened for. An entry is
+/// only ever replaced, never cleared: the gate opens each track once, so a
+/// brief session drop-out or a skip that is undone must still find it here.
+#[derive(Default)]
+struct ArtStore {
+    track_key: Option<String>,
+    /// (id, data URL)
+    image: Option<(String, String)>,
+}
+
+impl ArtStore {
+    /// Record what the poll opened and return the payload with its art fields
+    /// filled in. Matching on the track key is what stops a song without a
+    /// cover from inheriting the previous one.
+    fn resolve(&mut self, polled: Polled) -> NowPlaying {
+        let Polled { mut np, art } = polled;
+        if !np.has_session {
+            return np;
+        }
+        let key = np.track_key();
+        if let Some(image) = art {
+            self.image = image.map(|url| (art_id(&url), url));
+            self.track_key = Some(key.clone());
+        }
+        if self.track_key.as_ref() == Some(&key) {
+            np.art_id = self.image.as_ref().map(|(id, _)| id.clone());
+        } else {
+            np.art_pending = true;
+        }
+        np
+    }
+
+    fn data_url(&self, id: &str) -> Option<String> {
+        self.image.as_ref().filter(|(have, _)| have == id).map(|(_, url)| url.clone())
+    }
+}
+
+/// Content hash, so tracks of one album share an id and are not re-fetched.
+fn art_id(data_url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(&Sha256::digest(data_url.as_bytes())[..8])
+}
+
+/// Decides whether a poll is worth sending to the UI, which advances the
+/// position by itself while playing.
+#[derive(Default)]
+struct EmitGate {
+    last: Option<(NowPlaying, Instant)>,
+}
+
+/// Send at least this often, so a listener that missed or misjudged a tick
+/// is put right.
+const RESYNC: Duration = Duration::from_secs(10);
+/// Position error the UI tolerates (FORWARD_RESYNC_THRESHOLD in
+/// playbackDerive.ts).
+const POSITION_SLACK_SECS: f64 = 1.0;
+
+impl EmitGate {
+    fn should_emit(&mut self, np: &NowPlaying, now: Instant) -> bool {
+        let unchanged = self.last.as_ref().is_some_and(|(prev, at)| {
+            let elapsed = now.duration_since(*at);
+            let expected = prev.position + elapsed.as_secs_f64();
+            let position_ok = np.position == prev.position
+                || (np.playing && (np.position - expected).abs() <= POSITION_SLACK_SECS);
+            elapsed < RESYNC
+                && position_ok
+                && NowPlaying { position: prev.position, ..np.clone() } == *prev
+        });
+        if !unchanged {
+            self.last = Some((np.clone(), now));
+        }
+        !unchanged
+    }
 }
 
 /// Decides when the album-art thumbnail may be opened. Pure, so it is
@@ -120,9 +215,66 @@ mod gate_tests {
     }
 }
 
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+
+    fn track(title: &str) -> NowPlaying {
+        NowPlaying { title: title.into(), has_session: true, playing: true, duration: 200.0, ..Default::default() }
+    }
+    fn poll(title: &str, art: Option<Option<&str>>) -> Polled {
+        Polled { np: track(title), art: art.map(|a| a.map(String::from)) }
+    }
+
+    #[test]
+    fn a_track_without_a_cover_does_not_inherit_the_previous_one() {
+        let mut store = ArtStore::default();
+        let a = store.resolve(poll("a", Some(Some("data:a"))));
+        assert_eq!(store.data_url(a.art_id.as_deref().unwrap()).as_deref(), Some("data:a"));
+
+        let settling = store.resolve(poll("b", None));
+        assert_eq!((settling.art_id, settling.art_pending), (None, true));
+        let settled = store.resolve(poll("b", Some(None)));
+        assert_eq!((settled.art_id, settled.art_pending), (None, false));
+        assert_eq!(store.resolve(poll("b", None)).art_pending, false);
+    }
+
+    #[test]
+    fn a_cover_survives_a_session_blip_and_an_undone_skip() {
+        // The gate will not open "a" again in either case.
+        let mut store = ArtStore::default();
+        let id = store.resolve(poll("a", Some(Some("data:a")))).art_id;
+        assert!(id.is_some());
+        assert_eq!(store.resolve(Polled::default()), NowPlaying::default());
+        assert_eq!(store.resolve(poll("a", None)).art_id, id);
+        store.resolve(poll("b", None));
+        assert_eq!(store.resolve(poll("a", None)).art_id, id);
+    }
+
+    #[test]
+    fn only_news_and_the_resync_are_emitted() {
+        let mut gate = EmitGate::default();
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let pos = |position: f64| NowPlaying { position, ..track("a") };
+
+        assert!(gate.should_emit(&pos(10.0), at(0)));
+        assert!(!gate.should_emit(&pos(12.0), at(2)), "plain playback");
+        assert!(!gate.should_emit(&pos(10.0), at(4)), "source has not updated its position");
+        assert!(gate.should_emit(&pos(90.0), at(6)), "seek");
+        assert!(!gate.should_emit(&pos(92.0), at(8)));
+        assert!(gate.should_emit(&NowPlaying { playing: false, ..pos(94.0) }, at(10)), "pause");
+        assert!(gate.should_emit(&NowPlaying { playing: false, ..pos(95.0) }, at(12)), "moved while paused");
+        assert!(!gate.should_emit(&NowPlaying { playing: false, ..pos(95.0) }, at(14)));
+        assert!(gate.should_emit(&NowPlaying { playing: false, ..pos(95.0) }, at(22)), "resync");
+        let arrived = NowPlaying { playing: false, art_id: Some("x".into()), ..pos(95.0) };
+        assert!(gate.should_emit(&arrived, at(23)), "cover arrived");
+    }
+}
+
 #[cfg(windows)]
 mod windows_impl {
-    use super::{NowPlaying, ThumbnailGate};
+    use super::{NowPlaying, Polled, ThumbnailGate};
     use base64::Engine;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession,
@@ -176,13 +328,13 @@ mod windows_impl {
             }
         }
 
-        pub fn poll(&mut self) -> NowPlaying {
+        pub fn poll(&mut self) -> Polled {
             self.try_poll().unwrap_or_default()
         }
 
-        fn try_poll(&mut self) -> windows::core::Result<NowPlaying> {
+        fn try_poll(&mut self) -> windows::core::Result<Polled> {
             let Some(session) = self.session() else {
-                return Ok(NowPlaying::default());
+                return Ok(Polled::default());
             };
             let source_app_id = session
                 .SourceAppUserModelId()
@@ -195,17 +347,6 @@ mod windows_impl {
             let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
             let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
             let album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
-            let track_key = format!("{title}\0{artist}\0{album}");
-
-            // Album art only when the track has SETTLED (same key on two
-            // consecutive polls) and only once per track — the bytes are
-            // big, and opening the stream mid-swap is the crash path.
-            let art = if self.gate.should_extract(&track_key) {
-                extract_thumbnail(&props)
-            } else {
-                None
-            };
-
             let (position, duration) = match timeline {
                 Some(t) => {
                     let pos = t.Position().map(|ts| ts.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
@@ -220,7 +361,7 @@ mod windows_impl {
                 .map(|s| s == Status::Playing)
                 .unwrap_or(false);
 
-            Ok(NowPlaying {
+            let np = NowPlaying {
                 title,
                 artist,
                 album,
@@ -228,9 +369,14 @@ mod windows_impl {
                 playing,
                 position,
                 duration,
-                art_data_url: art,
                 source_app_id,
-            })
+                ..Default::default()
+            };
+            // Album art only when the track has SETTLED (same key on two
+            // consecutive polls) and only once per track — the bytes are
+            // big, and opening the stream mid-swap is the crash path.
+            let art = self.gate.should_extract(&np.track_key()).then(|| extract_thumbnail(&props));
+            Ok(Polled { np, art })
         }
     }
 
@@ -292,20 +438,20 @@ mod windows_impl {
 
 #[cfg(not(windows))]
 mod windows_impl {
-    use super::NowPlaying;
+    use super::Polled;
     pub struct Poller;
     impl Poller {
         pub fn new() -> Self { Poller }
-        pub fn poll(&mut self) -> NowPlaying { NowPlaying::default() }
+        pub fn poll(&mut self) -> Polled { Polled::default() }
     }
     pub fn toggle_play_pause() -> Result<(), String> { Err("Windows-only".into()) }
     pub fn next() -> Result<(), String> { Err("Windows-only".into()) }
     pub fn previous() -> Result<(), String> { Err("Windows-only".into()) }
 }
 
-// Cache for the last extracted art so position-only updates don't lose it.
-static LAST_ART: once_cell::sync::Lazy<Mutex<Option<String>>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(None));
+// What the two replay commands below answer from.
+static CURRENT: once_cell::sync::Lazy<Mutex<NowPlaying>> = once_cell::sync::Lazy::new(Default::default);
+static ART: once_cell::sync::Lazy<Mutex<ArtStore>> = once_cell::sync::Lazy::new(Default::default);
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     // Named so a future minidump attributes this thread (the 0.9.18 dumps
@@ -313,16 +459,11 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let _ = std::thread::Builder::new().name("nowplaying-poll".into()).spawn(move || {
         let mut last_track_key: Option<String> = None;
         let mut poller = windows_impl::Poller::new();
+        let mut gate = EmitGate::default();
+        let mut schedule = crate::background::WorkSchedule::new();
         loop {
-            let mut np = poller.poll();
-            // Re-attach the cached art if this poll didn't re-extract.
-            let mut cached = LAST_ART.lock();
-            if let Some(new_art) = np.art_data_url.as_ref() {
-                *cached = Some(new_art.clone());
-            } else if np.has_session {
-                np.art_data_url = cached.clone();
-            }
-            drop(cached);
+            let polled = poller.poll();
+            let np = ART.lock().resolve(polled);
 
             // Track-change signal for the lyrics worker.
             if np.has_session {
@@ -348,10 +489,34 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
                 }
             }
 
-            let _ = app.emit("nowplaying:tick", &np);
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            *CURRENT.lock() = np.clone();
+            if gate.should_emit(&np, Instant::now()) {
+                let _ = app.emit("nowplaying:tick", &np);
+            }
+            // Slower while hidden, but never stopped: lyrics and Discord
+            // presence follow track changes from here.
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if schedule.due(crate::window_visible(), 2, 5) {
+                    break;
+                }
+            }
         }
     });
+}
+
+/// The latest payload, for a page or phone that started listening after it was
+/// emitted (events have no replay).
+#[tauri::command]
+pub async fn nowplaying_current() -> NowPlaying {
+    CURRENT.lock().clone()
+}
+
+/// The cover for an `art_id` from a payload, as a data URL. None once another
+/// track's cover has replaced it.
+#[tauri::command]
+pub async fn nowplaying_art(id: String) -> Option<String> {
+    ART.lock().data_url(&id)
 }
 
 #[tauri::command]

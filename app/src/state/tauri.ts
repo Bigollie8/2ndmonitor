@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
-import { deriveNextPlayback, tickSignature } from './playbackDerive';
+import { deriveNextPlayback, nextArt, tickSignature, type HeldArt } from './playbackDerive';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -131,7 +131,10 @@ interface NowPlayingPayload {
   playing: boolean;
   position: number;
   duration: number;
-  art_data_url: string | null;
+  /** Pass to `nowplaying_art` for the image. Null when there is no cover, or
+   *  not yet (`art_pending`). */
+  art_id: string | null;
+  art_pending: boolean;
   /** GSMTC SourceAppUserModelId — empty string when no session. */
   source_app_id: string;
 }
@@ -165,13 +168,13 @@ function hashTo(s: string, n: number): number {
   return h % n;
 }
 
-function payloadToTrack(p: NowPlayingPayload): Track | null {
+function payloadToTrack(p: NowPlayingPayload, artUrl: string | null): Track | null {
   if (!p.has_session || !p.title) return null;
   const palette = NP_PALETTES[hashTo(p.artist + p.album, NP_PALETTES.length)]!;
   // Use real album art when GSMTC gave us thumbnail bytes; fall back to the
   // procedural gradient otherwise (sources without embedded artwork).
-  const cover = p.art_data_url
-    ? `center / cover no-repeat url("${p.art_data_url}")`
+  const cover = artUrl
+    ? `center / cover no-repeat url("${artUrl}")`
     : palette.cover;
   return {
     title: p.title,
@@ -278,8 +281,8 @@ export function useNowPlaying(): NowPlayingState {
     if (!isTauri) return;
     let cleanup: (() => void) | null = null;
     let cancelled = false;
-    // Last tick's change-signature (0.9.5). The Rust side emits every 2s
-    // whether or not anything changed; an unchanged tick used to still
+    // Last tick's change-signature (0.9.5). The Rust side repeats itself every
+    // 10s as a resync; an unchanged tick used to still
     // enqueue a setState whose updater closure captured that tick's fresh
     // track object — cover string included, ~240KB with art — and those
     // closures ACCUMULATE while the state never changes. That was the
@@ -287,6 +290,12 @@ export function useNowPlaying(): NowPlayingState {
     // setState outright when the signature matches means no closure, no
     // retention, and no render machinery at 0.5Hz.
     let lastSig: string | null = null;
+    // The cover on screen, fetched once per track instead of riding on every
+    // tick. `wantedArt` is what the latest tick asks for, so a slow answer for
+    // a skipped track is dropped.
+    let held: HeldArt | null = null;
+    let wantedArt: string | null = null;
+    let fetchingArt: string | null = null;
     // Stale-session gate (0.9.15): on launch, Windows GSMTC's
     // GetCurrentSession() happily returns whatever app last held media
     // focus — paused Spotify from yesterday included — so the tile showed
@@ -297,10 +306,30 @@ export function useNowPlaying(): NowPlayingState {
     // at launch passes immediately.
     let everSawPlaying = false;
 
-    import('@tauri-apps/api/event')
-      .then(({ listen }) => listen<NowPlayingPayload>('nowplaying:tick', (e) => {
-        if (cancelled) return;
-        const p = e.payload;
+    const fetchArt = (id: string, p: NowPlayingPayload) => {
+      if (fetchingArt === id) return;
+      fetchingArt = id;
+      const show = (next: HeldArt | null) => {
+        if (cancelled || wantedArt !== id) return;
+        held = next;
+        const cover = payloadToTrack(p, next?.url ?? null)?.cover;
+        setState((prev) => (prev.track && cover && prev.track.cover !== cover
+          ? { ...prev, track: { ...prev.track, cover } }
+          : prev));
+      };
+      import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<string | null>('nowplaying_art', { id }))
+        // null: that cover was just replaced, and the next tick names the new one.
+        .then((url) => { if (url) show({ id, url }); })
+        .catch((err) => { console.warn('nowplaying_art failed', err); show(null); })
+        .finally(() => { if (fetchingArt === id) fetchingArt = null; });
+    };
+
+    const onTick = (p: NowPlayingPayload) => {
+        const art = nextArt(held, p);
+        held = art.held;
+        wantedArt = p.art_id;
+        if (art.fetchId) fetchArt(art.fetchId, p);
         const sig = tickSignature(p);
         if (sig === lastSig) return;
         lastSig = sig;
@@ -309,7 +338,7 @@ export function useNowPlaying(): NowPlayingState {
         // session's playback anchor and source-app id would otherwise still
         // render transport pills for the phantom session.
         const suppressStale = !everSawPlaying;
-        const track = suppressStale ? null : payloadToTrack(p);
+        const track = suppressStale ? null : payloadToTrack(p, held?.url ?? null);
         const effective: NowPlayingPayload = suppressStale
           ? { ...p, has_session: false, source_app_id: '' }
           : p;
@@ -343,10 +372,21 @@ export function useNowPlaying(): NowPlayingState {
             sourceAppId: nextSourceAppId,
           };
         });
+    };
+
+    import('@tauri-apps/api/event')
+      .then(({ listen }) => listen<NowPlayingPayload>('nowplaying:tick', (e) => {
+        if (!cancelled) onTick(e.payload);
       }))
       .then((unlisten) => {
         if (cancelled) { unlisten(); return; }
         cleanup = unlisten;
+        // Ticks are only sent when something changes, so ask for the current
+        // state rather than wait for the next one.
+        return import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke<NowPlayingPayload | null>('nowplaying_current'))
+          .then((p) => { if (p && !cancelled && lastSig === null) onTick(p); })
+          .catch((err) => console.warn('nowplaying_current failed', err));
       })
       .catch((err) => console.error('nowplaying listen failed', err));
 
