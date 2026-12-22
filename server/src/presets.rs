@@ -71,8 +71,8 @@ pub async fn list(
             }))
         })
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "read failed".to_string()))?
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "read failed".to_string()))?;
     Ok(Json(json!({ "presets": rows })))
 }
 

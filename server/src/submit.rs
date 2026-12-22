@@ -3,7 +3,7 @@
 //! queue for the AI report + human decision.
 
 use crate::auth::bearer_user;
-use crate::db::now;
+use crate::db::{db_err, now};
 use crate::manifest::{validate, validate_view_spec, Perm};
 use crate::state::AppState;
 use axum::extract::State;
@@ -325,8 +325,8 @@ pub async fn mine(
             }))
         })
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_err("reading an author's submissions"))?;
     Ok(Json(json!({ "bundles": rows })))
 }
 

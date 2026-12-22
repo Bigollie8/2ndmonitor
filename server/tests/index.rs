@@ -356,3 +356,41 @@ async fn preflight_and_authed_calls_carry_cors() {
         "even a 401 response must carry CORS so the browser can read the status"
     );
 }
+
+// ── a catalog with rows missing must never be signed ────────────────────────
+
+#[tokio::test]
+async fn an_unreadable_row_fails_the_index_instead_of_shortening_it() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // A BLOB where text belongs: the row is there but cannot be read.
+    state.db.lock().execute(
+        "INSERT INTO bundles (id, version, kind, name, author_id, status, manifest, created_at)
+         VALUES ('broken', '1.0.0', 'preset', x'ff00', 1, 'approved', '{}', 1)", []).unwrap();
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn an_empty_index_is_refused_when_approved_bundles_exist() {
+    let state = test_state();
+    let app = router(state.clone());
+    // Genuinely empty is a fine answer.
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    setup_approved_preset(&app).await;
+    // Everything approved belongs to somebody suspended: also a fine answer.
+    state.db.lock().execute("UPDATE users SET suspended = 1", []).unwrap();
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // The author rows are gone: that is damage, not an empty store.
+    state.db.lock().execute("DELETE FROM users", []).unwrap();
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+}

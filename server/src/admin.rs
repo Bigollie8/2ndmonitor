@@ -3,6 +3,7 @@
 //! there is no default credential. A human always clicks approve: the AI
 //! report shown alongside each pending bundle is advisory only.
 
+use crate::db::db_err;
 use crate::manifest::validate_meta;
 use crate::state::AppState;
 use crate::submit::zip_bundle;
@@ -72,8 +73,8 @@ pub async fn queue(
             }))
         })
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .filter_map(Result::ok)
-        .collect::<Vec<_>>();
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_err("reading the review queue"))?;
     Ok(Json(json!({ "pending": rows })))
 }
 

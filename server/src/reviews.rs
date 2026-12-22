@@ -15,7 +15,7 @@
 //! misrepresent what this endpoint actually enforces.
 
 use crate::auth::bearer_user;
-use crate::db::now;
+use crate::db::{db_err, now};
 use crate::state::AppState;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -52,8 +52,8 @@ pub async fn list(
             }))
         })
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .filter_map(Result::ok)
-        .collect();
+        .collect::<Result<_, _>>()
+        .map_err(db_err("reading reviews"))?;
     Ok(Json(json!({ "reviews": rows })))
 }
 

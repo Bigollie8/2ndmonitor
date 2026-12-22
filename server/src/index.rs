@@ -3,7 +3,7 @@
 //! appears in the response — the app re-serializes nothing, it verifies the
 //! raw substring, so canonicalization is trivially stable.
 
-use crate::db::now;
+use crate::db::{db_err, now};
 use crate::keys::{pubkey_hex, sign_hex};
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -18,72 +18,111 @@ fn masked_display(email: &str) -> String {
     format!("{}***", email.chars().take(3).collect::<String>())
 }
 
-pub async fn index_json(State(state): State<AppState>) -> Result<Response, StatusCode> {
-    let bundles: Vec<Value> = {
-        let db = state.db.lock();
-        let mut stmt = db
-            .prepare(
-                "SELECT b.id, b.version, b.kind, b.name, b.permissions, b.sha256, b.size, b.downloads, u.email,
-                        b.preview IS NOT NULL AS has_preview_blob,
-                        b.summary, b.description, b.category, b.tags, b.icon, b.changelog,
-                        b.min_app_version, b.featured, b.approved_at, u.display_name,
-                        (SELECT COUNT(*) FROM bundle_media m
-                          WHERE m.bundle_id = b.id AND m.version = b.version) AS media_count,
-                        u.handle
-                 FROM bundles b JOIN users u ON u.id = b.author_id
-                 WHERE b.status = 'approved' AND u.suspended = 0 ORDER BY b.id, b.created_at",
-            )
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        let rows: Vec<Value> = stmt
-            .query_map([], |r| {
-                let email: String = r.get(8)?;
-                // Mask author email: "oliver@x.y" -> "oli***"
-                let masked = masked_display(&email);
-                let display: Option<String> = r.get(19)?;
-                let has_preview_blob: bool = r.get(9)?;
-                let media_count: i64 = r.get(20)?;
-                // Appended to the SELECT rather than inserted, so every
-                // existing positional index above stays valid.
-                let author_handle: Option<String> = r.get(21)?;
-                // `hasPreview` must stay true for the bundles published before
-                // Market v2, whose image lives in the legacy `bundles.preview`
-                // blob and not in `bundle_media`.
-                let has_preview = has_preview_blob || media_count > 0;
-                let tags: Value = serde_json::from_str::<Value>(&r.get::<_, String>(13)?)
-                    .unwrap_or(json!([]));
-                Ok(json!({
-                    "id": r.get::<_, String>(0)?,
-                    "version": r.get::<_, String>(1)?,
-                    "kind": r.get::<_, String>(2)?,
-                    "name": r.get::<_, String>(3)?,
-                    "permissions": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!([])),
-                    "sha256": r.get::<_, Option<String>>(5)?,
-                    "size": r.get::<_, Option<i64>>(6)?,
-                    "downloads": r.get::<_, i64>(7)?,
-                    "author": masked.clone(),
-                    "hasPreview": has_preview,
-                    "summary": r.get::<_, Option<String>>(10)?,
-                    "description": r.get::<_, Option<String>>(11)?,
-                    "category": r.get::<_, Option<String>>(12)?,
-                    "tags": tags,
-                    "icon": r.get::<_, Option<String>>(14)?,
-                    "changelog": r.get::<_, Option<String>>(15)?,
-                    "minAppVersion": r.get::<_, Option<String>>(16)?,
-                    "featured": r.get::<_, i64>(17)? != 0,
-                    "approvedAt": r.get::<_, Option<i64>>(18)?,
-                    "authorDisplay": display.unwrap_or(masked),
-                    // Null until the author claims one. Attribution rides the
-                    // SIGNED payload, so a card links to a creator with no
-                    // second fetch and the link cannot be altered in transit.
-                    "authorHandle": author_handle,
-                    "mediaCount": media_count,
-                }))
+/// One published version as it appears in the index, with its author's id
+/// alongside for the caller's own accounting (it is not part of the entry).
+fn index_entry(r: &rusqlite::Row) -> rusqlite::Result<(i64, Value)> {
+    let email: String = r.get(8)?;
+    // Mask author email: "oliver@x.y" -> "oli***"
+    let masked = masked_display(&email);
+    let display: Option<String> = r.get(19)?;
+    let has_preview_blob: bool = r.get(9)?;
+    let media_count: i64 = r.get(20)?;
+    // Appended to the SELECT rather than inserted, so every
+    // existing positional index above stays valid.
+    let author_handle: Option<String> = r.get(21)?;
+    // `hasPreview` must stay true for the bundles published before
+    // Market v2, whose image lives in the legacy `bundles.preview`
+    // blob and not in `bundle_media`.
+    let has_preview = has_preview_blob || media_count > 0;
+    let tags: Value = serde_json::from_str::<Value>(&r.get::<_, String>(13)?).unwrap_or(json!([]));
+    let entry = json!({
+        "id": r.get::<_, String>(0)?,
+        "version": r.get::<_, String>(1)?,
+        "kind": r.get::<_, String>(2)?,
+        "name": r.get::<_, String>(3)?,
+        "permissions": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or(json!([])),
+        "sha256": r.get::<_, Option<String>>(5)?,
+        "size": r.get::<_, Option<i64>>(6)?,
+        "downloads": r.get::<_, i64>(7)?,
+        "author": masked.clone(),
+        "hasPreview": has_preview,
+        "summary": r.get::<_, Option<String>>(10)?,
+        "description": r.get::<_, Option<String>>(11)?,
+        "category": r.get::<_, Option<String>>(12)?,
+        "tags": tags,
+        "icon": r.get::<_, Option<String>>(14)?,
+        "changelog": r.get::<_, Option<String>>(15)?,
+        "minAppVersion": r.get::<_, Option<String>>(16)?,
+        "featured": r.get::<_, i64>(17)? != 0,
+        "approvedAt": r.get::<_, Option<i64>>(18)?,
+        "authorDisplay": display.unwrap_or(masked),
+        // Null until the author claims one. Attribution rides the
+        // SIGNED payload, so a card links to a creator with no
+        // second fetch and the link cannot be altered in transit.
+        "authorHandle": author_handle,
+        "mediaCount": media_count,
+    });
+    Ok((r.get(22)?, entry))
+}
+
+/// Everything on the shelf, or an error — never a partial list.
+///
+/// On 2026-08-04 a transient read error was dropped here, what was left was
+/// signed, and 419 bundles vanished from every client: the signature was
+/// valid, so the empty catalog replaced each client's good cached copy. A
+/// failure makes clients keep that copy instead. The cost is that one
+/// permanently unreadable row stops the index updating, so the log names it.
+pub fn index_entries(db: &rusqlite::Connection) -> Result<Vec<(i64, Value)>, StatusCode> {
+    let mut stmt = db
+        .prepare(
+            "SELECT b.id, b.version, b.kind, b.name, b.permissions, b.sha256, b.size, b.downloads, u.email,
+                    b.preview IS NOT NULL AS has_preview_blob,
+                    b.summary, b.description, b.category, b.tags, b.icon, b.changelog,
+                    b.min_app_version, b.featured, b.approved_at, u.display_name,
+                    (SELECT COUNT(*) FROM bundle_media m
+                      WHERE m.bundle_id = b.id AND m.version = b.version) AS media_count,
+                    u.handle, b.author_id
+             FROM bundles b JOIN users u ON u.id = b.author_id
+             WHERE b.status = 'approved' AND u.suspended = 0 ORDER BY b.id, b.created_at",
+        )
+        .map_err(db_err("preparing the index"))?;
+    let entries = stmt
+        .query_map([], |r| {
+            index_entry(r).inspect_err(|e| {
+                eprintln!(
+                    "[index] cannot read bundle {:?} version {:?}: {e}",
+                    r.get_ref(0),
+                    r.get_ref(1)
+                )
             })
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .filter_map(Result::ok)
-            .collect();
-        rows
-    };
+        })
+        .map_err(db_err("reading the index"))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(db_err("reading the index; refusing to sign a shortened one"))?;
+
+    // The other way to end up with nothing: rows that exist but whose author
+    // no longer resolves. Suspended authors are the legitimate reason for an
+    // approved row to be missing, so they do not count.
+    if entries.is_empty() {
+        let expected: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM bundles b LEFT JOIN users u ON u.id = b.author_id
+                 WHERE b.status = 'approved' AND COALESCE(u.suspended, 0) = 0",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(db_err("counting approved bundles"))?;
+        if expected > 0 {
+            eprintln!("[index] refusing to sign an empty index: {expected} approved bundles exist");
+            return Err(StatusCode::INTERNAL_SERVER_ERROR);
+        }
+    }
+    Ok(entries)
+}
+
+pub async fn index_json(State(state): State<AppState>) -> Result<Response, StatusCode> {
+    let bundles: Vec<Value> =
+        index_entries(&state.db.lock())?.into_iter().map(|(_, entry)| entry).collect();
 
     // Serialize the array ONCE; sign that exact string; embed it verbatim.
     let bundles_str = serde_json::to_string(&bundles).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

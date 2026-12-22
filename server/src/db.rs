@@ -358,6 +358,16 @@ fn scrub_logged_passwords(conn: &Connection) {
     );
 }
 
+/// `.map_err(db_err("reading the index"))` — log what SQLite actually said,
+/// answer with a bare 500. The cause belongs in the server's log, not in the
+/// response, and before this it was in neither.
+pub fn db_err(doing: &'static str) -> impl Fn(rusqlite::Error) -> axum::http::StatusCode {
+    move |e| {
+        eprintln!("[db] {doing}: {e}");
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    }
+}
+
 pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
