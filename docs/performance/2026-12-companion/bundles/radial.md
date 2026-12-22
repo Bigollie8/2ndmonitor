@@ -16,3 +16,18 @@ Nothing here was compiled on a graphics card or looked at: this session could no
 - Level 0 should match: `node scripts/viz-lab/shoot.mjs radial --size 1920x1080 --at <seconds> --out <file>` at 3, 5.2 and 9 s (one run per time).
 - Force levels 2 to 4; check blade edges and rings, and that the shafts still appear at 3 and 4 (no-MSAA path).
 - Measure GPU time at each forced level.
+
+## Held (22 December)
+
+The change described above is **not on `perf/companion`**: `main.js` is the original again. It
+is kept on branch `perf/companion-held`.
+
+Making anti-aliasing follow the governor means one step can save much more than a resolution
+step does. If a step saves more than half the frame cost, the governor goes down, sees under
+half its budget, comes back up, goes over budget and goes down again, for as long as it runs
+(`scripts/viz-perf/governor-open-problem.test.mjs`). With resolution only, as this bundle is
+now, a step saves about 30% and that cannot happen. A fix to the governor was tried and is held
+too (`scripts/viz-perf/held/README.md`).
+
+To take this up again: measure on real hardware what levels 1, 2 and 3 cost in this bundle. If
+no step saves more than half, the edit is safe as written.

@@ -55,3 +55,15 @@ The plates use the dearest material in the bundle. The studio is cheap.
 Compare each with the same command on the commit before this change. A black or stale background means the backdrop is being rejected.
 
 Also force `gov.level` 0, 2, 3 and back while running: edges should change only at 3, with no error.
+
+## Anti-aliasing by level: held (22 December)
+
+The draw-order change above is on `perf/companion`. The second change, `Q_MSAA=[2,2,2,0,0]`
+read each frame, is **not**: anti-aliasing is 2x at every level again, as in the original. It
+is kept on branch `perf/companion-held`.
+
+Letting a step drop anti-aliasing as well as resolution can make it save more than half the
+frame cost, and then the governor goes down and up for as long as it runs
+(`scripts/viz-perf/governor-open-problem.test.mjs`; the attempted fix is held, see
+`scripts/viz-perf/held/README.md`). Measure what levels 2 and 3 cost here before bringing it
+back.

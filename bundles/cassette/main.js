@@ -1033,7 +1033,6 @@ var S = { time: 0, a: 0, b: 0, rA: 1.1, rB: 1.1, reduced: false, cy: 0, wide: fa
 var bassEnv = envNew(.045,.3), levelEnv = envNew(.12,.65);
 var midEnv = envNew(.3,.3), highEnv = envNew(.3,.3), snareEnv = envNew(.015,.2), hatEnv = envNew(.012,.12);
 var kick = beatNew(.22), bump = springNew(3.2,.53), cam = camNew(30,.1,120);
-var Q_MSAA=[2,2,2,0,0];
 var gov = govNew({budgetMs:7}), G=null, builtGen=-1, glFailed=false;
 var POST={exposure:1.08,bloom:.32,threshold:.85,knee:.4,radius:.9,vignette:.22,grain:.009,aberration:0,saturation:1,time:0};
 var model=m4(), spectrum=new Float32Array(64), labelCache={title:null,art:null,duration:null,theme:null};
@@ -1309,7 +1308,7 @@ function meterAt(x,y,z,value,channel) {
 function drawGL(f,dt) {
   if(builtGen!==glGen) {try{G=buildGL();builtGen=glGen;}catch(e){if(gl.isContextLost())return;glFailed=true;console.error('cassette: '+e.message);return;}}
   colTheme(f.theme);makeLabel(f);govBegin(gov);
-  var scale=Math.min(1,1440/glH)*gov.scale;postSamples(Q_MSAA[gov.level]);postResize(Math.round(glW*scale),Math.round(glH*scale));
+  var scale=Math.min(1,1440/glH)*gov.scale;postResize(Math.round(glW*scale),Math.round(glH*scale));
   var aspect=glW/glH;S.wide=aspect>2.35;S.tall=aspect<1.05;
   S.cy=S.wide?0:S.tall?4.65:1.40;
   var deckW=S.wide?21.4:S.tall?11:17.2,deckH=S.wide?7.5:S.tall?17.8:10.2;

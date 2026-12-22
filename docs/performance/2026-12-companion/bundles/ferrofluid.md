@@ -18,3 +18,19 @@ Nothing here was compiled on a graphics card or looked at: this session could no
 - Level 0 should match: `node scripts/viz-lab/shoot.mjs ferrofluid --size 1920x1080 --at <seconds> --out <file>` at 3, 5.2 and 9 s (one run per time).
 - Force levels 1 and 2 at 5 to 9 s and compare spike tips, rim needles and any shimmer during a snare twist. If tips look blunt, raise the low mesh towards 128x360.
 - Measure GPU time at level 2 with each mesh, preferably on integrated graphics; the saving is unmeasured.
+
+## Held (22 December)
+
+Both changes described above (anti-aliasing by level, and the lower-density mesh from level 2)
+are **not on `perf/companion`**: `main.js` is the original again. They are kept on branch
+`perf/companion-held`.
+
+Together they make the step from level 1 to level 2 save far more than a resolution step does.
+If a step saves more than half the frame cost, the governor goes down, sees under half its
+budget, comes back up, goes over budget and goes down again, for as long as it runs
+(`scripts/viz-perf/governor-open-problem.test.mjs`). A fix to the governor was tried and is
+held too (`scripts/viz-perf/held/README.md`). The review also doubted the lower mesh on its own
+terms: spike tips may blunt or shimmer during a snare.
+
+To take this up again: measure on real hardware what levels 1 and 2 cost here, and capture the
+outer spike tips at level 2 during a snare with each mesh.

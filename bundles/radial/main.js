@@ -1532,7 +1532,6 @@ void particle(in vec4 s,out vec3 pos,out float size,out vec4 col){
 }`+GLSL_PART_VS_MAIN;
 
 var G=null,builtGen=-1,glFailed=false,cam=camNew(34,.1,80),gov=govNew({budgetMs:7});
-var Q_MSAA=[4,4,2,0,0]; // by gov.level; level 0 is the full-quality picture
 var POST={exposure:1.08,bloom:.52,threshold:.85,knee:.6,radius:1,vignette:.34,grain:.012,aberration:0,saturation:1.06,time:0};
 var keyDir=[.45,.8,.4],fillDir=[-.6,.3,-.65],low=new Float32Array(3),sky=new Float32Array(3);
 function buildGL(){
@@ -1598,7 +1597,7 @@ function drawShafts(){
 function drawGL(f,dt){
  if(builtGen!==glGen){try{G=buildGL();builtGen=glGen;}catch(e){if(gl.isContextLost())return;glFailed=true;console.error('radial: '+e.message);return;}}
  colTheme(f.theme);colScale(low,colT.accent,.025);colScale(sky,colT.hot,.32);govBegin(gov);
- var scale=Math.min(1,1440/glH)*gov.scale;postSamples(Q_MSAA[gov.level]);postResize(Math.round(glW*scale),Math.round(glH*scale));
+ var scale=Math.min(1,1440/glH)*gov.scale;postResize(Math.round(glW*scale),Math.round(glH*scale));
  var aspect=glW/glH,pitch=Math.max(.26,Math.min(1.15,1.56-aspect*.44));
  fitDial(aspect,pitch);
  camOrbit(cam,S.yaw,pitch,fit.distance);camUpdate(cam,aspect);audTexUpdate(f);

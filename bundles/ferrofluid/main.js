@@ -1190,8 +1190,8 @@ void main(){
  o=vec4(c,1.);
 }
 `;
-function discMesh(nr,ns){
- var P=[],I=[],N=[];
+function discMesh(){
+ var P=[],I=[],N=[],nr=152,ns=432;
  for(var j=0;j<=nr;j++)for(var i=0;i<=ns;i++){
   var r=3.025*j/nr,a=i/ns*Math.PI*2;P.push(Math.cos(a)*r,0,Math.sin(a)*r);N.push(0,1,0);
  }
@@ -1212,13 +1212,11 @@ function stepAudio(f,dt){
  for(var i=0;i<3;i++){rings[i*4]+=dt*2.5;rings[i*4+1]*=Math.exp(-dt/.8);}
 }
 var cam=camNew(26,.1,70),gov=govNew({budgetMs:8}),G=null,builtGen=-1,glFailed=false;
-// By gov.level. The spikes are all silhouette, so 2x stays until the last step.
-var Q_MSAA=[4,4,2,2,0];
 var A=new Float32Array(3),B=new Float32Array(3);
  var POST={exposure:1.06,bloom:.16,threshold:.72,knee:.3,radius:1,vignette:.4,grain:.010,aberration:0,saturation:1,time:0};
 function buildGL(){
  postInit({samples:4,levels:4});
- return {fluid:glMesh(discMesh(152,432)),fluidLow:glMesh(discMesh(112,320)),dish:glMesh(meshLathe([3.025,.025,3.028,.07,3.06,.092,3.15,.092,3.19,.07,3.20,-.15,3.17,-.19,3.17,-.19,2.98,-.19],320)),pFluid:glProgram(VS_FLUID,FS_FLUID,'ferrofluid'),pDish:glProgram(VS_DISH,FS_DISH,'dish'),pBg:glProgram(GLSL_RAY_VS,FS_BG,'studio backdrop')};
+ return {fluid:glMesh(discMesh()),dish:glMesh(meshLathe([3.025,.025,3.028,.07,3.06,.092,3.15,.092,3.19,.07,3.20,-.15,3.17,-.19,3.17,-.19,2.98,-.19],320)),pFluid:glProgram(VS_FLUID,FS_FLUID,'ferrofluid'),pDish:glProgram(VS_DISH,FS_DISH,'dish'),pBg:glProgram(GLSL_RAY_VS,FS_BG,'studio backdrop')};
 }
 function uniforms(p){
  var u=p.u;gl.useProgram(p.prog);
@@ -1236,7 +1234,7 @@ var cameraPitch=.55,cameraWide=0;
 function drawGL(f,dt){
  if(builtGen!==glGen){try{G=buildGL();builtGen=glGen;}catch(e){if(gl.isContextLost())return;glFailed=true;console.error('ferrofluid: '+e.message);return;}}
  colTheme(f.theme);A.set(colT.accent);B.set(colT.accent2);colLift(A,.32);colLift(B,.28);
- govBegin(gov);var scale=Math.min(1,1440/glH)*gov.scale;postSamples(Q_MSAA[gov.level]);postResize(Math.round(glW*scale),Math.round(glH*scale));
+ govBegin(gov);var scale=Math.min(1,1440/glH)*gov.scale;postResize(Math.round(glW*scale),Math.round(glH*scale));
  var aspect=glW/glH,tall=clamp01((1.65-aspect)/.9),wide=clamp01((aspect-1.8)/1.2);
  var pitch=.59+tall*.46-wide*.39;cameraPitch=pitch;cameraWide=wide;
  cam.target[1]=-.28+wide*.32;
@@ -1246,7 +1244,7 @@ function drawGL(f,dt){
  postBegin();gl.disable(gl.BLEND);gl.disable(gl.CULL_FACE);gl.disable(gl.DEPTH_TEST);gl.depthMask(true);gl.clearDepth(1);gl.clear(gl.DEPTH_BUFFER_BIT);
  uniforms(G.pBg);gl.uniform1f(G.pBg.u.uAspect,aspect);glDrawFullscreen();
  gl.enable(gl.DEPTH_TEST);uniforms(G.pDish);glDraw(G.dish);
- uniforms(G.pFluid);glDraw(gov.level>1?G.fluidLow:G.fluid);
+ uniforms(G.pFluid);glDraw(G.fluid);
  POST.time=time;postEnd(POST);govEnd(gov,dt);
 }
 // Fallback: a layered, oblique view of the same hex crown. Cached gradients,
