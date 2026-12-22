@@ -68,21 +68,24 @@ pub fn start(
     // synchronously — the supervisor must know immediately whether to fall
     // back to the mix.
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
-    let handle = std::thread::spawn(move || {
-        // A panic ends it like any other failure, so the supervisor rebuilds it.
-        let r = crate::supervise::caught(|| unsafe { winimpl::pump(pid, exclude, buffer, ring_cap, stop_thread, &tx) });
-        // Cleared before anything else on the way out, so `is_alive` is false
-        // the moment this capture stops feeding the ring — whether that was a
-        // requested stop or a mid-stream device invalidation.
-        alive_thread.store(false, Ordering::Relaxed);
-        if let Err(e) = r {
-            // If activation already reported Ok the receiver is gone by now
-            // and this send is a no-op; the eprintln is what surfaces a
-            // mid-stream failure.
-            eprintln!("audio: process loopback pump ended: {e}");
-            let _ = tx.send(Err(e));
-        }
-    });
+    let handle = std::thread::Builder::new()
+        .name(format!("audio-loopback:{pid}"))
+        .spawn(move || {
+            // A panic ends it like any other failure, so the supervisor rebuilds it.
+            let r = crate::supervise::caught(|| unsafe { winimpl::pump(pid, exclude, buffer, ring_cap, stop_thread, &tx) });
+            // Cleared before anything else on the way out, so `is_alive` is false
+            // the moment this capture stops feeding the ring — whether that was a
+            // requested stop or a mid-stream device invalidation.
+            alive_thread.store(false, Ordering::Relaxed);
+            if let Err(e) = r {
+                // If activation already reported Ok the receiver is gone by now
+                // and this send is a no-op; the eprintln is what surfaces a
+                // mid-stream failure.
+                eprintln!("audio: process loopback pump ended: {e}");
+                let _ = tx.send(Err(e));
+            }
+        })
+        .map_err(|e| format!("spawn loopback pump thread: {e}"))?;
     match rx.recv_timeout(std::time::Duration::from_secs(3)) {
         Ok(Ok(())) => Ok(ProcessCapture {
             stop,
@@ -161,7 +164,7 @@ mod winimpl {
     };
     use std::time::{Duration, Instant};
     use windows::core::{implement, IUnknown, Interface, HRESULT};
-    use windows::Win32::Foundation::{CloseHandle, HANDLE, RPC_E_CHANGED_MODE, WAIT_FAILED};
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, RPC_E_CHANGED_MODE, WAIT_FAILED, WAIT_TIMEOUT};
     use windows::Win32::Media::Audio::{
         ActivateAudioInterfaceAsync, IActivateAudioInterfaceAsyncOperation,
         IActivateAudioInterfaceCompletionHandler, IActivateAudioInterfaceCompletionHandler_Impl,
@@ -331,6 +334,15 @@ mod winimpl {
             let _ = tx.send(Ok(()));
 
             let channels = CAPTURE_CHANNELS as usize;
+            // What this loop actually does, reported on stderr every 5 s, so a
+            // measurement can tell a storm of wakeups from a flood of packets
+            // from cost that is somewhere else entirely.
+            let mut st_wakes: u32 = 0;
+            let mut st_timeouts: u32 = 0;
+            let mut st_packets: u32 = 0;
+            let mut st_silent: u32 = 0;
+            let mut st_frames: u64 = 0;
+            let mut st_since = Instant::now();
             while !stop.load(Ordering::Relaxed) {
                 // A silent target process never signals the event, so the
                 // 200 ms timeout is also what makes `stop` responsive.
@@ -340,6 +352,22 @@ mod winimpl {
                         "WaitForSingleObject: {}",
                         windows::core::Error::from_win32()
                     ));
+                }
+                st_wakes += 1;
+                if wait == WAIT_TIMEOUT {
+                    st_timeouts += 1;
+                }
+                if st_since.elapsed() >= Duration::from_secs(5) {
+                    eprintln!(
+                        "audio: loopback pump pid {pid}: {st_wakes} wakes ({st_timeouts} timeouts), \
+                         {st_packets} packets ({st_silent} silent), {st_frames} frames / 5s"
+                    );
+                    st_wakes = 0;
+                    st_timeouts = 0;
+                    st_packets = 0;
+                    st_silent = 0;
+                    st_frames = 0;
+                    st_since = Instant::now();
                 }
                 // Drain on the timeout path too, not just on the event. If the
                 // endpoint ever stops signaling, polling every 200 ms still
@@ -358,8 +386,11 @@ mod winimpl {
                     capture
                         .GetBuffer(&mut data, &mut frames, &mut flags, None, None)
                         .map_err(|e| format!("IAudioCaptureClient::GetBuffer: {e}"))?;
+                    st_packets += 1;
+                    st_frames += frames as u64;
                     if frames > 0 {
                         if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 {
+                            st_silent += 1;
                             push_silence(frames as usize, &buffer, ring_cap);
                         } else if !data.is_null() {
                             let samples = std::slice::from_raw_parts(
@@ -372,6 +403,11 @@ mod winimpl {
                     capture
                         .ReleaseBuffer(frames)
                         .map_err(|e| format!("IAudioCaptureClient::ReleaseBuffer: {e}"))?;
+                    // A packet announced but handed over empty must not spin
+                    // this drain loop; the next wakeup looks again.
+                    if frames == 0 {
+                        break;
+                    }
                 }
             }
             Ok(())
