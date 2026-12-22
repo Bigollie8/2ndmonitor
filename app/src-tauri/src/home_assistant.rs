@@ -33,6 +33,8 @@ pub enum HaError {
     Unreachable,
     /// Something answered, but it isn't Home Assistant.
     NotHomeAssistant,
+    /// The address forwards somewhere else, usually http to https.
+    Redirected,
     /// Home Assistant answered with an error of its own.
     ServerError,
     /// The request itself makes no sense (bad entity id or service name).
@@ -73,7 +75,8 @@ impl Client {
             return Err(HaError::Unauthorized);
         }
         Ok(Self {
-            agent: ureq::AgentBuilder::new().timeout(TIMEOUT).build(),
+            // Following a redirect drops the token, which would then look rejected.
+            agent: ureq::AgentBuilder::new().timeout(TIMEOUT).redirects(0).build(),
             base: base.to_string(),
             auth: format!("Bearer {token}"),
         })
@@ -88,6 +91,7 @@ impl Client {
             .call();
         match resp {
             Ok(r) => {
+                refuse_redirect(&r)?;
                 let mut body = Vec::new();
                 r.into_reader()
                     .take(BODY_CAP)
@@ -107,6 +111,11 @@ impl Client {
             _ => Err(HaError::NotHomeAssistant),
         }
     }
+}
+
+/// With redirects off, ureq hands a 3xx back as a success.
+fn refuse_redirect(r: &ureq::Response) -> Result<(), HaError> {
+    if (300..400).contains(&r.status()) { Err(HaError::Redirected) } else { Ok(()) }
 }
 
 fn classify(e: &ureq::Error) -> HaError {
@@ -180,8 +189,8 @@ fn call_service_blocking(base_url: &str, token: &str, entity_id: &str, service: 
         .post(&format!("{}/api/services/{domain}/{service}", client.base))
         .set("Authorization", &client.auth)
         .send_json(serde_json::json!({ "entity_id": entity_id }))
-        .map(|_| ())
         .map_err(|e| classify(&e))
+        .and_then(|r| refuse_redirect(&r))
 }
 
 async fn blocking<T: Send + 'static>(
@@ -231,6 +240,14 @@ mod tests {
                     head.push(byte[0]);
                 }
                 let head = String::from_utf8_lossy(&head).to_string();
+                // Closing with a body unread resets the connection under the client.
+                let body_len = head
+                    .lines()
+                    .filter_map(|l| l.split_once(':'))
+                    .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                    .and_then(|(_, v)| v.trim().parse().ok())
+                    .unwrap_or(0);
+                let _ = std::io::copy(&mut (&stream).take(body_len), &mut std::io::sink());
                 let (status, body) = answer(head.split(' ').nth(1).unwrap_or(""));
                 let _ = write!(
                     stream,
@@ -277,6 +294,15 @@ mod tests {
         let router = serve(|_| (200, "<html>Router login</html>"));
         assert_eq!(states_blocking(&router, "t", &[]).unwrap_err(), HaError::NotHomeAssistant);
         assert!(states_blocking(&serve(home), "t", &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_redirecting_address_is_not_reported_as_a_bad_token() {
+        for answer in [|_: &str| (301, ""), |_: &str| (308, "")] {
+            let proxy = serve(answer);
+            assert_eq!(states_blocking(&proxy, "t", &[]).unwrap_err(), HaError::Redirected);
+            assert_eq!(call_service_blocking(&proxy, "t", "light.a", "turn_on"), Err(HaError::Redirected));
+        }
     }
 
     #[test]

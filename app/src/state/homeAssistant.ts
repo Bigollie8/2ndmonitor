@@ -51,7 +51,7 @@ export function setStoredEntities(list: string[]): void {
 /** Why a call failed, from home_assistant.rs. */
 export type HaErrorKind =
   | 'bad_url' | 'unauthorized' | 'refused' | 'unreachable'
-  | 'not_home_assistant' | 'server_error' | 'bad_request';
+  | 'not_home_assistant' | 'redirected' | 'server_error' | 'bad_request';
 
 /** No address in any of these: they can be on screen in streamer mode. */
 const HA_ERROR_TEXT: Record<HaErrorKind, string> = {
@@ -60,6 +60,7 @@ const HA_ERROR_TEXT: Record<HaErrorKind, string> = {
   refused: 'Home Assistant refused this PC. It blocks addresses after repeated failed logins.',
   unreachable: "Can't reach Home Assistant. Check that it is running and the address is right.",
   not_home_assistant: 'Something answered at that address, but it is not Home Assistant.',
+  redirected: 'That address forwards to another one. Enter the final address, usually the https:// one.',
   server_error: 'Home Assistant reported an error of its own.',
   bad_request: 'Home Assistant has no such entity or action.',
 };
