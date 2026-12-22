@@ -3,3 +3,6 @@
 # what the generator writes (core.autocrlf would otherwise hand back CRLF on a
 # Windows checkout, so the committed artifact and the regenerated one differ).
 app/src-tauri/sandbox.html -text
+# Copied from this Windows checkout to the machines they run on, where a CR at
+# the end of a line breaks a shell script.
+server/deploy/** text eol=lf

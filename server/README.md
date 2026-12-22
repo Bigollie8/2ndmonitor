@@ -51,6 +51,7 @@ One line of JSON per request (time, id, method, path, status, milliseconds; neve
 
 1. **Run it as a service.** Everything is in [`deploy/`](deploy/):
 
+   - **The Mac mini** (where this is meant to live): [`deploy/mac/`](deploy/mac/README.md) has an installer, nightly backups, HTTPS and the order to do things in.
    - **Docker**: `cd deploy && cp .env.example .env`, fill it in, `./deploy.sh --first-run` (afterwards just `./deploy.sh`). It builds, starts, waits for `/ready`, and puts the previous version back if the new one never gets there. The port is published on loopback only.
    - **Linux without Docker**: `cargo build --release`, then `deploy/hub-marketplace.service`. If your reverse proxy runs in a container, uncomment its two `Environment=` lines, or it cannot connect.
 
