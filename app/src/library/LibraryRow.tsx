@@ -21,7 +21,7 @@ const ACTION_LABEL: Record<RowAction, string> = {
  *  Hide, is `rowPlanFor`'s decision (state/libraryRows.ts) — a pure function
  *  with a real test, because "Remove" on a compiled-in tile was a lie. */
 export function LibraryRow({
-  item, plan, accent, glyph: tileGlyph, placedIn, busy, disabled, onAction,
+  item, plan, accent, glyph: tileGlyph, placedIn, placement, needsAccount = false, busy, disabled, onAction,
 }: {
   item: CatalogItem;
   /** From `rowPlanFor`. Passed in rather than computed here so this component
@@ -31,6 +31,11 @@ export function LibraryRow({
   glyph: string | null;
   /** Profiles this tile is placed in — removing it empties those spots too. */
   placedIn: number;
+  /** Tiles only: how many are on the layout in view, and whether another fits
+   *  the rules. When it does not, "add" shows the one that is there. */
+  placement?: { count: number; canAdd: boolean };
+  /** Shows nothing until an account is connected. */
+  needsAccount?: boolean;
   /** This row's own mutation is in flight — drives the '…' label. */
   busy: boolean;
   /** Any mutation anywhere is in flight. See useContentMutations' anyBusy:
@@ -83,12 +88,25 @@ export function LibraryRow({
                 color: t.color, background: t.bg, textTransform: 'uppercase',
               }}>{t.text}</span>
             ))}
+            {placement && placement.count > 0 && (
+              <span style={{ fontSize: 10.5, fontWeight: 600, color: accent, flexShrink: 0 }}>
+                On screen{placement.count > 1 ? ` (${placement.count})` : ''}
+              </span>
+            )}
           </div>
-          <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
-            {item.kind} · v{version ?? '—'}
-            {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
-            {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
-          </div>
+          {item.kind === 'tile' && (item.summary || item.description) && (
+            <div style={{ fontSize: 11.5, lineHeight: 1.4, color: 'rgba(255,255,255,0.7)', margin: '1px 0' }}>
+              {item.summary || item.description}{needsAccount ? ' · account needed' : ''}
+            </div>
+          )}
+          {/* A built-in tile has no version, and its description says what it is. */}
+          {(item.kind !== 'tile' || version || plan.incompatibleNote) && (
+            <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+              {item.kind}{version ? ` · v${version}` : ''}
+              {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
+              {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -108,7 +126,7 @@ export function LibraryRow({
               }}
             >{busy ? '…' : a === 'remove' || a === 'hide'
               ? `${plan.removeLabel}${placedIn > 0 ? ` (removes it from ${placedIn} profile${placedIn === 1 ? '' : 's'})` : ''}`
-              : ACTION_LABEL[a]}</button>
+              : a === 'add' && placement && !placement.canAdd ? 'Show' : ACTION_LABEL[a]}</button>
           ))}
         </div>
       </div>

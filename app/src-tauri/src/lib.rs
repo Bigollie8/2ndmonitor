@@ -30,6 +30,7 @@ mod external_url;
 mod foreground;
 mod glass;
 mod home_assistant;
+mod hotkeys;
 mod lyrics;
 /// GPU use from the IO registry, for sysmon.rs.
 #[cfg(target_os = "macos")]
@@ -150,6 +151,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // No capability grants its commands: only hotkeys.rs may register keys.
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // Serves the scripted-visualizer sandbox document with its own CSP
         // header. Must be registered before `build()`: the protocol table is
         // copied onto each pending webview at creation time
@@ -310,6 +313,8 @@ pub fn run() {
             secrets::secret_set,
             secrets::secret_delete,
             tray::set_close_to_tray,
+            tray::set_tray_state,
+            hotkeys::set_global_hotkeys,
             glass::set_glass,
             main_window::app_ready,
             main_window::prepare_restart,

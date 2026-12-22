@@ -191,6 +191,12 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 .feature-controls p { margin: 10px 0; line-height: 1.5; }
 .feature-controls summary { cursor: pointer; font-weight: 600; }
 
+/* The button that opens a tile large (components/TileFrame.tsx): out of the way
+   until the pointer is on the tile or the keyboard reaches it. */
+.tile-enlarge { opacity: 0; transition: opacity var(--dur-fast); }
+[data-tile-id]:hover > .tile-enlarge, .tile-enlarge:focus-visible, .tile-enlarge[aria-pressed="true"] { opacity: 1; }
+.tile-scrim { animation: fade-in var(--dur-base) var(--ease-out); }
+
 /* Lyrics tile: a new song's lines ease in (components/tiles.tsx). */
 @keyframes lyrics-in { from { opacity: 0 } to { opacity: 1 } }
 /* One line of the visualizer's lyrics overlay. */

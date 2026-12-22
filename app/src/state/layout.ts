@@ -458,6 +458,14 @@ export function renderRectFrac(
   return { x, y, w, h };
 }
 
+/** Where a tile opened large sits: most of the space between the bars, centred.
+ *  Display only. It is never saved, so closing it returns the tile exactly. */
+export function enlargedRectFrac(canvasPx: { w: number; h: number }, topInsetPx: number = CHROME_TOP_PX): Rect {
+  const top = topInsetPx / canvasPx.h;
+  const free = 1 - CHROME_BOTTOM_PX / canvasPx.h - top;
+  return { x: 0.07, y: top + free * 0.04, w: 0.86, h: free * 0.92 };
+}
+
 /** One-shot conversion: legacy 2560x1440 px rect -> fractional rect. */
 export function legacyRectToFraction(r: Rect): Rect {
   return {

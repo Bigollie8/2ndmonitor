@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { CatalogItem } from '../state/catalog';
 import type { TileType } from '../state/layout';
+import type { TileEntry } from '../tiles/tileRegistry';
 import { TILE_META } from '../state/tileMeta';
 import { tileInstanceType } from '../state/catalog';
 import { useCatalogData } from '../state/useCatalogData';
 import { filterItems } from '../state/catalogFilter';
 import { searchItems } from '../components/catalogSearch';
-import { rowPlanFor, sectionFacets, type LibrarySection, type RowAction } from '../state/libraryRows';
+import { groupTiles, placementOf, rowPlanFor, sectionFacets, type LibrarySection, type RowAction } from '../state/libraryRows';
 import { isPhone } from '../phone/env';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
@@ -42,7 +43,7 @@ const SECTIONS: { id: LibrarySection; label: string }[] = [
  *  served both. Discovery lives in the Store now; this surface only manages. */
 export function LibraryView({
   accent, catalogRemoved, setCatalogRemoved,
-  onRemoveTileInstances, placedIn, onAddTileInstance, onUse, onVisualizerRemoved, onClose, initialSection, initialQuery = '', onGetMore,
+  onRemoveTileInstances, placedIn, placedTypes, tileCatalog, onAddTileInstance, onShowTile, onUse, onVisualizerRemoved, onClose, initialSection, initialQuery = '', initialKind = 'all', onGetMore,
 }: {
   accent: string;
   catalogRemoved: string[];
@@ -50,15 +51,23 @@ export function LibraryView({
   onRemoveTileInstances: (type: TileType) => void;
   /** How many profiles have this tile placed. */
   placedIn: (type: TileType) => number;
+  /** Tile types on the layout in view, one entry per tile. */
+  placedTypes: readonly TileType[];
+  tileCatalog: readonly TileEntry[];
   onAddTileInstance: (type: TileType) => void;
+  /** Closes this view and points out the tile that is already there. */
+  onShowTile: (type: TileType) => void;
   /** Switches to a visualizer or preset and closes this view. */
   onUse: (item: CatalogItem) => boolean;
   onVisualizerRemoved: (key: string) => void;
   onClose: () => void;
   initialSection?: LibrarySection;
   initialQuery?: string;
-  /** Opens the marketplace, on one kind when the list is filtered to it. */
-  onGetMore: (kind: 'visualizer' | 'tile' | 'preset' | null) => void;
+  /** 'tile' when opened to add one. */
+  initialKind?: CatalogKind;
+  /** Opens the marketplace, on one kind when the list is filtered to it, and
+   *  searching for `query` when there is one. */
+  onGetMore: (kind: 'visualizer' | 'tile' | 'preset' | null, query?: string) => void;
 }) {
   const data = useCatalogData({ catalogRemoved });
   const mutations = useContentMutations({
@@ -92,7 +101,7 @@ export function LibraryView({
   // same scored search and the same kind facets the Store uses, so ranking is
   // identical in both places.
   const [query, setQuery] = useState(initialQuery);
-  const [kind, setKind] = useState<CatalogKind>('all');
+  const [kind, setKind] = useState<CatalogKind>(initialKind);
 
   const rows = useMemo(() => {
     const inSection = filterItems(data.items, sectionFacets(section), data.appVersion);
@@ -121,7 +130,10 @@ export function LibraryView({
     switch (action) {
       case 'add': {
         const type = tileInstanceType(item);
-        if (type != null) onAddTileInstance(type);
+        if (type == null) return;
+        if (!placementOf(type, placedTypes, tileCatalog).canAdd) { onShowTile(type); return; }
+        onAddTileInstance(type);
+        mutations.flash(`Added ${item.name}. It is outlined on your screen when you close this.`);
         return;
       }
       case 'setup':
@@ -147,7 +159,7 @@ export function LibraryView({
       case 'restore':
         void mutations.restore(item);
     }
-  }, [data.indexByKey, mutations, onAddTileInstance, onUse]);
+  }, [data.indexByKey, mutations, onAddTileInstance, onShowTile, placedTypes, tileCatalog, onUse]);
 
   // Sequentially, NOT concurrently: the busy lock exists to serialize
   // tombstone writes (each handler computes its next list from state captured
@@ -168,6 +180,25 @@ export function LibraryView({
     await installEntries(quiet);
     if (needsOk.length > 0) setAskingFor(needsOk);
   }, [data.items, data.appVersion, data.indexByKey, installEntries]);
+
+  const row = (item: CatalogItem) => {
+    const type = tileInstanceType(item);
+    return (
+      <LibraryRow
+        key={item.key}
+        item={item}
+        plan={rowPlanFor(item, data.appVersion)}
+        accent={accent}
+        glyph={glyphOf(item)}
+        placedIn={type === null ? 0 : placedIn(type)}
+        placement={type === null ? undefined : placementOf(type, placedTypes, tileCatalog)}
+        needsAccount={tileCatalog.some((e) => e.type === type && e.meta.account === true)}
+        busy={mutations.busyKeys.has(item.key)}
+        disabled={mutations.anyBusy}
+        onAction={(a) => handleAction(item, a)}
+      />
+    );
+  };
 
   return (
     <div style={{
@@ -361,19 +392,24 @@ export function LibraryView({
                 </>
               ) : 'Nothing here.'}
             </div>
-          ) : rows.map((item) => (
-            <LibraryRow
-              key={item.key}
-              item={item}
-              plan={rowPlanFor(item, data.appVersion)}
-              accent={accent}
-              glyph={glyphOf(item)}
-              placedIn={item.kind === 'tile' ? placedIn(tileInstanceType(item)!) : 0}
-              busy={mutations.busyKeys.has(item.key)}
-              disabled={mutations.anyBusy}
-              onAction={(a) => handleAction(item, a)}
-            />
-          ))}
+          ) : kind === 'tile' && query.trim() === '' ? groupTiles(rows).map((g) => (
+            <div key={g.title} role="group" aria-label={g.title}>
+              <div aria-hidden style={{
+                padding: '8px 2px 6px', fontSize: 10, fontWeight: 600, letterSpacing: '.08em',
+                textTransform: 'uppercase', color: 'var(--text-muted)',
+              }}>{g.title}</div>
+              {g.items.map(row)}
+            </div>
+          )) : rows.map(row)}
+          {section === 'installed' && (
+            <button
+              onClick={() => onGetMore(kind === 'all' ? null : kind, query.trim())}
+              style={{
+                width: '100%', padding: '10px 12px', borderRadius: 8, cursor: 'pointer', fontSize: 11.5,
+                background: 'transparent', color: accent, border: `1px dashed ${accent}55`,
+              }}
+            >{query.trim() ? `Search the marketplace for “${query.trim()}” →` : 'Find more in the marketplace →'}</button>
+          )}
         </div>
 
         {mutations.notice && (

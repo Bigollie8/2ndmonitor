@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rowPlanFor, sectionFacets } from './libraryRows';
+import { groupTiles, placementOf, rowPlanFor, sectionFacets } from './libraryRows';
 import type { CatalogItem } from './catalog';
 
 const item = (o: Partial<CatalogItem> = {}): CatalogItem => ({
@@ -82,4 +82,25 @@ test('sectionFacets maps each section to the facets that select it', () => {
   assert.equal(sectionFacets('updates').updates, true);
   assert.equal(sectionFacets('needs-setup').needsSetup, true);
   assert.equal(sectionFacets('removed').removed, true);
+});
+
+test('placementOf: a tile that exists once can be added once, then only shown', () => {
+  const catalog = [
+    { type: 'sun' as const, meta: { multiInstance: false } },
+    { type: 'stocks' as const, meta: { multiInstance: true } },
+  ];
+  assert.deepEqual(placementOf('sun', [], catalog), { count: 0, canAdd: true });
+  assert.deepEqual(placementOf('sun', ['sun', 'stocks'], catalog), { count: 1, canAdd: false });
+  assert.deepEqual(placementOf('stocks', ['stocks', 'stocks'], catalog), { count: 2, canAdd: true });
+  // Installed a moment ago, so the dashboard has not listed it yet.
+  assert.deepEqual(placementOf('bundle:new', [], catalog), { count: 0, canAdd: true });
+  assert.deepEqual(placementOf('bundle:new', ['bundle:new'], catalog), { count: 1, canAdd: false });
+});
+
+test('groupTiles: one group per category, in the order the app lists them', () => {
+  const tile = (name: string, category: string) => ({ name, category }) as unknown as CatalogItem;
+  const groups = groupTiles([tile('Pet', 'ambient'), tile('Sun', 'weather'), tile('Mixer', 'media'), tile('Odd', 'made-up'), tile('Tides', 'weather')]);
+  assert.deepEqual(groups.map((g) => [g.title, g.items.map((i) => i.name)]), [
+    ['Media', ['Mixer']], ['Weather & sky', ['Sun', 'Tides']], ['Ambient', ['Pet']], ['Other', ['Odd']],
+  ]);
 });

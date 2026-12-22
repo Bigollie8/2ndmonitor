@@ -1,5 +1,6 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { checkForUpdate, type UpdateCheckResult } from '../state/updaterClient';
+import { takeUpdateCheckRequest } from '../state/updateCheckRequest';
 import { useUpdateInstall } from '../state/useUpdateInstall';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,6 +29,8 @@ export function UpdateCheckRow({ accent }: { accent: string }) {
     if (result.kind === 'update') offer(result);
     setPhase(result);
   }, [offer]);
+  // Asked for from the tray menu: the answer should be here, not another button.
+  useEffect(() => { if (takeUpdateCheckRequest()) void runCheck(); }, [runCheck]);
 
   const button = (label: string, onClick: () => void, disabled = false) => (
     <button

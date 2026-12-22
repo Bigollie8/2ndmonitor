@@ -13,11 +13,13 @@ export interface Shortcut {
 }
 
 export const SHORTCUTS = [
+  { id: 'palette', group: 'Everywhere', combos: ['mod+K'], desc: 'Find anything: tiles, settings, profiles, visualizers' },
   { id: 'viz', group: 'Everywhere', combos: ['V'], desc: 'Cycle visualizer style' },
   { id: 'edit', group: 'Everywhere', combos: ['mod+E'], desc: 'Edit layout' },
   { id: 'settings', group: 'Everywhere', combos: ['mod+,'], desc: 'Settings' },
   { id: 'profile', group: 'Everywhere', combos: ['mod+1-9'], desc: 'Switch profile' },
   { id: 'fullscreen', group: 'Everywhere', combos: ['F11'], desc: 'Fullscreen' },
+  { id: 'enlarge', group: 'Everywhere', combos: ['Double-click'], desc: 'On a tile\'s title: open it large. Esc puts it back' },
   { id: 'close', group: 'Everywhere', combos: ['Esc'], desc: 'Close the top panel, or leave edit mode' },
   { id: 'help', group: 'Everywhere', combos: ['?'], desc: 'This overlay' },
   { id: 'nudge', group: 'Editing', combos: ['Arrow keys'], desc: 'Move the selected tile one grid step' },

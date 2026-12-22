@@ -180,6 +180,8 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("position_tile", "Browser tiles only run on the PC"),
     ("close_tile", "Browser tiles only run on the PC"),
     ("set_close_to_tray", WINDOW),
+    ("set_tray_state", WINDOW),
+    ("set_global_hotkeys", WINDOW),
     ("set_glass", WINDOW),
     ("app_ready", WINDOW),
     ("prepare_restart", WINDOW),
@@ -363,7 +365,7 @@ mod tests {
         for c in [
             "secret_get", "secret_set", "secret_delete", "marketplace_login", "spotify_disconnect",
             "marketplace_moderate", "marketplace_create_invite",
-            "position_tile", "close_tile", "set_glass", "set_close_to_tray", "set_lyrics_policy",
+            "position_tile", "close_tile", "set_glass", "set_close_to_tray", "set_tray_state", "set_global_hotkeys", "set_lyrics_policy",
             "app_ready", "prepare_restart", "restore_quietly", "displays_list",
             "tweaks_export", "tweaks_import", "tweaks_backup_create", "tweaks_backups_list",
             "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "log_frontend_error",

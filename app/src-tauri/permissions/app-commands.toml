@@ -302,6 +302,10 @@ commands.allow = [
 
   # tray (src/App.tsx).
   "set_close_to_tray",
+  "set_tray_state",
+
+  # global shortcuts (src/state/globalHotkeys.ts).
+  "set_global_hotkeys",
 
   # liquid glass — runtime acrylic behind the transparent window (src/App.tsx).
   "set_glass",

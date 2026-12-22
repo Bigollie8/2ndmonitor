@@ -81,12 +81,12 @@ in their titles:
 
 ## Rust (used to build the application binary)
 
-509 crates. The source code of those under the MPL-2.0 is available from the
+511 crates. The source code of those under the MPL-2.0 is available from the
 repository each name links to.
 
 - MIT OR Apache-2.0: 243
 - MIT: 106
-- Apache-2.0 OR MIT: 48
+- Apache-2.0 OR MIT: 50
 - MIT/Apache-2.0: 25
 - Unicode-3.0: 18
 - Zlib OR Apache-2.0 OR MIT: 10
@@ -257,6 +257,7 @@ repository each name links to.
 | [getrandom](https://github.com/rust-random/getrandom) | 0.3.4 | MIT OR Apache-2.0 |
 | [getrandom](https://github.com/rust-random/getrandom) | 0.4.2 | MIT OR Apache-2.0 |
 | [glob](https://github.com/rust-lang/glob) | 0.3.3 | MIT OR Apache-2.0 |
+| [global-hotkey](https://github.com/tauri-apps/global-hotkey) | 0.8.0 | Apache-2.0 OR MIT |
 | [half](https://github.com/VoidStarKat/half-rs) | 2.7.1 | MIT OR Apache-2.0 |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.12.3 | MIT OR Apache-2.0 |
 | [hashbrown](https://github.com/rust-lang/hashbrown) | 0.17.0 | MIT OR Apache-2.0 |
@@ -487,6 +488,7 @@ repository each name links to.
 | [tauri-plugin-autostart](https://github.com/tauri-apps/plugins-workspace) | 2.5.1 | Apache-2.0 OR MIT |
 | [tauri-plugin-dialog](https://github.com/tauri-apps/plugins-workspace) | 2.7.2 | Apache-2.0 OR MIT |
 | [tauri-plugin-fs](https://github.com/tauri-apps/plugins-workspace) | 2.5.1 | Apache-2.0 OR MIT |
+| [tauri-plugin-global-shortcut](https://github.com/tauri-apps/plugins-workspace) | 2.3.2 | Apache-2.0 OR MIT |
 | [tauri-plugin-process](https://github.com/tauri-apps/plugins-workspace) | 2.3.1 | Apache-2.0 OR MIT |
 | [tauri-plugin-single-instance](https://github.com/tauri-apps/plugins-workspace) | 2.4.3 | Apache-2.0 OR MIT |
 | [tauri-plugin-updater](https://github.com/tauri-apps/plugins-workspace) | 2.10.1 | Apache-2.0 OR MIT |
@@ -691,7 +693,7 @@ licence appears below under other components.
 
 ## Licence texts
 
-### aead 0.5.2, ascii 1.1.0, atomic-waker 1.1.2, autocfg 1.5.0, base64 0.21.7, base64 0.22.1, base64ct 1.8.3, bit-set 0.8.0, bit-vec 0.8.0, bitflags 1.3.2, bitflags 2.11.1, block-buffer 0.10.4, bumpalo 3.20.2, bytemuck 1.25.0, camino 1.2.2, cc 1.2.61, cexpr 0.6.0, cfg-if 1.0.4, chunked_transfer 1.5.0, cipher 0.4.4, clang-sys 1.8.1, const-oid 0.9.6, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, coreaudio-rs 0.11.3, cpal 0.15.3, cpufeatures 0.2.17, crc32fast 1.5.0, crossbeam-channel 0.5.15, crossbeam-deque 0.8.6, crossbeam-epoch 0.9.18, crossbeam-utils 0.8.21, crypto-common 0.1.7, crypto_secretbox 0.1.1, ctor 0.8.0, ctor-proc-macro 0.0.7, curve25519-dalek-derive 0.1.1, der 0.7.10, digest 0.10.7, displaydoc 0.2.5, dpi 0.1.2, dtor 0.3.0, dtor-proc-macro 0.0.6, either 1.15.0, embed_plist 1.2.2, equivalent 1.0.2, errno 0.3.14, fastrand 2.4.1, filetime 0.2.29, find-msvc-tools 0.1.9, flate2 1.1.9, fnv 1.0.7, foreign-types 0.5.0, foreign-types-macros 0.2.3, foreign-types-shared 0.3.1, form_urlencoded 1.2.2, futf 0.1.5, glob 0.3.3, hashbrown 0.12.3, hashbrown 0.17.0, heck 0.5.0, hex 0.4.3, html5ever 0.29.1, html5ever 0.38.0, httparse 1.10.1, httpdate 1.0.3, hyper-rustls 0.27.9, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.14.0, inout 0.1.4, iri-string 0.7.12, itertools 0.13.0, jobserver 0.1.34, json-patch 3.0.1, keyboard-types 0.7.0, lock_api 0.4.14, log 0.4.29, markup5ever 0.14.1, markup5ever 0.38.0, mime 0.3.17, minimal-lexical 0.2.1, muda 0.17.2, nodrop 0.1.14, ntapi 0.4.3, num-complex 0.4.6, num-integer 0.1.46, num-traits 0.2.19, once_cell 1.21.4, opaque-debug 0.3.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkcs8 0.10.2, png 0.17.16, png 0.18.1, poly1305 0.8.0, primal-check 0.3.4, proc-macro-hack 0.5.20+deprecated, qrcode 0.14.1, quick-error 2.0.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.12.3, regex-automata 0.4.14, regex-syntax 0.8.10, rustc_version 0.4.1, rustfft 6.4.1, rustix 1.1.4, rustls 0.23.40, rustls-platform-verifier 0.7.0, salsa20 0.10.2, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_spanned 1.1.1, serde_with 3.18.0, serde_with_macros 3.18.0, serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2, servo_arc 0.2.0, servo_arc 0.4.3, sha1 0.10.7, sha2 0.10.9, signature 2.2.0, smallvec 1.15.1, socket2 0.6.3, spki 0.7.3, stable_deref_trait 1.2.1, static_assertions 1.1.0, strength_reduce 0.2.4, string_cache 0.8.9, string_cache 0.9.0, string_cache_codegen 0.5.4, string_cache_codegen 0.6.1, syn 1.0.109, tao 0.34.8, tar 0.4.46, tempfile 3.27.0, tendril 0.4.3, tendril 0.5.0, tiny_http 0.12.0, toml 0.9.12+spec-1.1.0, toml 1.1.2+spec-1.1.0, toml_datetime 0.7.5+spec-1.1.0, toml_datetime 1.1.1+spec-1.1.0, toml_parser 1.1.2+spec-1.1.0, toml_writer 1.1.1+spec-1.1.0, tray-icon 0.21.3, tungstenite 0.29.0, unicode-segmentation 1.13.2, universal-hash 0.5.1, ureq 2.12.1, url 2.5.8, utf8_iter 1.0.4, uuid 1.23.1, version_check 0.9.5, web_atoms 0.2.4, weezl 0.1.12, winapi 0.3.9, window-vibrancy 0.6.0, wmi 0.15.2, wrapcenum-derive 0.4.1, wry 0.54.4, xattr 1.6.1, zeroize 1.8.2, zune-core 0.5.1, zune-jpeg 0.5.15
+### aead 0.5.2, ascii 1.1.0, atomic-waker 1.1.2, autocfg 1.5.0, base64 0.21.7, base64 0.22.1, base64ct 1.8.3, bit-set 0.8.0, bit-vec 0.8.0, bitflags 1.3.2, bitflags 2.11.1, block-buffer 0.10.4, bumpalo 3.20.2, bytemuck 1.25.0, camino 1.2.2, cc 1.2.61, cexpr 0.6.0, cfg-if 1.0.4, chunked_transfer 1.5.0, cipher 0.4.4, clang-sys 1.8.1, const-oid 0.9.6, core-foundation 0.10.1, core-foundation-sys 0.8.7, core-graphics 0.25.0, core-graphics-types 0.2.0, coreaudio-rs 0.11.3, cpal 0.15.3, cpufeatures 0.2.17, crc32fast 1.5.0, crossbeam-channel 0.5.15, crossbeam-deque 0.8.6, crossbeam-epoch 0.9.18, crossbeam-utils 0.8.21, crypto-common 0.1.7, crypto_secretbox 0.1.1, ctor 0.8.0, ctor-proc-macro 0.0.7, curve25519-dalek-derive 0.1.1, der 0.7.10, digest 0.10.7, displaydoc 0.2.5, dpi 0.1.2, dtor 0.3.0, dtor-proc-macro 0.0.6, either 1.15.0, embed_plist 1.2.2, equivalent 1.0.2, errno 0.3.14, fastrand 2.4.1, filetime 0.2.29, find-msvc-tools 0.1.9, flate2 1.1.9, fnv 1.0.7, foreign-types 0.5.0, foreign-types-macros 0.2.3, foreign-types-shared 0.3.1, form_urlencoded 1.2.2, futf 0.1.5, glob 0.3.3, global-hotkey 0.8.0, hashbrown 0.12.3, hashbrown 0.17.0, heck 0.5.0, hex 0.4.3, html5ever 0.29.1, html5ever 0.38.0, httparse 1.10.1, httpdate 1.0.3, hyper-rustls 0.27.9, idna 1.1.0, idna_adapter 1.2.2, indexmap 1.9.3, indexmap 2.14.0, inout 0.1.4, iri-string 0.7.12, itertools 0.13.0, jobserver 0.1.34, json-patch 3.0.1, keyboard-types 0.7.0, lock_api 0.4.14, log 0.4.29, markup5ever 0.14.1, markup5ever 0.38.0, mime 0.3.17, minimal-lexical 0.2.1, muda 0.17.2, nodrop 0.1.14, ntapi 0.4.3, num-complex 0.4.6, num-integer 0.1.46, num-traits 0.2.19, once_cell 1.21.4, opaque-debug 0.3.1, parking_lot 0.12.5, parking_lot_core 0.9.12, percent-encoding 2.3.2, pkcs8 0.10.2, png 0.17.16, png 0.18.1, poly1305 0.8.0, primal-check 0.3.4, proc-macro-hack 0.5.20+deprecated, qrcode 0.14.1, quick-error 2.0.1, rayon 1.12.0, rayon-core 1.13.0, regex 1.12.3, regex-automata 0.4.14, regex-syntax 0.8.10, rustc_version 0.4.1, rustfft 6.4.1, rustix 1.1.4, rustls 0.23.40, rustls-platform-verifier 0.7.0, salsa20 0.10.2, scopeguard 1.2.0, security-framework 3.7.0, security-framework-sys 2.17.0, serde_spanned 1.1.1, serde_with 3.18.0, serde_with_macros 3.18.0, serialize-to-javascript 0.1.2, serialize-to-javascript-impl 0.1.2, servo_arc 0.2.0, servo_arc 0.4.3, sha1 0.10.7, sha2 0.10.9, signature 2.2.0, smallvec 1.15.1, socket2 0.6.3, spki 0.7.3, stable_deref_trait 1.2.1, static_assertions 1.1.0, strength_reduce 0.2.4, string_cache 0.8.9, string_cache 0.9.0, string_cache_codegen 0.5.4, string_cache_codegen 0.6.1, syn 1.0.109, tao 0.34.8, tar 0.4.46, tempfile 3.27.0, tendril 0.4.3, tendril 0.5.0, tiny_http 0.12.0, toml 0.9.12+spec-1.1.0, toml 1.1.2+spec-1.1.0, toml_datetime 0.7.5+spec-1.1.0, toml_datetime 1.1.1+spec-1.1.0, toml_parser 1.1.2+spec-1.1.0, toml_writer 1.1.1+spec-1.1.0, tray-icon 0.21.3, tungstenite 0.29.0, unicode-segmentation 1.13.2, universal-hash 0.5.1, ureq 2.12.1, url 2.5.8, utf8_iter 1.0.4, uuid 1.23.1, version_check 0.9.5, web_atoms 0.2.4, weezl 0.1.12, winapi 0.3.9, window-vibrancy 0.6.0, wmi 0.15.2, wrapcenum-derive 0.4.1, wry 0.54.4, xattr 1.6.1, zeroize 1.8.2, zune-core 0.5.1, zune-jpeg 0.5.15
 
 ~~~~text
                               Apache License
@@ -897,7 +899,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ~~~~
 
-### @tauri-apps/api 2.10.1, anyhow 1.0.102, arboard 3.6.1, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, fdeflate 0.3.7, half 2.7.1, image 0.25.10, itoa 1.0.18, libc 0.2.186, mach2 0.4.3, miniz_oxide 0.8.9, num-conv 0.2.1, osakit 0.3.1, pin-project-lite 0.2.17, proc-macro2 1.0.106, quote 1.0.45, raw-window-handle 0.6.2, ref-cast 1.0.25, ref-cast-impl 1.0.25, rustc-hash 2.1.2, ryu 1.0.23, semver 1.0.28, serde 1.0.228, serde-untagged 0.1.9, serde_core 1.0.228, serde_derive 1.0.228, serde_derive_internals 0.29.1, serde_json 1.0.149, serde_path_to_error 0.1.20, serde_repr 0.1.20, serde_urlencoded 0.7.1, syn 2.0.117, syn 3.0.3, sync_wrapper 1.0.2, tauri 2.10.3, tauri-build 2.5.6, tauri-codegen 2.5.5, tauri-macros 2.5.5, tauri-plugin-autostart 2.5.1, tauri-plugin-dialog 2.7.2, tauri-plugin-fs 2.5.1, tauri-plugin-process 2.3.1, tauri-plugin-single-instance 2.4.3, tauri-plugin-updater 2.10.1, tauri-plugin-window-state 2.4.1, tauri-runtime 2.10.1, tauri-runtime-wry 2.10.1, tauri-utils 2.9.3, thiserror 1.0.69, thiserror 2.0.18, thiserror-impl 1.0.69, thiserror-impl 2.0.18, time 0.3.47, time-core 0.1.8, time-macros 0.2.27, typeid 1.0.3, unicode-ident 1.0.24, utf-8 0.7.6
+### @tauri-apps/api 2.10.1, anyhow 1.0.102, arboard 3.6.1, dtoa 1.0.11, dyn-clone 1.0.20, erased-serde 0.4.10, fdeflate 0.3.7, half 2.7.1, image 0.25.10, itoa 1.0.18, libc 0.2.186, mach2 0.4.3, miniz_oxide 0.8.9, num-conv 0.2.1, osakit 0.3.1, pin-project-lite 0.2.17, proc-macro2 1.0.106, quote 1.0.45, raw-window-handle 0.6.2, ref-cast 1.0.25, ref-cast-impl 1.0.25, rustc-hash 2.1.2, ryu 1.0.23, semver 1.0.28, serde 1.0.228, serde-untagged 0.1.9, serde_core 1.0.228, serde_derive 1.0.228, serde_derive_internals 0.29.1, serde_json 1.0.149, serde_path_to_error 0.1.20, serde_repr 0.1.20, serde_urlencoded 0.7.1, syn 2.0.117, syn 3.0.3, sync_wrapper 1.0.2, tauri 2.10.3, tauri-build 2.5.6, tauri-codegen 2.5.5, tauri-macros 2.5.5, tauri-plugin-autostart 2.5.1, tauri-plugin-dialog 2.7.2, tauri-plugin-fs 2.5.1, tauri-plugin-global-shortcut 2.3.2, tauri-plugin-process 2.3.1, tauri-plugin-single-instance 2.4.3, tauri-plugin-updater 2.10.1, tauri-plugin-window-state 2.4.1, tauri-runtime 2.10.1, tauri-runtime-wry 2.10.1, tauri-utils 2.9.3, thiserror 1.0.69, thiserror 2.0.18, thiserror-impl 1.0.69, thiserror-impl 2.0.18, time 0.3.47, time-core 0.1.8, time-macros 0.2.27, typeid 1.0.3, unicode-ident 1.0.24, utf-8 0.7.6
 
 ~~~~text
                                  Apache License
@@ -1389,7 +1391,7 @@ Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 ~~~~
 
-### @tauri-apps/api 2.10.1, tauri 2.10.3, tauri-build 2.5.6, tauri-codegen 2.5.5, tauri-macros 2.5.5, tauri-plugin-autostart 2.5.1, tauri-plugin-dialog 2.7.2, tauri-plugin-fs 2.5.1, tauri-plugin-process 2.3.1, tauri-plugin-updater 2.10.1, tauri-plugin-window-state 2.4.1, tauri-runtime 2.10.1, tauri-runtime-wry 2.10.1, tauri-utils 2.9.3
+### @tauri-apps/api 2.10.1, tauri 2.10.3, tauri-build 2.5.6, tauri-codegen 2.5.5, tauri-macros 2.5.5, tauri-plugin-autostart 2.5.1, tauri-plugin-dialog 2.7.2, tauri-plugin-fs 2.5.1, tauri-plugin-global-shortcut 2.3.2, tauri-plugin-process 2.3.1, tauri-plugin-updater 2.10.1, tauri-plugin-window-state 2.4.1, tauri-runtime 2.10.1, tauri-runtime-wry 2.10.1, tauri-utils 2.9.3
 
 ~~~~text
 MIT License
@@ -1413,6 +1415,31 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+~~~~
+
+### @tauri-apps/plugin-autostart 2.5.1, @tauri-apps/plugin-process 2.3.1, @tauri-apps/plugin-updater 2.10.1, tauri-plugin-autostart 2.5.1, tauri-plugin-dialog 2.7.2, tauri-plugin-fs 2.5.1, tauri-plugin-global-shortcut 2.3.2, tauri-plugin-process 2.3.1, tauri-plugin-single-instance 2.4.3, tauri-plugin-updater 2.10.1, tauri-plugin-window-state 2.4.1
+
+~~~~text
+SPDXVersion: SPDX-2.1
+DataLicense: CC0-1.0
+PackageName: tauri
+DataFormat: SPDXRef-1
+PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
+PackageHomePage: https://tauri.app
+PackageLicenseDeclared: Apache-2.0
+PackageLicenseDeclared: MIT
+PackageCopyrightText: 2019-2022, The Tauri Programme in the Commons Conservancy
+PackageSummary: <text>Tauri is a rust project that enables developers to make secure
+and small desktop applications using a web frontend.
+                </text>
+PackageComment: <text>The package includes the following libraries; see
+Relationship information.
+                </text>
+Created: 2019-05-20T09:00:00Z
+PackageDownloadLocation: git://github.com/tauri-apps/tauri
+PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
+PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
+Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
 ### @codemirror/autocomplete 6.20.3, @codemirror/commands 6.10.4, @codemirror/lang-javascript 6.2.5, @codemirror/language 6.12.4, @codemirror/lint 6.9.7, @codemirror/search 6.7.1, @codemirror/state 6.7.1, @codemirror/theme-one-dark 6.1.3, @codemirror/view 6.43.7, codemirror 6.0.2
@@ -1439,31 +1466,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-~~~~
-
-### @tauri-apps/plugin-autostart 2.5.1, @tauri-apps/plugin-process 2.3.1, @tauri-apps/plugin-updater 2.10.1, tauri-plugin-autostart 2.5.1, tauri-plugin-dialog 2.7.2, tauri-plugin-fs 2.5.1, tauri-plugin-process 2.3.1, tauri-plugin-single-instance 2.4.3, tauri-plugin-updater 2.10.1, tauri-plugin-window-state 2.4.1
-
-~~~~text
-SPDXVersion: SPDX-2.1
-DataLicense: CC0-1.0
-PackageName: tauri
-DataFormat: SPDXRef-1
-PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
-PackageHomePage: https://tauri.app
-PackageLicenseDeclared: Apache-2.0
-PackageLicenseDeclared: MIT
-PackageCopyrightText: 2019-2022, The Tauri Programme in the Commons Conservancy
-PackageSummary: <text>Tauri is a rust project that enables developers to make secure
-and small desktop applications using a web frontend.
-                </text>
-PackageComment: <text>The package includes the following libraries; see
-Relationship information.
-                </text>
-Created: 2019-05-20T09:00:00Z
-PackageDownloadLocation: git://github.com/tauri-apps/tauri
-PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
-PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
-Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
 ### bitflags 1.3.2, bitflags 2.11.1, glob 0.3.3, log 0.4.29, num-complex 0.4.6, num-integer 0.1.46, num-traits 0.2.19, regex 1.12.3, regex-automata 0.4.14, regex-syntax 0.8.10
@@ -3051,6 +3053,32 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ~~~~
 
+### global-hotkey 0.8.0, muda 0.17.2, tray-icon 0.21.3
+
+~~~~text
+MIT License
+
+Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~
+
 ### idna 1.1.0, percent-encoding 2.3.2, url 2.5.8
 
 ~~~~text
@@ -4150,32 +4178,6 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-~~~~
-
-### muda 0.17.2, tray-icon 0.21.3
-
-~~~~text
-MIT License
-
-Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 ~~~~
 
 ### png 0.17.16, png 0.18.1
@@ -8639,6 +8641,30 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+~~~~
+
+### global-hotkey 0.8.0
+
+~~~~text
+SPDXVersion: SPDX-2.1
+DataLicense: CC0-1.0
+PackageName: global-hotkey
+DataFormat: SPDXRef-1
+PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
+PackageHomePage: https://tauri.app
+PackageLicenseDeclared: Apache-2.0
+PackageLicenseDeclared: MIT
+PackageCopyrightText: 2020-2022, The Tauri Programme in the Commons Conservancy
+PackageSummary: <text>Menu Utilities for Desktop Applications.
+                </text>
+PackageComment: <text>The package includes the following libraries; see
+Relationship information.
+                </text>
+Created: 2022-12-05T09:00:00Z
+PackageDownloadLocation: git://github.com/tauri-apps/global-hotkey
+PackageDownloadLocation: git+https://github.com/tauri-apps/global-hotkey.git
+PackageDownloadLocation: git+ssh://github.com/tauri-apps/global-hotkey.git
+Creator: Person: Daniel Thompson-Yvetot
 ~~~~
 
 ### hex 0.4.3

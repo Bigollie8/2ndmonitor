@@ -9,8 +9,14 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Window};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+
+/// Not looked up as a webview window: that answers None while the web tile is
+/// open, because the window then holds a second webview.
+pub fn main_window(app: &AppHandle) -> Option<Window> {
+    app.get_window("main")
+}
 
 /// What the sign-in entry starts the app with. A click never has it.
 pub const AUTOSTART_ARG: &str = "--autostart";
@@ -93,7 +99,7 @@ fn first_show(app: &AppHandle) {
     if SETTLED.swap(true, Ordering::Relaxed) {
         return;
     }
-    let Some(win) = app.get_webview_window("main") else { return };
+    let Some(win) = main_window(app) else { return };
     if QUIET.load(Ordering::Relaxed) {
         without_taking_focus(&win, || { let _ = win.show(); });
     } else {
@@ -106,7 +112,7 @@ fn first_show(app: &AppHandle) {
 /// tao shows a window with SW_SHOW (and a maximized one with SW_MAXIMIZE),
 /// both of which activate it. Give the foreground straight back.
 #[cfg(windows)]
-fn without_taking_focus(win: &tauri::WebviewWindow, show: impl FnOnce()) {
+fn without_taking_focus(win: &Window, show: impl FnOnce()) {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SetForegroundWindow};
     // SAFETY: plain window queries; a stale handle only makes the calls fail.
     unsafe {
@@ -120,7 +126,7 @@ fn without_taking_focus(win: &tauri::WebviewWindow, show: impl FnOnce()) {
 }
 
 #[cfg(not(windows))]
-fn without_taking_focus(_win: &tauri::WebviewWindow, show: impl FnOnce()) {
+fn without_taking_focus(_win: &Window, show: impl FnOnce()) {
     show();
 }
 
@@ -131,7 +137,7 @@ fn without_taking_focus(_win: &tauri::WebviewWindow, show: impl FnOnce()) {
 pub async fn restore_quietly(app: AppHandle) -> Result<(), String> {
     let main = app.clone();
     on_main(&app, move || {
-        let Some(win) = main.get_webview_window("main") else { return };
+        let Some(win) = main_window(&main) else { return };
         #[cfg(windows)]
         {
             use windows::Win32::Foundation::HWND;
@@ -156,7 +162,7 @@ pub async fn restore_quietly(app: AppHandle) -> Result<(), String> {
 
 /// Bring the window up because the user asked for it.
 pub fn surface(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = main_window(app) {
         SETTLED.store(true, Ordering::Relaxed);
         let _ = win.show();
         let _ = win.unminimize();

@@ -1,5 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Rect, ResizeEdge } from '../state/layout';
+import { TileBoxContext } from '../phone/tileBox';
+import { animate, DUR, EASE } from '../state/motion';
 import { CHROME_TOP_PX, moveRectFrac, resizeRectFrac, snapFrac } from '../state/layout';
 
 type Mode =
@@ -24,9 +26,14 @@ function getCanvasPx(): { w: number; h: number } {
   return { w: r.width, h: r.height };
 }
 
+/** How long a tile takes to open large and to go back. */
+export const ENLARGE_MS = DUR.base;
+/** Above the scrim App puts over the other tiles, below the bars (10). */
+const ENLARGED_Z = 9;
+
 export function TileFrame({
   id, rect, editing, selected, onSelect, onChange, accent, children, snap: snapEnabled = true,
-  topInsetPx = CHROME_TOP_PX, suppressBackdropBlur = false, highlight = false,
+  topInsetPx = CHROME_TOP_PX, suppressBackdropBlur = false, highlight = false, enlarged = false, onToggleEnlarged,
 }: {
   id: string;
   rect: Rect;
@@ -38,6 +45,9 @@ export function TileFrame({
   suppressBackdropBlur?: boolean;
   /** Briefly outlined so the user can find what they just added (App). */
   highlight?: boolean;
+  /** Open large: `rect` is then the large one, and nothing about it is saved. */
+  enlarged?: boolean;
+  onToggleEnlarged?: () => void;
   onSelect: () => void;
   onChange: (next: Rect) => void;
   accent: string;
@@ -73,6 +83,33 @@ export function TileFrame({
     el.style.top = `${r.y * 100}%`;
     el.style.width = `${r.w * 100}%`;
     el.style.height = `${r.h * 100}%`;
+  };
+
+  // Opening large and going back: the real size is set at once, so a canvas
+  // inside resizes once, and a transform plays the way there.
+  const shownRef = useRef({ rect, enlarged });
+  useLayoutEffect(() => {
+    const from = shownRef.current;
+    shownRef.current = { rect, enlarged };
+    if (from.enlarged === enlarged) return;
+    const c = getCanvasPx();
+    const start = `translate(${(from.rect.x - rect.x) * c.w}px, ${(from.rect.y - rect.y) * c.h}px) scale(${from.rect.w / rect.w}, ${from.rect.h / rect.h})`;
+    animate(
+      elRef.current,
+      [{ transform: start, transformOrigin: '0 0', zIndex: ENLARGED_Z }, { transform: 'none', transformOrigin: '0 0', zIndex: ENLARGED_Z }],
+      { duration: ENLARGE_MS, easing: EASE.out },
+    );
+  });
+  const box = useMemo(() => {
+    if (!enlarged) return null;
+    const c = getCanvasPx();
+    return { w: rect.w * c.w, h: rect.h * c.h };
+  }, [enlarged, rect.w, rect.h]);
+  const onDoubleClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (editing || !onToggleEnlarged || !target.closest('[data-tile-header]') || target.closest(INTERACTIVE_SELECTOR)) return;
+    window.getSelection()?.removeAllRanges(); // the title the double-click selected
+    onToggleEnlarged();
   };
 
   useEffect(() => {
@@ -210,6 +247,7 @@ export function TileFrame({
       data-tile-id={id}
       data-tile-editing={editing ? '' : undefined}
       onPointerDown={startMoveOnFrame}
+      onDoubleClick={onDoubleClick}
       style={{
         position: 'absolute',
         // Contain every tile's INTERNAL z-indexes (0.9.12). The frame has no
@@ -222,6 +260,9 @@ export function TileFrame({
         // mechanism. isolation creates the context with no other side
         // effects; sibling stacking is now purely DOM order again.
         isolation: 'isolate',
+        zIndex: enlarged ? ENLARGED_Z : undefined,
+        // Tiles are see-through; the ones behind must not show in a large one.
+        background: enlarged ? '#0d0f14' : undefined,
         // Perf (0.9.13): a tile whose backdrop contains an ANIMATING surface
         // forces the compositor to re-blur its whole backdrop-filter region
         // every frame — measured at ~+75% of a core for eight glass tiles
@@ -246,7 +287,22 @@ export function TileFrame({
         cursor: editing ? 'grab' : 'auto',
       }}
     >
-      {children}
+      <TileBoxContext.Provider value={box}>{children}</TileBoxContext.Provider>
+      {!editing && onToggleEnlarged && (
+        <button
+          className="tile-enlarge"
+          onClick={onToggleEnlarged}
+          aria-pressed={enlarged}
+          aria-label="Open this tile large"
+          title={enlarged ? 'Back to its place (Esc)' : 'Open large'}
+          style={{
+            // In the middle of the header, which titles and badges leave free.
+            position: 'absolute', top: 5, left: '50%', transform: 'translateX(-50%)', zIndex: 6,
+            width: 40, height: 20, padding: 0, borderRadius: 6, cursor: 'pointer', fontSize: 12, lineHeight: '18px',
+            background: 'rgba(8,9,12,0.8)', color: 'rgba(255,255,255,0.85)', border: '1px solid rgba(255,255,255,0.15)',
+          }}
+        >{enlarged ? '⤡' : '⤢'}</button>
+      )}
       {editing && (
         <>
           {selected && (

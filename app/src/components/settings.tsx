@@ -35,6 +35,7 @@ import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
 import { ModalPanel } from './ModalPanel';
 import { DisplayPicker } from './DisplayPicker';
+import { GlobalHotkeysEditor, type GlobalHotkeySettings } from './GlobalHotkeysEditor';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -178,8 +179,8 @@ interface PaneDef {
 
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
-  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onOpenBackups, onClose, initialPane = 'visualizer',
-  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen,
+  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onOpenBackups, onClose, initialPane = 'visualizer', initialRow,
+  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen, hotkeys,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
@@ -206,15 +207,21 @@ export function SettingsWindow({
   onClose: () => void;
   /** The category to open on. */
   initialPane?: string;
+  /** The row to scroll to and mark on opening. */
+  initialRow?: string;
   /** Closes Settings and searches the library for this text. */
   onSearchLibrary: (query: string) => void;
   /** Closes Settings and makes sure this tile is on screen. */
   onSetUpTile: (type: 'spotify' | 'discord' | 'homeAssistant') => void;
   fullscreen: boolean;
   onToggleFullscreen: () => void;
+  hotkeys: GlobalHotkeySettings;
 }) {
   const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (initialRow) document.getElementById(`setting-${initialRow}-label`)?.scrollIntoView({ block: 'center' });
+  }, [initialRow]);
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
   const caps = useCapabilities();
@@ -708,6 +715,16 @@ export function SettingsWindow({
       ],
     },
     {
+      id: 'shortcuts', icon: '⌨', title: 'Shortcuts',
+      rows: [
+        {
+          id: 'shortcuts-global', label: 'Global shortcuts', stacked: true,
+          hint: 'These work from any program, also while the hub is hidden. Click one, then press the keys you want',
+          control: <GlobalHotkeysEditor {...hotkeys} accent={accent} />,
+        },
+      ],
+    },
+    {
       id: 'privacy', icon: '◈', title: 'Privacy',
       rows: [
         {
@@ -906,7 +923,7 @@ export function SettingsWindow({
               <>
                 <PaneHeading icon={current.icon} title={current.title} />
                 {current.rows.map((row, i) => (
-                  <SettingRow key={row.id} row={row} isLast={i === current.rows.length - 1} />
+                  <SettingRow key={row.id} row={row} isLast={i === current.rows.length - 1} mark={row.id === initialRow ? accent : undefined} />
                 ))}
               </>
             )}
@@ -947,7 +964,7 @@ function AppNamesInput({ value, onChange }: { value: string; onChange: (next: st
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
 const PC_ONLY_ROWS = new Set([
   'appearance-fullscreen', 'appearance-display', 'system-start-in-tray', 'account-spotify', 'account-discord', 'account-homeassistant',
-  'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
+  'shortcuts-global', 'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
   'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
   'performance-game-mode', 'performance-game-ignore', 'performance-save-power',
@@ -1010,7 +1027,7 @@ function useRowNaming(): React.AriaAttributes {
   return { 'aria-labelledby': ids?.labelId, 'aria-describedby': ids?.hintId };
 }
 
-function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
+function SettingRow({ row, isLast, mark }: { row: RowDef; isLast: boolean; mark?: string }) {
   const labelId = `setting-${row.id}-label`;
   const hintId = row.hint ? `setting-${row.id}-hint` : undefined;
   return (
@@ -1022,6 +1039,8 @@ function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
       gap: row.stacked ? 10 : 16,
       padding: '12px 0',
       borderBottom: isLast ? 'none' : HAIRLINE,
+      // The row the palette led to.
+      ...(mark && { paddingLeft: 12, boxShadow: `inset 3px 0 ${mark}` }),
     }}>
       <div style={{ minWidth: 0 }}>
         <div id={labelId} style={{ fontSize: 12.5, fontWeight: 600, color: '#fff' }}>{row.label}</div>

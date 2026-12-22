@@ -26,6 +26,7 @@ import {
   moveRectFrac,
   nudgeStep,
   renderRectFrac,
+  enlargedRectFrac,
 } from './state/layout';
 import { seedStarterProfiles, withStarterExtras, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
@@ -83,7 +84,7 @@ import { setLyricsPolicy } from './state/lyrics';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
-import { applyMotionSetting, resolveMotionSetting, useReducedMotion } from './state/motion';
+import { applyMotionSetting, exitMs, resolveMotionSetting, useReducedMotion } from './state/motion';
 import { calmFps, calmSensitivity, calmSmoothing, nextVizStyle, setVizCalm, setVizHeld } from './state/calmViz';
 import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps, easeViz } from './components/viz';
@@ -112,7 +113,7 @@ import { catalogKey, type CatalogItem, type CatalogKind } from './state/catalog'
 import { usePlanFor } from './state/useItem';
 import { applyLayout, uniqueLayoutName } from './state/layoutInstall';
 import type { PublishedLayout } from './state/layoutPublish';
-import type { LibrarySection } from './state/libraryRows';
+import { placementOf, type LibrarySection } from './state/libraryRows';
 import { useContentUpdateCount } from './state/useContentUpdateCount';
 import { defaultBookmarks, type Bookmark } from './components/browser-player';
 import {
@@ -124,7 +125,7 @@ import { EmptyCanvas } from './components/EmptyCanvas';
 import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
-import { TileFrame } from './components/TileFrame';
+import { ENLARGE_MS, TileFrame } from './components/TileFrame';
 import { panelExitMs, PendingScrim, Presence } from './components/Presence';
 import { useTileMotion } from './components/useTileMotion';
 import { useLinger } from './state/useLinger';
@@ -132,6 +133,17 @@ import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
 import { ModalPanel } from './components/ModalPanel';
+import { discordVoice } from './state/tauri';
+import { stepId, type GlobalHotkeys } from './state/globalHotkeys';
+import { useGlobalHotkeys } from './state/useGlobalHotkeys';
+import { useHubActions } from './state/useHubActions';
+import { useTrayState } from './state/useTrayState';
+import { HubFlash, type Flash } from './components/HubFlash';
+import { requestUpdateCheck } from './state/updateCheckRequest';
+import { CommandPalette } from './components/CommandPalette';
+import type { PaletteItem } from './state/palette';
+import { NOT_ON_MAC, SETTINGS_ROWS } from './state/settingsRows';
+import { SETTINGS_KEYWORDS } from './state/settingsSearch';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -337,6 +349,9 @@ interface TweakState extends Record<string, unknown> {
   editGrid: boolean;
   /** The edit-mode shortcut hint has been dismissed. */
   editHintSeen: boolean;
+  /** Shortcuts that work while another program has the focus. Read through
+   *  parseGlobalHotkeys (state/globalHotkeys.ts). */
+  globalHotkeys: GlobalHotkeys;
 }
 
 /** How long the viz surface will wait for boot seeding before giving up and
@@ -425,6 +440,7 @@ const TWEAK_DEFAULTS: TweakState = {
   editGuides: true,
   editGrid: true,
   editHintSeen: false,
+  globalHotkeys: {},
 };
 
 
@@ -705,6 +721,16 @@ export default function App() {
   // Which category Settings opens on; undefined = its default.
   const [settingsPane, setSettingsPane] = useState<string | undefined>(undefined);
   useEffect(() => { if (!showSettings) setSettingsPane(undefined); }, [showSettings]);
+  // Settings reads its category once, so asking again while it is open remounts it.
+  const [settingsVisit, setSettingsVisit] = useState(0);
+  const [settingsRow, setSettingsRow] = useState<string | undefined>(undefined);
+  useEffect(() => { if (!showSettings) setSettingsRow(undefined); }, [showSettings]);
+  const openSettingsAt = (pane?: string, row?: string) => {
+    setSettingsPane(pane); setSettingsRow(row); setSettingsVisit((n) => n + 1); setShowSettings(true);
+  };
+  const [showPalette, setShowPalette] = useState(false);
+  // A style being tried on in the palette. Never saved.
+  const [vizPreview, setVizPreview] = useState<VizMode | null>(null);
   const [showContentLibrary, setShowContentLibrary] = useState(false);
   // Text a Settings search handed over to the library. Cleared on close.
   const [librarySearch, setLibrarySearch] = useState('');
@@ -756,11 +782,18 @@ export default function App() {
   // picker, the visualizer gallery, a filtered Library — so it opens filtered
   // to that kind. Reset on close so the next plain open starts at Discover.
   const [marketKind, setMarketKind] = useState<CatalogKind | null>(null);
-  const openMarket = (kind: CatalogKind | null = null) => { setMarketKind(kind); setShowMarket(true); };
+  // What the Library was being searched for, handed over with the kind.
+  const [marketQuery, setMarketQuery] = useState('');
+  useEffect(() => { if (!showMarket) setMarketQuery(''); }, [showMarket]);
+  const openMarket = (kind: CatalogKind | null = null, query = '') => { setMarketKind(kind); setMarketQuery(query); setShowMarket(true); };
   // Which section the next Library opens on. Cleared when it closes, so a
   // plain open starts at Installed.
   const [librarySection, setLibrarySection] = useState<LibrarySection | undefined>();
   useEffect(() => { if (!showContentLibrary) setLibrarySection(undefined); }, [showContentLibrary]);
+  // Opened to add a tile, so it starts on tiles rather than everything.
+  const [libraryForTiles, setLibraryForTiles] = useState(false);
+  useEffect(() => { if (!showContentLibrary) setLibraryForTiles(false); }, [showContentLibrary]);
+  const openTileLibrary = () => { setLibraryForTiles(true); setShowContentLibrary(true); };
   const contentUpdates = useContentUpdateCount({
     enabled: tweaksHydrated && !isPhone, removed: t.catalogRemoved,
     recountKey: showMarket || showContentLibrary,
@@ -784,6 +817,18 @@ export default function App() {
   // overlay flags with this bar-local one; App owns the composed decision.
   const [topBarMenuOpen, setTopBarMenuOpen] = useState(false);
   const [selectedInstanceId, setSelectedInstanceId] = useState<string>('');
+  // The tile opened large over the others. A way of looking, never saved.
+  const [enlargedId, setEnlargedId] = useState<string | null>(null);
+  // While it travels, the native video view (which cannot be scaled) is hidden.
+  const [enlargeMoving, setEnlargeMoving] = useState(false);
+  const enlarge = (id: string | null) => { setEnlargedId(id); setEnlargeMoving(true); };
+  useEffect(() => {
+    if (!enlargeMoving) return;
+    const timer = setTimeout(() => setEnlargeMoving(false), exitMs(ENLARGE_MS) + 40);
+    return () => clearTimeout(timer);
+  }, [enlargeMoving, enlargedId]);
+  const enlargedRef = useRef(enlargedId);
+  enlargedRef.current = enlargedId;
   // Transient "theme synced" toast: holds the track title being announced, or
   // null when hidden. Set by the effect below when accent is track-linked and
   // the title changes; auto-cleared after 2s.
@@ -1314,7 +1359,7 @@ export default function App() {
   // key listener through a ref, so a panel missing from its deps cannot leave
   // it acting on old state (Esc ignored four panels that way).
   const openPanel = topOverlay({
-    closeChoice: closeChoice !== null, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    closeChoice: closeChoice !== null, palette: showPalette, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
     switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
     admin: showAdmin, profile: showProfile, market: showMarket,
     library: showContentLibrary, community: showCommunity,
@@ -1325,6 +1370,7 @@ export default function App() {
   const nudgeIdleRef = useRef<ReturnType<typeof setTimeout>>();
   const closePanel: Record<OverlayKind, () => void> = {
     closeChoice: cancelCloseChoice,
+    palette: () => setShowPalette(false),
     // Owns its own Esc, which waits while an upload is running (market/Dialog).
     publish: () => {},
     settings: () => setShowSettings(false),
@@ -1399,10 +1445,18 @@ export default function App() {
         layoutActionsRef.current(redo ? 'redo' : 'undo');
         return;
       }
-      if (matchesShortcut(e, 'edit')) { e.preventDefault(); setEditMode((m) => !m); }
+      const panelOpen = openPanelRef.current !== null || document.querySelector('[data-modal-panel]') !== null;
+      if (matchesShortcut(e, 'palette')) {
+        e.preventDefault();
+        if (openPanelRef.current === 'palette') setShowPalette(false);
+        else if (!panelOpen && !isPhone) setShowPalette(true);
+      }
+      else if (matchesShortcut(e, 'edit')) { e.preventDefault(); setEditMode((m) => !m); }
       else if (matchesShortcut(e, 'settings')) { e.preventDefault(); setShowSettings((s) => !s); }
       else if (matchesShortcut(e, 'profile')) {
         e.preventDefault();
+        // Behind a panel the change would go unseen.
+        if (panelOpen) return;
         const idx = parseInt(e.key, 10) - 1;
         const p = t.profiles[idx];
         if (p) selectProfileManually(p.id);
@@ -1416,6 +1470,8 @@ export default function App() {
       else if (e.key === 'Escape') {
         if (openPanelRef.current) closePanel[openPanelRef.current]();
         else if (editMode) setEditMode(false);
+        // Not when the tile used this Esc itself (the visualizer's bare view).
+        else if (enlargedRef.current && !e.defaultPrevented) enlarge(null);
       }
       else if (!editing && matchesShortcut(e, 'help')) {
         // Toggle the shortcut cheat sheet. Opens only when no other modal is
@@ -1428,7 +1484,7 @@ export default function App() {
           setShowShortcuts(true);
         }
       }
-      else if (!editing && matchesShortcut(e, 'viz')) {
+      else if (!editing && !panelOpen && matchesShortcut(e, 'viz')) {
         // Guard on vizStylesLoaded — same root cause as the Critical fixed in
         // Task 9. Before visualizers_list resolves, a `bundle:` t.vizMode has
         // no match in `ids`, so indexOf is -1 and (−1+1)%len lands on index 0
@@ -1486,6 +1542,9 @@ export default function App() {
    *
    *  Held through a panel's closing fade, or the video would cover the end of it. */
   const anyOverlayOpen = useLinger(openPanel !== null, panelExitMs()) || editMode;
+  /** The panels that also stop the visualizer. The palette hides the native
+   *  video view like the rest, but a style being tried on has to move. */
+  const canvasCovered = useLinger(openPanel !== null && openPanel !== 'palette', panelExitMs()) || editMode;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
@@ -1493,6 +1552,66 @@ export default function App() {
     select: id => setTweak('activeProfileId', id), setScale: scale => setTweak('uiScale', scale),
   });
   const selectProfileManually = (id: string) => { automation.pause(); setTweak('activeProfileId', id); };
+  // Reaching the hub from outside its window: global shortcuts and the tray.
+  const hotkeys = useGlobalHotkeys(t.globalHotkeys, tweaksHydrated);
+  const [flash, setFlash] = useState<Flash | null>(null);
+  const showFlash = (text: string, color?: string) => setFlash({ text, color, at: performance.now() });
+  /** When the visualizer may move again: null = it may now, Infinity = when asked. */
+  const [visualsPausedUntil, setVisualsPausedUntil] = useState<number | null>(null);
+  useEffect(() => {
+    if (visualsPausedUntil === null || visualsPausedUntil === Infinity) return;
+    const timer = setTimeout(() => setVisualsPausedUntil(null), Math.max(0, visualsPausedUntil - Date.now()));
+    return () => clearTimeout(timer);
+  }, [visualsPausedUntil]);
+  const pauseVisuals = (minutes: number | null) => {
+    setVisualsPausedUntil(minutes === null ? Infinity : Date.now() + minutes * 60_000);
+    showFlash('Visuals paused');
+  };
+  const resumeVisuals = () => { setVisualsPausedUntil(null); showFlash('Visuals resumed'); };
+  const toggleDiscordMute = async () => {
+    try {
+      const voice = await discordVoice.getVoiceSettings();
+      if (!voice) return;
+      await discordVoice.setMute(!voice.mute);
+      showFlash(voice.mute ? 'Discord unmuted' : 'Discord muted');
+    } catch { showFlash('Could not reach Discord'); }
+  };
+  const goToProfile = (id: string | null) => {
+    const profile = t.profiles.find((p) => p.id === id);
+    if (!profile) return;
+    selectProfileManually(profile.id);
+    showFlash(profile.name, profile.color);
+  };
+  useHubActions((id, arg) => {
+    if (!tweaksHydrated) return;
+    switch (id) {
+      case 'profile': goToProfile(arg); return;
+      case 'profileNext': goToProfile(stepId(t.profiles.map((p) => p.id), t.activeProfileId, 1)); return;
+      case 'profilePrev': goToProfile(stepId(t.profiles.map((p) => p.id), t.activeProfileId, -1)); return;
+      case 'vizNext': {
+        if (!vizStylesLoaded) return;
+        const next = vizStyles.find((s) => s.id === nextVizStyle(vizStyles, t.vizMode, t.vizReduceFlashing));
+        if (!next) return;
+        setTweak('vizMode', next.id);
+        showFlash(next.label);
+        return;
+      }
+      case 'streamer':
+        setTweak('streamerMode', !t.streamerMode);
+        showFlash(t.streamerMode ? 'Streamer mode off' : 'Streamer mode on');
+        return;
+      case 'discordMute': void toggleDiscordMute(); return;
+      case 'pauseVisuals': pauseVisuals(arg === null ? null : Number(arg)); return;
+      case 'resumeVisuals': resumeVisuals(); return;
+      case 'settings': openSettingsAt(); return;
+      case 'updates': requestUpdateCheck(); openSettingsAt('system'); return;
+    }
+  });
+  useTrayState({
+    ready: tweaksHydrated, profiles: t.profiles, activeProfileId: t.activeProfileId,
+    visualsPaused: visualsPausedUntil !== null,
+    track: track && livePlayback?.playing ? [track.title, track.artist].filter(Boolean).join(' — ') : null,
+  });
   // Pin/hide decision for the auto-hiding top bar. Pinned ⇒ never hidden.
   // Hiding does NOT reflow tiles: the bar overlays the same reserved space
   // when revealed (like the Windows taskbar) — CHROME_TOP_PX stays as-is.
@@ -1544,6 +1663,10 @@ export default function App() {
     off: isPhone || !tweaksHydrated,
     snaps: (tile) => tile.type === 'viz' && t.videoEnabled,
   });
+
+  const enlarged = editMode || enlargedId === null ? undefined : activeOrientation.tiles.find((x) => x.instanceId === enlargedId);
+  // Edit mode, another profile, or the tile removed: it does not come back later.
+  useEffect(() => { if (enlargedId !== null && !enlarged) setEnlargedId(null); }, [enlargedId, enlarged]);
 
   const visibleTileCount = activeOrientation.tiles.length;
   useEffect(() => {
@@ -1634,7 +1757,10 @@ export default function App() {
   // addTileByType above, this allows a second instance of a multi-instance
   // type rather than no-op'ing — it backs ContentLibrary's "+ Add" button,
   // the catalog's restored counterpart to placing a tile outside edit mode.
+  // A tile that can only exist once is never doubled: its id comes back instead.
   const addTileInstance = (type: TileType): string => {
+    const placed = isPhone ? phoneTiles : activeOrientation.tiles;
+    if (!placementOf(type, placed.map((p) => p.type), tileCatalog).canAdd) return placed.find((p) => p.type === type)!.instanceId;
     const instanceId = newId();
     if (isPhone) { setPhoneTiles(addPhoneTile(phoneTiles, { instanceId, type })); return instanceId; }
     const defaults = orientation === 'portrait' ? DEFAULT_PORTRAIT_LAYOUT : DEFAULT_LANDSCAPE_LAYOUT;
@@ -1657,6 +1783,13 @@ export default function App() {
     const timer = setTimeout(() => setSpotlightId(null), 2500);
     return () => clearTimeout(timer);
   }, [spotlightId]);
+  // Added behind the Library's dialog: pointed out once that is out of the way.
+  const addedInLibraryRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (showContentLibrary || addedInLibraryRef.current === null) return;
+    setSpotlightId(addedInLibraryRef.current);
+    addedInLibraryRef.current = null;
+  }, [showContentLibrary]);
   // A shared layout always becomes a new profile, never a change to one. Only
   // the arrangement is taken: colours and the visualizer are shared by every
   // profile, so applying the author's would restyle dashboards they never saw.
@@ -1793,6 +1926,62 @@ export default function App() {
   const needsCity = isPlaceholderLocation(t.weatherLocation);
   const pickCity = useCallback((loc: WeatherLocation) => setTweak('weatherLocation', loc), [setTweak]);
 
+  // What Ctrl+K lists. Built only while it is open.
+  /** Adds the tile, or finds the one that is there, and points it out. */
+  const showTile = (type: TileType) => {
+    const id = addTileInstance(type);
+    setSelectedInstanceId(id);
+    setSpotlightId(id);
+  };
+  const paletteItems = (): PaletteItem[] => {
+    const action = (id: string, label: string, run: () => void, hint?: string, keywords?: string): PaletteItem =>
+      ({ id: `action:${id}`, group: 'Actions', label, run, hint, keywords });
+    return [
+      action('edit', editMode ? 'Finish editing' : 'Edit layout', () => setEditMode((m) => !m), shortcutLabel('mod+E'), 'move resize arrange tiles'),
+      action('fullscreen', isFullscreen ? 'Leave fullscreen' : 'Fullscreen', () => void toggleFullscreen(), 'F11', 'full screen'),
+      visualsPausedUntil === null
+        ? action('pause', 'Pause visuals', () => pauseVisuals(null), undefined, 'stop freeze visualizer')
+        : action('pause', 'Resume visuals', resumeVisuals, undefined, 'start visualizer'),
+      action('streamer', t.streamerMode ? 'Turn streamer mode off' : 'Turn streamer mode on', () => setTweak('streamerMode', !t.streamerMode), undefined, 'privacy hide location'),
+      ...(historyAvailable.undo ? [action('undo', 'Undo layout change', () => layoutHistory.move(activeProfile.id, orientation, 'undo'))] : []),
+      ...(historyAvailable.redo ? [action('redo', 'Redo layout change', () => layoutHistory.move(activeProfile.id, orientation, 'redo'))] : []),
+      action('market', 'Marketplace', () => openMarket(), undefined, 'store shop download get more'),
+      action('library', 'Library', () => setShowContentLibrary(true), undefined, 'installed manage update add tile'),
+      action('gallery', 'Visualizer gallery', () => setShowGallery(true), undefined, 'styles browse'),
+      action('profiles', 'Manage profiles', () => setShowSwitcher(true), undefined, 'switch create delete automation'),
+      action('community', 'Community', () => setShowCommunity(true), undefined, 'forum creators'),
+      action('notifications', 'Notifications', () => setShowNotifications(true)),
+      action('account', 'Your marketplace profile', () => setShowProfile(true), undefined, 'account sign in'),
+      action('settings', 'Settings', () => openSettingsAt(), shortcutLabel('mod+,'), 'preferences options'),
+      action('shortcuts', 'Keyboard shortcuts', () => setShowShortcuts(true), '?', 'keys help'),
+      ...t.profiles.map((p, i): PaletteItem => ({
+        id: `profile:${p.id}`, group: 'Profiles', label: p.name, keywords: 'profile switch',
+        hint: p.id === t.activeProfileId ? 'Current' : i < 9 ? shortcutLabel(`mod+${i + 1}`) : undefined,
+        run: () => selectProfileManually(p.id),
+      })),
+      ...vizStyles.map((s): PaletteItem => ({
+        id: `viz:${s.id}`, group: 'Visualizers', label: s.label, vizMode: s.id, keywords: 'visualizer visualiser style',
+        hint: s.id === t.vizMode ? 'Current' : undefined,
+        run: () => setTweak('vizMode', s.id),
+      })),
+      ...tileCatalog.map((e): PaletteItem => ({
+        id: `tile:${e.type}`, group: 'Tiles', label: e.meta.label, keywords: `${e.meta.description} add tile widget`,
+        hint: !e.meta.multiInstance && findInstance(activeOrientation.tiles, e.type) ? 'Show' : 'Add',
+        run: () => showTile(e.type),
+      })),
+      ...activeOrientation.tiles.map((inst): PaletteItem => ({
+        id: `large:${inst.instanceId}`, group: 'Tiles', hint: 'Open large', keywords: 'enlarge expand zoom big full',
+        label: inst.name ?? tileCatalog.find((e) => e.type === inst.type)?.meta.label ?? inst.type,
+        run: () => { setEditMode(false); enlarge(inst.instanceId); },
+      })),
+      ...SETTINGS_ROWS.filter(([id]) => !IS_MAC || !NOT_ON_MAC.has(id)).map(([id, pane, label]): PaletteItem => ({
+        id: `setting:${id}`, group: 'Settings', label, hint: pane.charAt(0).toUpperCase() + pane.slice(1).replace('-', ' '),
+        keywords: `${pane} setting ${(SETTINGS_KEYWORDS[id] ?? []).join(' ')}`,
+        run: () => openSettingsAt(pane, id),
+      })),
+    ];
+  };
+
   // `tileEditing` is the phone's: it edits one tile at a time (PhoneDashboard),
   // not every tile while the page is in edit mode.
   const pageEditMode = editMode;
@@ -1846,7 +2035,7 @@ export default function App() {
       case 'viz':
         return (
           <VizHero
-            mode={t.vizMode}
+            mode={vizPreview ?? t.vizMode}
             accent={vizAccent}
             accent2={vizAccent2}
             track={track}
@@ -1864,7 +2053,7 @@ export default function App() {
             onToggleVideo={() => setTweak('videoEnabled', !t.videoEnabled)}
             onNavigate={(url) => setTweak('videoCurrentUrl', url)}
             onExit={() => setTweak('videoEnabled', false)}
-            overlaysOpen={anyOverlayOpen}
+            overlaysOpen={anyOverlayOpen || enlargeMoving || (enlarged !== undefined && enlarged.type !== 'viz')}
             // Anything that covers the canvas pauses the visualizer — those
             // panels are opaque, so drawing behind them is pure waste. Before
             // 0.7.3 only the gallery counted, and opening Settings left the
@@ -1878,7 +2067,7 @@ export default function App() {
             // Silence is not a reason to pause here: the visualizer follows
             // the audio itself (VizProps.followSound), so sound from an app
             // without a media session still moves it.
-            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen}
+            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || canvasCovered || visualsPausedUntil !== null}
             onConfigure={() => setShowGallery(true)}
             notice={vizNotice}
             onNoticeAnswer={answerVizNotice}
@@ -2211,6 +2400,7 @@ export default function App() {
           contentUpdates={contentUpdates}
           onContentUpdates={() => { setLibrarySection('updates'); setShowContentLibrary(true); }}
           onShortcuts={() => setShowShortcuts(true)}
+          onPalette={() => setShowPalette(true)}
           closeTitle={t.closeToTray ? 'Close to tray' : 'Quit'}
           onCloseWindow={() => {
             if (t.closeToTray && !t.closeChoiceMade) setCloseChoice('closing');
@@ -2246,8 +2436,10 @@ export default function App() {
             <TileFrame
               key={instance.instanceId}
               id={instance.instanceId}
-              rect={renderRectFrac(instance.rect, canvas, topInsetPx)}
-              suppressBackdropBlur={overViz}
+              rect={instance === enlarged ? enlargedRectFrac(canvas, topInsetPx) : renderRectFrac(instance.rect, canvas, topInsetPx)}
+              enlarged={instance === enlarged}
+              onToggleEnlarged={() => enlarge(instance === enlarged ? null : instance.instanceId)}
+              suppressBackdropBlur={overViz || instance === enlarged}
               editing={editMode}
               snap={t.editSnap}
               topInsetPx={topInsetPx}
@@ -2272,6 +2464,9 @@ export default function App() {
             </TileFrame>
           );
         })}
+        {enlarged && !isPhone && (
+          <div className="tile-scrim" onClick={() => enlarge(null)} style={{ position: 'absolute', inset: 0, zIndex: 8, background: 'rgba(4,5,8,0.7)' }} />
+        )}
         {/* Gated on hydration so it can't flash before the saved layout loads. */}
         {!isPhone && tweaksHydrated && t.profiles.length > 0 && activeOrientation.tiles.length === 0 && (
           <EmptyCanvas
@@ -2280,7 +2475,7 @@ export default function App() {
             orientation={orientation}
             otherHasTiles={activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.length > 0}
             canUndo={historyAvailable.undo}
-            onAddTile={() => setShowContentLibrary(true)}
+            onAddTile={openTileLibrary}
             onUseTiles={(tiles) => updateActiveOrientation({ tiles })}
             onCopyOther={() => updateActiveOrientation({
               tiles: arrangeTiles(
@@ -2331,7 +2526,7 @@ export default function App() {
             onRemove={(instanceId) => updateActiveOrientation({
               tiles: removeInstance(activeOrientation.tiles, instanceId),
             })}
-            onOpenLibrary={() => setShowContentLibrary(true)}
+            onOpenLibrary={openTileLibrary}
             tiles={activeOrientation.tiles}
             setTiles={(next) => updateActiveOrientation({ tiles: next })}
             selectedInstanceId={selectedInstanceId}
@@ -2505,7 +2700,15 @@ export default function App() {
                 },
               });
             }}
-            onAddTileInstance={addTileInstance}
+            placedTypes={placedTiles.map((p) => p.type)}
+            tileCatalog={tileCatalog}
+            onAddTileInstance={(type) => {
+              const id = addTileInstance(type);
+              setSelectedInstanceId(id);
+              addedInLibraryRef.current = id;
+            }}
+            onShowTile={(type) => { addedInLibraryRef.current = null; setShowContentLibrary(false); showTile(type); }}
+            initialKind={libraryForTiles ? 'tile' : 'all'}
             onUse={(item) => {
               if (!performUse(item)) return false;
               setShowContentLibrary(false);
@@ -2515,7 +2718,7 @@ export default function App() {
             initialSection={librarySection}
             onClose={() => setShowContentLibrary(false)}
             initialQuery={librarySearch}
-            onGetMore={(kind) => { setShowContentLibrary(false); openMarket(kind); }}
+            onGetMore={(kind, query) => { setShowContentLibrary(false); openMarket(kind, query); }}
           />
           </ErrorBoundary>
         )}
@@ -2534,6 +2737,7 @@ export default function App() {
               catalogRemoved={t.catalogRemoved}
               setCatalogRemoved={(next) => setTweak('catalogRemoved', next)}
               initialFacets={marketKind ? { tags: [], kind: marketKind } : undefined}
+              initialQuery={marketQuery}
               onClose={() => { setShowMarket(false); setMarketKind(null); }}
               onOpenLibrary={(section) => { setShowMarket(false); setMarketKind(null); setLibrarySection(section); setShowContentLibrary(true); }}
               profileNames={t.profiles.map((p) => p.name)}
@@ -2622,6 +2826,7 @@ export default function App() {
       {showSettings && (
         <ErrorBoundary surface="Settings" onClose={() => setShowSettings(false)}>
         <SettingsWindow
+          key={settingsVisit}
           values={t}
           // TweakState is a strict superset of SettingsValues (same keys, same
           // types), but TS can't prove the per-key correspondence across two
@@ -2692,6 +2897,8 @@ export default function App() {
           onOpenBackups={() => setShowBackups(true)}
           onClose={() => setShowSettings(false)}
           initialPane={settingsPane}
+          initialRow={settingsRow}
+          hotkeys={{ ...hotkeys, set: (next) => setTweak('globalHotkeys', next) }}
           onSearchLibrary={(query) => { setShowSettings(false); setLibrarySearch(query); setShowContentLibrary(true); }}
           onSetUpTile={(type) => { setShowSettings(false); addTileByType(type); }}
           fullscreen={isFullscreen}
@@ -2753,6 +2960,16 @@ export default function App() {
           onCancel={cancelCloseChoice}
         />
       )}
+      <Presence>{showPalette && (
+        <ErrorBoundary surface="Command palette" onClose={() => setShowPalette(false)}>
+          <CommandPalette
+            items={paletteItems()} accent={accent}
+            onPreviewViz={(mode) => setVizPreview(mode as VizMode | null)}
+            onClose={() => setShowPalette(false)}
+          />
+        </ErrorBoundary>
+      )}</Presence>
+      {flash && <HubFlash key={flash.at} flash={flash} accent={accent} onDone={() => setFlash(null)} />}
       <Presence>{undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}</Presence>
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (
@@ -2770,12 +2987,11 @@ export default function App() {
   );
 }
 
-function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, contentUpdates, onContentUpdates, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
+function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMode, profiles, activeProfileId, setActiveProfileId, onSwitcher, onOnboarding, onSettings, onShortcuts, onPalette, onProfile, onMarket, compact, onCommunity, onAdmin, onNotifications, unread, contentUpdates, onContentUpdates, hidden, dragLocked, onBarEnter, onBarLeave, onMenuOpenChange, closeTitle, onCloseWindow }: {
   accent: string;
   editMode: boolean;
   setEditMode: (b: boolean) => void;
-  /** Streamer mode quick toggle (0.7.1 §2) — active state uses the accent
-   *  like the Edit button. */
+  /** Streamer mode (0.7.1 §2): a menu item, plus a button on the bar while on. */
   streamerMode: boolean;
   setStreamerMode: (b: boolean) => void;
   profiles: Profile[];
@@ -2785,11 +3001,12 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
   onOnboarding: () => void;
   onSettings: () => void;
   onShortcuts: () => void;
+  onPalette: () => void;
   /** Your marketplace identity. In the top bar rather than behind Settings:
    *  it is a place you go, not a preference you configure. */
   onProfile: () => void;
-  /** The store. The only bar button with words, because it is the one people
-   *  go looking for; narrow windows keep just the glyph. */
+  /** The store. Named in full at every width: it is the one people go looking
+   *  for, and the less used places share the menu to make room. */
   onMarket: () => void;
   compact: boolean;
   /** The community home — same reasoning. */
@@ -2952,18 +3169,14 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
           fontWeight: 500, letterSpacing: '.03em',
         }}>{shortcutLabel('mod+E')}</span>
       </button>
-      <button
-        onClick={() => setStreamerMode(!streamerMode)}
-        title="Streamer mode — hide location data"
-        aria-label="Streamer mode"
-        aria-pressed={streamerMode}
-        style={{
-          ...ghostButton, padding: '5px 9px',
-          background: streamerMode ? accent : 'transparent',
-          color: streamerMode ? '#000' : 'rgba(255,255,255,0.7)',
-          border: streamerMode ? '1px solid transparent' : '1px solid rgba(255,255,255,0.1)',
-        }}
-      >⊘</button>
+      {/* Switched on from the menu; while on it stays in sight, one click from off. */}
+      {streamerMode && (
+        <button
+          onClick={() => setStreamerMode(false)}
+          title="Streamer mode is on: location data is hidden. Click to turn it off"
+          style={{ ...ghostButton, background: accent, color: '#000', border: '1px solid transparent', whiteSpace: 'nowrap' }}
+        >⊘ Streamer</button>
+      )}
       {contentUpdates > 0 && (
         <button
           onClick={onContentUpdates}
@@ -2988,52 +3201,81 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         )}
       </button>
 
-      {onAdmin && (
-        <button
-          onClick={onAdmin}
-          title="Staff — users and reports"
-          aria-label="Staff"
-          style={{ ...ghostButton, padding: '5px 9px' }}
-        >⚔</button>
-      )}
       <button
         onClick={onMarket}
         title="Marketplace — new tiles, visualizers and presets"
-        style={{ ...ghostButton, padding: compact ? '5px 9px' : '5px 10px', whiteSpace: 'nowrap' }}
-      >⇄{compact ? '' : ' Marketplace'}</button>
-      <button
-        onClick={onCommunity}
-        title="Community — creators, forum, shoutbox"
-        aria-label="Community"
-        style={{ ...ghostButton, padding: '5px 9px' }}
-      >❖</button>
-      <button
-        onClick={onProfile}
-        title="Your profile — marketplace account, creators you follow, favourites"
-        aria-label="Your profile"
-        style={{ ...ghostButton, padding: '5px 9px', color: accent }}
-      >☺</button>
+        style={{ ...ghostButton, whiteSpace: 'nowrap' }}
+      >⇄ Marketplace</button>
       <button onClick={onSettings} title={`Settings (${shortcutLabel('mod+,')})`} aria-label="Settings" style={{ ...ghostButton, padding: '5px 9px' }}>⚙</button>
       <div ref={menuRef} style={{ position: 'relative' }}>
         <button
           onClick={() => setMenuOpen((o) => !o)}
-          title="More"
-          aria-label="More options"
+          title="Community, your profile, streamer mode and help"
+          aria-label="Menu"
           aria-expanded={menuOpen}
           style={{
-            ...ghostButton, padding: '5px 9px',
+            ...ghostButton, padding: '5px 9px', whiteSpace: 'nowrap',
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
           }}
-        >⋯</button>
+        >⋯{compact ? '' : ' Menu'}</button>
         <Presence>
         {menuOpen && (
           <div style={{
-            position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 190,
+            position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 230,
             background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 8, padding: 4, zIndex: 30,
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
             transformOrigin: 'top right', animation: 'menu-in var(--dur-fast) var(--ease-out)',
           }}>
+            <button
+              onClick={() => { closeMenuForDialog(); onPalette(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Find anything</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{shortcutLabel('mod+K')}</span>
+            </button>
+            <button
+              onClick={() => { closeMenuForDialog(); onCommunity(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Community</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>creators, forum</span>
+            </button>
+            <button
+              onClick={() => { closeMenuForDialog(); onProfile(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Your profile</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>marketplace account</span>
+            </button>
+            {onAdmin && (
+            <button
+              onClick={() => { closeMenuForDialog(); onAdmin(); }}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Staff</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>users and reports</span>
+            </button>
+            )}
+            <button
+              role="switch" aria-checked={streamerMode}
+              onClick={() => setStreamerMode(!streamerMode)}
+              style={menuItem}
+              onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+            >
+              <span>Streamer mode</span>
+              <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{streamerMode ? 'On' : 'Off'}</span>
+            </button>
+            <div style={{ height: 1, margin: '4px 6px', background: 'rgba(255,255,255,0.08)' }} />
             <button
               onClick={() => { closeMenuForDialog(); onOnboarding(); }}
               style={menuItem}
@@ -3366,7 +3608,7 @@ function BottomStatus({
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>
       <span style={{ color: 'var(--text-muted)' }}>·</span>
-      <span>{shortcutLabel('mod+E')} edit · V cycle viz · {shortcutLabel('mod+1-9')} profile</span>
+      <span style={{ whiteSpace: 'nowrap' }}>{shortcutLabel('mod+K')} find anything · {shortcutLabel('mod+E')} edit</span>
     </div>
   );
 }

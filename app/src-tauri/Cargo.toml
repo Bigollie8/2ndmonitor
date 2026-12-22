@@ -50,6 +50,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 crypto_secretbox = "0.1"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 if-addrs = "0.13"
+# Global shortcuts (hotkeys.rs): the keys work while another app has the focus.
+# Held to 2.3, the line built against the tauri this app is locked to.
+tauri-plugin-global-shortcut = "~2.3"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.38.2"
