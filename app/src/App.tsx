@@ -67,6 +67,7 @@ import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
+import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
@@ -1235,7 +1236,7 @@ export default function App() {
       // profile/overlay shortcut, and gated on `editing` so typing in a tile's
       // own input still moves the caret.
       if (editMode && selectedInstanceId && !editing && !cmd
-          && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+          && isNudgeKey(e, document.querySelector('[data-modal-panel]') !== null)) {
         e.preventDefault();
         // One snap cell by default; Shift gives a fine step for the last
         // pixel or two. Both go through clampRectFrac, so a nudged tile obeys
@@ -2009,6 +2010,8 @@ export default function App() {
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
       </div>}
+      {/* Always mounted, so edit mode toggled under an open dialog is inert too. */}
+      <div data-modal-background style={{ display: 'contents' }}>
       {editMode && !isPhone && (
           <EditModeOverlay
             historyControls={<span className="feature-controls" style={{ display: 'contents' }}>
@@ -2049,6 +2052,7 @@ export default function App() {
             topInsetPx={topInsetPx}
           />
         )}
+      </div>
         {showSwitcher && (
           <ProfileSwitcher
             availableTiles={tileCatalogLoaded ? tileCatalog.map(entry => entry.type) : null}

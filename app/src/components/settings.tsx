@@ -966,7 +966,7 @@ function AudioSourceStatusLine({ status, options }: {
   return null;
 }
 
-function Segmented<T extends string>({ value, options, onChange, accent, labels }: {
+export function Segmented<T extends string>({ value, options, onChange, accent, labels }: {
   value: T;
   options: T[];
   onChange: (v: T) => void;
