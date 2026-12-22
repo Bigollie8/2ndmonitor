@@ -241,10 +241,21 @@ function reportError(e) {
 
 window.addEventListener('error', function (ev) { reportError(ev.error || ev.message); });
 
-function applySize(size) {
+// GL calls on a lost context do not throw, so without this the surface would
+// just stay black. The host replaces the whole frame, which is the only way to
+// a working context when a bundle keeps no way to rebuild its own.
+canvas.addEventListener('webglcontextlost', function () {
+  parent.postMessage({ type: 'context-lost' }, '*');
+});
+
+// size is what the bundle draws in; dpr is canvas pixels per unit of it (1
+// unless the manifest declares "hidpi").
+function applySize(size, dpr) {
   if (!size) return;
-  if (canvas.width !== size.width) canvas.width = size.width;
-  if (canvas.height !== size.height) canvas.height = size.height;
+  var w = Math.round(size.width * (dpr || 1));
+  var h = Math.round(size.height * (dpr || 1));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
 }
 
 window.addEventListener('message', function (ev) {
@@ -273,7 +284,7 @@ window.addEventListener('message', function (ev) {
     frameCbs = [];
     dataCbs = [];
     settingsCache = msg.settings || {};
-    applySize(msg.size);
+    applySize(msg.size, msg.dpr);
     // Surface selection (I11): the host sends msg.surface (Task 3). Absent
     // means 'canvas', so every existing bundle is unaffected. Clearing root
     // stops a hot reload from stacking two renders on top of each other; it
@@ -289,13 +300,15 @@ window.addEventListener('message', function (ev) {
       reportError(e);
     }
   } else if (msg.type === 'frame') {
-    applySize(msg.size);
+    applySize(msg.size, msg.dpr);
     if (!frameCbs.length) return;
     // Lazily grab a 2D context unless user code already took webgl/webgl2.
     if (!ctx2d && !userGotContext) {
       try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
       userGotContext = true;
     }
+    // Every frame, because resizing the canvas resets the transform.
+    if (ctx2d && msg.dpr && msg.dpr !== 1) ctx2d.setTransform(msg.dpr, 0, 0, msg.dpr, 0, 0);
     lastSpectrum = msg.spectrum;
     var payload = {
       ctx: ctx2d,
@@ -308,6 +321,8 @@ window.addEventListener('message', function (ev) {
       level: msg.level,
       dt: msg.dt,
       size: msg.size,
+      dpr: msg.dpr || 1,
+      pixelSize: { width: canvas.width, height: canvas.height },
       theme: msg.theme,
       track: msg.track,
       playback: msg.playback || null,

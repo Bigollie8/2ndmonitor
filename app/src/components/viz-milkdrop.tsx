@@ -44,7 +44,7 @@ const ORIGINAL_ROWS = ORIGINALS.map((o) => ({ id: o.id, label: o.label }));
 
 /** Stable identity is load-bearing: SandboxVizSurface documents localSource
  *  as a module-scope constant; an inline literal would re-init per render. */
-const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE };
+const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE, hidpi: true };
 /** Distinct from any installable marketplace id ('builtin-' prefix) so the
  *  settings key and perf-HUD bucket can never collide with a shop bundle. */
 const MILKDROP_BUNDLE_ID = 'builtin-milkdrop';

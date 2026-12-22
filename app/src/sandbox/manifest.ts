@@ -28,6 +28,13 @@ export interface VizManifest {
    *  mounted. Absent = no polling — the grid is only fetched for visuals
    *  that actually consume it. */
   sync?: boolean;
+  /** Declares that this bundle draws sharply on scaled displays: `f.size` stays
+   *  in CSS pixels, the canvas holds `f.pixelSize` real ones, and the 2D context
+   *  arrives already scaled by `f.dpr`. The bundle must multiply `shadowBlur` by
+   *  `f.dpr` itself (canvas shadows ignore the transform) and use `f.pixelSize`
+   *  for WebGL viewports and image data. Absent = `f.size` is canvas pixels and
+   *  the canvas never exceeds 1x, as before. */
+  hidpi?: boolean;
   /** Named credentials this tile needs. The host renders an input per entry,
    *  stores the value, and injects it into outgoing requests — the bundle
    *  itself never receives it. Every key here must also appear as a
@@ -235,6 +242,7 @@ export function validateManifest(
       // manifest (no field) and a malformed one behave identically.
       stereo: m.stereo === true,
       sync: m.sync === true,
+      hidpi: m.hidpi === true,
     },
   };
 }
@@ -247,6 +255,7 @@ export function validateManifest(
 //   { type: 'ready', token }   (repeated until an 'init' arrives)
 //   { type: 'error', message, line }
 //   { type: 'settings:set', key, value }
+//   { type: 'context-lost' }
 //   { type: 'data', payload }   (both directions; first-party surfaces only —
 //                                delivered to viz.on('data') / posted by viz.post)
 
@@ -282,6 +291,8 @@ export interface InitMessage {
   code: string;
   settings: Record<string, unknown>;
   size: VizSize;
+  /** See FrameMessage.dpr. */
+  dpr?: number;
   theme: VizTheme;
   /** Which surface (canvas or DOM root) the frame should show for this
    *  bundle. The host reads this off the bundle's *validated* manifest — see
@@ -310,6 +321,8 @@ export interface FrameMessage {
   /** Seconds since previous frame. */
   dt: number;
   size: VizSize;
+  /** Canvas pixels per unit of `size`. 1 unless the bundle opted into `hidpi`. */
+  dpr?: number;
   theme: VizTheme;
   track: VizTrackInfo | null;
   playback: VizPlayback | null;
@@ -329,4 +342,7 @@ export interface SettingsSetMessage { type: typeof MSG_SETTINGS_SET; key: string
  *  nowhere. */
 export interface DataMessage { type: typeof MSG_DATA; payload: unknown }
 
-export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage;
+/** The canvas lost its WebGL context; the host answers with a fresh frame. */
+export interface ContextLostMessage { type: 'context-lost' }
+
+export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;

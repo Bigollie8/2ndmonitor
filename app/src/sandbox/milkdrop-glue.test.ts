@@ -43,8 +43,14 @@ test('glue: reuses a window-level visualizer singleton across re-inits, no fresh
   assert.ok(MILKDROP_GLUE.includes('window.__mdViz'), 'visualizer is cached on window, surviving IIFE re-execution');
   assert.ok(/if\s*\(!visualizer\)\s*{\s*visualizer = BC\.createVisualizer/.test(MILKDROP_GLUE),
     'createVisualizer only runs when no cached instance exists yet');
-  assert.ok(MILKDROP_GLUE.includes('visualizer.setRendererSize(lastW, lastH)'),
+  assert.ok(MILKDROP_GLUE.includes('visualizer.setRendererSize(lastW, lastH, RATIO)'),
     'a reused visualizer still picks up the current init size');
+});
+
+test('glue: every sizing call pins pixelRatio, so display scaling is applied once', () => {
+  const calls = MILKDROP_GLUE.match(/(createVisualizer|setRendererSize)\([^;]*;/g) ?? [];
+  assert.equal(calls.length, 3);
+  for (const call of calls) assert.match(call, /pixelRatio: 1|RATIO/);
 });
 
 test('milkdrop-code assembles butterchurn + starter pack + glue via ?raw (source scan — module not importable under node)', () => {

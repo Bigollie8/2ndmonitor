@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFrameMessage, clampDt, toVizPlayback } from './frame';
+import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from './frame';
 
 const base = {
   spectrum: new Float32Array(64).fill(0.5),
@@ -67,4 +67,14 @@ test('toVizPlayback: projection is clamped to duration', () => {
 test('toVizPlayback: unknown duration (0) does not clamp to zero', () => {
   const pb = { positionAtSync: 10, duration: 0, playing: true, syncedAt: 0 };
   assert.equal(toVizPlayback(pb, 5_000)?.position, 15);
+});
+
+test('frameResolution: only surfaces that opted in go above 1x', () => {
+  const css = { width: 1000, height: 501 };
+  const canvas = { hidpi: false, dom: false };
+  assert.deepEqual(frameResolution(css, 1.5, { hidpi: true, dom: false }), { size: css, dpr: 1.5 });
+  assert.deepEqual(frameResolution(css, 1.5, canvas), { size: css, dpr: 1 });
+  assert.deepEqual(frameResolution(css, 0.5, canvas), { size: { width: 500, height: 251 }, dpr: 1 });
+  assert.deepEqual(frameResolution(css, 0.5, { hidpi: true, dom: false }), { size: css, dpr: 0.5 });
+  assert.deepEqual(frameResolution(css, 0.5, { hidpi: false, dom: true }), { size: css, dpr: 1 });
 });

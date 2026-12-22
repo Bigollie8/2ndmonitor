@@ -1165,7 +1165,7 @@ export default function App() {
     setVizHoldWhenQuiet(t.perfMode !== 'uncapped');
     switch (t.perfMode) {
       case 'uncapped':
-        setVizDprCap(window.devicePixelRatio || 1);
+        setVizDprCap(Infinity); // getVizDpr clamps to the display's own ratio
         setVizMaxFps(0);
         audioHz = 60;
         break;
@@ -1186,9 +1186,10 @@ export default function App() {
         break;
       case 'custom':
         // The same three knobs the presets set, taken from the user's sliders
-        // (0.9.1). DPR is a CAP — clamp to the real ratio so a saved 2.0 on a
-        // 1.0-DPR monitor doesn't render at double resolution for nothing.
-        setVizDprCap(Math.max(0.5, Math.min(t.perfCustomDpr, window.devicePixelRatio || 1)));
+        // (0.9.1). DPR is a CAP — getVizDpr clamps it to the real ratio, so a
+        // saved 2.0 on a 1.0-DPR monitor doesn't render at double resolution
+        // for nothing.
+        setVizDprCap(Math.max(0.5, t.perfCustomDpr));
         setVizMaxFps(Math.max(0, Math.round(t.perfCustomFps)));
         audioHz = Math.max(5, Math.min(60, Math.round(t.perfCustomAudioHz)));
         break;

@@ -500,7 +500,7 @@ export function SettingsWindow({
           },
           {
             id: 'performance-custom-dpr', label: 'Render resolution',
-            hint: 'Pixel-density cap for visualizer canvases — lower is cheaper on the GPU, never above your display’s native ratio',
+            hint: 'Lower is cheaper on the GPU. Above 1× sharpens MilkDrop, Bars and other visualizers that support it, on displays scaled above 100%',
             control: (
               <SliderControl
                 value={v.perfCustomDpr} min={0.5} max={2} step={0.25}
