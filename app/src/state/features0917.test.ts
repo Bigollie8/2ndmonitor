@@ -68,6 +68,12 @@ test('automation is opt-in, exact match only, and ignores deleted profiles', () 
   assert.equal(matchingProfile(rules, 'code.EXE', ['work']), 'work');
   assert.equal(matchingProfile(rules, 'my-code.exe', ['work']), null);
   assert.equal(matchingProfile(rules, 'code.exe', []), null);
+  // macOS reports a display name and a bundle identifier; a rule may hold either.
+  const mac = ['Code', 'com.microsoft.VSCode'];
+  assert.equal(matchingProfile([{ app: 'com.microsoft.vscode', profileId: 'work' }], mac, ['work']), 'work');
+  assert.equal(matchingProfile([{ app: 'Code', profileId: 'work' }], mac, ['work']), 'work');
+  assert.equal(matchingProfile([{ app: 'Spotify', profileId: 'work' }], mac, ['work']), null);
+  assert.equal(matchingProfile(rules, ['', ''], ['work']), null);
 });
 test('profile matching waits four seconds and resets after interruption', () => {
   const match = new StableProfileMatch();

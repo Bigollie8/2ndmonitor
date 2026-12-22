@@ -21,7 +21,9 @@ export class StableProfileMatch {
     return now - this.since >= 4000 ? candidate : null;
   }
 }
-export function matchingProfile(rules: ProfileRule[], app: string, profileIds: string[]): string | null {
-  if (!app) return null;
-  return rules.find(r => normalizeApp(r.app) === normalizeApp(app) && profileIds.includes(r.profileId))?.profileId ?? null;
+/** `app` is every name the front app goes by: its executable or display name,
+ *  and on macOS its bundle identifier too. A rule may hold any of them. */
+export function matchingProfile(rules: ProfileRule[], app: string | string[], profileIds: string[]): string | null {
+  const names = [app].flat().filter(Boolean).map(normalizeApp);
+  return rules.find(r => names.includes(normalizeApp(r.app)) && profileIds.includes(r.profileId))?.profileId ?? null;
 }
