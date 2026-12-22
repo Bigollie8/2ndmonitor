@@ -272,6 +272,10 @@ pub struct AudioSourceState {
     /// missing from this list is contributing silence — it has no audio
     /// session ("not running" in the UI). Always empty in mix mode.
     pub live_exes: Vec<String>,
+    /// False when the capture could not be opened, so nothing can be heard
+    /// until that changes. Silence, and a selected app that simply isn't
+    /// running, both still count as capturing.
+    pub capturing: bool,
     /// False once a process activation has failed — usually a Windows build
     /// without process loopback. Not a permanent verdict: an explicit
     /// `audio_set_source`, or a watcher rebuild triggered by real change (a
@@ -317,6 +321,7 @@ pub async fn audio_get_source() -> AudioSourceState {
         requested: Source::Mix,
         active: "mix",
         live_exes: Vec::new(),
+        capturing: true,
         supported: true,
         reason: None,
     })
@@ -414,6 +419,14 @@ struct Supervisor<R: Runtime> {
     /// mix capture is bound to. `None` when it could not be read (no audio
     /// device, COM unavailable), which the watcher compares like any value.
     endpoint_id: Option<String>,
+    /// Consecutive failed opens of the system mix, and when the last one
+    /// happened. Drives the backoff in `mix_retry_due`; zero while the mix is
+    /// open. Not on macOS, where nothing retries by itself: every tap creation
+    /// can show the permission prompt again.
+    #[cfg(not(target_os = "macos"))]
+    mix_failures: u32,
+    #[cfg(not(target_os = "macos"))]
+    mix_failed_at: std::time::Instant,
     /// macOS backstop (0.9.13): minimum gap between STALENESS-driven tap
     /// rebuilds. Every `AudioHardwareCreateProcessTap` is a fresh chance for
     /// the TCC permission prompt, so even if some future liveness signal
@@ -431,6 +444,20 @@ struct Supervisor<R: Runtime> {
 /// (mix requested, mix healthy) is one endpoint query.
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Should the watcher try the system mix again after `failures` failed opens in
+/// a row, the last one `since_last` ago? A device that is present but refusing
+/// (held in exclusive mode, driver resetting) usually comes back, so retry at
+/// 2, 4, 8, 16 and then every 30 seconds. With no endpoint at all there is
+/// nothing to retry; the endpoint-change check picks up its arrival.
+#[cfg(any(test, not(target_os = "macos")))]
+fn mix_retry_due(endpoint_present: bool, failures: u32, since_last: Duration) -> bool {
+    if !endpoint_present || failures == 0 {
+        return false;
+    }
+    let wait = 2u64.saturating_pow(failures.min(5)).min(30);
+    since_last >= Duration::from_secs(wait)
+}
+
 fn supervisor<R: Runtime>(
     app: AppHandle<R>,
     buffer: Arc<Mutex<AudioRing>>,
@@ -444,6 +471,10 @@ fn supervisor<R: Runtime>(
         supported: true,
         reason: None,
         endpoint_id: None,
+        #[cfg(not(target_os = "macos"))]
+        mix_failures: 0,
+        #[cfg(not(target_os = "macos"))]
+        mix_failed_at: std::time::Instant::now(),
         #[cfg(target_os = "macos")]
         last_stale_rebuild: None,
     };
@@ -485,6 +516,10 @@ impl<R: Runtime> Supervisor<R> {
     fn apply(&mut self, requested: Source) {
         self.requested = requested;
         self.reason = None;
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.mix_failures = 0;
+        }
 
         // Teardown ordering matters:
         // 1. Unpublish the rings so the hop mix stops draining them.
@@ -505,6 +540,14 @@ impl<R: Runtime> Supervisor<R> {
                 let (live, rate) = open_mix_or_none(&self.buffer, &mut self.reason);
                 SAMPLE_RATE.store(rate, Ordering::Relaxed);
                 self.live = live;
+                if let (Live::None, Some(why)) = (&self.live, &self.reason) {
+                    eprintln!("audio: {why}");
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        self.mix_failures = 1;
+                        self.mix_failed_at = std::time::Instant::now();
+                    }
+                }
             }
             Source::Apps { exes } => {
                 let sessions = session_pairs();
@@ -529,6 +572,33 @@ impl<R: Runtime> Supervisor<R> {
         // being baked in as "what we're bound to".
         self.endpoint_id = crate::mixer::default_endpoint_id().ok();
         self.emit();
+    }
+
+    /// One more attempt at a system mix that would not open. Narrower than
+    /// `apply` so a device that keeps refusing stays quiet: the log line and
+    /// the `audio:source` event only go out when the outcome changes.
+    #[cfg(not(target_os = "macos"))]
+    fn retry_mix(&mut self) {
+        self.buffer.lock().clear();
+        let mut reason = None;
+        let (live, rate) = open_mix_or_none(&self.buffer, &mut reason);
+        SAMPLE_RATE.store(rate, Ordering::Relaxed);
+        self.live = live;
+        if matches!(self.live, Live::None) {
+            self.mix_failures = self.mix_failures.saturating_add(1);
+            self.mix_failed_at = std::time::Instant::now();
+        } else {
+            self.mix_failures = 0;
+        }
+        self.endpoint_id = crate::mixer::default_endpoint_id().ok();
+        if reason != self.reason {
+            match &reason {
+                Some(why) => eprintln!("audio: {why}"),
+                None => eprintln!("audio: mix capture recovered"),
+            }
+            self.reason = reason;
+            self.emit();
+        }
     }
 
     /// Build the apps-mode backend for `exes` / their currently-resolved
@@ -710,9 +780,9 @@ impl<R: Runtime> Supervisor<R> {
             self.apps_stale()
         } else {
             // Mix mode (or nothing open): follow the default endpoint and
-            // rebuild a dead stream — unchanged 0.6.4 behavior. The
-            // `Live::None` guard means a machine with no audio device
-            // stays quiet instead of failing to open the mix every 2 s.
+            // rebuild a dead stream. `Live::None` never counts as died, so a
+            // machine with no audio device stays quiet; a device that is there
+            // but would not open is retried with backoff just below.
             let now_id = crate::mixer::default_endpoint_id().ok();
             let endpoint_moved = now_id != self.endpoint_id;
             let mix_died = self.mix_died();
@@ -721,6 +791,14 @@ impl<R: Runtime> Supervisor<R> {
             }
             if mix_died {
                 eprintln!("audio: mix capture stopped, rebuilding");
+            }
+            #[cfg(not(target_os = "macos"))]
+            if !endpoint_moved
+                && matches!(self.live, Live::None)
+                && mix_retry_due(now_id.is_some(), self.mix_failures, self.mix_failed_at.elapsed())
+            {
+                self.retry_mix();
+                return;
             }
             endpoint_moved || mix_died
         };
@@ -887,10 +965,16 @@ impl<R: Runtime> Supervisor<R> {
             Live::Apps(_) => ("apps", self.live_exes()),
             _ => ("mix", Vec::new()),
         };
+        let capturing = match &self.live {
+            Live::None => false,
+            Live::Mix(..) => true,
+            Live::Apps(_) => self.supported || !live_exes.is_empty(),
+        };
         let state = AudioSourceState {
             requested: self.requested.clone(),
             active,
             live_exes,
+            capturing,
             supported: self.supported,
             reason: self.reason.clone(),
         };
@@ -928,9 +1012,11 @@ fn session_pairs() -> Vec<(String, u32)> {
 }
 
 /// Open the system-mix capture, or give up and leave the ring unfed. Failing
-/// to open the mix is not fatal — the endpoint may come back, and a later
-/// source change re-tries from scratch — so it degrades to `Live::None` with
-/// an explanation rather than killing the audio threads.
+/// to open the mix is not fatal — the endpoint may come back, the watcher
+/// retries with backoff, and a later source change starts from scratch — so it
+/// degrades to `Live::None` with an explanation rather than killing the audio
+/// threads. The caller logs the reason, so a repeated failure is not repeated
+/// in the log.
 #[cfg(not(target_os = "macos"))]
 fn open_mix_or_none(
     buffer: &Arc<Mutex<AudioRing>>,
@@ -939,7 +1025,6 @@ fn open_mix_or_none(
     match open_mix(buffer.clone()) {
         Ok((stream, rate, alive)) => (Live::Mix(stream, alive), rate),
         Err(e) => {
-            eprintln!("audio: mix capture unavailable: {e}");
             *reason = Some(match reason.take() {
                 Some(prev) => format!("{prev}; mix capture unavailable: {e}"),
                 None => format!("mix capture unavailable: {e}"),
@@ -973,7 +1058,6 @@ fn open_mix_or_none(
             (Live::Mix(cap), rate)
         }
         Err(e) => {
-            eprintln!("audio: mix capture unavailable: {e}");
             *reason = Some(match reason.take() {
                 Some(prev) => format!("{prev}; mix capture unavailable: {e}"),
                 None => format!("mix capture unavailable: {e}"),
@@ -1002,11 +1086,6 @@ fn open_mix(buffer: Arc<Mutex<AudioRing>>) -> Result<(cpal::Stream, u32, Arc<Ato
     let sample_rate = config.sample_rate.0;
     let sample_format = supported.sample_format();
 
-    eprintln!(
-        "audio: WASAPI loopback @ {} Hz, {} ch, {:?}",
-        sample_rate, channels, sample_format
-    );
-
     // cpal recognizes "input on the default output device" as a request for
     // WASAPI loopback on Windows.
     let alive = Arc::new(AtomicBool::new(true));
@@ -1019,6 +1098,10 @@ fn open_mix(buffer: Arc<Mutex<AudioRing>>) -> Result<(cpal::Stream, u32, Arc<Ato
         alive.clone(),
     )?;
     stream.play().map_err(|e| format!("stream.play: {e}"))?;
+    eprintln!(
+        "audio: WASAPI loopback @ {} Hz, {} ch, {:?}",
+        sample_rate, channels, sample_format
+    );
     Ok((stream, sample_rate, alive))
 }
 
@@ -1089,6 +1172,7 @@ fn build_stream(
                     } else {
                         push_frames(data.iter().copied(), channels, &buffer, |s| s);
                     }
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1101,6 +1185,7 @@ fn build_stream(
                     push_frames(data.iter().copied(), channels, &buffer, |s| {
                         s as f32 / i16::MAX as f32
                     });
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1113,12 +1198,56 @@ fn build_stream(
                     push_frames(data.iter().copied(), channels, &buffer, |s| {
                         (s as f32 - u16::MAX as f32 / 2.0) / (u16::MAX as f32 / 2.0)
                     });
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
             )
             .map_err(|e| format!("build_input_stream u16: {e}")),
         other => Err(format!("unsupported sample format: {other:?}")),
+    }
+}
+
+/// How long the mix may deliver nothing before the gap counts as silence. Well
+/// above the packet interval of any normal device (10 ms on WASAPI, up to
+/// ~93 ms for a 4096-frame Core Audio buffer), so continuous audio is never cut.
+const STALL_AFTER: Duration = Duration::from_millis(120);
+
+/// Decides how much silence stands in for a mix capture that went quiet.
+///
+/// WASAPI loopback only delivers packets while something is rendering, so a
+/// player that is killed mid-note leaves the ring full of its last moment and
+/// every tick would analyse that again, forever. This fills the gap with as
+/// much silence as time has passed, until a whole FFT window is silent; after
+/// that the ring can stay as it is.
+struct StallGuard {
+    packets: u64,
+    /// When the ring last grew, by a packet or by our own silence.
+    filled_to: std::time::Instant,
+    silent_frames: usize,
+}
+
+impl StallGuard {
+    fn new(now: std::time::Instant) -> Self {
+        StallGuard { packets: 0, filled_to: now, silent_frames: 0 }
+    }
+
+    /// Frames of silence to append on this tick.
+    fn frames_due(&mut self, packets: u64, now: std::time::Instant, rate: f32) -> usize {
+        if packets != self.packets {
+            self.packets = packets;
+            self.filled_to = now;
+            self.silent_frames = 0;
+            return 0;
+        }
+        let gap = now.duration_since(self.filled_to);
+        if self.silent_frames >= FFT_SIZE || (self.silent_frames == 0 && gap < STALL_AFTER) {
+            return 0;
+        }
+        let frames = ((gap.as_secs_f32() * rate) as usize).clamp(1, FFT_SIZE);
+        self.filled_to = now;
+        self.silent_frames += frames;
+        frames
     }
 }
 
@@ -1167,6 +1296,7 @@ fn process_loop<R: Runtime>(
     // sound (or a hidden→visible flip) resumes within ~100ms.
     let mut idle = false;
     let mut quiet_ticks: u32 = 0;
+    let mut stall = StallGuard::new(std::time::Instant::now());
 
     loop {
         let hz = EMIT_HZ
@@ -1208,8 +1338,8 @@ fn process_loop<R: Runtime>(
         // paused, or not running — append one hop of synthesized silence
         // instead, so the window keeps sliding and the spectrum decays to
         // zero; a frozen ring would replay the last real window forever.
-        // Empty list = mix mode (cpal writes the ring directly): this whole
-        // block then costs one uncontended lock.
+        // Empty list = mix mode (cpal writes the ring directly): only a stalled
+        // capture needs anything appended, see `StallGuard`.
         rings.clone_from(&APP_RINGS.lock());
         if !rings.is_empty() {
             drained.resize_with(rings.len(), || Vec::with_capacity(RING_CAP * 2));
@@ -1226,6 +1356,12 @@ fn process_loop<R: Runtime>(
             // the mixed hop appends to the FFT ring as-is.
             let hop = ((rate / hz.max(1) as f32) as usize).max(1);
             append_hop(&mut buffer.lock(), &mixed, hop);
+        } else {
+            let packets = crate::audio_ring::CAPTURE_PACKETS.load(Ordering::Relaxed);
+            let due = stall.frames_due(packets, std::time::Instant::now(), rate);
+            if due > 0 {
+                crate::audio_ring::push_silence(&mut buffer.lock(), due, RING_CAP);
+            }
         }
 
         // Snapshot the most-recent FFT_SIZE samples without holding the lock
@@ -1504,6 +1640,54 @@ mod tests {
         assert_eq!(sample_to_byte(-1.5), 1);
         assert_eq!(sample_to_byte(1.0), 255);
         assert_eq!(sample_to_byte(-1.0), 1);
+    }
+
+    #[test]
+    fn mix_retry_backs_off_and_needs_an_endpoint() {
+        use super::mix_retry_due;
+        use std::time::Duration;
+        for (failures, wait) in [(1, 2), (2, 4), (3, 8), (4, 16), (5, 30), (500, 30)] {
+            let wait = Duration::from_secs(wait);
+            assert!(mix_retry_due(true, failures, wait), "{failures} failures");
+            assert!(!mix_retry_due(true, failures, wait - Duration::from_millis(1)));
+        }
+        assert!(!mix_retry_due(false, 1, Duration::from_secs(600)), "no device, stay quiet");
+        assert!(!mix_retry_due(true, 0, Duration::from_secs(600)), "nothing has failed");
+    }
+
+    /// Runs the guard for `ticks` ticks of `tick_ms`, a packet landing every
+    /// `packet_ms` until `stops_at_ms`. Returns silence frames added before and
+    /// after the stop.
+    fn run_stall(tick_ms: u64, packet_ms: u64, stops_at_ms: u64, ticks: u64) -> (usize, usize) {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut guard = super::StallGuard::new(start);
+        let (mut before, mut after) = (0, 0);
+        for i in 1..=ticks {
+            let t = i * tick_ms;
+            let packets = t.min(stops_at_ms) / packet_ms;
+            let due = guard.frames_due(packets, start + Duration::from_millis(t), 48_000.0);
+            if t <= stops_at_ms { before += due } else { after += due }
+        }
+        (before, after)
+    }
+
+    #[test]
+    fn a_flowing_capture_never_gets_silence_injected() {
+        // Usual packets at a high emit rate, usual packets at the lowest emit
+        // rate, and the largest Core Audio buffer.
+        assert_eq!(run_stall(8, 10, 5_000, 600).0, 0);
+        assert_eq!(run_stall(200, 10, 5_000, 25).0, 0);
+        assert_eq!(run_stall(16, 93, 5_000, 300).0, 0);
+    }
+
+    #[test]
+    fn a_stalled_capture_drains_one_window_and_then_stops() {
+        for tick in [8, 16, 33, 200] {
+            let (_, after) = run_stall(tick, 10, 1_000, 2_000);
+            assert!(after >= super::FFT_SIZE, "tick {tick}: window still holds old audio");
+            assert!(after < super::FFT_SIZE * 2, "tick {tick}: {after} frames, must stop");
+        }
     }
 
     // -- mix_rings: the per-hop sample-wise sum of the per-app captures ----

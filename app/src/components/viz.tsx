@@ -2,6 +2,7 @@ import React, { lazy, Suspense, useEffect, useRef, useState, type MutableRefObje
 import { createAutoGain } from '../state/autoGain';
 import type { VizMode, Track } from '../types';
 import { type SpectrumState, type Playback, mediaControls } from '../state/tauri';
+import { useAudioSourceStatus } from '../state/useAudioSource';
 import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
@@ -582,12 +583,41 @@ function AudioDebugHud({ spectrumRef, paused }: {
   );
 }
 
+/** Says so when the visualizer has nothing to listen to. Without live audio it
+ *  plays an idle animation, which is right for silence but reads as "broken"
+ *  when the capture itself failed. Waits 5 s so a device switch doesn't flash
+ *  it; once dismissed it stays away until capture recovers and fails again. */
+function NoAudioChip({ accent, onOpenSettings }: { accent: string; onOpenSettings: () => void }) {
+  const failed = useAudioSourceStatus()?.capturing === false;
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    setShown(false);
+    if (!failed) return;
+    const id = window.setTimeout(() => setShown(true), 5000);
+    return () => window.clearTimeout(id);
+  }, [failed]);
+  if (!shown) return null;
+  const btn: React.CSSProperties = { background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontSize: 11 };
+  return (
+    <div role="status" style={{
+      position: 'absolute', top: 60, left: 18, zIndex: 4,
+      display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px',
+      background: 'rgba(0,0,0,0.8)', border: '1px solid rgba(255,255,255,0.12)',
+      borderRadius: 'var(--control-radius, 10px)', fontSize: 11, color: 'rgba(255,255,255,0.85)',
+    }}>
+      <span>Not hearing your audio</span>
+      <button onClick={onOpenSettings} style={{ ...btn, color: accent, fontWeight: 600 }}>See why</button>
+      <button onClick={() => setShown(false)} aria-label="Dismiss" title="Dismiss" style={{ ...btn, color: 'rgba(255,255,255,0.5)' }}>✕</button>
+    </div>
+  );
+}
+
 export function VizHero({
   mode, accent, accent2, track, spectrumRef, playback,
   showArtBg = false, sensitivity = 1, smoothing = 0, autoGain = false, lyricsOverlayEnabled = true,
   videoEnabled = false, videoCurrentUrl = null, videoBookmarks = [],
   videoAvailable = false, onToggleVideo, onNavigate, onExit, overlaysOpen = false,
-  paused = false, onConfigure, audioDebug = false, catalogRemoved, onOpenLibrary,
+  paused = false, onConfigure, audioDebug = false, catalogRemoved, onOpenLibrary, onOpenAudioSettings,
 }: {
   mode: VizMode;
   accent: string;
@@ -629,6 +659,9 @@ export function VizHero({
   /** Opens the content library, optionally deep-linked to a rail id. Threaded
    *  through to the mounted surface (see VizProps.onOpenLibrary). */
   onOpenLibrary?: (rail?: string) => void;
+  /** Opens Settings on the audio source. Omit to never show the "Not hearing
+   *  your audio" chip (the phone, which can't fix the PC's capture). */
+  onOpenAudioSettings?: () => void;
 }) {
   const [immersive, setImmersive] = useState(false);
   useEffect(() => {
@@ -686,6 +719,7 @@ export function VizHero({
         }} />
       )}
       {!showVideo && <LyricsOverlay accent={accent} playback={playback} enabled={lyricsOverlayEnabled} track={track} />}
+      {!showVideo && onOpenAudioSettings && <NoAudioChip accent={accent} onOpenSettings={onOpenAudioSettings} />}
       {!showVideo && audioDebug && <AudioDebugHud spectrumRef={spectrumRef} paused={paused} />}
       {/* VizOverlay (mode buttons + track info + immersive/📺 toggles) hides
        *  entirely when video mode is active. Otherwise its top button row

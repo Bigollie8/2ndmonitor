@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   sourceKey, parseSourceKey, effectiveSensitivity, migrateSensitivity,
-  migrateAudioSource, describeAudioSource, toggleAppInSource,
+  migrateAudioSource, describeAudioSource, describeCaptureProblem, toggleAppInSource,
   DEFAULT_SENSITIVITY, MAX_AUDIO_APPS,
 } from './audioSource';
 import type { AudioSource } from './audioSource';
@@ -217,4 +217,37 @@ test('migrateSensitivity: junk becomes an empty map, not a crash', () => {
   assert.deepEqual(migrateSensitivity(null), {});
   assert.deepEqual(migrateSensitivity('1.5'), {});
   assert.deepEqual(migrateSensitivity(Number.NaN), {});
+});
+
+// ---------------------------------------------------------------------------
+// describeCaptureProblem
+// ---------------------------------------------------------------------------
+
+const failedMix = (reason: string | null) =>
+  ({ requested: { mode: 'mix' } as AudioSource, capturing: false, supported: true, reason });
+
+test('describeCaptureProblem: a failed system mix is reported even though supported is true', () => {
+  assert.match(describeCaptureProblem(failedMix('mix capture unavailable: no default output device'), false)!, /No audio output device/);
+  assert.match(
+    describeCaptureProblem(failedMix('mix capture unavailable: build_input_stream f32: A backend-specific error has occurred: (0x8889000A)'), false)!,
+    /exclusive use/,
+  );
+  assert.equal(
+    describeCaptureProblem(failedMix('mix capture unavailable: something odd'), false),
+    'System audio could not be captured: something odd',
+  );
+  assert.ok(describeCaptureProblem(failedMix(null), false));
+});
+
+test('describeCaptureProblem: the permission advice is macOS only', () => {
+  const s = failedMix('mix capture unavailable: This is what a denied audio capture permission looks like');
+  assert.match(describeCaptureProblem(s, true)!, /Privacy & Security/);
+  assert.doesNotMatch(describeCaptureProblem(s, false)!, /Privacy & Security/);
+});
+
+test('describeCaptureProblem: quiet or not-running apps are not a problem, a failed activation is', () => {
+  const requested: AudioSource = { mode: 'apps', exes: ['spotify.exe'] };
+  assert.equal(describeCaptureProblem({ requested, capturing: true, supported: true, reason: null }, false), null);
+  assert.equal(describeCaptureProblem({ requested, capturing: false, supported: false, reason: 'activation failed' }, false), 'activation failed');
+  assert.match(describeCaptureProblem({ requested, capturing: false, supported: false, reason: null }, false)!, /Windows 11/);
 });
