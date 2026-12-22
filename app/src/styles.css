@@ -17,6 +17,7 @@
   --dur-fast: calc(140ms * var(--motion-scale, 1));
   --dur-base: calc(220ms * var(--motion-scale, 1));
   --dur-slow: calc(360ms * var(--motion-scale, 1));
+  --dur-track: calc(500ms * var(--motion-scale, 1));
   --dur-ambient: calc(1200ms * var(--motion-scale, 1));
   --ease-out: cubic-bezier(.2,0,0,1);
   --ease-in: cubic-bezier(.4,0,1,1);
@@ -29,7 +30,7 @@ html[data-motion='reduced'] *::before,
 html[data-motion='reduced'] *::after {
   animation: none !important;
   scroll-behavior: auto !important;
-  transition-property: opacity, color, background-color, border-color, outline-color, box-shadow !important;
+  transition-property: opacity, color, background-color, border-color, outline-color, box-shadow, --fill-a, --fill-b !important;
 }
 /* Closed to the tray or minimized: no loop runs for nobody. */
 html[data-app-hidden] *,
@@ -71,6 +72,18 @@ html[data-glass='1'] body {
 
 button {
   font-family: inherit;
+}
+
+/* Accent-coloured bars. The accent follows the song, and a gradient can only
+   change gently through registered colours. Not inherited, so a change restyles
+   the bar alone and not the page. */
+@property --fill-a { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@property --fill-b { syntax: '<color>'; inherits: false; initial-value: transparent; }
+.accent-fill {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, var(--fill-a), var(--fill-b));
+  transition: --fill-a var(--dur-track), --fill-b var(--dur-track);
 }
 
 /* Every button answers the pointer: a wash over whatever it is filled with,

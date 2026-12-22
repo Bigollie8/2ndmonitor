@@ -10,6 +10,8 @@ import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state
 import { wakeFrameLoops } from '../state/frameLoop';
 import { countVizFrame } from '../state/vizFrames';
 import { ArtBackdrop } from './art-backdrop';
+import { CoverArt, TrackText } from './CoverArt';
+import { usePlayToggle } from '../state/expectedPlay';
 import { PlaybackProgress } from './playback-progress';
 import { PlayButton } from './PlayButton';
 import { BrowserPlayer, type Bookmark } from './browser-player';
@@ -398,6 +400,7 @@ export function VizOverlay({
   // squeezing title and transport side by side. Null on the desktop.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
+  const [playing] = usePlayToggle(playback); // as the button beside it says
   // The merged catalog (not just BUILTIN_VIZ_STYLES) so an installed
   // `bundle:` style's label still shows in the "● Label" badge.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -462,13 +465,15 @@ export function VizOverlay({
           : { alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }),
       }}>
         {track ? <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          <div style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, background: track.cover, position: 'relative', overflow: 'hidden', flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
+          <CoverArt cover={track.cover} style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
-          </div>
+          </CoverArt>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playback?.playing ? '● Now playing' : 'Paused'}</div>
+            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, transition: 'color var(--dur-track)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playing ? '● Now playing' : 'Paused'}</div>
+            <TrackText song={`${track.title}|${track.artist}`}>
             <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[track.artist, track.album].filter(Boolean).join(' — ')}</div>
+            </TrackText>
           </div>
         </div> : (
           <div style={{ minWidth: 0, fontSize: 13, lineHeight: 1.5, color: 'rgba(255,255,255,0.65)' }}>

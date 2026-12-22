@@ -18,6 +18,7 @@ import type { TempUnit } from '../state/units';
 import { prefersReducedMotion } from '../state/motion';
 import { Slider } from './Slider';
 import { PlayButton } from './PlayButton';
+import { CoverArt, TrackText } from './CoverArt';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
@@ -411,19 +412,19 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
     );
   }
   const sideways = body.h > 0 && body.h < PLAYER_STACKED_MIN_H;
+  const song = `${track.title}|${track.artist}`;
   return (
     <div ref={bodyRef} style={fill}>
       {sideways && (
         <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px 14px 0' }}>
           {body.w >= 320 && (
-            <div style={{
-              width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0,
-              background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
-            }} />
+            <CoverArt cover={track.cover} style={{ width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0 }} />
           )}
           <div style={{ flex: 1, minWidth: 0 }}>
+            <TrackText song={song}>
             <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+            </TrackText>
           </div>
           <MediaTransportRow playback={playback} bare />
         </div>
@@ -435,26 +436,26 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
       }}>
-        <div style={{
+        <CoverArt cover={track.cover} style={{
           aspectRatio: '1 / 1',
           maxWidth: 'min(100%, 230px)', maxHeight: '100%', width: '100%',
           borderRadius: 12,
-          background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
           boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
-          position: 'relative', overflow: 'hidden',
         }}>
           {!track.cover.startsWith('center') && (
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
           )}
-        </div>
+        </CoverArt>
       </div>
       {/* Track info */}
       <div style={{ padding: '0 14px', flexShrink: 0, textAlign: 'center' }}>
+        <TrackText song={song}>
         <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
         {track.album && (
           <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
         )}
+        </TrackText>
       </div>
       </>}
       {/* Progress + time */}

@@ -11,8 +11,9 @@
 // pace and the reduced-motion setting. No animation library: WAAPI is enough.
 import { useSyncExternalStore } from 'react';
 
-/** Milliseconds, before the surface theme's pace is applied. */
-export const DUR = { press: 90, fast: 140, base: 220, slow: 360, ambient: 1200 } as const;
+/** Milliseconds, before the surface theme's pace is applied. `track` is a song
+ *  change: cover, colours. */
+export const DUR = { press: 90, fast: 140, base: 220, slow: 360, track: 500, ambient: 1200 } as const;
 
 export const EASE = {
   out: 'cubic-bezier(.2,0,0,1)',
