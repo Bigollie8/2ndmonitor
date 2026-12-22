@@ -180,110 +180,42 @@ const NO_HINT = {
   'frozen viz': Object.freeze({ perf: { budgetMs: 0, minLevel: 0 } }),
 };
 
-/** What must stay true of the patched governor on every frame, whatever it has
- *  learned. `before` is its state before the frame; `lost` says the context was
- *  replaced on this frame, which makes it forget. Returns true when the frame
- *  was a raise that a remembered failure had to allow. */
-function checkInvariants(g, before, timer, lost, where) {
-  const top = g.steps.length - 1;
-  assert.ok(Number.isInteger(g.step) && g.step >= 0 && g.step <= top, `${where}: step ${g.step}`);
-  assert.equal(g.scale, g.steps[g.step], where);
-  assert.equal(g.level, g.step, where);
-  for (const f of ['ms', 'over', 'under', 'dtMs', 'upWait', 'sinceUp', 'paced']) assert.ok(Number.isFinite(g[f]) && g[f] >= 0, `${where}: ${f} ${g[f]}`);
-  assert.ok(Math.abs(g.step - before.step) <= 1, `${where}: jumped ${before.step} to ${g.step}`);
-  const memory = lost ? [] : before.fail;
-  // A failure is only ever recorded for the raise that was just undone.
-  for (let k = 0; k <= top; k++) {
-    if (g.fail[k] > 0 && !(memory[k] > 0)) {
-      assert.equal(k, before.step, `${where}: failure recorded for level ${k} while at ${before.step}`);
-      assert.equal(g.step, k + 1, where);
-    }
-  }
-  // A raise made because things looked easy (the only kind that zeroes sinceUp).
-  if (g.step === before.step - 1 && g.sinceUp === 0) {
-    const failedAt = memory[g.step];
-    if (failedAt > 0) {
-      if (timer) assert.ok(g.upMs < failedAt * 0.8, `${where}: raised at ${g.upMs} ms though it failed from ${failedAt}`);
-      else assert.fail(`${where}: raised to level ${g.step} again with no timer to say it is cheaper now`);
-      return true;
-    }
-  }
-  return false;
-}
-
 for (const timer of [true, false]) {
-  test(`no hint: identical to the original until it has something to remember, ${timer ? 'timer' : 'no-timer'} path`, () => {
-    // The patched governor also remembers a raise that did not hold and a frame
-    // rate the host is pacing (governor-flap.test.mjs). Until then it must
-    // decide exactly as the original. So each random sequence is compared field
-    // by field up to that point; after it, the patched governor runs on alone
-    // for a while under the invariants above; then a new sequence starts from a
-    // new seed. Only compared frames count towards the 40,000 per combination.
-    // With a timer a raise needs seconds of easy frames, so the run after the
-    // two differ has to be long enough to contain some; far fewer sequences get
-    // that far on this path, so the longer run costs little.
-    const COMPARE = 40000, AFTER = timer ? 12000 : 1500;
-    let seed = 1, moves = 0, sequences = 0, diverged = 0, framesAfter = 0, raisesAfter = 0, allowedRetries = 0;
-    const levels = new Set(), prefixes = [], seeds = new Set();
+  test(`no hint: identical to the original, ${timer ? 'timer' : 'no-timer'} path`, () => {
+    let seed = 1;
+    let moves = 0;
+    const levels = new Set();
     for (const [name, viz] of Object.entries(NO_HINT)) {
       for (const opts of [{ budgetMs: 7 }, { budgetMs: 8, steps: [1, 0.86, 0.75, 0.66] }]) {
-        let done = 0;
-        while (done < COMPARE) {
-          seeds.add(seed);
-          const rand = prng(seed++);
-          sequences++;
-          const a = rig(ORIGINAL, { opts, timer });
-          const b = rig(PATCHED, { opts, timer, viz });
-          let gpu = 5, dt = 1 / 60, left = 0, last = 0, same = true, tail = 0, prefix = 0;
-          for (let i = 0; same ? done < COMPARE : tail < AFTER; i++) {
-            if (left-- <= 0) {                  // a new spell of load: light, heavy or in between
-              left = 60 + rand() * 1500;
-              gpu = [1, 3, 6, 9, 16, 50][Math.floor(rand() * 6)];
-              dt = [1 / 144, 1 / 60, 1 / 60, 1 / 45, 1 / 30, 1 / 12][Math.floor(rand() * 6)];
-            }
-            const noise = 0.7 + rand() * 0.6, ready = rand() > 0.2, disjoint = rand() < 0.02;
-            const d = rand() < 0.002 ? 0.5 : dt * (0.9 + rand() * 0.2);
-            const lost = rand() < 0.0002;
-            const before = { step: b.gov.step, fail: Array.from(b.gov.fail) };
-            for (const r of same ? [a, b] : [b]) {
-              r.hw.gpu = gpu * noise * r.gov.scale * r.gov.scale;
-              r.hw.ready = ready; r.hw.disjoint = disjoint;
-              if (lost) { r.ctx.glGen++; r.hw.open = false; }
-              r.frame(timer ? d : d * r.gov.scale);   // lowering helps here, as it does on a slow GPU
-            }
-            const where = `${name}: seed ${seed - 1}: frame ${i}`;
-            if (checkInvariants(b.gov, before, timer, lost, where)) allowedRetries++;
-            if (!same) {
-              tail++; framesAfter++;
-              if (b.gov.step < before.step) raisesAfter++;
-              continue;
-            }
-            for (const f of FIELDS) {
-              if (a.gov[f] !== b.gov[f]) assert.fail(`${where}: ${f} ${a.gov[f]} became ${b.gov[f]}`);
-            }
-            done++; prefix++;
-            if (a.gov.step !== last) { moves++; last = a.gov.step; }
-            levels.add(last);
-            if (b.gov.fail.some((x) => x > 0) || b.gov.paced > 0) { same = false; diverged++; }
+        const rand = prng(seed++);
+        const a = rig(ORIGINAL, { opts, timer });
+        const b = rig(PATCHED, { opts, timer, viz });
+        let gpu = 5, dt = 1 / 60, left = 0, last = 0;
+        for (let i = 0; i < 40000; i++) {
+          if (left-- <= 0) {                    // a new spell of load: light, heavy or in between
+            left = 60 + rand() * 1500;
+            gpu = [1, 3, 6, 9, 16, 50][Math.floor(rand() * 6)];
+            dt = [1 / 144, 1 / 60, 1 / 60, 1 / 45, 1 / 30, 1 / 12][Math.floor(rand() * 6)];
           }
-          prefixes.push(prefix);
+          const noise = 0.7 + rand() * 0.6, ready = rand() > 0.2, disjoint = rand() < 0.02;
+          const d = rand() < 0.002 ? 0.5 : dt * (0.9 + rand() * 0.2);
+          const lost = rand() < 0.0002;
+          for (const r of [a, b]) {
+            r.hw.gpu = gpu * noise * r.gov.scale * r.gov.scale;
+            r.hw.ready = ready; r.hw.disjoint = disjoint;
+            if (lost) { r.ctx.glGen++; r.hw.open = false; }
+            r.frame(timer ? d : d * r.gov.scale);   // lowering helps here, as it does on a slow GPU
+          }
+          for (const f of FIELDS) {
+            if (a.gov[f] !== b.gov[f]) assert.fail(`${name}: frame ${i}: ${f} ${a.gov[f]} became ${b.gov[f]}`);
+          }
+          if (a.gov.step !== last) { moves++; last = a.gov.step; }
+          levels.add(last);
         }
       }
     }
-    prefixes.sort((x, y) => x - y);
-    assert.equal(seeds.size, sequences, 'every sequence has its own seed');
-    assert.ok(moves > 100, `the compared frames only moved the governor ${moves} times`);
-    assert.equal(levels.size, 5, 'the compared frames visit every step');
-    // The comparison must not be many copies of the same short opening.
-    assert.ok(prefixes[Math.floor(prefixes.length / 2)] >= 600, `half the compared runs are under ${prefixes[Math.floor(prefixes.length / 2)]} frames`);
-    assert.ok(prefixes[prefixes.length - 1] >= 5000, `the longest compared run is ${prefixes[prefixes.length - 1]} frames`);
-    assert.ok(diverged >= 8, `only ${diverged} sequences reached the point where the two differ`);
-    assert.ok(framesAfter >= 8 * AFTER * 0.5 && raisesAfter > 0, `after they differ: ${framesAfter} frames, ${raisesAfter} raises`);
-    // Not required to be above zero here: a raise that a remembered failure
-    // allows needs the cost to fall by a fifth, which governor-flap.test.mjs
-    // sets up on purpose. Reported so a reader can see whether it happened.
-    test.diagnostic?.(`sequences ${sequences}, diverged ${diverged}, compared-run lengths min/median/max ${prefixes[0]}/${prefixes[Math.floor(prefixes.length / 2)]}/${prefixes[prefixes.length - 1]}, raises after divergence ${raisesAfter}, of which allowed by memory ${allowedRetries}`);
-    console.log(`  [${timer ? 'timer' : 'no-timer'}] sequences ${sequences}, diverged ${diverged}, compared-run lengths min/median/max ${prefixes[0]}/${prefixes[Math.floor(prefixes.length / 2)]}/${prefixes[prefixes.length - 1]}, moves ${moves}, frames after divergence ${framesAfter}, raises after ${raisesAfter}, allowed by memory ${allowedRetries}`);
+    assert.ok(moves > 100, `the sequences only moved the governor ${moves} times`);
+    assert.equal(levels.size, 5, 'the sequences visit every step');
   });
 }
 

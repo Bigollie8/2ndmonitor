@@ -1,3 +1,5 @@
+// HELD CANDIDATE. Not installed by the tool. See held/README.md.
+//
 // Does the governor settle, or keep changing level for ever?
 //
 // A level change is visible (resolution, anti-aliasing) and rebuilds every
@@ -7,18 +9,18 @@
 // fixed cases of ten simulated minutes. No graphics card is involved, so they
 // show what the logic does, not what any real scene costs.
 //
-// Run: node --test scripts/viz-perf/governor-flap.test.mjs
+// Run: node --test scripts/viz-perf/held/governor-memory.candidate.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { rig, simulate } from './rig.mjs';
+import { rig, simulate } from '../rig.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const read = (f) => readFileSync(path.join(HERE, f), 'utf8').replace(/\r\n/g, '\n');
-const ORIGINAL = read('fixtures/governor-kit.js');
-const PATCHED = read('governor-host-hint.v1.js');
+const ORIGINAL = read('../fixtures/governor-kit.js');
+const PATCHED = read('governor-memory.candidate.js');
 
 const B = 8;                                    // budget, ms
 const TEN_MIN = 600;
@@ -145,4 +147,28 @@ test('no context at all (the Canvas 2D fallback): the governor still runs', () =
   r.ctx.gl = null;
   for (let i = 0; i < 300; i++) r.frame(1 / 60);
   assert.equal(r.gov.level, 0);
+});
+
+// ---- why it is held: the reviewer's counterexamples, kept as tests of the defect.
+// Each asserts what the candidate does WRONG today. When a better design makes
+// one of these fail, that is progress: rewrite the assertion to the right answer.
+
+test('KNOWN DEFECT (timer): louder music soon after a raise pins quality low for good', () => {
+  // Plain resolution scaling, no trap: heavy 20 s, quiet 13 s, heavy 20 s, then quiet.
+  const run = (block) => simulate(block, { model: { fillMs: 24 }, seconds: 720, budgetMs: B, load: (t) => (t < 20 ? 1 : t < 33 ? 0.2 : t < 53 ? 1 : 0.2) }).gov.level;
+  assert.equal(run(ORIGINAL), 0, 'the original gets back to full quality');
+  assert.ok(run(PATCHED) >= 2, 'the candidate is still low twelve minutes later');
+});
+
+test('KNOWN DEFECT (timer): a load that falls by 15% does not bring quality back', () => {
+  const model = { ...strong, fillMs: 1.43 * B };
+  const run = (block) => simulate(block, { model, seconds: 480, budgetMs: B, load: (t) => (t < 60 ? 1 : Math.max(0.85, 1 - 0.15 * (t - 60) / 120)) }).gov.level;
+  assert.equal(run(ORIGINAL), 1);
+  assert.equal(run(PATCHED), 2);
+});
+
+test('KNOWN DEFECT (no timer): one busy spell leaves quality three levels low', () => {
+  const run = (block) => simulate(block, { model: { fillMs: 10 }, seconds: 840, timer: false, load: (t) => (t < 40 ? 4.5 : 1), frameMsAt: (c) => Math.max(16.7, c) }).gov.level;
+  assert.equal(run(ORIGINAL), 0);
+  assert.ok(run(PATCHED) >= 2);
 });
