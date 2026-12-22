@@ -1,0 +1,95 @@
+{
+  "label": "H-pinscreen-glass-60hz",
+  "monitor": "DISPLAY3",
+  "overrides": {
+    "vizMode": "bundle:pinscreen",
+    "glassEnabled": true,
+    "vizArtBg": true,
+    "perfMode": "balanced"
+  },
+  "startedAt": "2026-12-22T17:56:37",
+  "pid": 33856,
+  "forceLive": "true\r\nAssertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\\win\\async.c, line 76",
+  "window": "2560,0 1920x1080",
+  "sample": {
+    "label": "H-pinscreen-glass-60hz",
+    "takenAt": "2026-12-22T17:57:12",
+    "seconds": 16,
+    "samples": 14,
+    "root": "pid 33856",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 144.3,
+      "p95": 171.9,
+      "max": 171.9
+    },
+    "workingSetMb": {
+      "median": 670.1,
+      "p95": 690.4,
+      "max": 690.4
+    },
+    "hubGpuPct": {
+      "median": 47.0,
+      "p95": 53.6,
+      "max": 53.6
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 67.2,
+      "p95": 69.2,
+      "max": 69.2
+    },
+    "hubVramMb": {
+      "median": 224.5,
+      "p95": 227.0,
+      "max": 227.0
+    },
+    "vramGrowthMb": 6.1,
+    "wsGrowthMb": -10.1
+  },
+  "perfLog": "{\"samples\":17,\"vizSchema\":3,\"page\":\"http://tauri.localhost/\"}",
+  "minimised": {
+    "label": "H-pinscreen-glass-60hz-minimised",
+    "takenAt": "2026-12-22T17:57:29",
+    "seconds": 10,
+    "samples": 9,
+    "root": "pid 33856",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 140.6,
+      "p95": 154.1,
+      "max": 154.1
+    },
+    "workingSetMb": {
+      "median": 660.0,
+      "p95": 661.1,
+      "max": 661.1
+    },
+    "hubGpuPct": {
+      "median": 47.4,
+      "p95": 53.3,
+      "max": 53.3
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 64.4,
+      "p95": 69.3,
+      "max": 69.3
+    },
+    "hubVramMb": {
+      "median": 216.4,
+      "p95": 255.7,
+      "max": 255.7
+    },
+    "vramGrowthMb": 42.8,
+    "wsGrowthMb": -1.9
+  }
+}

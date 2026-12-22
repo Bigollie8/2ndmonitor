@@ -7,6 +7,21 @@ a game, so the question is not "does the visualizer hold 60 fps" but "what does 
 game". This file says what is measured today, how each change on this branch will be measured
 before and after, and what cannot be measured yet.
 
+## Measured in the running app on 22 December: the real cause of the high GPU use
+
+Full tables and raw outputs: `docs/performance/2026-12-companion/native-2026-12-22/`.
+
+The owner's hub was using 40 to 80% of an RTX 5070 Ti. It was not the visualizer: each
+visualizer's own drawing measured 0.3 to 0.9 ms a frame. It was the Claude tile's "working"
+dot, an 8-pixel smooth CSS animation that never ends. A smooth endless animation makes the
+engine draw on every display refresh, the page refreshes with the 500 Hz monitor even on the
+60 Hz one, and each frame re-composites the whole dashboard. In one running copy with the full
+layout: nothing animating 0.8% of the GPU, three such dots 47.9%, the same dots stepped 3.1%.
+Every endless animation in the app now steps (`d7535dd`), with a test that fails on a smooth
+one. A moving visualizer then costs about 9% at 60 frames a second and about 18% at 120 in
+High mode, nearly all of it the cost of presenting a page frame rather than of drawing the
+scene. None of this was measured with real music or beside a running game.
+
 ## What is known before any change
 
 | Fact | Kind of evidence |

@@ -1,0 +1,54 @@
+{
+  "label": "Z-held-glass-500hz",
+  "monitor": "DISPLAY1",
+  "overrides": {
+    "vizMode": "bundle:pinscreen",
+    "glassEnabled": true,
+    "vizArtBg": true,
+    "perfMode": "balanced"
+  },
+  "startedAt": "2026-12-22T18:00:05",
+  "pid": 34280,
+  "window": "0,0 2560x1440",
+  "sample": {
+    "label": "Z-held-glass-500hz",
+    "takenAt": "2026-12-22T18:00:37",
+    "seconds": 16,
+    "samples": 14,
+    "root": "pid 34280",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 136.8,
+      "p95": 153.4,
+      "max": 153.4
+    },
+    "workingSetMb": {
+      "median": 671.6,
+      "p95": 683.3,
+      "max": 683.3
+    },
+    "hubGpuPct": {
+      "median": 45.5,
+      "p95": 52.2,
+      "max": 52.2
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 64.5,
+      "p95": 67.7,
+      "max": 67.7
+    },
+    "hubVramMb": {
+      "median": 246.2,
+      "p95": 252.7,
+      "max": 252.7
+    },
+    "vramGrowthMb": -3.9,
+    "wsGrowthMb": 19.8
+  },
+  "perfLog": "{\"samples\":15,\"vizSchema\":3,\"page\":\"http://tauri.localhost/\"}"
+}

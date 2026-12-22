@@ -1,0 +1,40 @@
+{
+  "label": "H-pinscreen-glass-60hz-minimised",
+  "takenAt": "2026-12-22T17:57:29",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 33856",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 140.6,
+    "p95": 154.1,
+    "max": 154.1
+  },
+  "workingSetMb": {
+    "median": 660.0,
+    "p95": 661.1,
+    "max": 661.1
+  },
+  "hubGpuPct": {
+    "median": 47.4,
+    "p95": 53.3,
+    "max": 53.3
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 64.4,
+    "p95": 69.3,
+    "max": 69.3
+  },
+  "hubVramMb": {
+    "median": 216.4,
+    "p95": 255.7,
+    "max": 255.7
+  },
+  "vramGrowthMb": 42.8,
+  "wsGrowthMb": -1.9
+}

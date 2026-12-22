@@ -1,0 +1,40 @@
+{
+  "label": "T7-viz-claude",
+  "takenAt": "2026-12-22T18:06:31",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 19780",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 54.0,
+    "p95": 56.9,
+    "max": 56.9
+  },
+  "workingSetMb": {
+    "median": 590.9,
+    "p95": 594.4,
+    "max": 594.4
+  },
+  "hubGpuPct": {
+    "median": 14.1,
+    "p95": 24.1,
+    "max": 24.1
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 36.0,
+    "p95": 38.7,
+    "max": 38.7
+  },
+  "hubVramMb": {
+    "median": 207.3,
+    "p95": 215.9,
+    "max": 215.9
+  },
+  "vramGrowthMb": -8.6,
+  "wsGrowthMb": 6.9
+}

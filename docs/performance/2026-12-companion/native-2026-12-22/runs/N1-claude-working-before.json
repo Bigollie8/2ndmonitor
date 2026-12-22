@@ -1,0 +1,40 @@
+{
+  "label": "N1-claude-working-before",
+  "takenAt": "2026-12-22T18:16:12",
+  "seconds": 14,
+  "samples": 12,
+  "root": "pid 11212",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 16.4,
+    "p95": 35.7,
+    "max": 35.7
+  },
+  "workingSetMb": {
+    "median": 674.9,
+    "p95": 684.7,
+    "max": 684.7
+  },
+  "hubGpuPct": {
+    "median": 0.6,
+    "p95": 1.0,
+    "max": 1.0
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 9.2,
+    "p95": 14.5,
+    "max": 14.5
+  },
+  "hubVramMb": {
+    "median": 335.0,
+    "p95": 345.5,
+    "max": 345.5
+  },
+  "vramGrowthMb": 7.0,
+  "wsGrowthMb": -9.1
+}

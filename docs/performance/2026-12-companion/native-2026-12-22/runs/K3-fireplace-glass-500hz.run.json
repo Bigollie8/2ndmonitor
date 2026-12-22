@@ -1,0 +1,55 @@
+{
+  "label": "K3-fireplace-glass-500hz",
+  "monitor": "DISPLAY1",
+  "overrides": {
+    "vizMode": "bundle:fireplace",
+    "glassEnabled": true,
+    "vizArtBg": true,
+    "perfMode": "balanced"
+  },
+  "startedAt": "2026-12-22T17:59:27",
+  "pid": 2192,
+  "forceLive": "true\r\nAssertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\\win\\async.c, line 76",
+  "window": "0,0 2560x1440",
+  "sample": {
+    "label": "K3-fireplace-glass-500hz",
+    "takenAt": "2026-12-22T18:00:03",
+    "seconds": 16,
+    "samples": 14,
+    "root": "pid 2192",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 138.2,
+      "p95": 166.9,
+      "max": 166.9
+    },
+    "workingSetMb": {
+      "median": 701.8,
+      "p95": 721.3,
+      "max": 721.3
+    },
+    "hubGpuPct": {
+      "median": 45.2,
+      "p95": 52.1,
+      "max": 52.1
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 65.2,
+      "p95": 67.5,
+      "max": 67.5
+    },
+    "hubVramMb": {
+      "median": 253.6,
+      "p95": 300.2,
+      "max": 300.2
+    },
+    "vramGrowthMb": 300.2,
+    "wsGrowthMb": 23.4
+  },
+  "perfLog": "{\"samples\":17,\"vizSchema\":3,\"page\":\"http://tauri.localhost/\"}"
+}

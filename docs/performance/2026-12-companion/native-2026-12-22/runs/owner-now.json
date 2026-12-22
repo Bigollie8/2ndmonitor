@@ -1,0 +1,40 @@
+{
+  "label": "owner-now",
+  "takenAt": "2026-12-22T18:01:41",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 43780",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 145.7,
+    "p95": 165.9,
+    "max": 165.9
+  },
+  "workingSetMb": {
+    "median": 966.4,
+    "p95": 971.3,
+    "max": 971.3
+  },
+  "hubGpuPct": {
+    "median": 34.6,
+    "p95": 43.5,
+    "max": 43.5
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 42.2,
+    "p95": 51.4,
+    "max": 51.4
+  },
+  "hubVramMb": {
+    "median": 229.7,
+    "p95": 230.6,
+    "max": 230.6
+  },
+  "vramGrowthMb": -34.3,
+  "wsGrowthMb": -4.6
+}

@@ -1,0 +1,4 @@
+{
+  "identifier": "com.secondmonitor.hub.perftest",
+  "app": { "windows": [ { "label": "main", "title": "Second-Monitor Hub", "width": 1920, "height": 1080, "minWidth": 860, "minHeight": 480, "decorations": false, "resizable": true, "fullscreen": false, "visible": false, "transparent": false } ] }
+}
