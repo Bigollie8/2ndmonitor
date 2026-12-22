@@ -1,5 +1,6 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
+import { useSpectrumDemand } from '../state/spectrumDemand';
 import { startFrameLoop } from '../state/frameLoop';
 import { playbackPosition } from '../state/playbackProgress';
 import { PlaybackProgress } from './playback-progress';
@@ -972,6 +973,7 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
 }) {
   const COUNT = 36;
   const refs = useRef<(HTMLDivElement | null)[]>([]);
+  useSpectrumDemand();
   useEffect(() => {
     // Once we've painted the idle floor there's nothing to animate until real
     // audio arrives — skip the 36 DOM writes per frame instead of rewriting

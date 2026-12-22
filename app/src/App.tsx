@@ -83,6 +83,7 @@ import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
 import { isNudgeKey } from './state/nudgeKeys';
 import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
+import { useSpectrumDemand } from './state/spectrumDemand';
 import * as perfDebug from './perf/debug';
 import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
@@ -746,6 +747,7 @@ export default function App() {
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(t.catalogRemoved);
   const { entries: tileCatalog, loaded: tileCatalogLoaded } = useTileCatalog(t.catalogRemoved);
   const spectrumRef = useSpectrumRef();
+  useSpectrumDemand(false); // the root only listens; whatever draws it asks for it
   const { track: livePlaying, playback: livePlayback, sourceAppId: liveSourceAppId } = useNowPlaying();
   // null until something actually plays in this run — every consumer shows its
   // own empty state rather than a made-up song.

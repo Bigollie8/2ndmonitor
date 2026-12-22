@@ -257,6 +257,8 @@ pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watc
         unregister(id);
         return None;
     }
+    demand::DEMANDS.lock().add_device(device);
+    demand::apply();
     notify_status();
     Some((id, cancelled))
 }

@@ -14,6 +14,7 @@ pub enum Flag {
     Claude,
     Lyrics,
     ContentEditing,
+    Spectrum,
     Waveform,
     StereoWaveform,
     EmitHz,
@@ -31,6 +32,18 @@ impl Demands {
             .entry(device.to_string())
             .or_default()
             .insert(flag, value);
+    }
+
+    /// A phone connected. It has asked for nothing yet, which matters for
+    /// [`wants_spectrum`](Self::wants_spectrum).
+    pub fn add_device(&mut self, device: &str) {
+        self.by_device.entry(device.to_string()).or_default();
+    }
+
+    /// Unless a connected phone has said it shows no spectrum, assume it does:
+    /// older phone apps never say, and a reconnected one does not repeat itself.
+    pub fn wants_spectrum(&self) -> bool {
+        self.by_device.values().any(|m| m.get(&Flag::Spectrum) != Some(&0))
     }
 
     pub fn remove_device(&mut self, device: &str) {
@@ -55,7 +68,7 @@ pub fn value_from_args(flag: Flag, args: &serde_json::Value) -> Option<u64> {
     match flag {
         Flag::EmitHz => args.get("hz")?.as_u64().map(|hz| hz.clamp(5, 120)),
         Flag::ContentEditing => args.get("active")?.as_bool().map(u64::from),
-        Flag::Waveform | Flag::StereoWaveform => args.get("enabled")?.as_bool().map(u64::from),
+        Flag::Spectrum | Flag::Waveform | Flag::StereoWaveform => args.get("enabled")?.as_bool().map(u64::from),
         Flag::Mixer | Flag::Claude | Flag::Lyrics => args.get("active")?.as_bool().map(u64::from),
     }
 }
@@ -68,6 +81,7 @@ pub fn apply() {
     crate::lyrics::set_phone_active(d.effective(Flag::Lyrics) > 0);
     crate::background::set_phone_editing(d.effective(Flag::ContentEditing) > 0);
     crate::audio::set_phone_demands(
+        d.wants_spectrum(),
         d.effective(Flag::Waveform) > 0,
         d.effective(Flag::StereoWaveform) > 0,
         d.effective(Flag::EmitHz),
@@ -88,6 +102,21 @@ mod tests {
         d.remove_device("b");
         assert_eq!(d.effective(Flag::Mixer), 0);
         assert_eq!(d.effective(Flag::Claude), 0);
+    }
+
+    #[test]
+    fn a_silent_phone_still_gets_its_spectrum() {
+        let mut d = Demands::default();
+        assert!(!d.wants_spectrum(), "no phone connected");
+        d.add_device("old");
+        d.set("old", Flag::EmitHz, 30);
+        assert!(d.wants_spectrum(), "an older phone never sends the flag");
+        d.set("new", Flag::Spectrum, 0);
+        assert!(d.wants_spectrum());
+        d.remove_device("old");
+        assert!(!d.wants_spectrum(), "the only phone left shows none");
+        d.set("new", Flag::Spectrum, 1);
+        assert!(d.wants_spectrum());
     }
 
     #[test]

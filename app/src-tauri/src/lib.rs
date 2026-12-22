@@ -210,6 +210,7 @@ pub fn run() {
             lyrics::lyrics_current,
             lyrics::lyrics_retry,
             audio::set_audio_emit_hz,
+            audio::set_spectrum_enabled,
             audio::set_waveform_enabled,
             eq::eq_status,
             eq::eq_apply,

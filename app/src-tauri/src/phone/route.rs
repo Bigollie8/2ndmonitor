@@ -244,6 +244,7 @@ pub fn route(cmd: &str, grants: Grants) -> Route {
         "set_claude_active" => return Route::Demand(Flag::Claude),
         "set_lyrics_active" => return Route::Demand(Flag::Lyrics),
         "set_content_editing" => return Route::Demand(Flag::ContentEditing),
+        "set_spectrum_enabled" => return Route::Demand(Flag::Spectrum),
         "set_waveform_enabled" => return Route::Demand(Flag::Waveform),
         "set_stereo_waveform_enabled" => return Route::Demand(Flag::StereoWaveform),
         "set_audio_emit_hz" => return Route::Demand(Flag::EmitHz),
@@ -380,6 +381,7 @@ mod tests {
         assert_eq!(route("set_mixer_active", NONE), Route::Demand(Flag::Mixer));
         assert_eq!(route("set_lyrics_active", NONE), Route::Demand(Flag::Lyrics));
         assert_eq!(route("set_audio_emit_hz", NONE), Route::Demand(Flag::EmitHz));
+        assert_eq!(route("set_spectrum_enabled", NONE), Route::Demand(Flag::Spectrum));
     }
 
     #[test]

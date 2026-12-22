@@ -3,6 +3,7 @@ import { LayoutPreview } from './profile';
 import { STARTER_INFO, starterKindOf } from '../state/starterProfiles';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
+import { useSpectrumDemand } from '../state/spectrumDemand';
 import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
@@ -328,6 +329,7 @@ function OnbAudio({ accent, spectrumRef, source, integrations, setIntegrations }
 }) {
   const [level, setLevel] = useState(0);
   const [detected, setDetected] = useState(false);
+  useSpectrumDemand();
   useEffect(() => {
     const timer = setInterval(() => {
       const audio = spectrumRef.current;

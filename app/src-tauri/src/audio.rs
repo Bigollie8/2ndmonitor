@@ -126,12 +126,14 @@ static EMIT_HZ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// Merged demands of connected phones (phone/demand.rs). The desktop's own
 /// flags above are untouched; the analysis loop reads desktop OR phone (max
 /// for the rate), so neither side can switch off what the other is showing.
+static PHONE_SPECTRUM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHONE_WAVEFORM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHONE_STEREO_WAVEFORM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHONE_EMIT_HZ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub fn set_phone_demands(waveform: bool, stereo: bool, emit_hz: u64) {
+pub fn set_phone_demands(spectrum: bool, waveform: bool, stereo: bool, emit_hz: u64) {
     use std::sync::atomic::Ordering::Relaxed;
+    PHONE_SPECTRUM.store(spectrum, Relaxed);
     PHONE_WAVEFORM.store(waveform, Relaxed);
     PHONE_STEREO_WAVEFORM.store(stereo, Relaxed);
     PHONE_EMIT_HZ.store(emit_hz, Relaxed);
@@ -141,6 +143,26 @@ pub fn set_phone_demands(waveform: bool, stereo: bool, emit_hz: u64) {
 pub fn set_audio_emit_hz(hz: u64) {
     let clamped = hz.clamp(5, 120);
     EMIT_HZ.store(clamped, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether anything on the desktop is showing the spectrum (a visualizer that is
+/// not paused, a meter, the sound check in setup). Without it the page would
+/// still get an FFT and a JSON event per tick just to throw them away.
+/// Refcounted in `src/state/spectrumDemand.ts`.
+static SPECTRUM_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub fn set_spectrum_enabled(enabled: bool) {
+    SPECTRUM_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The rate to analyse at, or `None` when neither side is looking. Each side is
+/// its rate if it wants the spectrum, so a desktop that is minimized does not
+/// hold a phone at the desktop's rate. A phone that reconnected has not repeated
+/// its rate yet and gets the normal one.
+fn analysis_hz(desktop: Option<u64>, phone: Option<u64>) -> Option<u64> {
+    let phone = phone.map(|hz| if hz == 0 { 30 } else { hz });
+    desktop.max(phone).map(|hz| hz.max(1))
 }
 
 /// Butterchurn consumes 1024 time-domain samples per frame (its AudioProcessor
@@ -1299,9 +1321,13 @@ fn process_loop<R: Runtime>(
     let mut stall = StallGuard::new(std::time::Instant::now());
 
     loop {
-        let hz = EMIT_HZ
-            .load(std::sync::atomic::Ordering::Relaxed)
-            .max(PHONE_EMIT_HZ.load(std::sync::atomic::Ordering::Relaxed));
+        let desktop = crate::desktop_visible() && SPECTRUM_ENABLED.load(Ordering::Relaxed);
+        let phone = PHONE_SPECTRUM.load(Ordering::Relaxed);
+        let wanted = analysis_hz(
+            desktop.then(|| EMIT_HZ.load(Ordering::Relaxed)),
+            phone.then(|| PHONE_EMIT_HZ.load(Ordering::Relaxed)),
+        );
+        let hz = wanted.unwrap_or(30);
         let frame_interval = if idle {
             Duration::from_millis(100)
         } else {
@@ -1309,9 +1335,10 @@ fn process_loop<R: Runtime>(
         };
         thread::sleep(frame_interval);
 
-        // Window hidden (tray): nothing can display a spectrum — skip all
-        // analysis and emits until it comes back.
-        if !crate::window_visible() {
+        // Nothing is displaying a spectrum (window hidden, visualizer paused or
+        // no such tile, and no phone) — skip all analysis and emits until
+        // something does. The 100ms tick above bounds the resume.
+        if wanted.is_none() {
             idle = true;
             quiet_ticks = 0;
             continue;
@@ -1449,8 +1476,8 @@ fn process_loop<R: Runtime>(
         // unpacking. Since 0.8.7 it rides its OWN opt-in flag: only bundles
         // declaring "stereo": true consume it, and riding the mono flag made
         // every waveform consumer pay double the event traffic.
-        if (STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
-            || PHONE_STEREO_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed))
+        if (desktop && STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || phone && PHONE_STEREO_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed))
             && stereo_tail.len() >= WAVEFORM_LEN * 2
         {
             let tail = &stereo_tail[stereo_tail.len() - WAVEFORM_LEN * 2..];
@@ -1463,8 +1490,8 @@ fn process_loop<R: Runtime>(
             let _ = app.emit("audio:waveform_stereo", &stereo_wave);
         }
 
-        if WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
-            || PHONE_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed)
+        if desktop && WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || phone && PHONE_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed)
         {
             wave.clear();
             wave.extend(samples[FFT_SIZE - WAVEFORM_LEN..].iter().map(|s| sample_to_byte(*s)));
@@ -1579,7 +1606,16 @@ fn append_hop(buf: &mut AudioRing, mixed: &[f32], silence_frames: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{mix_rings, sample_to_byte, AudioRing};
+    use super::{analysis_hz, mix_rings, sample_to_byte, AudioRing};
+
+    #[test]
+    fn analysis_runs_only_for_whoever_is_looking() {
+        assert_eq!(analysis_hz(None, None), None);
+        assert_eq!(analysis_hz(Some(15), None), Some(15));
+        assert_eq!(analysis_hz(Some(15), Some(60)), Some(60), "easing off on the PC leaves the phone alone");
+        assert_eq!(analysis_hz(None, Some(20)), Some(20), "a hidden desktop does not raise it");
+        assert_eq!(analysis_hz(Some(15), Some(0)), Some(30), "a phone that has not said how fast");
+    }
 
     #[test]
     fn circular_ring_wraps_without_growing_and_keeps_channel_order() {
