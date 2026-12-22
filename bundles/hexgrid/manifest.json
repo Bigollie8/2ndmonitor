@@ -2,7 +2,9 @@
   "id": "hexgrid",
   "name": "Hex grid",
   "author": "official",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "api": 1,
-  "permissions": []
+  "permissions": [],
+  "hidpi": true,
+  "tags": ["flashing"]
 }
