@@ -169,16 +169,22 @@ var viz = Object.freeze({
 // Expose for user code (new Function scope sees globals only).
 window.viz = viz;
 
+// Never throws. e is whatever the bundle threw: reading it or making it a string
+// can throw again.
 function reportError(e) {
-  var now = Date.now();
-  if (now - lastErrorAt < 1000) return; // throttle per-frame error spam
-  lastErrorAt = now;
-  var line = null;
-  if (e && e.stack) {
-    var m = /<anonymous>:(\d+):/.exec(e.stack);
-    if (m) line = Math.max(1, parseInt(m[1], 10) - 2); // new Function wraps in 2 header lines
-  }
-  parent.postMessage({ type: 'error', message: String(e && e.message ? e.message : e), line: line }, '*');
+  try {
+    var now = Date.now();
+    if (now - lastErrorAt < 1000) return; // throttle per-frame error spam
+    lastErrorAt = now;
+    var line = null;
+    try {
+      var m = e && e.stack ? /<anonymous>:(\d+):/.exec(e.stack) : null;
+      if (m) line = Math.max(1, parseInt(m[1], 10) - 2); // new Function wraps in 2 header lines
+    } catch (_) { /* no line, then */ }
+    var message = 'threw a value that cannot be shown as text';
+    try { message = String(e && e.message ? e.message : e); } catch (_) { /* as it says */ }
+    parent.postMessage({ type: 'error', message: message, line: line }, '*');
+  } catch (_) { /* the bundle broke what this needs */ }
 }
 
 window.addEventListener('error', function (ev) { reportError(ev.error || ev.message); });
@@ -236,12 +242,18 @@ function paint() {
   pendingFrame = null;
   if (!msg) return;
   // A bundle that failed to load, or throws every time, answers all the same:
-  // the host must not wait for it. ran and threw tell the perf log so.
+  // the host must not wait for it. ran and threw tell the perf log so. Bundle
+  // code can replace any variable up here, even parent, while it draws; the
+  // answer to that frame still goes out, for all but code that never returns.
   var done = { type: 'drawn', seq: msg.seq, ms: 0, ran: 0, threw: 0 };
-  drawFrame(msg, done);
-  if (contextLost) done.lost = 1;
-  if (stats && typeof stats === 'object') addStats(done);
-  parent.postMessage(done, '*');
+  var host = parent;
+  try {
+    drawFrame(msg, done);
+  } finally {
+    if (contextLost) done.lost = 1;
+    try { if (stats && typeof stats === 'object') addStats(done); } catch (e) { /* addStats was replaced */ }
+    host.postMessage(done, '*');
+  }
 }
 // A bundle's getter may throw; the answer must still go out.
 function addStats(done) {
@@ -252,13 +264,15 @@ function addStats(done) {
     }
   } catch (e) { /* its loss */ }
 }
+// A bundle can put anything in place of the list.
+function handlerCount() { return Array.isArray(frameCbs) ? frameCbs.length : 0; }
 // Notes in done how long the bundle's own code took, how many handlers were
 // called and how many of those threw. Counted as they are called: a handler can
 // change the list.
 function drawFrame(msg, done) {
   applySize(msg.size, msg.dpr);
   perfHint = msg.perf || null;
-  if (!frameCbs.length) return;
+  if (!handlerCount()) return;
   // Lazily grab a 2D context unless user code already took webgl/webgl2.
   if (!ctx2d && !userGotContext) {
     try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
@@ -289,7 +303,7 @@ function drawFrame(msg, done) {
     reducedMotion: msg.reducedMotion === true,
   };
   var start = __now();
-  for (var i = 0; i < frameCbs.length; i++) {
+  for (var i = 0; i < handlerCount(); i++) {
     done.ran++;
     try { frameCbs[i](payload); } catch (e) { done.threw++; reportError(e); }
   }

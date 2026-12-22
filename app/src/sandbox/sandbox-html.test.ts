@@ -452,31 +452,64 @@ test('runtime: an answer says how many handlers ran and how many threw', () => {
   assert.deepEqual(frame(), { seq: 7, ran: 2, threw: 1 });
 });
 
-test('runtime: a handler that clears the handler list has still run', () => {
-  // The bundle and the runtime share one global scope, as in a real frame, so
-  // the list can be reached.
-  const answer = (code: string) => {
-    const posts: { type: string }[] = [];
-    const rafs: (() => void)[] = [];
-    let onMessage: (ev: unknown) => void = () => {};
-    const parent = { postMessage: (m: { type: string }) => { posts.push(JSON.parse(JSON.stringify(m))); } };
-    const frame: Record<string, unknown> = {
-      parent, performance: { now: () => 1 }, navigator: { userAgent: 'Chrome' },
-      document: { getElementById: () => ({ addEventListener() {}, getContext: () => null }) },
-      requestAnimationFrame: (cb: () => void) => rafs.push(cb), setTimeout: () => 0, setInterval: () => 1, clearInterval() {},
-      addEventListener: (name: string, cb: typeof onMessage) => { if (name === 'message') onMessage = cb; },
-    };
-    frame.window = frame;
-    runInNewContext(/<script>([\s\S]*)<\/script>/.exec(buildSandboxHtml())![1]!, frame);
-    onMessage({ source: parent, data: { type: 'init', code } });
-    onMessage({ source: parent, data: { type: 'frame', seq: 1, dt: 0.02 } });
-    for (const cb of rafs.splice(0)) cb();
-    return posts.find((p) => p.type === 'drawn');
+/** What one frame makes the runtime post. The bundle and the runtime share one
+ *  global scope, as in a real frame, so the runtime's variables can be reached. */
+function postsOf(code: string) {
+  const posts: { type: string; message?: string; line?: number | null }[] = [];
+  const rafs: (() => void)[] = [];
+  let onMessage: (ev: unknown) => void = () => {};
+  const parent = { postMessage: (m: { type: string }) => { posts.push(JSON.parse(JSON.stringify(m))); } };
+  const frame: Record<string, unknown> = {
+    parent, performance: { now: () => 1 }, navigator: { userAgent: 'Chrome' },
+    document: { getElementById: () => ({ addEventListener() {}, getContext: () => null }) },
+    requestAnimationFrame: (cb: () => void) => rafs.push(cb), setTimeout: () => 0, setInterval: () => 1, clearInterval() {},
+    addEventListener: (name: string, cb: typeof onMessage) => { if (name === 'message') onMessage = cb; },
   };
-  const drawn = (ran: number, threw: number) => ({ type: 'drawn', seq: 1, ms: 0, ran, threw });
+  frame.window = frame;
+  runInNewContext(/<script>([\s\S]*)<\/script>/.exec(buildSandboxHtml())![1]!, frame);
+  onMessage({ source: parent, data: { type: 'init', code } });
+  onMessage({ source: parent, data: { type: 'frame', seq: 1, dt: 0.02 } });
+  // As in a browser: what escapes the callback stops nothing else.
+  for (const cb of rafs.splice(0)) try { cb(); } catch { /* reported by the window */ }
+  return posts;
+}
+const answer = (code: string) => {
+  const all = postsOf(code).filter((p) => p.type === 'drawn');
+  assert.ok(all.length < 2, 'one answer to a frame');
+  return all[0];
+};
+const drawn = (ran: number, threw: number) => ({ type: 'drawn', seq: 1, ms: 0, ran, threw });
+
+test('runtime: a handler that clears the handler list has still run', () => {
   assert.deepEqual(answer('viz.on("frame", () => { frameCbs = []; throw 1; })'), drawn(1, 1));
   assert.deepEqual(answer('viz.on("frame", () => { frameCbs.length = 0; })'), drawn(1, 0));
   assert.deepEqual(answer('viz.on("frame", () => { frameCbs = []; }); viz.on("frame", () => { throw 1; })'), drawn(1, 0), 'the second never ran');
   assert.deepEqual(answer('viz.on("frame", () => { throw 1; }); viz.on("frame", () => { threw = 0; ran = 0; })'), drawn(2, 1), 'the counts are not globals');
   assert.deepEqual(answer(''), drawn(0, 0));
+});
+
+test('runtime: whatever a handler throws is counted, reported and answered', () => {
+  for (const [value, message] of [
+    ['Object.create(null)', /^\S/], ['{ toString() { throw 1; } }', /^\S/], ['Symbol("x")', /x/], ['null', /null/], ['undefined', /undefined/],
+    ['{ get message() { throw 1; } }', /^\S/], ['{ get stack() { throw 1; }, message: "still told" }', /^still told$/],
+    ['{ message: Object.create(null) }', /^\S/], ['{ stack: Object.create(null), message: "told" }', /^told$/],
+    ['new Proxy({}, { get() { throw 1; } })', /^\S/], ['new Error("plain")', /^plain$/],
+  ] as const) {
+    const posts = postsOf(`viz.on("frame", () => { throw (${value}); }); viz.on("frame", () => {})`);
+    assert.deepEqual(posts.find((p) => p.type === 'drawn'), drawn(2, 1), value);
+    assert.match(posts.find((p) => p.type === 'error')?.message ?? '', message, value);
+  }
+  assert.equal(postsOf('throw Object.create(null)').filter((p) => p.type === 'drawn').length, 1, 'while loading, too');
+});
+
+test('runtime: a frame is answered whatever its handler does to the runtime\'s variables', () => {
+  // Not a list: nothing more to run, and nothing thrown.
+  for (const list of ['null', 'undefined', '7', '{ length: 3 }', '"abc"', '() => {}']) {
+    assert.deepEqual(answer(`viz.on("frame", () => { frameCbs = ${list}; }); viz.on("frame", () => {})`), drawn(1, 0), list);
+    assert.deepEqual(answer(`viz.on("frame", () => { frameCbs = ${list}; throw 1; })`), drawn(1, 1), list);
+    assert.deepEqual(answer(`frameCbs = ${list}`), drawn(0, 0), `${list} while loading`);
+  }
+  for (const name of ['reportError', 'addStats', 'drawFrame', 'canvas', 'pendingFrame', 'perfHint', 'lastErrorAt', '__now', 'STAT_NAMES', 'parent', 'Array', 'Date', 'String', 'isFinite']) {
+    assert.deepEqual(answer(`viz.stats = {}; viz.on("frame", () => { ${name} = null; throw 1; })`), drawn(1, 1), name);
+  }
 });
