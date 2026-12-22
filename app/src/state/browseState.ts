@@ -19,6 +19,9 @@ export interface BrowseState {
   sort: SortMode;
   query: string;
   selectedKey: string | null;
+  /** What the detail view was opened from. A wide window keeps drawing it
+   *  beside the pane, so opening an item does not swap the page under you. */
+  origin: Exclude<BrowseView, 'detail'>;
   collectionSlug: string | null;
   author: string | null;
   /** Previous states, for `back`. Bounded — see MAX_STACK. */
@@ -35,6 +38,7 @@ export const INITIAL_BROWSE: BrowseState = {
   sort: 'relevance',
   query: '',
   selectedKey: null,
+  origin: 'discover',
   collectionSlug: null,
   author: null,
   stack: [],
@@ -73,7 +77,12 @@ export function browseReducer(state: BrowseState, action: BrowseAction): BrowseS
       return push(state, { view: 'grid', facets: action.facets, sort: action.sort });
 
     case 'open-detail':
-      return push(state, { view: 'detail', selectedKey: action.key });
+      // From one item to the next replaces it. Pushing would make Back step
+      // through everything the user glanced at before leaving the page.
+      if (state.view === 'detail') {
+        return state.selectedKey === action.key ? state : { ...state, selectedKey: action.key };
+      }
+      return push(state, { view: 'detail', selectedKey: action.key, origin: state.view });
 
     case 'open-collection':
       return push(state, { view: 'collection', collectionSlug: action.slug });
@@ -124,3 +133,12 @@ export function browseReducer(state: BrowseState, action: BrowseAction): BrowseS
       return state;
   }
 }
+
+/** The view under or beside the detail pane; the view itself otherwise. */
+export const bodyViewOf = (s: BrowseState): Exclude<BrowseView, 'detail'> =>
+  (s.view === 'detail' ? s.origin : s.view);
+
+/** How deep the body view sits in the history. Opening a detail does not
+ *  change it, because the body stays where it was. */
+export const bodyDepthOf = (s: BrowseState): number =>
+  (s.view === 'detail' ? s.stack.length - 1 : s.stack.length);

@@ -14,7 +14,7 @@ import { MarketCard } from './MarketCard';
  *  entire point of a collection, and re-sorting it would discard the only
  *  thing it contributes over a facet. */
 export function CollectionDetail({
-  collection, items, accent, accent2, spectrumRef, appVersion, glyphOf, cardMin,
+  collection, items, accent, accent2, spectrumRef, appVersion, glyphOf, openKey, cardMin,
   onInstallAll, onOpen,
 }: {
   collection: Collection | undefined;
@@ -25,6 +25,8 @@ export function CollectionDetail({
   spectrumRef?: MutableRefObject<SpectrumState>;
   appVersion: string;
   glyphOf: (item: CatalogItem) => string | null;
+  /** The item open in the detail pane, highlighted here. */
+  openKey?: string | null;
   cardMin: number;
   onInstallAll: () => void;
   onOpen: (item: CatalogItem) => void;
@@ -38,7 +40,7 @@ export function CollectionDetail({
   }
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
@@ -75,6 +77,7 @@ export function CollectionDetail({
             spectrumRef={spectrumRef}
             appVersion={appVersion}
             glyph={glyphOf(item)}
+            selected={openKey === item.key}
             onOpen={() => onOpen(item)}
           />
         ))}

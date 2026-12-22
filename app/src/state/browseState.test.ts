@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { browseReducer, INITIAL_BROWSE } from './browseState';
+import { bodyDepthOf, bodyViewOf, browseReducer, INITIAL_BROWSE } from './browseState';
 import { EMPTY_FACETS } from './catalogFilter';
 
 test('browseReducer: opening a shelf goes to the grid with that shelf\'s facets and sort', () => {
@@ -39,8 +39,25 @@ test('browseReducer: back at discover is a no-op the caller can detect', () => {
 
 test('browseReducer: the stack does not grow without bound', () => {
   let s = INITIAL_BROWSE;
-  for (let i = 0; i < 50; i++) s = browseReducer(s, { type: 'open-detail', key: `k${i}` });
+  for (let i = 0; i < 50; i++) s = browseReducer(s, { type: 'open-author', author: `a${i}` });
   assert.ok(s.stack.length <= 16, `stack grew to ${s.stack.length}`);
+});
+
+test('browseReducer: a detail remembers what it was opened from', () => {
+  const page = browseReducer(INITIAL_BROWSE, { type: 'open-collection', slug: 'calm' });
+  const detail = browseReducer(page, { type: 'open-detail', key: 'a' });
+  assert.equal(bodyViewOf(detail), 'collection');
+  assert.equal(detail.collectionSlug, 'calm');
+  assert.equal(bodyDepthOf(detail), bodyDepthOf(page), 'the body did not move');
+});
+
+test('browseReducer: moving between items replaces, so one Back leaves them all', () => {
+  let s = browseReducer(INITIAL_BROWSE, { type: 'open-detail', key: 'a' });
+  s = browseReducer(s, { type: 'open-detail', key: 'b' });
+  s = browseReducer(s, { type: 'open-detail', key: 'c' });
+  assert.equal(s.selectedKey, 'c');
+  assert.equal(bodyViewOf(s), 'discover');
+  assert.equal(browseReducer(s, { type: 'back' }).view, 'discover');
 });
 
 test('browseReducer: typing a query moves off discover into the grid', () => {

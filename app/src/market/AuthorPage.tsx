@@ -18,7 +18,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
  *  so most pages ship titled "oli***" until someone sets them by hand. That
  *  is a known limitation, not an oversight. */
 export function AuthorPage({
-  summary, accent, accent2, spectrumRef, appVersion, glyphOf, cardMin, onOpen,
+  summary, accent, accent2, spectrumRef, appVersion, glyphOf, openKey, cardMin, onOpen,
 }: {
   summary: AuthorSummary | undefined;
   accent: string;
@@ -26,6 +26,8 @@ export function AuthorPage({
   spectrumRef?: MutableRefObject<SpectrumState>;
   appVersion: string;
   glyphOf: (item: CatalogItem) => string | null;
+  /** The item open in the detail pane, highlighted here. */
+  openKey?: string | null;
   cardMin: number;
   onOpen: (item: CatalogItem) => void;
 }) {
@@ -40,7 +42,7 @@ export function AuthorPage({
   const items = sortItems(summary.items, 'installs');
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
       <div style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
         {summary.author}
       </div>
@@ -61,6 +63,7 @@ export function AuthorPage({
             spectrumRef={spectrumRef}
             appVersion={appVersion}
             glyph={glyphOf(item)}
+            selected={openKey === item.key}
             onOpen={() => onOpen(item)}
           />
         ))}

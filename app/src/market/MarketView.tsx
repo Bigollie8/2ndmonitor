@@ -1,5 +1,5 @@
 import {
-  useCallback, useEffect, useMemo, useReducer, useRef, useState, type MutableRefObject,
+  useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject,
 } from 'react';
 import type { CatalogItem, IndexBundle } from '../state/catalog';
 import type { SpectrumState } from '../state/tauri';
@@ -7,7 +7,7 @@ import { TILE_META } from '../state/tileMeta';
 import { withoutRemoval } from '../state/removedContent';
 import { applyOptimisticVote } from '../state/catalog';
 import { useCatalogData } from '../state/useCatalogData';
-import { browseReducer, INITIAL_BROWSE } from '../state/browseState';
+import { bodyDepthOf, bodyViewOf, browseReducer, INITIAL_BROWSE } from '../state/browseState';
 import { storeLayoutFor } from '../state/storeLayout';
 import { filterItems, EMPTY_FACETS, type Facets } from '../state/catalogFilter';
 import { sortItems, type SortMode } from '../state/catalogSort';
@@ -135,20 +135,29 @@ export function MarketView({
 
   // ── navigation ────────────────────────────────────────────────────────────
 
-  const [escapedAt, setEscapedAt] = useState(0);
+  // Back at the root closes the store: `browseReducer` signals "nothing left to
+  // pop" by returning the same reference. Decided here, from refs, rather than
+  // in an effect watching for "back changed nothing": that effect also re-ran
+  // whenever App re-rendered with a new `onClose`, and closed the store then.
+  const browseRef = useRef(browse);
+  browseRef.current = browse;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const goBack = useCallback(() => {
+    if (browseReducer(browseRef.current, { type: 'back' }) === browseRef.current) onCloseRef.current();
+    else dispatch({ type: 'back' });
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // A dialog on top owns the keyboard, Escape included (see Dialog.tsx).
       if (isDialogOpen()) return;
       if (e.key === 'Escape') {
         // Esc pops ONE level (detail -> grid -> discover) and only closes the
-        // store when there is nothing left to pop. `browseReducer` signals
-        // that by returning the SAME state reference for 'back' at the root.
+        // store when there is nothing left to pop.
         // Capture phase + stopPropagation so App's own Esc cascade does not
         // also fire and close something underneath.
         e.stopPropagation();
-        dispatch({ type: 'back' });
-        setEscapedAt((n) => n + 1);
+        goBack();
         return;
       }
       // '/' focuses search, unless the user is already typing into something —
@@ -160,22 +169,37 @@ export function MarketView({
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, []);
-
-  // A 'back' that changed nothing means the root — close the store. Comparing
-  // the reference is exactly the contract browseReducer documents; comparing
-  // `view === 'discover'` instead would wrongly close on a back from a grid
-  // reached directly.
-  const prevBrowse = useRef(browse);
-  useEffect(() => {
-    if (escapedAt > 0 && prevBrowse.current === browse) onClose();
-    prevBrowse.current = browse;
-  }, [browse, escapedAt, onClose]);
+  }, [goBack]);
 
   // Going somewhere else is when nothing is under the pointer, so that is when
   // a newer index waiting in the wings may take over.
   const { applyPending } = data;
-  useEffect(() => { applyPending(); }, [browse.view, applyPending]);
+  const bodyView = bodyViewOf(browse);
+  useEffect(() => { applyPending(); }, [bodyView, applyPending]);
+
+  // ── keeping your place ────────────────────────────────────────────────────
+
+  // Opening an item leaves the body mounted, so its scroll takes care of
+  // itself. Going from one body to another unmounts it, so each level of the
+  // history remembers how far down it was, and Back puts that back.
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const bodyDepth = bodyDepthOf(browse);
+  const scrollAt = useRef(new Map<number, number>());
+  const lastDepth = useRef(bodyDepth);
+  useLayoutEffect(() => {
+    const wentBack = bodyDepth < lastDepth.current;
+    lastDepth.current = bodyDepth;
+    const top = scrollAt.current.get(bodyDepth) ?? 0;
+    if (!wentBack) { scrollAt.current.delete(bodyDepth); return; }
+    const restore = () => {
+      const el = bodyRef.current?.querySelector<HTMLElement>('[data-market-scroll]');
+      if (el) el.scrollTop = top;
+    };
+    restore();
+    // The grid only knows its full height once it has measured itself.
+    const frame = requestAnimationFrame(restore);
+    return () => cancelAnimationFrame(frame);
+  }, [bodyDepth]);
 
   // ── derived lists ─────────────────────────────────────────────────────────
 
@@ -264,6 +288,14 @@ export function MarketView({
   // Reset the keyboard selection whenever the list underneath it changes —
   // an index into a list that no longer exists points at the wrong card.
   useEffect(() => { setSelectedIndex(-1); }, [gridItems]);
+
+  // The open item is the selection while it is open, and stays it afterwards,
+  // so closing the pane leaves you on the card you were looking at.
+  const openKey = browse.view === 'detail' ? browse.selectedKey : null;
+  const openIndex = openKey !== null && bodyView === 'grid'
+    ? gridItems.findIndex((i) => i.key === openKey)
+    : -1;
+  useEffect(() => { if (openIndex >= 0) setSelectedIndex(openIndex); }, [openIndex]);
 
   // ── mutations ─────────────────────────────────────────────────────────────
 
@@ -425,10 +457,32 @@ export function MarketView({
     return () => window.removeEventListener('keydown', onKey);
   }, [browse.view, gridItems, selectedIndex, columns]);
 
+  // With the pane open the arrow keys walk the list beside it.
+  useEffect(() => {
+    if (openKey === null || !layout.detailAsPane) return;
+    const list = bodyView === 'grid' ? gridItems
+      : bodyView === 'collection' ? collectionItems
+        : bodyView === 'discover' ? [...new Set(shelves.flatMap((s) => s.items))] : [];
+    const onKey = (e: KeyboardEvent) => {
+      if (isDialogOpen() || isEditableTarget(e.target)) return;
+      const step = bodyView === 'grid' ? columns : 0;
+      const by = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: step, ArrowUp: -step }[e.key];
+      const at = list.findIndex((i) => i.key === openKey);
+      if (!by || at < 0) return;
+      e.preventDefault();
+      const next = list[Math.min(list.length - 1, Math.max(0, at + by))];
+      dispatch({ type: 'open-detail', key: next.key });
+      bodyRef.current?.querySelector(`[data-card-key="${CSS.escape(next.key)}"]`)
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [openKey, layout.detailAsPane, bodyView, gridItems, collectionItems, shelves, columns]);
+
   // ── bodies ────────────────────────────────────────────────────────────────
 
   const cardProps = {
-    accent, accent2, spectrumRef, appVersion: data.appVersion, glyphOf,
+    accent, accent2, spectrumRef, appVersion: data.appVersion, glyphOf, openKey,
   };
 
   const noMatches = browse.query.trim() !== '' && gridItems.length === 0;
@@ -470,7 +524,7 @@ export function MarketView({
         <MarketGrid
           items={gridItems}
           cardMin={layout.cardMin}
-          selectedIndex={selectedIndex}
+          selectedIndex={openIndex >= 0 ? openIndex : selectedIndex}
           onColumns={setColumns}
           onOpen={(item) => dispatch({ type: 'open-detail', key: item.key })}
           {...cardProps}
@@ -480,7 +534,7 @@ export function MarketView({
   );
 
   const discoverBody = (
-    <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 18px' }}>
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 18px' }}>
       {data.status === 'loading' ? (
         <MarketSkeleton cardMin={layout.cardMin} />
       ) : shelves.length === 0 ? (
@@ -520,6 +574,8 @@ export function MarketView({
 
   const detailBody = selected ? (
     <MarketDetail
+      // A fresh page per item: a half-typed review must not follow you.
+      key={selected.key}
       item={selected}
       history={data.history.get(selected.key)}
       accent={accent}
@@ -548,23 +604,9 @@ export function MarketView({
     </div>
   );
 
-  // In `wide`, detail is a pane beside the grid and pushes it; everywhere
-  // else it takes the whole body, reached and left with Back.
-  const body = browse.view === 'detail'
-    ? (layout.detailAsPane
-      ? (
-        <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>{gridBody}</div>
-          <div style={{
-            width: layout.detailWidth, flexShrink: 0, display: 'flex', flexDirection: 'column',
-            borderLeft: '1px solid rgba(255,255,255,0.06)', minHeight: 0,
-          }}>{detailBody}</div>
-        </div>
-      )
-      : <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>{detailBody}</div>)
-    : browse.view === 'discover'
+  const body = bodyView === 'discover'
       ? discoverBody
-      : browse.view === 'collection'
+      : bodyView === 'collection'
         ? (
           <CollectionDetail
             collection={collection}
@@ -575,7 +617,7 @@ export function MarketView({
             {...cardProps}
           />
         )
-        : browse.view === 'author'
+        : bodyView === 'author'
           ? (
             // A handle means a real, server-backed creator page. Falling
             // back to AuthorPage keeps every bundle published before 0.9.0
@@ -613,11 +655,8 @@ export function MarketView({
         accent={accent}
         browse={browse}
         canGoBack={browse.stack.length > 0}
-        totalCount={browse.view === 'discover' ? data.items.length : gridItems.length}
-        onBack={() => {
-          const next = browseReducer(browse, { type: 'back' });
-          if (next === browse) onClose(); else dispatch({ type: 'back' });
-        }}
+        totalCount={bodyView === 'discover' ? data.items.length : gridItems.length}
+        onBack={goBack}
         onClose={onClose}
         onQuery={(q) => dispatch({ type: 'set-query', query: q })}
         onSort={(s: SortMode) => dispatch({ type: 'set-sort', sort: s })}
@@ -669,7 +708,31 @@ export function MarketView({
               onPick={(f) => dispatch({ type: 'set-facets', facets: f })}
             />
           )}
-          {body}
+          {/* The body keeps its place in the tree whether or not an item is
+              open, so its scroll and images survive. With no room for a pane
+              the item covers it; `visibility` rather than `display`, because
+              the grid measures itself. */}
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
+            <div
+              ref={bodyRef}
+              onScrollCapture={(e) => {
+                const el = e.target as HTMLElement;
+                if (el.dataset.marketScroll !== undefined) scrollAt.current.set(bodyDepth, el.scrollTop);
+              }}
+              style={{
+                display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0,
+                visibility: browse.view === 'detail' && !layout.detailAsPane ? 'hidden' : undefined,
+              }}
+            >{body}</div>
+            {browse.view === 'detail' && (
+              <div style={layout.detailAsPane ? {
+                width: layout.detailWidth, flexShrink: 0, display: 'flex', flexDirection: 'column',
+                borderLeft: '1px solid rgba(255,255,255,0.06)', minHeight: 0,
+              } : {
+                position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+              }}>{detailBody}</div>
+            )}
+          </div>
         </div>
       </div>
 
