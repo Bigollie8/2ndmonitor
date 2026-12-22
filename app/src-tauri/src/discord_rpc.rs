@@ -18,7 +18,7 @@
 //! As the app *owner*, the user can grant these to their own Discord
 //! application without Discord-staff approval.
 
-use crate::discord::{self, ApiError};
+use crate::discord::{self, ApiError, TokenOutcome};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -48,7 +48,7 @@ use windows::Win32::Storage::FileSystem::{
 #[cfg(windows)]
 use windows::Win32::System::Threading::CreateEventW;
 #[cfg(windows)]
-use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 /// Per-platform Discord IPC transport. Windows: `PipeIo`, a named-pipe wrapper
 /// using overlapped I/O (see the comment above `PipeIo` for why). macOS/Linux:
@@ -153,16 +153,42 @@ fn emit_state<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit("discord_rpc:state", &s);
 }
 
+/// Drop the live session because the user signed out. The caller bumps
+/// `discord::generation()` first; `run_session` checks it under the same
+/// WRITE_PIPE lock before publishing a pipe, so a session that is still
+/// starting up is stopped too.
+pub fn end_session<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(pipe) = WRITE_PIPE.lock().take() {
+        pipe.shutdown();
+    }
+    *STATE.lock() = RpcState::default();
+    emit_state(app);
+}
+
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     thread::spawn(move || {
         let mut failures = 0u32;
         let mut scopes = ScopeCache::default();
         loop {
+            if !discord::restored() {
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            let started = discord::generation();
             // Nothing to do until the user has connected via REST.
             let (delay, quiet) = match discord::current_client_id().filter(|_| discord::has_access_token()) {
                 None => (RECONNECT_DELAY, Duration::ZERO),
                 Some(client_id) => {
-                    let result = attempt(&app, &client_id, &mut scopes);
+                    let result = attempt(&app, &client_id, &mut scopes, started);
+                    if discord::generation() != started {
+                        // Signed out (or into another account) while this ran. A
+                        // message already being handled may have landed after
+                        // end_session's reset.
+                        *STATE.lock() = RpcState::default();
+                        emit_state(&app);
+                        failures = 0;
+                        continue;
+                    }
                     let was_connected = STATE.lock().connected;
                     if was_connected {
                         failures = 0;
@@ -232,16 +258,30 @@ impl ScopeCache {
 /// One connection attempt, running until the session ends. The pipe comes
 /// first: without it there is no Discord to talk to and no reason to go to the
 /// network.
-fn attempt<R: Runtime>(app: &AppHandle<R>, client_id: &str, scopes: &mut ScopeCache) -> Result<(), ApiError> {
+fn attempt<R: Runtime>(
+    app: &AppHandle<R>,
+    client_id: &str,
+    scopes: &mut ScopeCache,
+    started: u64,
+) -> Result<(), ApiError> {
     let pipe = open_pipe()?;
     // Refreshes an expired token. The REST worker polls too rarely to keep it
     // fresh for us.
-    let Some(token) = discord::ensure_token(app) else {
-        return Err("could not refresh the Discord sign-in".to_string().into());
+    let token = match discord::ensure_token(app, started) {
+        TokenOutcome::Ready(token) => token,
+        TokenOutcome::Transient => return Err("could not refresh the Discord sign-in".to_string().into()),
+        // The tile has been told; there is nothing to connect with.
+        TokenOutcome::Revoked | TokenOutcome::SignedOut => return Ok(()),
     };
-    check_scopes(&scopes.get(&token, fetch_granted_scopes)?)?;
-    let result = run_session(app, client_id, &token, pipe, scopes);
-    // Also covers a failed handshake, which would otherwise hold a dead pipe
+    let granted = scopes.get(&token, fetch_granted_scopes).inspect_err(|e| {
+        if e.rejected {
+            discord::token_rejected(&token);
+        }
+    })?;
+    check_scopes(&granted)?;
+    let result = run_session(app, client_id, &token, pipe, scopes, started);
+    // Always clear the handle when the session ends, so commands can't write
+    // to a half-dead pipe. Also covers a failed handshake, which would otherwise hold a dead pipe
     // open through the backoff.
     *WRITE_PIPE.lock() = None;
     result.map_err(ApiError::from)
@@ -274,9 +314,16 @@ fn run_session<R: Runtime>(
     token: &str,
     pipe: Transport,
     scopes: &mut ScopeCache,
+    started: u64,
 ) -> Result<(), String> {
     let writer = pipe.clone();
-    *WRITE_PIPE.lock() = Some(pipe.clone());
+    {
+        let mut slot = WRITE_PIPE.lock();
+        if discord::generation() != started {
+            return Ok(());
+        }
+        *slot = Some(pipe.clone());
+    }
     let read_pipe = pipe;
     eprintln!("discord_rpc: pipe open, sending handshake");
 
@@ -375,8 +422,11 @@ fn run_session<R: Runtime>(
 
     // ── Read loop ───────────────────────────────────────────────────────────
     let mut current_voice_channel: Option<String> = None;
-    let result: Result<(), String> = (|| loop {
+    loop {
         let (opcode, body) = recv_frame(&read_pipe)?;
+        if discord::generation() != started {
+            return Ok(());
+        }
         if opcode == 2 {
             return Err("Discord closed the IPC connection".into());
         }
@@ -401,11 +451,7 @@ fn run_session<R: Runtime>(
             eprintln!("discord_rpc <- cmd={cmd_dbg} evt={evt_dbg} body={preview}");
         }
         handle_message(app, &writer, &msg, &mut current_voice_channel)?;
-    })();
-    // Always clear the static handle when the session ends so commands can't
-    // try to write to a half-dead pipe.
-    *WRITE_PIPE.lock() = None;
-    result
+    }
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -831,6 +877,8 @@ pub struct PipeIo {
     handle: Arc<PipeHandle>,
     /// Serializes concurrent WriteFile calls so frames don't interleave.
     write_lock: Arc<Mutex<()>>,
+    /// Set by `shutdown`. See `read_exact` for how it pairs with CancelIoEx.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -852,7 +900,16 @@ impl PipeIo {
         Ok(Self {
             handle: Arc::new(PipeHandle(handle)),
             write_lock: Arc::new(Mutex::new(())),
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
+    }
+
+    /// End the session from another thread: wakes a blocked read and refuses
+    /// later ones. The pipe itself closes when the last clone is dropped,
+    /// which is also what makes Discord clear our activity.
+    fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        unsafe { let _ = CancelIoEx(self.raw(), None); }
     }
 
     fn raw(&self) -> HANDLE {
@@ -883,6 +940,12 @@ impl PipeIo {
             if let Err(e) = result {
                 if e.code() != ERROR_IO_PENDING.to_hresult() {
                     return Err(format!("ReadFile: {e}"));
+                }
+                // CancelIoEx only reaches a read that is already pending, so
+                // the flag is checked after the read is issued: whichever
+                // side is later, one of the two cancels lands.
+                if self.closed.load(Ordering::SeqCst) {
+                    unsafe { let _ = CancelIoEx(self.raw(), Some(&overlapped as *const OVERLAPPED)); }
                 }
                 let mut transferred: u32 = 0;
                 unsafe {
@@ -1009,6 +1072,11 @@ impl SocketIo {
     fn read_exact(&self, buf: &mut [u8]) -> Result<(), String> {
         use std::io::Read;
         self.read.lock().read_exact(buf).map_err(|e| format!("read: {e}"))
+    }
+
+    /// Shuts the socket itself, so the reader wakes without giving up its lock.
+    fn shutdown(&self) {
+        let _ = self.write.lock().shutdown(std::net::Shutdown::Both);
     }
 
     fn write_all(&self, data: &[u8]) -> Result<(), String> {

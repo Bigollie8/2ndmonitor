@@ -207,7 +207,9 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("discord_cancel_connect", ACCOUNTS),
     ("discord_disconnect", ACCOUNTS),
     ("spotify_connect", ACCOUNTS),
+    ("spotify_cancel_connect", ACCOUNTS),
     ("spotify_disconnect", ACCOUNTS),
+    ("set_lyrics_policy", "Lyrics lookup is switched on or off on the PC"),
     ("marketplace_login", ACCOUNTS),
     ("marketplace_logout", ACCOUNTS),
     ("marketplace_register", ACCOUNTS),
@@ -237,6 +239,7 @@ pub fn route(cmd: &str, grants: Grants) -> Route {
         "tweaks_save" => return Route::TweaksSave,
         "set_mixer_active" => return Route::Demand(Flag::Mixer),
         "set_claude_active" => return Route::Demand(Flag::Claude),
+        "set_lyrics_active" => return Route::Demand(Flag::Lyrics),
         "set_content_editing" => return Route::Demand(Flag::ContentEditing),
         "set_waveform_enabled" => return Route::Demand(Flag::Waveform),
         "set_stereo_waveform_enabled" => return Route::Demand(Flag::StereoWaveform),
@@ -349,7 +352,7 @@ mod tests {
         for c in [
             "secret_get", "secret_set", "secret_delete", "marketplace_login", "spotify_disconnect",
             "marketplace_moderate", "marketplace_create_invite",
-            "position_tile", "close_tile", "set_glass", "set_close_to_tray",
+            "position_tile", "close_tile", "set_glass", "set_close_to_tray", "set_lyrics_policy",
             "tweaks_export", "tweaks_import", "tweaks_backup_create", "tweaks_backups_list",
             "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "log_frontend_error",
             "ha_states", "ha_entities", "ha_call_service", "phone_revoke", "phone_relay_reply", "phone_set_grants",
@@ -372,6 +375,7 @@ mod tests {
     #[test]
     fn demand_flags_are_merged_not_relayed() {
         assert_eq!(route("set_mixer_active", NONE), Route::Demand(Flag::Mixer));
+        assert_eq!(route("set_lyrics_active", NONE), Route::Demand(Flag::Lyrics));
         assert_eq!(route("set_audio_emit_hz", NONE), Route::Demand(Flag::EmitHz));
     }
 

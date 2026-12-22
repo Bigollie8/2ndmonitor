@@ -33,6 +33,7 @@ mod news;
 mod crash_log;
 mod mixer;
 mod nowplaying;
+mod oauth;
 mod phone;
 mod marketplace;
 mod presets;
@@ -40,6 +41,7 @@ mod presets_cloud;
 mod sandbox;
 mod secrets;
 mod seed;
+mod session_store;
 mod tiles;
 mod visualizers;
 mod spotify;
@@ -173,6 +175,7 @@ pub fn run() {
             home_assistant::ha_call_service,
             spotify::spotify_status,
             spotify::spotify_connect,
+            spotify::spotify_cancel_connect,
             spotify::spotify_disconnect,
             spotify::spotify_get_client_id,
             spotify::spotify_set_volume,
@@ -277,6 +280,8 @@ pub fn run() {
             mixer::mixer_refresh,
             mixer::set_mixer_active,
             claude::set_claude_active,
+            lyrics::set_lyrics_active,
+            lyrics::set_lyrics_policy,
             background::set_content_editing,
             secrets::secret_get,
             secrets::secret_set,

@@ -36,6 +36,12 @@ export function migrateImport(raw: Raw, migrate?: Migrate): Raw {
   const copy = structuredClone(raw);
   const out = { ...(migrate ? migrate(copy) : copy) };
   if (!('todos' in raw)) delete out.todos;
+  // migratePresence starts everyone from off and unasked; a file that says
+  // nothing about Discord must not undo the answer already given.
+  if (!('discordRichPresence' in raw)) {
+    delete out.discordRichPresence;
+    delete out.discordPresenceAsked;
+  }
   if (carriesProfiles(raw)) {
     const profiles = out.profiles as { id?: unknown }[] | undefined;
     if (Array.isArray(profiles) && !profiles.some((p) => p?.id === out.activeProfileId)) {

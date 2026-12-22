@@ -16,7 +16,7 @@
 //! `secret_get`/`secret_set`/`secret_delete` are `#[tauri::command]`s
 //! reachable from the main webview (see permissions/app-commands.toml) — that
 //! is deliberate, it's how the credential-connect panels in Settings work for
-//! github_pat/ha_token/Spotify creds/per-bundle secrets. But a generic
+//! github_pat/ha_token/per-bundle secrets. But a generic
 //! "any key, any value" surface is wrong for a value the frontend has NO
 //! legitimate reason to read or write at all. `marketplace_session`
 //! (marketplace.rs) is the first such key: before `RESERVED_KEYS` existed,
@@ -57,7 +57,7 @@ static STORE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// write, or delete through the generic secret commands — see the module doc
 /// above. Add a key here, not a case in the commands below, so
 /// `is_reserved`'s own test and the source-pin test both cover it uniformly.
-const RESERVED_KEYS: &[&str] = &["marketplace_session"];
+const RESERVED_KEYS: &[&str] = &["marketplace_session", "spotify_session", "discord_session"];
 
 /// Same rule for a family of keys: each paired phone's bridge key is stored
 /// as `phone-device:<id>` (phone/devices.rs), and only Rust ever needs it.
@@ -126,6 +126,13 @@ pub fn secret_get_inner<R: Runtime>(app: &AppHandle<R>, key: &str) -> Option<Str
     let cipher = STANDARD.decode(b64).ok()?;
     let plain = dpapi::unprotect(key, &cipher).ok()?;
     String::from_utf8(plain).ok()
+}
+
+/// Whether a value is stored under `key` at all, readable or not. Lets a caller
+/// tell "never signed in" from "signed in on another PC".
+pub fn secret_exists_inner<R: Runtime>(app: &AppHandle<R>, key: &str) -> bool {
+    let _guard = STORE_LOCK.lock();
+    load_map(app).is_ok_and(|map| map.contains_key(key))
 }
 
 pub fn secret_set_inner<R: Runtime>(app: &AppHandle<R>, key: &str, value: &str) -> Result<(), String> {
@@ -331,8 +338,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn is_reserved_blocks_the_marketplace_session_key_and_nothing_else() {
+    fn is_reserved_blocks_the_session_keys_and_nothing_else() {
         assert!(is_reserved("marketplace_session"));
+        assert!(is_reserved(crate::session_store::SPOTIFY.key));
+        assert!(is_reserved(crate::session_store::DISCORD.key));
         assert!(!is_reserved("github_pat"));
         assert!(!is_reserved("ha_token"));
         assert!(!is_reserved("bundle.some-id.api_key"));

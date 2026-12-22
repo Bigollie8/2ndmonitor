@@ -68,7 +68,7 @@ export const TILE_META: Record<BuiltinTileType, TileMeta> = {
   pollen: { icon: '❋', label: 'Pollen & smoke', description: 'Pollen counts (grass, ragweed, …) + wildfire PM2.5', multiInstance: false, category: 'weather' },
   solarFlare: { icon: '✹', label: 'Sun · X-ray', description: 'NOAA flare class + live SDO sun image', multiInstance: false, category: 'weather' },
   lightning: { icon: '↯', label: 'Lightning · live', description: 'Real-time strikes within 800 km via Blitzortung', multiInstance: false, category: 'weather' },
-  aircraft: { icon: '✈', label: 'Aircraft overhead', description: 'Live planes within 80 km via OpenSky Network', multiInstance: false, category: 'weather' },
+  aircraft: { icon: '✈', label: 'Aircraft overhead', description: 'Live planes within 80 km via adsb.lol and OpenSky', multiInstance: false, category: 'weather' },
   activeWindow: { icon: '▢', label: 'Active windows', description: 'Time spent per app today', multiInstance: false, category: 'system' },
   docker: { icon: '◫', label: 'Docker', description: 'Local container list + running state', multiInstance: false, category: 'system' },
   energy: { icon: '⌁', label: 'Energy', description: 'Solar production + grid consumption from HA', multiInstance: false, category: 'system', needsKey: true },

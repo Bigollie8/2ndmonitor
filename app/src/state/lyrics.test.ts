@@ -32,12 +32,14 @@ test('a video session key never matches a cached song key', () => {
 
 test('the view never shows one song\'s lyrics for another', () => {
   const held: LyricsState = {
-    trackKey: 'A|Old|LP', status: 'found', syncedLines: parseLrc('[00:01.00]old words'), plainLines: [], instrumental: false,
+    trackKey: 'A|Old|LP', status: 'found', syncedLines: parseLrc('[00:01.00]old words'), plainLines: [], instrumental: false, skipped: null,
   };
   assert.equal(lyricsViewState(held, 'A|Old|LP'), 'found');
   assert.equal(lyricsViewState(held, 'A|New|LP'), 'loading');
   assert.equal(lyricsViewState(held, null), 'idle');
   assert.equal(lyricsViewState({ ...held, status: 'unavailable' }, 'A|Old|LP'), 'unavailable');
+  // A track that was deliberately not looked up must not look like loading.
+  assert.equal(lyricsViewState({ ...held, trackKey: null, status: 'idle', skipped: 'source' }, 'A|New|LP'), 'skipped');
 });
 
 // Sanity coverage for the pure helpers this module already exposed.

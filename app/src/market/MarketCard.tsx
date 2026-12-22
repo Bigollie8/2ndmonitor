@@ -43,7 +43,7 @@ export function MarketCard({
 }) {
   const [hovered, setHovered] = useState(false);
   const tags = catalogCardTags(item);
-  const badges = permissionBadges(item.permissions);
+  const badges = permissionBadges(item.permissions, item.trust);
   const compatible = isCompatible(item.minAppVersion, appVersion);
   const glyph = glyphFor(item, tileGlyph);
 

@@ -195,7 +195,7 @@ export function MarketDetail({
       )}
 
       <Section title="Permissions">
-        <PermissionList permissions={item.permissions} accent={accent} />
+        <PermissionList item={item} accent={accent} />
       </Section>
 
       <Section title="Versions">

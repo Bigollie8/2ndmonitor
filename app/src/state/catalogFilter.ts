@@ -51,7 +51,7 @@ export function filterItems(
     if (facets.updates === true && !i.updateAvailable) return false;
     if (facets.needsSetup === true && !(i.installed && i.needsSetup)) return false;
     if (facets.hasPreview === true && !i.hasPreview) return false;
-    if (facets.noPermissions === true && i.permissions.length > 0) return false;
+    if (facets.noPermissions === true && (i.trust !== 'declared' || i.permissions.length > 0)) return false;
     if (facets.incompatible === true && isCompatible(i.minAppVersion, appVersion)) return false;
     return true;
   });

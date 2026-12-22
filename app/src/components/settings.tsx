@@ -26,6 +26,7 @@ import {
 } from '../state/marketplaceConfig';
 import { PresetCloudSync } from './PresetCloudSync';
 import { PhonePanel } from './PhonePanel';
+import { NetworkServicesList } from './NetworkServicesList';
 import { isPhone } from '../phone/env';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -78,6 +79,10 @@ export interface SettingsValues {
   closeToTray: boolean;
   /** Discord Rich Presence toggle (0.9.13). */
   discordRichPresence: boolean;
+  discordPresenceAsked: boolean;
+  discordPresenceAllSources: boolean;
+  lyricsOnline: boolean;
+  lyricsAllSources: boolean;
   /** Liquid glass — translucent surfaces + acrylic. See state/theme.ts. */
   glassEnabled: boolean;
   /** 0–100; 0 = clear glass, 100 = most opaque frosted. */
@@ -304,7 +309,7 @@ export function SettingsWindow({
         },
         {
           id: 'viz-lyrics', label: 'Lyrics overlay',
-          hint: 'Show synced lyrics over the visualizer',
+          hint: 'Show synced lyrics over the visualizer. Settings → Privacy decides which songs are looked up',
           control: <Toggle checked={v.lyricsOverlayEnabled} onChange={(c) => set('lyricsOverlayEnabled', c)} accent={accent} />,
         },
       ],
@@ -596,9 +601,14 @@ export function SettingsWindow({
         },
         {
           id: 'system-rich-presence', label: 'Discord Rich Presence',
-          hint: 'Show 2ndMonitor — and what you\'re listening to — on your Discord profile. Needs the Discord connection; off = nothing is published',
-          control: <Toggle checked={v.discordRichPresence} onChange={(c) => set('discordRichPresence', c)} accent={accent} />,
+          hint: 'Show 2ndMonitor, and the song playing in your music app, on your Discord profile where other people can see it. Needs the Discord connection; off = nothing is published',
+          control: <Toggle checked={v.discordRichPresence} onChange={(c) => { set('discordRichPresence', c); set('discordPresenceAsked', true); }} accent={accent} />,
         },
+        ...(v.discordRichPresence ? [{
+          id: 'system-rich-presence-all', label: 'Rich Presence: browsers and other apps',
+          hint: 'Also show titles from browsers, video players and apps we don’t recognise. This includes any video you watch in a browser tab',
+          control: <Toggle checked={v.discordPresenceAllSources} onChange={(c) => set('discordPresenceAllSources', c)} accent={accent} />,
+        }] : []),
         {
           id: 'system-bookmarks', label: 'Streaming bookmarks', stacked: true,
           hint: 'Launchpad shortcuts for the streaming browser on the visualizer tile',
@@ -612,6 +622,26 @@ export function SettingsWindow({
               accent={accent}
             />
           ),
+        },
+      ],
+    },
+    {
+      id: 'privacy', icon: '◈', title: 'Privacy',
+      rows: [
+        {
+          id: 'privacy-lyrics', label: 'Look up lyrics online',
+          hint: 'Sends the song title, artist, album and length to lrclib.net while lyrics are on screen. Off = nothing is sent',
+          control: <Toggle checked={v.lyricsOnline} onChange={(c) => set('lyricsOnline', c)} accent={accent} />,
+        },
+        ...(v.lyricsOnline ? [{
+          id: 'privacy-lyrics-all', label: 'Lyrics: browsers and other apps',
+          hint: 'Also look up what browsers, video players and apps we don’t recognise are playing. This sends the title of any video you watch in a browser tab',
+          control: <Toggle checked={v.lyricsAllSources} onChange={(c) => set('lyricsAllSources', c)} accent={accent} />,
+        }] : []),
+        {
+          id: 'privacy-services', label: 'Online services', stacked: true,
+          hint: 'Everything this app can contact, what it sends, and how to stop it',
+          control: <NetworkServicesList />,
         },
       ],
     },
@@ -818,6 +848,7 @@ const PC_ONLY_ROWS = new Set([
   'appearance-fullscreen', 'account-spotify', 'account-discord', 'account-homeassistant',
   'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
+  'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
   'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 

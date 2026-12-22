@@ -4,6 +4,7 @@ import type { Profile } from '../types';
 import { mergeTweaks } from './useTweaks';
 import { migrateImport, planImport, storedProblem } from './settingsImport';
 import { buildProfileExport, buildSetupExport } from './profileIO';
+import { migratePresence } from './richPresence';
 import { seedStarterProfiles } from './starterProfiles';
 
 const tile = (instanceId: string) => ({ instanceId, type: 'viz' as const, rect: { x: 0, y: 0, w: 0.5, h: 0.5 } });
@@ -115,6 +116,13 @@ test('unknown keys and values of the wrong shape are left out', () => {
   for (const junk of [{ nonsense: 1 }, {}, [], 'x', null]) {
     assert.equal(planImport(junk, current(), seeding).kind, 'error');
   }
+});
+
+test('a file that says nothing about Discord keeps the answer already given', () => {
+  const migrate = (loaded: Record<string, unknown>) => { migratePresence(loaded); return loaded; };
+  assert.deepEqual(migrateImport({ clockFormat: '24h' }, migrate), { clockFormat: '24h' });
+  // An old export says 'on' without having asked: start from off and ask.
+  assert.deepEqual(migrateImport({ discordRichPresence: true }, migrate), { discordRichPresence: false, discordPresenceAsked: false });
 });
 
 test('migrateImport does not mutate the payload', () => {

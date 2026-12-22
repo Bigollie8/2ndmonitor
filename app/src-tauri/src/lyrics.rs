@@ -1,14 +1,24 @@
 //! Time-synced lyrics via LRCLIB (free, no auth, no API key).
 //!
-//! Driven by track-change signals from `nowplaying.rs` over a `mpsc::channel`.
+//! `nowplaying.rs` reports the current track over a channel, but a title only
+//! leaves this PC when all of these hold (see `decide`):
+//!   - something that shows lyrics is on screen, here or on a paired phone
+//!   - "Look up lyrics online" is on
+//!   - the title comes from a music app, or the user opted in to other sources
+//!   - that app has been seen playing since launch
+//! The media session covers every app, so without these a private video's title
+//! would be sent to a third party.
+//!
 //! Every step of a lookup is emitted as `lyrics:update` with the track it is
 //! for and a status, so the UI can tell "still looking", "there are none" and
-//! "the service didn't answer" apart. `lyrics:clear` means nothing is playing.
-//! A small LRU cache makes seek-back instant.
+//! "the service didn't answer" apart. `lyrics:clear` means there is nothing to
+//! show, with the reason when it is one the user can change. A small LRU cache
+//! makes seek-back, and re-opening the lyrics view, instant.
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -59,12 +69,13 @@ impl LyricsPayload {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TrackInfo {
     pub title: String,
     pub artist: String,
     pub album: String,
     pub duration_secs: f64,
+    pub source_app_id: String,
 }
 
 #[derive(Deserialize, Debug, Clone, Default)]
@@ -75,22 +86,39 @@ struct LrcResp {
     #[serde(default)] duration: Option<f64>,
 }
 
+/// "Keep looking lyrics up", from the desktop webview.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Any connected phone showing lyrics (phone/demand.rs).
+static PHONE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The two switches in Settings → Privacy. Off until the webview has loaded
+/// the user's settings, so nothing is sent before we know them.
+static ONLINE: AtomicBool = AtomicBool::new(false);
+static ALL_SOURCES: AtomicBool = AtomicBool::new(false);
+
 enum Msg {
-    Track(TrackInfo),
+    /// What is playing now; `None` when nothing is, or nothing we may name.
+    Track(Option<TrackInfo>),
+    /// Demand or a switch changed: decide again and tell the listeners.
+    Recheck,
+    /// Look again now if the last lookup got no answer.
     Retry,
 }
 
-/// Channel into the worker. Set once at boot.
+/// Set once at boot.
 static SENDER: Mutex<Option<Sender<Msg>>> = Mutex::new(None);
 /// What was last emitted. Events have no replay, and a webview that attached
 /// late would otherwise wait forever for a lookup that already finished.
 static CURRENT: Mutex<Option<LyricsPayload>> = Mutex::new(None);
 
-/// The playing track changed. An empty title means nothing is playing.
-pub fn track_changed(track: TrackInfo) {
+fn send(msg: Msg) {
     if let Some(tx) = SENDER.lock().as_ref() {
-        let _ = tx.send(Msg::Track(track));
+        let _ = tx.send(msg);
     }
+}
+
+/// Called by nowplaying.rs when the current track changes.
+pub fn set_track(track: Option<TrackInfo>) {
+    send(Msg::Track(track));
 }
 
 #[tauri::command]
@@ -98,12 +126,89 @@ pub fn lyrics_current() -> Option<LyricsPayload> {
     CURRENT.lock().clone()
 }
 
-/// Retry button: look again now if the last lookup got no answer.
+/// The Retry button.
 #[tauri::command]
 pub fn lyrics_retry() {
-    if let Some(tx) = SENDER.lock().as_ref() {
-        let _ = tx.send(Msg::Retry);
+    send(Msg::Retry);
+}
+
+/// Something that shows lyrics appeared or disappeared in the desktop window.
+#[tauri::command]
+pub fn set_lyrics_active(active: bool) {
+    ACTIVE.store(active, Ordering::Relaxed);
+    send(Msg::Recheck);
+}
+
+#[tauri::command]
+pub fn set_lyrics_policy(online: bool, all_sources: bool) {
+    ONLINE.store(online, Ordering::Relaxed);
+    ALL_SOURCES.store(all_sources, Ordering::Relaxed);
+    send(Msg::Recheck);
+}
+
+/// Runs for every phone demand change, so only a real change rechecks.
+pub fn set_phone_active(active: bool) {
+    if PHONE_ACTIVE.swap(active, Ordering::Relaxed) != active {
+        send(Msg::Recheck);
     }
+}
+
+/// A phone that has just opened its lyrics view missed the last event.
+pub fn resend() {
+    send(Msg::Recheck);
+}
+
+/// Apps that only play music, matched like mediaSource.ts does. Keep in step
+/// with MUSIC_KINDS there.
+const MUSIC_APPS: &[&str] = &[
+    "spotify", "applemusic", "apple music", "apple.music", "youtubemusic",
+    "youtube-music", "tidal", "amazonmusic", "amazon music", "foobar",
+];
+
+fn is_music_source(source_app_id: &str) -> bool {
+    let id = source_app_id.to_ascii_lowercase();
+    MUSIC_APPS.iter().any(|m| id.contains(m))
+}
+
+/// Windows reports a session left paused since yesterday as the current one.
+/// The UI hides those; this keeps their titles from being sent as well. Asked
+/// once per poll; true once `source` has been seen playing.
+#[derive(Default)]
+pub struct PlayedGate {
+    source: String,
+    played: bool,
+}
+
+impl PlayedGate {
+    pub fn observe(&mut self, source: &str, playing: bool) -> bool {
+        if self.source != source {
+            self.source = source.to_string();
+            self.played = false;
+        }
+        self.played |= playing;
+        self.played
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Decision {
+    LookUp,
+    /// Show nothing. The reason, if any, is for the lyrics view to explain.
+    Clear(Option<&'static str>),
+}
+
+fn decide(track: Option<&TrackInfo>, active: bool, online: bool, all_sources: bool) -> Decision {
+    let Some(t) = track.filter(|t| !t.title.is_empty()) else { return Decision::Clear(None) };
+    if !online {
+        return Decision::Clear(Some("off"));
+    }
+    if !all_sources && !is_music_source(&t.source_app_id) {
+        return Decision::Clear(Some("source"));
+    }
+    if !active {
+        return Decision::Clear(None);
+    }
+    Decision::LookUp
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
@@ -116,13 +221,15 @@ fn track_key(t: &TrackInfo) -> String {
     format!("{}|{}|{}", t.artist.trim(), t.title.trim(), t.album.trim())
 }
 
-fn publish<R: Runtime>(app: &AppHandle<R>, payload: Option<LyricsPayload>) {
+fn publish<R: Runtime>(app: &AppHandle<R>, payload: LyricsPayload) {
     // Store first: a webview that asks between the two gets the newer one.
-    *CURRENT.lock() = payload.clone();
-    let _ = match &payload {
-        Some(p) => app.emit("lyrics:update", p),
-        None => app.emit("lyrics:clear", ()),
-    };
+    *CURRENT.lock() = Some(payload.clone());
+    let _ = app.emit("lyrics:update", payload);
+}
+
+fn publish_clear<R: Runtime>(app: &AppHandle<R>, reason: Option<&'static str>) {
+    *CURRENT.lock() = None;
+    let _ = app.emit("lyrics:clear", reason);
 }
 
 fn retry_delay(failures: u32) -> Duration {
@@ -140,11 +247,14 @@ fn next_msg(rx: &Receiver<Msg>, retry_at: Option<Instant>) -> Option<Msg> {
             Err(RecvTimeoutError::Disconnected) => return None,
         },
     };
-    // Only the latest track matters: fast skipping shouldn't waste fetches.
+    // Only the latest track matters: fast skipping shouldn't waste fetches. A
+    // new track decides afresh anyway, so it stands in for a Recheck too.
     while let Ok(next) = rx.try_recv() {
-        if matches!(next, Msg::Track(_)) {
-            msg = next;
-        }
+        msg = match (msg, next) {
+            (_, Msg::Track(t)) | (Msg::Track(t), _) => Msg::Track(t),
+            (Msg::Recheck, _) | (_, Msg::Recheck) => Msg::Recheck,
+            (Msg::Retry, Msg::Retry) => Msg::Retry,
+        };
     }
     Some(msg)
 }
@@ -180,49 +290,69 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
 
     while let Some(msg) = next_msg(&rx, playing.as_ref().and_then(|p| p.retry_at)) {
         match msg {
-            Msg::Track(track) if track.title.is_empty() => {
-                playing = None;
-                publish(&app, None);
+            Msg::Track(track) => match track.filter(|t| !t.title.is_empty()) {
+                None => playing = None,
+                Some(track) => {
+                    let key = track_key(&track);
+                    match playing.as_mut().filter(|p| p.key == key) {
+                        Some(p) => {
+                            let recheck = duration_calls_for_recheck(
+                                p.track.duration_secs,
+                                track.duration_secs,
+                                CURRENT.lock().as_ref(),
+                            );
+                            p.track = track;
+                            // A pending retry will use the new duration anyway.
+                            if recheck && !p.rechecked && p.retry_at.is_none() {
+                                p.rechecked = true;
+                                cache.retain(|c| c.track_key != key);
+                            }
+                        }
+                        None => {
+                            playing = Some(Playing { track, key, failures: 0, retry_at: None, rechecked: false });
+                        }
+                    }
+                }
+            },
+            Msg::Recheck => {}
+            Msg::Retry => match playing.as_mut().filter(|p| p.retry_at.is_some()) {
+                Some(p) => p.retry_at = None, // due now
+                None => continue,             // nothing failed
+            },
+        }
+
+        // Checked before anything that could name the track to LRCLIB.
+        let active = ACTIVE.load(Ordering::Relaxed) || PHONE_ACTIVE.load(Ordering::Relaxed);
+        let decision = decide(
+            playing.as_ref().map(|p| &p.track),
+            active,
+            ONLINE.load(Ordering::Relaxed),
+            ALL_SOURCES.load(Ordering::Relaxed),
+        );
+        let p = match (decision, playing.as_mut()) {
+            (Decision::LookUp, Some(p)) => p,
+            (Decision::LookUp, None) => continue,
+            (Decision::Clear(reason), _) => {
+                publish_clear(&app, reason);
                 continue;
             }
-            Msg::Track(track) => {
-                let key = track_key(&track);
-                match playing.as_mut().filter(|p| p.key == key) {
-                    Some(p) => {
-                        let recheck = duration_calls_for_recheck(
-                            p.track.duration_secs,
-                            track.duration_secs,
-                            CURRENT.lock().as_ref(),
-                        );
-                        p.track = track;
-                        // A pending retry will use the new duration anyway.
-                        if !recheck || p.rechecked || p.retry_at.is_some() {
-                            continue;
-                        }
-                        p.rechecked = true;
-                        cache.retain(|c| c.track_key != key);
-                    }
-                    None => {
-                        playing = Some(Playing { track, key, failures: 0, retry_at: None, rechecked: false });
-                    }
-                }
-            }
-            Msg::Retry => {
-                if !playing.as_ref().is_some_and(|p| p.retry_at.is_some()) {
-                    continue; // nothing failed
-                }
-            }
-        }
-        let Some(p) = playing.as_mut() else { continue };
+        };
 
         if let Some(hit) = cache.iter().find(|c| c.track_key == p.key) {
-            publish(&app, Some(hit.clone()));
+            publish(&app, hit.clone());
             continue;
         }
         // While rechecking, what is on screen stays until there is an answer.
-        let keep_shown = CURRENT.lock().as_ref().is_some_and(|c| c.holds_lyrics_for(&p.key));
+        let shown = CURRENT.lock().clone().filter(|c| c.holds_lyrics_for(&p.key));
+        let keep_shown = shown.is_some();
+        if p.retry_at.is_some() {
+            // The last lookup got no answer and the next is not due: only
+            // repeat what is known, for a listener that has just appeared.
+            publish(&app, shown.unwrap_or_else(|| LyricsPayload::empty(&p.key, LyricsStatus::Unavailable)));
+            continue;
+        }
         if !keep_shown {
-            publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Loading)));
+            publish(&app, LyricsPayload::empty(&p.key, LyricsStatus::Loading));
         }
         match fetch(&p.track) {
             Ok(found) => {
@@ -241,7 +371,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
                 p.retry_at = None;
                 if cache.len() >= CACHE_CAP { cache.pop_front(); }
                 cache.push_back(payload.clone());
-                publish(&app, Some(payload));
+                publish(&app, payload);
             }
             Err(e) => {
                 // Not cached: this says nothing about the song.
@@ -249,7 +379,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
                 p.retry_at = Some(Instant::now() + retry_delay(p.failures));
                 p.failures += 1;
                 if !keep_shown {
-                    publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Unavailable)));
+                    publish(&app, LyricsPayload::empty(&p.key, LyricsStatus::Unavailable));
                 }
             }
         }
@@ -260,9 +390,6 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
 /// ends the lookup: with the service down each further strategy would only wait
 /// out another timeout.
 fn fetch(t: &TrackInfo) -> Result<Option<LrcResp>, String> {
-    eprintln!("lyrics: fetching '{}' / '{}' (album '{}', dur {:.0}s)",
-        t.title, t.artist, t.album, t.duration_secs);
-
     // Strategy 1: strict /api/get with all four fields (requires duration match
     // within ~2 seconds). When LRCLIB has the track and our metadata is clean
     // this is fastest and gives the best-quality match.
@@ -438,13 +565,15 @@ mod tests {
     #[test]
     fn a_newer_track_replaces_what_was_waiting() {
         let (tx, rx) = channel();
-        let track = |title: &str| TrackInfo {
-            title: title.into(), artist: String::new(), album: String::new(), duration_secs: 0.0,
-        };
+        let track = |title: &str| Some(TrackInfo { title: title.into(), ..Default::default() });
         tx.send(Msg::Track(track("a"))).unwrap();
         tx.send(Msg::Track(track("b"))).unwrap();
+        tx.send(Msg::Recheck).unwrap();
         tx.send(Msg::Retry).unwrap();
-        assert!(matches!(next_msg(&rx, None), Some(Msg::Track(t)) if t.title == "b"));
+        assert!(matches!(next_msg(&rx, None), Some(Msg::Track(Some(t))) if t.title == "b"));
+        tx.send(Msg::Retry).unwrap();
+        tx.send(Msg::Recheck).unwrap();
+        assert!(matches!(next_msg(&rx, None), Some(Msg::Recheck)), "a switch must not be lost");
         assert!(matches!(next_msg(&rx, Some(Instant::now())), Some(Msg::Retry)));
     }
 
@@ -452,5 +581,41 @@ mod tests {
     fn retries_come_at_30_60_then_every_120_seconds() {
         let secs: Vec<u64> = (0..5).map(|n| retry_delay(n).as_secs()).collect();
         assert_eq!(secs, [30, 60, 120, 120, 120]);
+    }
+
+    fn track(source: &str) -> TrackInfo {
+        TrackInfo { title: "Private video".into(), source_app_id: source.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn music_apps_are_looked_up_on_demand() {
+        let t = track("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify");
+        assert_eq!(decide(Some(&t), true, true, false), Decision::LookUp);
+        assert_eq!(decide(Some(&t), false, true, false), Decision::Clear(None), "nothing shows lyrics");
+        assert_eq!(decide(Some(&t), true, false, true), Decision::Clear(Some("off")));
+    }
+
+    #[test]
+    fn other_sources_need_an_opt_in() {
+        for source in ["chrome.exe", "MSEdge", "com.apple.Safari", "vlc.exe", "Teams.exe", ""] {
+            let t = track(source);
+            assert_eq!(decide(Some(&t), true, true, false), Decision::Clear(Some("source")), "{source}");
+            assert_eq!(decide(Some(&t), true, true, true), Decision::LookUp, "{source}");
+        }
+    }
+
+    #[test]
+    fn nothing_playing_is_nothing_to_look_up() {
+        assert_eq!(decide(None, true, true, true), Decision::Clear(None));
+        assert_eq!(decide(Some(&TrackInfo::default()), true, true, true), Decision::Clear(None));
+    }
+
+    #[test]
+    fn a_session_left_paused_is_held_back_until_it_plays() {
+        let mut g = PlayedGate::default();
+        assert!(!g.observe("Spotify.exe", false));
+        assert!(g.observe("Spotify.exe", true));
+        assert!(g.observe("Spotify.exe", false), "pausing afterwards is fine");
+        assert!(!g.observe("Tidal.exe", false), "another app starts over");
     }
 }

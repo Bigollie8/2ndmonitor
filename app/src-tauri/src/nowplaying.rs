@@ -458,6 +458,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     // showed it as one of many anonymous threads).
     let _ = std::thread::Builder::new().name("nowplaying-poll".into()).spawn(move || {
         let mut last_track_key: Option<String> = None;
+        let mut played = crate::lyrics::PlayedGate::default();
         let mut poller = windows_impl::Poller::new();
         let mut gate = EmitGate::default();
         let mut schedule = crate::background::WorkSchedule::new();
@@ -466,25 +467,21 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
             let np = ART.lock().resolve(polled);
 
             // Track-change signal for the lyrics worker.
-            if np.has_session {
-                // Duration included: it can settle a poll or two after the title,
-                // and lyrics are matched on it.
-                let key = format!("{}\0{}\0{}\0{:.0}", np.artist, np.title, np.album, np.duration);
-                if last_track_key.as_deref() != Some(key.as_str()) {
-                    last_track_key = Some(key);
-                    crate::lyrics::track_changed(crate::lyrics::TrackInfo {
-                        title: np.title.clone(),
-                        artist: np.artist.clone(),
-                        album: np.album.clone(),
-                        duration_secs: np.duration,
-                    });
-                }
-            } else if last_track_key.is_some() {
-                last_track_key = None;
-                crate::lyrics::track_changed(crate::lyrics::TrackInfo {
-                    title: String::new(), artist: String::new(),
-                    album: String::new(), duration_secs: 0.0,
-                });
+            let named = np.has_session && played.observe(&np.source_app_id, np.playing);
+            // Duration included: it can settle a poll or two after the title,
+            // and lyrics are matched on it.
+            let key = named.then(|| {
+                format!("{}\0{}\0{}\0{}\0{:.0}", np.source_app_id, np.artist, np.title, np.album, np.duration)
+            });
+            if key != last_track_key {
+                last_track_key = key;
+                crate::lyrics::set_track(named.then(|| crate::lyrics::TrackInfo {
+                    title: np.title.clone(),
+                    artist: np.artist.clone(),
+                    album: np.album.clone(),
+                    duration_secs: np.duration,
+                    source_app_id: np.source_app_id.clone(),
+                }));
             }
 
             *CURRENT.lock() = np.clone();
