@@ -2,8 +2,10 @@
   "id": "beatgrid",
   "name": "Beatgrid",
   "author": "official",
-  "version": "1.0.0",
+  "version": "2.0.2",
   "api": 1,
   "sync": true,
+  "hidpi": true,
+  "tags": ["flashing"],
   "permissions": []
 }
