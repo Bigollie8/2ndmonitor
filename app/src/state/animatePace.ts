@@ -1,13 +1,8 @@
-import { paceFrame } from './framePace';
 import { idleFpsCap } from './idlePace';
 
 /** How long a freshly started visualizer plays its idle animation before a
  *  capped mode holds it still, when there is no sound. */
 export const INTRO_MS = 5_000;
-
-/** Start a cadence this much early. Display ticks wobble, and on a display that
- *  runs at the cap a tick a hair before its deadline would cost a whole frame. */
-const SLACK_MS = 1;
 
 export function createAnimatePace(now: number) {
   return {
@@ -40,6 +35,22 @@ export function lowerFpsCap(a: number, b = 0): number {
   return b > 0 ? Math.min(a, b) : a;
 }
 
+/** A frame was drawn now: set the deadline of the next one.
+ *
+ *  Deadlines are absolute, so a display above the cap skips ticks evenly, and
+ *  they never fall behind the frame just drawn: a stall is made up by one frame
+ *  at most, and any `n` frames in a row span at least `n - 2` intervals.
+ *
+ *  Unlike paceFrame, being more than an interval late does not start the cadence
+ *  over. On a display that runs at the cap a refused tick makes the next one an
+ *  interval late, give or take the wobble. That lateness is what carries the
+ *  following ticks clear of their deadlines; dropping it refuses them again. */
+function advance(now: number, state: PaceStateOf): void {
+  const next = Math.max(now, state.nextDue + state.interval);
+  // Only an owed frame is drawn before its deadline. It is this interval's frame.
+  state.nextDue = Math.min(next, now + state.interval);
+}
+
 /** One deadline for all caps. Observe transitions even on rejected frames. */
 export function animateFrame(now: number, state: PaceStateOf,
   blocked: boolean, live: boolean | undefined, maxFps: number,
@@ -51,6 +62,7 @@ export function animateFrame(now: number, state: PaceStateOf,
   const resumed = state.blocked && !off;
   const audioReturned = live === true && !state.live;
   if (live || resumed) state.lastLiveAt = now;
+  if (resumed || audioReturned) state.nextDue = now;
   state.live = live === true;
   state.blocked = off;
   if (!off) state.introMs = Math.max(0, state.introMs - Math.min(250, now - state.seenAt));
@@ -60,8 +72,7 @@ export function animateFrame(now: number, state: PaceStateOf,
   state.parked = false;
   if (state.owed > 0 && !hidden) {
     state.owed--;
-    // It counts as this interval's frame, so the next one is not a second extra.
-    state.nextDue = now + state.interval - SLACK_MS;
+    advance(now, state);
     return true;
   }
   if (off || (holdWhenQuiet && live === false && state.introMs <= 0)) {
@@ -71,15 +82,14 @@ export function animateFrame(now: number, state: PaceStateOf,
   const idleCap = live === false ? idleFpsCap(now - state.lastLiveAt) : null;
   const cap = Math.min(maxFps > 0 ? maxFps : Infinity, idleCap ?? Infinity);
   const interval = Number.isFinite(cap) ? 1000 / cap : 0;
-  if (resumed || audioReturned || state.interval === 0) state.nextDue = now - SLACK_MS;
   // A new cap counts from the last frame: neither an extra frame now nor a wait.
-  else if (interval !== state.interval) state.nextDue = Math.max(now - SLACK_MS, state.nextDue + interval - state.interval);
+  if (interval !== state.interval && !resumed && !audioReturned) {
+    state.nextDue = Math.max(now, state.nextDue + interval - state.interval);
+  }
   state.interval = interval;
-  if (interval === 0) return true;
-  const late = now - state.nextDue;
-  if (!paceFrame(now, state, interval)) return false;
-  // paceFrame has started over from this frame.
-  if (late > interval) state.nextDue -= SLACK_MS;
+  // Uncapped, the deadline follows the frames, ready for a cap to count from.
+  if (interval > 0 && now < state.nextDue) return false;
+  advance(now, state);
   return true;
 }
 
