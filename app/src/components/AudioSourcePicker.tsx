@@ -61,7 +61,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-haspopup="listbox"
+        aria-label={`Audio source: ${label}`}
         title="What the visualizer listens to"
         style={{
           appearance: 'none',

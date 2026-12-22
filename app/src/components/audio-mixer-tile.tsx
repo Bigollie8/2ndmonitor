@@ -134,6 +134,8 @@ function EqSection({ accent, accent2, enabled, bands, onSet }: {
         {status.installed && (
           <button
             onClick={() => onSet(!enabled, bands)}
+            aria-label="System equalizer"
+            aria-pressed={enabled}
             title={enabled ? 'Bypass the EQ (keeps your bands)' : 'Enable the EQ'}
             style={{
               background: enabled ? accent : 'rgba(255,255,255,0.06)',
@@ -253,6 +255,7 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
         }
       }}
       title="Default output device"
+      aria-label="Default output device"
       style={{
         background: 'rgba(0,0,0,0.3)',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -321,7 +324,7 @@ function MasterRow({
       display: 'flex', alignItems: 'center', gap: 10,
       padding: '12px 14px', flexShrink: 0,
     }}>
-      <MuteButton muted={master?.mute ?? false} disabled={!master} accent={accent}
+      <MuteButton name="master volume" muted={master?.mute ?? false} disabled={!master} accent={accent}
                   onToggle={() => master && mixerControls.setMasterMute(!master.mute)} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
@@ -335,6 +338,7 @@ function MasterRow({
           </span>
         </div>
         <Slider
+          label="Master volume"
           trackRef={trackRef}
           value={master?.volume ?? 0}
           disabled={!master}
@@ -423,6 +427,7 @@ function SessionRow({
           </span>
         </div>
         <Slider
+          label={`${displayName} volume`}
           value={session.volume}
           disabled={false}
           dimmed={session.mute}
@@ -433,6 +438,7 @@ function SessionRow({
       </div>
       {exe != null && (
         <SourceButton
+          name={displayName}
           active={isIncluded}
           atCap={atCap}
           accent={accent}
@@ -440,6 +446,7 @@ function SessionRow({
         />
       )}
       <MuteButton
+        name={displayName}
         muted={session.mute}
         disabled={false}
         accent={accent}
@@ -513,8 +520,8 @@ function hashColor(s: string): string {
 }
 
 function SourceButton({
-  active, atCap, accent, onToggle,
-}: { active: boolean; atCap: boolean; accent: string; onToggle: () => void }) {
+  name, active, atCap, accent, onToggle,
+}: { name: string; active: boolean; atCap: boolean; accent: string; onToggle: () => void }) {
   // Membership toggle in the visualizer's include set: from mix this starts
   // the set as [this app]; at the 4-app cap the add is refused, so disable
   // the button and say why rather than offering a silent no-op.
@@ -528,7 +535,8 @@ function SourceButton({
       onClick={onToggle}
       disabled={atCap}
       title={title}
-      aria-label={title}
+      aria-label={`${name} as a visualizer source`}
+      aria-pressed={active}
       style={{
         width: 26, height: 26, padding: 0, flexShrink: 0,
         background: active ? `${accent}22` : 'rgba(255,255,255,0.05)',
@@ -545,14 +553,14 @@ function SourceButton({
 }
 
 function MuteButton({
-  muted, disabled, accent, onToggle,
-}: { muted: boolean; disabled: boolean; accent: string; onToggle: () => void }) {
+  name, muted, disabled, accent, onToggle,
+}: { name: string; muted: boolean; disabled: boolean; accent: string; onToggle: () => void }) {
   return (
     <button
       onClick={onToggle}
       disabled={disabled}
       title={muted ? 'Unmute' : 'Mute'}
-      aria-label={muted ? 'Unmute' : 'Mute'}
+      aria-label={`${muted ? 'Unmute' : 'Mute'} ${name}`}
       style={{
         width: 26, height: 26, padding: 0, flexShrink: 0,
         background: muted ? `${accent}22` : 'rgba(255,255,255,0.05)',

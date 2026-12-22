@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import type { ConfigDecl, SecretDecl } from '../sandbox/manifest';
 import { bundleSecretKey, setSecret } from '../state/secrets';
 
@@ -37,6 +37,7 @@ export interface TileCredentialPanelProps {
 export function TileCredentialPanel({
   bundleId, accent, secrets, config, storedSecretKeys, initialConfig, introLine, onSaveConfig, onSecretsSaved,
 }: TileCredentialPanelProps) {
+  const fieldId = useId();
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [configDrafts, setConfigDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
@@ -97,7 +98,7 @@ export function TileCredentialPanel({
       )}
       {secrets.map((s) => (
         <div key={s.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <label style={labelStyle}>
+          <label htmlFor={`${fieldId}-secret-${s.key}`} style={labelStyle}>
             {s.label}
             {/* Indicates a value is already stored WITHOUT ever showing it —
                 the input below stays empty; typing replaces the stored
@@ -106,6 +107,7 @@ export function TileCredentialPanel({
           </label>
           {s.help && <div style={helpStyle}>{s.help}</div>}
           <input
+            id={`${fieldId}-secret-${s.key}`}
             type={s.kind === 'password' ? 'password' : 'text'}
             value={secretDrafts[s.key] ?? ''}
             onChange={(e) => setSecretDrafts((d) => ({ ...d, [s.key]: e.target.value }))}
@@ -116,8 +118,9 @@ export function TileCredentialPanel({
       ))}
       {config.map((c) => (
         <div key={c.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <label style={labelStyle}>{c.label}</label>
+          <label htmlFor={`${fieldId}-config-${c.key}`} style={labelStyle}>{c.label}</label>
           <input
+            id={`${fieldId}-config-${c.key}`}
             type={c.type === 'number' ? 'number' : 'text'}
             value={configDrafts[c.key] ?? ''}
             onChange={(e) => setConfigDrafts((d) => ({ ...d, [c.key]: e.target.value }))}

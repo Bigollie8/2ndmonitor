@@ -851,6 +851,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
           <span style={{ flexShrink: 0, color: 'rgba(255,255,255,0.7)' }}>{percentLabel}</span>
         </div>
         <Slider
+          label="Spotify volume"
           value={value}
           disabled={disabled}
           dimmed={false}

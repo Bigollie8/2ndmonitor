@@ -261,6 +261,7 @@ function ConnectPanel({
       </div>
       <input
         value={u}
+        aria-label="Home Assistant address"
         onChange={(e) => setU(e.target.value)}
         placeholder="http://homeassistant.local:8123"
         style={inputStyle}
@@ -268,6 +269,7 @@ function ConnectPanel({
       <input
         type="password"
         value={tok}
+        aria-label="Long-lived access token"
         onChange={(e) => setTok(e.target.value)}
         placeholder="Long-lived access token"
         style={inputStyle}

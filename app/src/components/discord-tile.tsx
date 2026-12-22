@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { checkDiscordClientId } from '../state/discordId';
 import { HFTile } from './tiles';
 import type { Density } from '../types';
@@ -533,6 +533,7 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
   getStoredClientId: () => Promise<string | null>;
 }) {
   const [clientId, setClientId] = useState('');
+  const clientIdField = useId();
   const [showHelp, setShowHelp] = useState(false);
 
   useEffect(() => {
@@ -565,10 +566,11 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-        <label style={{ fontSize: 9, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 }}>
+        <label htmlFor={clientIdField} style={{ fontSize: 9, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '.08em', fontWeight: 600 }}>
           Discord Application ID
         </label>
         <input
+          id={clientIdField}
           value={clientId}
           onChange={(e) => setClientId(e.target.value)}
           placeholder="e.g. 123456789012345678"

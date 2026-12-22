@@ -369,7 +369,7 @@ function ProfileCard({
       </button>
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label title="Profile color" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
+          <label title="Profile color" className="focus-row" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
             <span style={{
               width: 14, height: 14, borderRadius: 3, background: profile.color,
               border: '1px solid rgba(255,255,255,0.18)',
@@ -377,6 +377,7 @@ function ProfileCard({
             <input
               type="color"
               value={profile.color}
+              aria-label={`${profile.name} color`}
               onChange={(e) => onRecolor(e.target.value)}
               style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
             />

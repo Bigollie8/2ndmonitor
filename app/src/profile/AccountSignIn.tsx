@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMarketplaceAuth, register, verifyAccount } from '../state/marketplaceAuth';
 import { cfgUrl } from '../state/marketplaceConfig';
 
@@ -40,6 +40,7 @@ function ActionButton({ label, onClick, accent }: { label: string; onClick: () =
  *  away. */
 export function AccountSignIn({ accent }: { accent: string }) {
   const { state, signIn, signOut } = useMarketplaceAuth();
+  const fieldId = useId();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   // Until 0.9.0 there was no way to create an account from inside the app at
@@ -142,8 +143,9 @@ export function AccountSignIn({ accent }: { accent: string }) {
         <span style={{ fontFamily: MONO, color: accent }}>{targetHost}</span>
       </div>
       <div>
-        <label style={fieldLabelStyle}>Email</label>
+        <label htmlFor={`${fieldId}-email`} style={fieldLabelStyle}>Email</label>
         <input
+          id={`${fieldId}-email`}
           type="email" value={email}
           onChange={(e) => setEmail(e.target.value)}
           disabled={busy}
@@ -153,8 +155,9 @@ export function AccountSignIn({ accent }: { accent: string }) {
         />
       </div>
       <div>
-        <label style={fieldLabelStyle}>Password</label>
+        <label htmlFor={`${fieldId}-password`} style={fieldLabelStyle}>Password</label>
         <input
+          id={`${fieldId}-password`}
           type="password" value={password}
           onChange={(e) => setPassword(e.target.value)}
           disabled={busy}
@@ -173,8 +176,9 @@ export function AccountSignIn({ accent }: { accent: string }) {
       </div>
       {mode === 'register' && (
         <div>
-          <label style={fieldLabelStyle}>Invite code</label>
+          <label htmlFor={`${fieldId}-invite`} style={fieldLabelStyle}>Invite code</label>
           <input
+            id={`${fieldId}-invite`}
             value={invite}
             onChange={(e) => setInvite(e.target.value)}
             placeholder="XXXX-XXXX-XXXX"

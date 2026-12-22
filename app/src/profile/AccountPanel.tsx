@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { cfgUrl } from '../state/marketplaceConfig';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -33,6 +33,7 @@ const PROFILE_COLOURS = [
 ];
 
 export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: boolean }) {
+  const fieldId = useId();
   const [account, setAccount] = useState<Account | null>(null);
   const [handleDraft, setHandleDraft] = useState('');
   const [name, setName] = useState('');
@@ -179,13 +180,13 @@ export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: b
           moment you type, so a filled-in form became three unexplained
           boxes. */}
       <div>
-        <label style={label}>Display name</label>
-        <input value={name} onChange={(e) => setName(e.target.value)}
+        <label htmlFor={`${fieldId}-name`} style={label}>Display name</label>
+        <input id={`${fieldId}-name`} value={name} onChange={(e) => setName(e.target.value)}
           placeholder="Optional — your handle shows when blank" maxLength={40} style={field} />
       </div>
       <div>
-        <label style={label}>Bio</label>
-        <textarea value={bio} onChange={(e) => setBio(e.target.value)}
+        <label htmlFor={`${fieldId}-bio`} style={label}>Bio</label>
+        <textarea id={`${fieldId}-bio`} value={bio} onChange={(e) => setBio(e.target.value)}
           placeholder="A line about what you make" rows={2} maxLength={280}
           style={{ ...field, resize: 'vertical' }} />
         <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)', marginTop: 3 }}>
@@ -193,8 +194,8 @@ export function AccountPanel({ accent, signedIn }: { accent: string; signedIn: b
         </div>
       </div>
       <div>
-        <label style={label}>Links</label>
-        <textarea value={links} onChange={(e) => setLinks(e.target.value)}
+        <label htmlFor={`${fieldId}-links`} style={label}>Links</label>
+        <textarea id={`${fieldId}-links`} value={links} onChange={(e) => setLinks(e.target.value)}
           placeholder="https://example.com"
           rows={3} style={{ ...field, resize: 'vertical', fontFamily: MONO, fontSize: 10.5 }} />
         <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)', marginTop: 3 }}>

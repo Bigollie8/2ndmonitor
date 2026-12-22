@@ -1,6 +1,6 @@
 import { DataHealthPanel } from './DataHealthPanel';
 import { UpdateCheckRow } from './UpdateCheckRow';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { VizMode, AccentTheme, Density, WeatherLocation } from '../types';
 import type { AudioSource } from '../state/audioSource';
@@ -680,6 +680,7 @@ export function SettingsWindow({
             type="text" value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search settings…"
+            aria-label="Search settings"
             autoFocus
             spellCheck={false}
             style={{
@@ -797,7 +798,19 @@ function PaneHeading({ icon, title }: { icon: string; title: string }) {
   );
 }
 
+/** Ids of the row's visible label and hint, so the control inside can point
+ *  assistive tech at them without every call site repeating the text. */
+const RowIdsContext = createContext<{ labelId: string; hintId?: string } | null>(null);
+
+/** Naming props for a control inside a SettingRow. */
+function useRowNaming(): React.AriaAttributes {
+  const ids = useContext(RowIdsContext);
+  return { 'aria-labelledby': ids?.labelId, 'aria-describedby': ids?.hintId };
+}
+
 function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
+  const labelId = `setting-${row.id}-label`;
+  const hintId = row.hint ? `setting-${row.id}-hint` : undefined;
   return (
     <div style={{
       display: 'flex',
@@ -809,14 +822,16 @@ function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
       borderBottom: isLast ? 'none' : HAIRLINE,
     }}>
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 12.5, fontWeight: 600, color: '#fff' }}>{row.label}</div>
+        <div id={labelId} style={{ fontSize: 12.5, fontWeight: 600, color: '#fff' }}>{row.label}</div>
         {row.hint && (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 2, lineHeight: 1.45 }}>
+          <div id={hintId} style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 2, lineHeight: 1.45 }}>
             {row.hint}
           </div>
         )}
       </div>
-      <div style={row.stacked ? undefined : { flexShrink: 0, maxWidth: '58%' }}>{row.control}</div>
+      <div style={row.stacked ? undefined : { flexShrink: 0, maxWidth: '58%' }}>
+        <RowIdsContext.Provider value={{ labelId, hintId }}>{row.control}</RowIdsContext.Provider>
+      </div>
     </div>
   );
 }
@@ -826,15 +841,18 @@ function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
 // background; these follow the modal's glass aesthetic instead).
 // ---------------------------------------------------------------------------
 
-function Toggle({ checked, onChange, accent, disabled }: {
+function Toggle({ checked, onChange, accent, disabled, label }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   accent: string;
   disabled?: boolean;
+  /** Only when the row's own label doesn't name this switch. */
+  label?: string;
 }) {
+  const naming = useRowNaming();
   return (
     <button
-      role="switch" aria-checked={checked} disabled={disabled}
+      role="switch" aria-checked={checked} aria-label={label} {...(label ? {} : naming)} disabled={disabled}
       onClick={() => onChange(!checked)}
       style={{
         width: 34, height: 20, borderRadius: 'var(--control-radius-round, 10px)', position: 'relative',
@@ -875,8 +893,10 @@ function SettingsSelect<T extends string>({ value, options, onChange }: {
     groups.set(o.group, list);
   }
   const optionStyle = { background: '#14161c', color: '#fff' };
+  const naming = useRowNaming();
   return (
     <select
+      {...naming}
       value={value}
       onChange={(e) => onChange(e.target.value as T)}
       style={{
@@ -952,8 +972,20 @@ function Segmented<T extends string>({ value, options, onChange, accent, labels 
   /** Optional per-option display text (e.g. 'f' → '°F'). Defaults to the raw value. */
   labels?: Partial<Record<T, string>>;
 }) {
+  const naming = useRowNaming();
+  // Radio-group keys: arrows move AND select, wrapping at the ends; only the
+  // selected option is a tab stop.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = (options.indexOf(value) + step + options.length) % options.length;
+    onChange(options[next]!);
+    (e.currentTarget.children[next] as HTMLElement).focus();
+  };
   return (
-    <div style={{
+    <div role="radiogroup" {...naming} onKeyDown={onKeyDown} style={{
       display: 'flex', padding: 2, borderRadius: 'var(--control-radius, 7px)',
       background: 'var(--control-bg, rgba(0,0,0,0.3))', border: '1px solid var(--control-border, rgba(255,255,255,0.06))',
       userSelect: 'none',
@@ -963,6 +995,7 @@ function Segmented<T extends string>({ value, options, onChange, accent, labels 
         return (
           <button
             key={o} type="button" onClick={() => onChange(o)}
+            role="radio" aria-checked={active} tabIndex={active ? 0 : -1}
             style={{
               padding: '4px 10px', fontSize: 10.5, borderRadius: 'var(--control-radius, 5px)',
               background: active ? `${accent}22` : 'transparent',
@@ -986,6 +1019,7 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
   accent: string;
   onChange: (v: number) => void;
 }) {
+  const naming = useRowNaming();
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
       <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)', minWidth: 40, textAlign: 'right' }}>
@@ -993,6 +1027,7 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
       </span>
       <input
         type="range" min={min} max={max} step={step} value={value}
+        {...naming} aria-valuetext={format(value)}
         onChange={(e) => onChange(parseFloat(e.target.value))}
         style={{ width: 150, accentColor: accent }}
       />
@@ -1075,6 +1110,7 @@ function AutostartSwitch({ accent }: { accent: string }) {
 // ---------------------------------------------------------------------------
 
 function MarketplaceServerEditor({ accent }: { accent: string }) {
+  const fieldId = useId();
   const [url, setUrl] = useState(cfgUrl);
   const [pubkey, setPubkey] = useState(cfgPubkey);
   const [error, setError] = useState('');
@@ -1110,8 +1146,9 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 460 }}>
       <div>
-        <label style={fieldLabelStyle}>Server URL</label>
+        <label htmlFor={`${fieldId}-url`} style={fieldLabelStyle}>Server URL</label>
         <input
+          id={`${fieldId}-url`}
           value={url}
           onChange={(e) => { setUrl(e.target.value); setSaved(false); }}
           placeholder="https://market.example.com"
@@ -1120,8 +1157,9 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
         />
       </div>
       <div>
-        <label style={fieldLabelStyle}>Signing public key (hex)</label>
+        <label htmlFor={`${fieldId}-key`} style={fieldLabelStyle}>Signing public key (hex)</label>
         <input
+          id={`${fieldId}-key`}
           value={pubkey}
           onChange={(e) => { setPubkey(e.target.value); setSaved(false); }}
           placeholder="64 hex chars"
@@ -1288,6 +1326,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
       >
         <span style={{ fontSize: 11.5, fontWeight: 500 }}>Show streaming launchpad</span>
         <Toggle
+          label="Show streaming launchpad"
           checked={enabled && canEnable}
           disabled={!canEnable}
           onChange={setEnabled}
