@@ -1,21 +1,23 @@
-import { describePermission, permissionBadges } from '../state/permissionBadges';
+import { describeNoPermissions, describePermission, permissionBadges } from '../state/permissionBadges';
+import type { CatalogItem } from '../state/catalog';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 /** Every declared permission in plain English, from the same
  *  `describePermission` the install dialog and the card badges use.
  *
- *  Declaring nothing gets its own line rather than an empty section — "this
- *  cannot phone home" is a selling point, and an absent section reads as
- *  missing information instead. */
-export function PermissionList({ permissions, accent }: {
-  permissions: string[];
+ *  An empty list gets its own line rather than an empty section, and what that
+ *  line may claim depends on where the list came from: only a bundle in the
+ *  signed index is held to it. */
+export function PermissionList({ item, accent }: {
+  item: CatalogItem;
   accent: string;
 }) {
+  const { permissions } = item;
   if (permissions.length === 0) {
     return (
       <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.5)' }}>
-        Declares no permissions — it cannot reach the network, store credentials, or run app commands.
+        {describeNoPermissions(item.trust, item.id)}
       </div>
     );
   }

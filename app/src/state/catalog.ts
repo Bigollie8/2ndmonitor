@@ -24,6 +24,17 @@ import { parsePermission } from '../sandbox/manifest';
 export type CatalogKind = 'tile' | 'visualizer' | 'preset' | 'layout';
 export type CatalogSource = 'first-party' | 'bundle';
 
+/** Where an item's `permissions` come from, which decides what they prove.
+ *  Not derivable from `source`: most built-ins are labelled 'bundle'. */
+export type PermissionTrust =
+  /** From the signed index: the sandbox holds the bundle to exactly this list,
+   *  so an empty one means it cannot reach the network. */
+  | 'declared'
+  /** Compiled into the app and not sandboxed, so it declares nothing. */
+  | 'built-in'
+  /** An installed bundle the index hasn't described (offline, or delisted). */
+  | 'unknown';
+
 /** One bundle's aggregate rating, as `GET /ratings` reports it (server/src/
  *  ratings.rs) — `avg` already rounded to one decimal server-side so every
  *  client shows the identical number. Never `{avg:0,count:0}`: a bundle with
@@ -90,6 +101,8 @@ export interface CatalogItem {
   updateAvailable: boolean;
 
   permissions: string[];
+  /** Missing reads as 'unknown', so forgetting it can never claim safety. */
+  trust?: PermissionTrust;
   needsSetup: boolean;
   downloads: number | null;
   brokenReason: string | null;
@@ -196,7 +209,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       name: meta.label, description: meta.description, category: meta.category,
       source: isFirstParty('tile', id) ? 'first-party' : 'bundle',
       installed: true, installedVersion: null, availableVersion: null, updateAvailable: false,
-      permissions: [], needsSetup: needsSetup.has(key), downloads: null, brokenReason: null,
+      permissions: [], trust: 'built-in', needsSetup: needsSetup.has(key), downloads: null, brokenReason: null,
       removed: false, hasPreview: false, rating: null,
       summary: null, tags: [], icon: null, changelog: null, minAppVersion: null,
       featured: false, approvedAt: null, mediaCount: 0, authorDisplay: null, authorHandle: null,
@@ -209,7 +222,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       name: s.label, description: s.desc, category: s.category,
       source: isFirstParty('visualizer', s.id) ? 'first-party' : 'bundle',
       installed: true, installedVersion: null, availableVersion: null, updateAvailable: false,
-      permissions: [], needsSetup: needsSetup.has(key), downloads: null, brokenReason: null,
+      permissions: [], trust: 'built-in', needsSetup: needsSetup.has(key), downloads: null, brokenReason: null,
       removed: false, hasPreview: false, rating: null,
       summary: null, tags: [], icon: null, changelog: null, minAppVersion: null,
       featured: false, approvedAt: null, mediaCount: 0, authorDisplay: null, authorHandle: null,
@@ -238,7 +251,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       installedVersion: f.version,
       availableVersion: prev?.availableVersion ?? null,
       updateAvailable: false,
-      permissions: prev?.permissions ?? [],
+      permissions: prev?.permissions ?? [], trust: 'unknown',
       needsSetup: needsSetup.has(key),
       downloads: prev?.downloads ?? null,
       brokenReason: f.manifest_error,
@@ -270,7 +283,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       source: 'bundle',
       installed: true, installedVersion: p.version, availableVersion: prev?.availableVersion ?? null,
       updateAvailable: false,
-      permissions: [], needsSetup: false, downloads: prev?.downloads ?? null, brokenReason: null,
+      permissions: [], trust: 'unknown', needsSetup: false, downloads: prev?.downloads ?? null, brokenReason: null,
       removed: false, hasPreview: false, rating: prev?.rating ?? null,
       summary: prev?.summary ?? null, tags: prev?.tags ?? [], icon: prev?.icon ?? null,
       changelog: prev?.changelog ?? null, minAppVersion: prev?.minAppVersion ?? null,
@@ -321,7 +334,7 @@ export function mergeCatalog(args: MergeCatalogArgs): CatalogItem[] {
       installedVersion: prev?.installedVersion ?? null,
       availableVersion: b.version,
       updateAvailable: prev?.installedVersion != null && isNewer(b.version, prev.installedVersion),
-      permissions: b.permissions,
+      permissions: b.permissions, trust: 'declared',
       needsSetup: needsSetup.has(key),
       downloads: b.downloads,
       brokenReason: prev?.brokenReason ?? null,

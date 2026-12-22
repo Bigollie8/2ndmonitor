@@ -1,11 +1,46 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { permissionBadges, describePermission } from './permissionBadges';
+import { permissionBadges, describePermission, describeNoPermissions } from './permissionBadges';
+import { mergeCatalog } from './catalog';
+import { TILE_META } from './tileMeta';
+import { BUILTIN_VIZ_STYLES } from '../components/viz-styles';
 
 test('no permissions reads as offline-safe, which is a selling point not an absence', () => {
-  const b = permissionBadges([]);
+  const b = permissionBadges([], 'declared');
   assert.deepEqual(b.map((x) => x.text), ['no network']);
   assert.equal(b[0].tone, 'neutral');
+});
+
+const catalog = (o: Partial<Parameters<typeof mergeCatalog>[0]> = {}) => mergeCatalog({
+  tileMeta: TILE_META, vizStyles: BUILTIN_VIZ_STYLES, installedTiles: [], installedViz: [],
+  installedPresets: [], index: [], removed: [], needsSetup: [], ratings: {}, ...o,
+});
+
+test('no built-in ever claims it cannot reach the network', () => {
+  for (const item of catalog()) {
+    assert.deepEqual(permissionBadges(item.permissions, item.trust).map((b) => b.text), ['part of the app'], item.key);
+    assert.doesNotMatch(describeNoPermissions(item.trust, item.id), /cannot reach the network/, item.key);
+  }
+  assert.match(describeNoPermissions('built-in', 'aircraft'), /adsb\.lol/);
+});
+
+test('an installed bundle claims nothing until the signed index describes it', () => {
+  const folder = {
+    id: 'tile-birds', name: 'Birds', author: null, version: '1.0.0',
+    api: 1, manifest_error: null, source: 'marketplace' as const,
+  };
+  const find = (items: ReturnType<typeof catalog>) => items.find((i) => i.id === 'tile-birds')!;
+  const offline = find(catalog({ installedTiles: [folder] }));
+  assert.deepEqual(permissionBadges(offline.permissions, offline.trust).map((b) => b.text), ['not checked']);
+
+  const entry = {
+    id: 'tile-birds', version: '1.0.0', kind: 'tile' as const, name: 'Birds', author: 'a',
+    permissions: ['net:api.ebird.org'], sha256: 'ab', size: 1, downloads: 0,
+  };
+  const online = find(catalog({ installedTiles: [folder], index: [entry] }));
+  assert.deepEqual(permissionBadges(online.permissions, online.trust).map((b) => b.text), ['internet']);
+  const silent = find(catalog({ installedTiles: [folder], index: [{ ...entry, permissions: [] }] }));
+  assert.deepEqual(permissionBadges(silent.permissions, silent.trust).map((b) => b.text), ['no network']);
 });
 
 test('a net permission surfaces as internet, with the host in the tooltip', () => {
