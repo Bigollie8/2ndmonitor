@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { HFTile } from './tiles';
+import { ADSB_CREDIT } from '../state/dataSources';
 import { MapView, RecenterButton, type ProjectFn } from './map/MapView';
 import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
@@ -100,7 +101,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
   );
 
   return (
-    <HFTile title="Aircraft overhead" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
+    <HFTile credit={ADSB_CREDIT} title="Aircraft overhead" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

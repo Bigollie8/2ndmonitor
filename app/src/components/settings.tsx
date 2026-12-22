@@ -18,6 +18,7 @@ import { useVizStyles } from './useVizStyles';
 import { type Bookmark } from './browser-player';
 import { isTauri, useDiscord, useSpotify } from '../state/tauri';
 import { forgetSongDelays } from '../state/lyricsTiming';
+import { DataSourcesList } from './DataCredit';
 import { useSecret } from '../state/secrets';
 import { getStoredUrl } from '../state/homeAssistant';
 import { searchSettings } from '../state/settingsSearch';
@@ -630,6 +631,11 @@ export function SettingsWindow({
           id: 'system-licences', label: 'Open-source licences', stacked: true,
           hint: 'The libraries, fonts and MilkDrop presets this app includes, who made them, and their licences',
           control: <LicenceNotices />,
+        },
+        {
+          id: 'system-data-sources', label: 'Data sources', stacked: true,
+          hint: 'Who provides the weather, maps, prices, headlines and lyrics',
+          control: <DataSourcesList />,
         },
       ],
     },

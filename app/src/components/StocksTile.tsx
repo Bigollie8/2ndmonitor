@@ -1,5 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { HFTile } from './tiles';
+import { YAHOO_CREDIT } from '../state/dataSources';
 import {
   type StockQuote,
   fetchStockQuotes,
@@ -80,7 +81,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   );
 
   return (
-    <HFTile title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile credit={YAHOO_CREDIT} title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0, padding: 10,
         display: 'flex', flexDirection: 'column', gap: 4,

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { HFTile } from './tiles';
+import { RAINVIEWER_CREDIT } from '../state/dataSources';
 import { MapView, RecenterButton, type ProjectFn } from './map/MapView';
 import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
@@ -166,7 +167,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
   );
 
   return (
-    <HFTile title="Weather radar" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile credit={RAINVIEWER_CREDIT} title="Weather radar" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}

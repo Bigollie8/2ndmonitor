@@ -50,6 +50,7 @@ export const SETTINGS_KEYWORDS: Record<string, string[]> = {
   'advanced-perfdebug': ['fps', 'diagnostics', 'developer', 'log'],
   'advanced-audiodebug': ['sound', 'diagnostics', 'developer'],
   'system-licences': ['license', 'credits', 'attribution', 'legal', 'third party'],
+  'system-data-sources': ['credits', 'attribution', 'open-meteo', 'terms', 'providers'],
   'privacy-lyrics': ['words', 'karaoke', 'lrclib', 'song'],
   'privacy-lyrics-all': ['video', 'chrome', 'youtube', 'titles'],
   'privacy-lyrics-saved': ['cache', 'history', 'delete', 'clear'],

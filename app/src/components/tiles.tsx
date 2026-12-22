@@ -21,9 +21,11 @@ import { Slider } from './Slider';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
+import { TileCreditLine } from './DataCredit';
+import type { TileCredit } from '../state/dataSources';
 
 export function HFTile({
-  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings,
+  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, credit,
 }: {
   title?: React.ReactNode;
   badge?: React.ReactNode;
@@ -38,6 +40,8 @@ export function HFTile({
   onClick?: () => void;
   /** The poll behind this tile; its header then says when the data is old. */
   source?: TileSource;
+  /** Whose data this is, on a line at the foot of the tile. */
+  credit?: TileCredit;
   /** Reopens the tile's setup. Adds a gear to the header, shown on hover. */
   onSettings?: () => void;
 }) {
@@ -97,6 +101,7 @@ export function HFTile({
       {source
         ? <StaleBody source={source} style={bodyStyle}>{children}</StaleBody>
         : <div style={bodyStyle}>{children}</div>}
+      {credit && <TileCreditLine credit={credit} />}
     </div>
   );
 }
