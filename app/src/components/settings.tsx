@@ -880,7 +880,7 @@ function AccountControl({ connected, onOpen, accent }: { connected: boolean; onO
 }
 
 function SpotifyAccount(props: { onOpen: () => void; accent: string }) {
-  const { state } = useSpotify();
+  const { state } = useSpotify(false);
   return <AccountControl connected={state.connected && !state.needs_reauth} {...props} />;
 }
 

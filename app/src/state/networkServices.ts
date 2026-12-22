@@ -56,7 +56,7 @@ export const NETWORK_SERVICES: NetworkService[] = [
     id: 'spotify', name: 'Spotify', hosts: ['accounts.spotify.com', 'api.spotify.com', 'i.scdn.co'],
     purpose: 'Your queue, search, volume and playback controls',
     sends: 'Your Spotify sign-in, your searches and the controls you press',
-    when: 'Only after you connect Spotify: every 5 seconds while the app runs',
+    when: 'Only after you connect Spotify: every 5 seconds while a tile shows it and music plays, every 30 seconds while paused, and once per song while lyrics are on screen',
     stop: 'Sign out on the Up next tab',
     tiles: ['spotify', 'musicPlayer', 'musicQueue'],
   },

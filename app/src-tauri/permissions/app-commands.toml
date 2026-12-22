@@ -280,6 +280,8 @@ commands.allow = [
   "mixer_refresh",
   "set_mixer_active",
   "set_claude_active",
+  # Spotify is polled only while a tile shows it (src/state/tauri.ts).
+  "set_spotify_active",
   # lyrics — demand flag and the two Settings → Privacy switches (src/state/lyrics.ts).
   "set_lyrics_active",
   "set_lyrics_policy",

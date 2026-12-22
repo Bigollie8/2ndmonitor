@@ -282,6 +282,7 @@ pub fn run() {
             mixer::set_mixer_active,
             claude::set_claude_active,
             lyrics::set_lyrics_active,
+            spotify::set_spotify_active,
             lyrics::set_lyrics_policy,
             background::set_content_editing,
             secrets::secret_get,

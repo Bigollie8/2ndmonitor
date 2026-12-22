@@ -241,6 +241,7 @@ pub fn route(cmd: &str, grants: Grants) -> Route {
         "set_mixer_active" => return Route::Demand(Flag::Mixer),
         "set_claude_active" => return Route::Demand(Flag::Claude),
         "set_lyrics_active" => return Route::Demand(Flag::Lyrics),
+        "set_spotify_active" => return Route::Demand(Flag::Spotify),
         "set_content_editing" => return Route::Demand(Flag::ContentEditing),
         "set_waveform_enabled" => return Route::Demand(Flag::Waveform),
         "set_stereo_waveform_enabled" => return Route::Demand(Flag::StereoWaveform),

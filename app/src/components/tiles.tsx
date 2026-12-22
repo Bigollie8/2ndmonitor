@@ -559,6 +559,13 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     );
   }
 
+  // Offline or told to slow down: what is shown may be out of date.
+  const staleNote = state.error && !state.needs_reauth ? (
+    <div role="status" style={{ margin: '6px 12px 0', fontSize: 11, lineHeight: 1.45, color: 'var(--text-muted)' }}>
+      {state.error}
+    </div>
+  ) : null;
+
   const reauthBanner = state.needs_reauth ? (
     <div style={{
       margin: '6px 10px 0',
@@ -592,7 +599,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     return (
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-        {reauthBanner}
+        {reauthBanner}{staleNote}
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1.55 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 6 }}>Premium required</div>
@@ -607,7 +614,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     return (
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-        {reauthBanner}
+        {reauthBanner}{staleNote}
         {/* An empty queue is exactly when you want to pick a song (0.9.4). */}
         <SpotifyPickASong accent={accent} play={play} queueAdd={queueAdd} search={search} />
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11 }}>
@@ -620,7 +627,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-      {reauthBanner}
+      {reauthBanner}{staleNote}
       <SpotifyPickASong accent={accent} play={play} queueAdd={queueAdd} search={search} />
       <div style={{ flex: 1, overflowY: 'auto', padding: '4px 8px 10px' }}>
         {state.queue.map((q, i) => (

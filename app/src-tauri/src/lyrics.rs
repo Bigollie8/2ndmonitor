@@ -153,6 +153,12 @@ pub fn set_phone_active(active: bool) {
     }
 }
 
+/// Whether knowing the next song would let its lyrics be fetched ahead.
+pub fn wants_next() -> bool {
+    ONLINE.load(Ordering::Relaxed)
+        && (ACTIVE.load(Ordering::Relaxed) || PHONE_ACTIVE.load(Ordering::Relaxed))
+}
+
 /// A phone that has just opened its lyrics view missed the last event.
 pub fn resend() {
     send(Msg::Recheck);

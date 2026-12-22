@@ -3,10 +3,10 @@
 //! User pastes their Spotify Developer App's Client ID. We open the system
 //! browser to the authorize URL with redirect to http://127.0.0.1:14202/callback,
 //! catch the code, exchange for an access + refresh token, and keep both in
-//! the encrypted store (session_store.rs). A unified polling worker hits `/me/player`
-//! every 5 s for current device + volume, and `/me/player/queue` every other
-//! tick (10 s effective) for the upcoming-track list. State diffs emit on
-//! `spotify:state`; queue snapshots also emit on `spotify:queue`.
+//! the encrypted store (session_store.rs). One worker polls `/me/player` (device,
+//! volume, what is playing) and `/me/player/queue`, but only while something on
+//! screen needs them, and slower while nothing plays (see `Pace`). A 429 stops
+//! every call until the time Spotify names. State changes emit `spotify:state`.
 
 use crate::oauth;
 use crate::session_store::{self, Loaded, Session};
@@ -21,9 +21,6 @@ use tauri::{AppHandle, Emitter, Runtime};
 
 const REDIRECT_URI: &str = "http://127.0.0.1:14202/callback";
 const CALLBACK_PORT: u16 = 14202;
-const PLAYER_POLL_SECS: u64 = 5;
-// /me/player/queue is hit every other player tick (so 10 s effective cadence,
-// matching the previous QUEUE_POLL_SECS behaviour).
 const SCOPES: &str = "user-read-currently-playing user-read-playback-state user-modify-playback-state";
 
 #[derive(Default, Clone)]
@@ -34,7 +31,7 @@ struct StoredCreds {
     expires_at: Option<u64>,
 }
 
-#[derive(Default, Serialize, Clone, Debug)]
+#[derive(Default, Serialize, Clone, Debug, PartialEq)]
 pub struct SpotifyTrack {
     pub id: String,
     pub title: String,
@@ -44,7 +41,7 @@ pub struct SpotifyTrack {
     pub duration_ms: u64,
 }
 
-#[derive(Default, Serialize, Clone)]
+#[derive(Default, Serialize, Clone, PartialEq)]
 pub struct SpotifyState {
     pub connected: bool,
     pub connecting: bool,
@@ -65,6 +62,10 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 fn save_creds<R: Runtime>(app: &AppHandle<R>, creds: &StoredCreds) {
     let session = Session {
         access_token: creds.access_token.clone(),
@@ -75,13 +76,115 @@ fn save_creds<R: Runtime>(app: &AppHandle<R>, creds: &StoredCreds) {
     session_store::save(app, &session_store::SPOTIFY, creds.client_id.as_deref(), &session);
 }
 
+/// Tell the listeners, unless they already know.
 fn emit_state<R: Runtime>(app: &AppHandle<R>) {
+    static LAST: Mutex<Option<SpotifyState>> = Mutex::new(None);
+    let mut last = LAST.lock();
     let s = STATE.lock().clone();
-    let _ = app.emit("spotify:state", &s);
+    if last.as_ref() != Some(&s) {
+        let _ = app.emit("spotify:state", &s);
+        *last = Some(s);
+    }
 }
 
-fn emit_queue<R: Runtime>(app: &AppHandle<R>, queue: &[SpotifyTrack]) {
-    let _ = app.emit("spotify:queue", queue);
+// ── When to poll ─────────────────────────────────────────────────────────────
+
+/// A tile showing Spotify data is on screen in the desktop window.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The same on any connected phone (phone/demand.rs).
+static PHONE_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// Something just changed what is playing; look now rather than when next due.
+static POKED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub fn set_spotify_active(active: bool) {
+    ACTIVE.store(active, Ordering::Relaxed);
+}
+
+pub fn set_phone_active(active: bool) {
+    PHONE_ACTIVE.store(active, Ordering::Relaxed);
+}
+
+/// Called by nowplaying.rs when the Spotify app on this PC changes track or
+/// starts or stops, and after a playback command sent from here.
+pub fn playback_changed() {
+    *PLAYER.lock() = None;
+    POKED.store(true, Ordering::Relaxed);
+}
+
+/// After a poke Spotify's servers can lag behind the player for a moment, so
+/// keep the quick pace this long even if the first answer still says paused.
+const LIVELY: Duration = Duration::from_secs(15);
+const PLAYING_GAP: Duration = Duration::from_secs(5);
+const RESTING_GAP: Duration = Duration::from_secs(30);
+const FAILED_GAP: Duration = Duration::from_secs(15);
+
+#[derive(Clone, Copy)]
+struct Need {
+    /// A tile that shows the device, volume or queue is visible.
+    tile: bool,
+    /// Lyrics are on screen, and want to know the next song.
+    lyrics: bool,
+    playing: bool,
+    poked: bool,
+}
+
+#[derive(Default)]
+struct Pace {
+    player_at: Option<Instant>,
+    queue_at: Option<Instant>,
+    poked_at: Option<Instant>,
+    failed: bool,
+}
+
+impl Pace {
+    /// Which of (player, queue) to ask for now.
+    fn due(&mut self, now: Instant, need: Need) -> (bool, bool) {
+        if need.poked {
+            self.poked_at = Some(now);
+        }
+        let past = |at: Option<Instant>, gap: Duration| at.map_or(true, |t| now.duration_since(t) >= gap);
+        let lively = need.playing || !past(self.poked_at, LIVELY);
+        let player_gap = match (self.failed, lively) {
+            (true, _) => FAILED_GAP,
+            (_, true) => PLAYING_GAP,
+            _ => RESTING_GAP,
+        };
+        let player = need.tile && (need.poked || past(self.player_at, player_gap));
+        // The queue changes with the track, which pokes; the slow poll is for
+        // songs added from another device.
+        let queue = (need.tile && (need.poked || past(self.queue_at, RESTING_GAP)))
+            || (need.lyrics && need.poked);
+        if player {
+            self.player_at = Some(now);
+        }
+        if queue {
+            self.queue_at = Some(now);
+        }
+        (player, queue)
+    }
+}
+
+/// Set by a 429: no call to Spotify before this.
+static NEXT_ALLOWED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Seconds left of a rate limit.
+fn rate_limited() -> Option<u64> {
+    let left = (*NEXT_ALLOWED.lock())?.checked_duration_since(Instant::now())?;
+    Some(left.as_secs() + 1)
+}
+
+/// Spotify sends whole seconds. The cap only guards the clock arithmetic
+/// against nonsense: real limits have run to many hours.
+fn retry_after_secs(header: Option<&str>) -> u64 {
+    header.and_then(|h| h.trim().parse().ok()).unwrap_or(30u64).clamp(1, 7 * 24 * 3600)
+}
+
+fn note_rate_limit(resp: &ureq::Response) -> u64 {
+    let secs = retry_after_secs(resp.header("Retry-After"));
+    eprintln!("spotify: rate limited for {secs} s");
+    *NEXT_ALLOWED.lock() = Some(Instant::now() + Duration::from_secs(secs));
+    secs
 }
 
 fn random_verifier() -> String {
@@ -142,21 +245,40 @@ fn restore<R: Runtime>(app: &AppHandle<R>) {
 }
 
 fn poll_worker<R: Runtime>(app: AppHandle<R>) {
-    let mut tick: u64 = 0;
+    let mut pace = Pace::default();
+    let mut heal_at: Option<Instant> = None;
     loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if rate_limited().is_some() {
+            continue;
+        }
         let connected = STATE.lock().connected;
         let has_grant = CREDS.lock().refresh_token.is_some();
         if connected {
-            apply_player(&app);
-            // Hit /me/player/queue every other tick → 10 s effective cadence.
-            if tick % 2 == 0 {
-                apply_queue(&app);
+            let need = Need {
+                tile: crate::window_visible()
+                    && (ACTIVE.load(Ordering::Relaxed) || PHONE_ACTIVE.load(Ordering::Relaxed)),
+                lyrics: crate::lyrics::wants_next(),
+                playing: PLAYER.lock().as_ref().is_some_and(|p| p.playing),
+                poked: POKED.swap(false, Ordering::Relaxed),
+            };
+            let (player, queue) = pace.due(Instant::now(), need);
+            let mut track_changed = false;
+            if player {
+                let before = LAST_TRACK.lock().clone();
+                pace.failed = !apply_player(&app);
+                track_changed = *LAST_TRACK.lock() != before;
             }
-        } else if has_grant && tick % 6 == 0 {
+            if (queue || track_changed) && !(player && pace.failed) {
+                pace.failed = !apply_queue(&app);
+                pace.queue_at = Some(Instant::now());
+            }
+        } else if has_grant && heal_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(30)) {
             // Self-heal (0.9.2): disconnected but a grant survives on disk —
             // e.g. a 401 raced a refresh, or a pre-0.9.2 build dropped the
-            // session. Try roughly every 30 s; only finish_exchange used to
-            // be able to set `connected` back, which required the browser.
+            // session. Only finish_exchange used to be able to set `connected`
+            // back, which required the browser.
+            heal_at = Some(Instant::now());
             if try_refresh(&app, None) == RefreshOutcome::Refreshed {
                 let mut s = STATE.lock();
                 s.connected = true;
@@ -165,13 +287,23 @@ fn poll_worker<R: Runtime>(app: AppHandle<R>) {
                 emit_state(&app);
             }
         }
-        tick = tick.wrapping_add(1);
-        std::thread::sleep(Duration::from_secs(PLAYER_POLL_SECS));
     }
 }
 
-fn apply_player<R: Runtime>(app: &AppHandle<R>) {
-    match fetch_player(app) {
+const UNREACHABLE: &str = "Spotify unreachable — retrying";
+const LIMITED: &str = "Spotify asked the app to slow down. Updates resume by themselves";
+
+/// Keep the session and say why nothing is updating.
+fn note_error<R: Runtime>(app: &AppHandle<R>, message: &str) {
+    STATE.lock().error = Some(message.into());
+    emit_state(app);
+}
+
+/// False when Spotify could not be asked, so the next try can wait a little.
+fn apply_player<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let answer = fetch_player(app);
+    let answered = answer.is_ok();
+    match answer.map(|p| p.device) {
         Ok(Some(d)) => {
             let mut s = STATE.lock();
             clear_rejected(&mut s);
@@ -209,31 +341,31 @@ fn apply_player<R: Runtime>(app: &AppHandle<R>) {
         }
         Err(ApiErr::Transient) => {
             // Network down / Spotify 5xx: the grant is still good. Keep the
-            // session; the next 5 s tick retries. (0.9.2 — this used to drop
-            // to the Connect form, forcing a browser re-authorize.)
-            let mut s = STATE.lock();
-            s.error = Some("Spotify unreachable — retrying".into());
-            drop(s);
-            emit_state(app);
+            // session and retry. (0.9.2 — this used to drop to the Connect
+            // form, forcing a browser re-authorize.)
+            note_error(app, UNREACHABLE);
         }
+        Err(ApiErr::RateLimited(_)) => note_error(app, LIMITED),
         Err(ApiErr::Rejected) => mark_rejected(app),
         Err(ApiErr::Other(e)) => {
             eprintln!("spotify player: {e}");
         }
     }
+    answered
 }
 
-fn apply_queue<R: Runtime>(app: &AppHandle<R>) {
-    match fetch_queue(app) {
+fn apply_queue<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let answer = fetch_queue(app);
+    let answered = answer.is_ok();
+    match answer {
         Ok(queue) => {
             {
                 let mut s = STATE.lock();
-                s.queue = queue.clone();
+                s.queue = queue;
                 s.error = None;
                 s.premium_required = false;
             }
             emit_state(app);
-            emit_queue(app, &queue);
         }
         Err(ApiErr::PremiumRequired) => {
             let mut s = STATE.lock();
@@ -250,23 +382,27 @@ fn apply_queue<R: Runtime>(app: &AppHandle<R>) {
             emit_state(app);
         }
         Err(ApiErr::Transient) => {
-            // Same as apply_player: soft banner, keep the session, retry on
-            // the next tick.
-            let mut s = STATE.lock();
-            s.error = Some("Spotify unreachable — retrying".into());
-            drop(s);
-            emit_state(app);
+            // Same as apply_player: soft banner, keep the session, retry.
+            note_error(app, UNREACHABLE);
         }
+        Err(ApiErr::RateLimited(_)) => note_error(app, LIMITED),
         Err(ApiErr::Rejected) => mark_rejected(app),
         Err(ApiErr::Other(e)) => {
             eprintln!("spotify queue: {e}");
         }
     }
+    answered
 }
 
 /// What a playback command tells the user when it could not even be sent.
 fn command_error(e: ApiErr) -> String {
     match e {
+        ApiErr::RateLimited(secs) if secs > 90 => {
+            return format!("Spotify asked the app to slow down — try again in {} minutes", secs.div_ceil(60));
+        }
+        ApiErr::RateLimited(secs) => {
+            return format!("Spotify asked the app to slow down — try again in {secs} seconds");
+        }
         ApiErr::Transient => "Spotify unreachable — try again",
         ApiErr::Rejected => "Spotify refused this sign-in — sign out and connect again",
         _ => "Spotify is not connected",
@@ -306,7 +442,17 @@ enum ApiErr {
     /// Network/server trouble; the session stays connected and the next poll
     /// tick retries. Surfaced as a soft banner, never the Connect form.
     Transient,
+    /// Too many requests. Nothing is sent for this many seconds.
+    RateLimited(u64),
     Other(String),
+}
+
+/// What a failed call means when its status has no meaning of its own there.
+fn api_err(e: ureq::Error) -> ApiErr {
+    match e {
+        ureq::Error::Transport(_) | ureq::Error::Status(500..=599, _) => ApiErr::Transient,
+        e => ApiErr::Other(e.to_string()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -336,9 +482,33 @@ struct SpotifyImage { url: String, width: Option<u32>, height: Option<u32> }
 #[derive(Deserialize)]
 struct PlayerResp {
     device: Option<PlayerDevice>,
+    progress_ms: Option<u64>,
+    is_playing: Option<bool>,
+    item: Option<PlayerItem>,
 }
 
 #[derive(Deserialize)]
+struct PlayerItem {
+    id: Option<String>,
+}
+
+/// The last answer from /me/player, shared by the poller and
+/// `spotify_sync_grid`. Cleared when playback is known to have changed.
+#[derive(Clone, Default)]
+struct Player {
+    device: Option<PlayerDevice>,
+    track_id: Option<String>,
+    progress_ms: u64,
+    playing: bool,
+    /// Unix time of the answer.
+    at_ms: u64,
+}
+
+static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
+/// Survives the clearing of `PLAYER`, to tell a new track from a repeat answer.
+static LAST_TRACK: Mutex<Option<String>> = Mutex::new(None);
+
+#[derive(Deserialize, Clone)]
 struct PlayerDevice {
     id: Option<String>,
     name: Option<String>,
@@ -347,14 +517,21 @@ struct PlayerDevice {
 }
 
 /// Make one API call with a valid token. If Spotify rejects the token, refresh
-/// it once and repeat the call. Anything but a 401 is the caller's to classify.
-/// Blocking.
+/// it once and repeat the call. Honours and records rate limits. Any other
+/// status is the caller's to classify. Blocking.
 fn with_token<R: Runtime>(
     app: &AppHandle<R>,
     call: impl Fn(&str) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<Result<ureq::Response, ureq::Error>, ApiErr> {
+    if let Some(secs) = rate_limited() {
+        return Err(ApiErr::RateLimited(secs));
+    }
+    let call = |token: &str| match call(token) {
+        Err(ureq::Error::Status(429, r)) => Err(ApiErr::RateLimited(note_rate_limit(&r))),
+        other => Ok(other),
+    };
     let token = ensure_fresh_token(app)?;
-    let first = call(&token);
+    let first = call(&token)?;
     if !matches!(first, Err(ureq::Error::Status(401, _))) {
         return Ok(first);
     }
@@ -365,7 +542,7 @@ fn with_token<R: Runtime>(
         RefreshOutcome::Revoked => return Err(ApiErr::Unauthorized),
     }
     let token = CREDS.lock().access_token.clone().ok_or(ApiErr::Unauthorized)?;
-    match call(&token) {
+    match call(&token)? {
         Err(ureq::Error::Status(401, _)) => Err(ApiErr::Rejected),
         second => Ok(second),
     }
@@ -386,32 +563,47 @@ fn fetch_queue<R: Runtime>(app: &AppHandle<R>) -> Result<Vec<SpotifyTrack>, ApiE
         }
         Err(ureq::Error::Status(403, _)) => Err(ApiErr::PremiumRequired),
         Err(ureq::Error::Status(404, _)) => Ok(Vec::new()), // no active player
-        Err(e) => Err(ApiErr::Other(e.to_string())),
+        Err(e) => Err(api_err(e)),
     }
 }
 
-fn fetch_player<R: Runtime>(app: &AppHandle<R>) -> Result<Option<PlayerDevice>, ApiErr> {
+fn fetch_player<R: Runtime>(app: &AppHandle<R>) -> Result<Player, ApiErr> {
     let resp = with_token(app, |token| {
         ureq::get("https://api.spotify.com/v1/me/player")
             .set("Authorization", &format!("Bearer {token}"))
             .timeout(Duration::from_secs(8))
             .call()
     })?;
-    match resp {
+    let at_ms = now_ms();
+    let player = match resp {
+        // Spotify returns 204 No Content when no device is active. ureq
+        // surfaces 204 as Ok with an empty body — `into_json` would fail,
+        // so check status first.
+        Ok(r) if r.status() == 204 => Player { at_ms, ..Default::default() },
         Ok(r) => {
-            // Spotify returns 204 No Content when no device is active. ureq
-            // surfaces 204 as Ok with an empty body — `into_json` would fail,
-            // so check status first.
-            if r.status() == 204 {
-                return Ok(None);
-            }
             let p: PlayerResp = r.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
-            Ok(p.device)
+            Player {
+                device: p.device,
+                track_id: p.item.and_then(|i| i.id).filter(|id| !id.is_empty()),
+                progress_ms: p.progress_ms.unwrap_or(0),
+                playing: p.is_playing.unwrap_or(false),
+                at_ms,
+            }
         }
-        Err(ureq::Error::Status(403, _)) => Err(ApiErr::PremiumRequired),
-        Err(ureq::Error::Status(404, _)) => Ok(None), // no active player
-        Err(e) => Err(ApiErr::Other(e.to_string())),
-    }
+        Err(ureq::Error::Status(403, _)) => return Err(ApiErr::PremiumRequired),
+        Err(ureq::Error::Status(404, _)) => Player { at_ms, ..Default::default() }, // no active player
+        Err(e) => return Err(api_err(e)),
+    };
+    *LAST_TRACK.lock() = player.track_id.clone();
+    *PLAYER.lock() = Some(player.clone());
+    Ok(player)
+}
+
+/// Whether an answer is recent enough to use again. Paused playback stands
+/// still, and a resume on this PC clears the answer (`playback_changed`).
+fn still_current(p: &Player, now_ms: u64) -> bool {
+    let gap = if p.playing { PLAYING_GAP } else { RESTING_GAP };
+    now_ms.saturating_sub(p.at_ms) < gap.as_millis() as u64 + 2_000
 }
 
 fn map_item(it: SpotifyItem) -> SpotifyTrack {
@@ -481,7 +673,7 @@ enum RefreshOutcome {
     /// interactive Connect flow again.
     Revoked,
     /// The token just rejected came from a refresh moments ago. Another one
-    /// would not help, and the 5 s poll would ask for it forever.
+    /// would not help, and the poll would ask for it forever.
     Refused,
 }
 
@@ -532,6 +724,10 @@ fn try_refresh<R: Runtime>(app: &AppHandle<R>, rejected: Option<&str>) -> Refres
         .send_string(&body);
     let r = match resp {
         Ok(r) => r,
+        Err(ureq::Error::Status(429, r)) => {
+            note_rate_limit(&r);
+            return RefreshOutcome::Transient;
+        }
         Err(ureq::Error::Status(status, r)) => {
             let text = r.into_string().unwrap_or_default();
             // Spotify's token endpoint answers a dead/revoked refresh token
@@ -605,6 +801,7 @@ pub async fn spotify_disconnect<R: Runtime>(app: AppHandle<R>) -> Result<(), Str
         s.device_name = None;
         s.volume_supported = false;
     }
+    *PLAYER.lock() = None;
     emit_state(&app);
     Ok(())
 }
@@ -651,6 +848,7 @@ pub async fn spotify_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
                 s.error = None;
                 s.needs_reauth = false;
                 s.premium_required = false;
+                playback_changed();
             }
             Err(e) if e == oauth::CANCELLED => s.error = None,
             Err(e) => s.error = Some(e),
@@ -759,8 +957,12 @@ pub async fn spotify_set_volume<R: Runtime>(app: AppHandle<R>, percent: u8) -> R
             .timeout(Duration::from_secs(8))
             .call()
     })
-    .map_err(command_error)?;
-    classify(resp, &app)
+    .map_err(command_error);
+    let done = resp.and_then(|r| classify(r, &app));
+    if done.is_err() {
+        playback_changed(); // the slider moved ahead of the answer
+    }
+    done
     })
     .await
     .map_err(|e| format!("volume task failed: {e}"))?
@@ -827,7 +1029,9 @@ fn control_request<R: Runtime>(
     make: impl Fn(&str) -> Result<ureq::Response, ureq::Error>,
 ) -> Result<(), String> {
     let resp = with_token(app, make).map_err(command_error)?;
-    classify_control(resp, app)
+    let done = classify_control(resp, app);
+    playback_changed();
+    done
 }
 
 /// Skip forward to a track that is ALREADY in the queue, preserving what
@@ -864,16 +1068,17 @@ pub async fn spotify_skip_to_queued<R: Runtime>(
     }
     tauri::async_runtime::spawn_blocking(move || {
         // What context is the player in right now?
-        let ctx: Option<PlayerContext> = ensure_fresh_token(&app).ok().and_then(|token| {
+        let ctx: Option<PlayerContext> = with_token(&app, |token| {
             ureq::get("https://api.spotify.com/v1/me/player")
                 .set("Authorization", &format!("Bearer {token}"))
                 .timeout(Duration::from_secs(8))
                 .call()
-                .ok()
-                .filter(|r| r.status() != 204)
-                .and_then(|r| r.into_json::<PlayerContextResp>().ok())
-                .and_then(|p| p.context)
-        });
+        })
+        .ok()
+        .and_then(Result::ok)
+        .filter(|r| r.status() != 204)
+        .and_then(|r| r.into_json::<PlayerContextResp>().ok())
+        .and_then(|p| p.context);
 
         let in_jumpable_context = ctx
             .as_ref()
@@ -1089,13 +1294,6 @@ static ANALYSIS_CACHE: once_cell::sync::Lazy<Mutex<std::collections::HashMap<Str
     once_cell::sync::Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
 
 #[derive(Deserialize)]
-struct NowResp {
-    progress_ms: Option<u64>,
-    is_playing: Option<bool>,
-    item: Option<SpotifyItem>,
-}
-
-#[derive(Deserialize)]
 struct AnEvent {
     start: Option<f64>,
     duration: Option<f64>,
@@ -1130,12 +1328,14 @@ fn slim_events(v: Option<Vec<AnEvent>>, cap: usize) -> Vec<SyncEvent> {
 }
 
 /// Blocking — call from spawn_blocking only.
-fn fetch_analysis_slim(token: &str, track_id: &str) -> Result<Option<AnalysisSlim>, ApiErr> {
+fn fetch_analysis_slim<R: Runtime>(app: &AppHandle<R>, track_id: &str) -> Result<Option<AnalysisSlim>, ApiErr> {
     let url = format!("https://api.spotify.com/v1/audio-analysis/{track_id}");
-    let resp = ureq::get(&url)
-        .set("Authorization", &format!("Bearer {token}"))
-        .timeout(Duration::from_secs(10))
-        .call();
+    let resp = with_token(app, |token| {
+        ureq::get(&url)
+            .set("Authorization", &format!("Bearer {token}"))
+            .timeout(Duration::from_secs(10))
+            .call()
+    })?;
     match resp {
         Ok(r) => {
             let a: AnalysisResp = r.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
@@ -1161,50 +1361,31 @@ fn fetch_analysis_slim(token: &str, track_id: &str) -> Result<Option<AnalysisSli
         // 403 = endpoint deprecated for this API app; 404 = no analysis for
         // this track. Both are the documented "no grid" outcome, not errors.
         Err(ureq::Error::Status(403, _)) | Err(ureq::Error::Status(404, _)) => Ok(None),
-        Err(ureq::Error::Status(401, _)) => Err(ApiErr::Unauthorized),
-        Err(e) => Err(ApiErr::Other(e.to_string())),
+        Err(e) => Err(api_err(e)),
     }
-}
-
-/// Blocking — call from spawn_blocking only. Resolves what's playing NOW.
-fn fetch_now_playing<R: Runtime>(app: &AppHandle<R>) -> Result<Option<(String, u64, bool)>, ApiErr> {
-    let resp = with_token(app, |token| {
-        ureq::get("https://api.spotify.com/v1/me/player")
-            .set("Authorization", &format!("Bearer {token}"))
-            .timeout(Duration::from_secs(8))
-            .call()
-    })?;
-    let r = match resp {
-        Ok(r) => r,
-        Err(ureq::Error::Status(404, _)) => return Ok(None),
-        Err(e) => return Err(ApiErr::Other(e.to_string())),
-    };
-    if r.status() == 204 {
-        return Ok(None); // nothing playing
-    }
-    let now: NowResp = r.into_json().map_err(|e| ApiErr::Other(e.to_string()))?;
-    let Some(item) = now.item else { return Ok(None) };
-    let Some(id) = item.id.filter(|s| !s.is_empty()) else { return Ok(None) };
-    Ok(Some((id, now.progress_ms.unwrap_or(0), now.is_playing.unwrap_or(false))))
 }
 
 /// The current track's beat/bar/section grid, or null when Spotify isn't
 /// connected, nothing is playing, or analysis is unavailable (deprecated
 /// endpoint / unknown track). Poll-friendly: the analysis body is cached per
-/// track, so steady-state cost is one /me/player call per invocation.
+/// track, and the player's answer is shared with the poller.
 #[tauri::command]
 pub async fn spotify_sync_grid<R: Runtime>(app: AppHandle<R>) -> Option<SyncGrid> {
     tauri::async_runtime::spawn_blocking(move || {
         if !CREDS.lock().access_token.is_some() {
             return None;
         }
-        let (track_id, progress_ms, playing) = fetch_now_playing(&app).ok().flatten()?;
+        let known = PLAYER.lock().clone().filter(|p| still_current(p, now_ms()));
+        let player = match known {
+            Some(p) => p,
+            None => fetch_player(&app).ok()?,
+        };
+        let track_id = player.track_id?;
         let cached = ANALYSIS_CACHE.lock().get(&track_id).cloned();
         let slim = match cached {
             Some(hit) => hit,
             None => {
-                let token = ensure_fresh_token(&app).ok()?;
-                let fetched = fetch_analysis_slim(&token, &track_id).ok()?;
+                let fetched = fetch_analysis_slim(&app, &track_id).ok()?;
                 let mut cache = ANALYSIS_CACHE.lock();
                 if cache.len() >= 32 {
                     cache.clear();
@@ -1214,15 +1395,11 @@ pub async fn spotify_sync_grid<R: Runtime>(app: AppHandle<R>) -> Option<SyncGrid
             }
         };
         let slim = slim?;
-        let fetched_at_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
         Some(SyncGrid {
             track_id,
-            progress_ms,
-            fetched_at_ms,
-            playing,
+            progress_ms: player.progress_ms,
+            fetched_at_ms: player.at_ms,
+            playing: player.playing,
             beats: slim.beats,
             bars: slim.bars,
             sections: slim.sections,
@@ -1317,5 +1494,75 @@ mod pick_a_song_tests {
         assert!(!is_track_uri(""));
         let long = format!("spotify:track:{}", "a".repeat(65));
         assert!(!is_track_uri(&long));
+    }
+}
+
+#[cfg(test)]
+mod pace_tests {
+    use super::*;
+
+    const IDLE: Need = Need { tile: false, lyrics: false, playing: false, poked: false };
+
+    /// (player, queue) requests over ten minutes of one-second ticks.
+    fn ten_minutes(need: Need) -> (usize, usize) {
+        let t0 = Instant::now();
+        let mut pace = Pace::default();
+        (0..600).fold((0, 0), |(p, q), s| {
+            let (player, queue) = pace.due(t0 + Duration::from_secs(s), need);
+            (p + player as usize, q + queue as usize)
+        })
+    }
+
+    #[test]
+    fn asks_only_as_often_as_someone_can_tell() {
+        assert_eq!(ten_minutes(Need { playing: true, ..IDLE }), (0, 0), "nothing on screen");
+        assert_eq!(ten_minutes(Need { tile: true, playing: true, ..IDLE }), (120, 20));
+        assert_eq!(ten_minutes(Need { tile: true, ..IDLE }), (20, 20), "paused");
+        assert_eq!(ten_minutes(Need { lyrics: true, playing: true, ..IDLE }), (0, 0), "waits for a new song");
+    }
+
+    #[test]
+    fn a_change_is_followed_at_once_and_closely_for_a_moment() {
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let paused = Need { tile: true, ..IDLE };
+        let mut pace = Pace::default();
+        assert_eq!(pace.due(at(0), paused), (true, true));
+        assert_eq!(pace.due(at(5), paused), (false, false));
+        assert_eq!(pace.due(at(6), Need { poked: true, ..paused }), (true, true));
+        assert_eq!(pace.due(at(11), paused), (true, false), "the answer may have lagged");
+        assert_eq!(pace.due(at(16), paused), (true, false));
+        assert_eq!(pace.due(at(21), paused), (false, false), "really paused");
+        assert_eq!(pace.due(at(22), Need { lyrics: true, poked: true, ..IDLE }), (false, true));
+    }
+
+    #[test]
+    fn a_failure_slows_the_retry() {
+        let t0 = Instant::now();
+        let need = Need { tile: true, playing: true, ..IDLE };
+        let mut pace = Pace::default();
+        pace.due(t0, need);
+        pace.failed = true;
+        assert!(!pace.due(t0 + Duration::from_secs(14), need).0);
+        assert!(pace.due(t0 + Duration::from_secs(15), need).0);
+    }
+
+    #[test]
+    fn retry_after_is_taken_at_its_word() {
+        assert_eq!(retry_after_secs(Some("7")), 7);
+        assert_eq!(retry_after_secs(Some("43200")), 43200);
+        assert_eq!(retry_after_secs(Some("0")), 1);
+        assert_eq!(retry_after_secs(None), 30);
+        assert_eq!(retry_after_secs(Some("soon")), 30);
+    }
+
+    #[test]
+    fn an_answer_is_shared_until_the_next_is_due() {
+        let playing = Player { playing: true, at_ms: 1_000, ..Default::default() };
+        assert!(still_current(&playing, 6_500));
+        assert!(!still_current(&playing, 9_000));
+        let paused = Player { at_ms: 1_000, ..Default::default() };
+        assert!(still_current(&paused, 30_000));
+        assert!(!still_current(&paused, 40_000));
     }
 }

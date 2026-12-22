@@ -830,7 +830,25 @@ const EMPTY_SPOTIFY: SpotifyState = {
   volume_supported: false, needs_reauth: false,
 };
 
-export function useSpotify(): {
+// Spotify is asked for news only while a tile shows it. Rust hears about the
+// first such tile and the last; the chain keeps a quick unmount and remount in order.
+let spotifyViews = 0;
+let sentSpotifyActive: boolean | null = null;
+let spotifyActiveChain: Promise<void> = Promise.resolve();
+
+function syncSpotifyActive(): void {
+  if (!isTauri) return;
+  spotifyActiveChain = spotifyActiveChain.then(async () => {
+    const active = spotifyViews > 0;
+    if (active === sentSpotifyActive) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('set_spotify_active', { active });
+    sentSpotifyActive = active;
+  }).catch((err) => console.warn('set_spotify_active failed', err));
+}
+
+/** `live` false reads the connection without asking for fresh playback data. */
+export function useSpotify(live = true): {
   state: SpotifyState;
   connect: (clientId: string) => Promise<void>;
   /** Aborts a pending connect, like Discord's. */
@@ -854,22 +872,33 @@ export function useSpotify(): {
   const [state, setState] = useState<SpotifyState>(EMPTY_SPOTIFY);
 
   useEffect(() => {
+    if (!live) return;
+    spotifyViews += 1;
+    syncSpotifyActive();
+    return () => { spotifyViews -= 1; syncSpotifyActive(); };
+  }, [live]);
+
+  useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
+    let heard = false;
     let cleanup: (() => void) | null = null;
     (async () => {
       const { listen } = await import('@tauri-apps/api/event');
       const { invoke } = await import('@tauri-apps/api/core');
-      try {
-        const initial = await invoke<SpotifyState>('spotify_status');
-        if (!cancelled) setState(initial);
-      } catch { /* ignore */ }
+      // Only changes are sent, so listen first: one that slipped in between
+      // would not be repeated.
       const unlisten = await listen<SpotifyState>('spotify:state', (e) => {
         if (cancelled) return;
+        heard = true;
         setState(e.payload);
       });
       if (cancelled) { unlisten(); return; }
       cleanup = unlisten;
+      try {
+        const initial = await invoke<SpotifyState>('spotify_status');
+        if (!cancelled && !heard) setState(initial);
+      } catch { /* ignore */ }
     })().catch((err) => console.error('spotify listen failed', err));
     return () => { cancelled = true; cleanup?.(); };
   }, []);

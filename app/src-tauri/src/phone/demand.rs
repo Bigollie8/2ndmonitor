@@ -13,6 +13,7 @@ pub enum Flag {
     Mixer,
     Claude,
     Lyrics,
+    Spotify,
     ContentEditing,
     Waveform,
     StereoWaveform,
@@ -56,7 +57,7 @@ pub fn value_from_args(flag: Flag, args: &serde_json::Value) -> Option<u64> {
         Flag::EmitHz => args.get("hz")?.as_u64().map(|hz| hz.clamp(5, 120)),
         Flag::ContentEditing => args.get("active")?.as_bool().map(u64::from),
         Flag::Waveform | Flag::StereoWaveform => args.get("enabled")?.as_bool().map(u64::from),
-        Flag::Mixer | Flag::Claude | Flag::Lyrics => args.get("active")?.as_bool().map(u64::from),
+        Flag::Mixer | Flag::Claude | Flag::Lyrics | Flag::Spotify => args.get("active")?.as_bool().map(u64::from),
     }
 }
 
@@ -66,6 +67,7 @@ pub fn apply() {
     crate::mixer::set_phone_active(d.effective(Flag::Mixer) > 0);
     crate::claude::set_phone_active(d.effective(Flag::Claude) > 0);
     crate::lyrics::set_phone_active(d.effective(Flag::Lyrics) > 0);
+    crate::spotify::set_phone_active(d.effective(Flag::Spotify) > 0);
     crate::background::set_phone_editing(d.effective(Flag::ContentEditing) > 0);
     crate::audio::set_phone_demands(
         d.effective(Flag::Waveform) > 0,
