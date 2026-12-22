@@ -15,11 +15,13 @@ export const isDialogOpen = (): boolean => openCount > 0;
  *  so a stray Enter never grants anything), stays in while it is open, and
  *  goes back where it was on close (ModalPanel does that, and makes the
  *  dashboard behind inert). */
-export function Dialog({ title, width, busy = false, onCancel, children }: {
+export function Dialog({ title, width, busy = false, zIndex = 70, onCancel, children }: {
   title: string;
   width: number | string;
   /** Work is running that closing would not stop, so Escape does nothing. */
   busy?: boolean;
+  /** Raise it for a dialog that can open over something higher than the store. */
+  zIndex?: number;
   onCancel: () => void;
   children: React.ReactNode;
 }) {
@@ -70,7 +72,7 @@ export function Dialog({ title, width, busy = false, onCancel, children }: {
       onKeyDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={{
-        position: 'fixed', inset: 0, zIndex: 70,
+        position: 'fixed', inset: 0, zIndex,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         background: 'rgba(0,0,0,0.55)',
       }}

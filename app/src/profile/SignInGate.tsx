@@ -4,6 +4,9 @@ import { Dialog } from '../market/Dialog';
 import { useMarketplaceAuth } from '../state/marketplaceAuth';
 import { AccountSignIn } from './AccountSignIn';
 
+/** Above every surface that can ask for a sign-in; Settings is the highest. */
+export const SIGN_IN_Z = 2100;
+
 function SignInDialog({ accent, onSignedIn, onCancel }: { accent: string; onSignedIn: () => void; onCancel: () => void }) {
   const { state } = useMarketplaceAuth();
   const done = useRef(false);
@@ -13,7 +16,7 @@ function SignInDialog({ accent, onSignedIn, onCancel }: { accent: string; onSign
     onSignedIn();
   }, [state.status, onSignedIn]);
   return (
-    <Dialog title="Sign in to the marketplace" width={440} onCancel={onCancel}>
+    <Dialog title="Sign in to the marketplace" width={440} zIndex={SIGN_IN_Z} onCancel={onCancel}>
       <div style={{ marginTop: 12 }}><AccountSignIn accent={accent} autoFocus /></div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
         <button
