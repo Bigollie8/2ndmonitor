@@ -20,6 +20,8 @@ import { useVizStyles } from './useVizStyles';
 import { FLASH_WARNING, REDUCE_FLASHING_HINT } from './FlashNotice';
 import { type Bookmark } from './browser-player';
 import { isTauri, useDiscord, useSpotify } from '../state/tauri';
+import { forgetSongDelays } from '../state/lyricsTiming';
+import { DataSourcesList } from './DataCredit';
 import { useSecret } from '../state/secrets';
 import { getStoredUrl } from '../state/homeAssistant';
 import { searchSettings } from '../state/settingsSearch';
@@ -754,9 +756,19 @@ export function SettingsWindow({
           ),
         },
         {
+          id: 'system-browser-signout', label: 'Streaming browser sign-ins',
+          hint: 'Signs you out of every site opened in the visualizer tile and deletes what those sites stored. Your app settings stay',
+          control: <BrowserSignOut />,
+        },
+        {
           id: 'system-licences', label: 'Open-source licences', stacked: true,
           hint: 'The libraries, fonts and MilkDrop presets this app includes, who made them, and their licences',
           control: <LicenceNotices />,
+        },
+        {
+          id: 'system-data-sources', label: 'Data sources', stacked: true,
+          hint: 'Who provides the weather, maps, prices, headlines and lyrics',
+          control: <DataSourcesList />,
         },
       ],
     },
@@ -783,6 +795,11 @@ export function SettingsWindow({
           hint: 'Also look up what browsers, video players and apps we don’t recognise are playing. This sends the title of any video you watch in a browser tab',
           control: <Toggle checked={v.lyricsAllSources} onChange={(c) => set('lyricsAllSources', c)} accent={accent} />,
         }] : []),
+        {
+          id: 'privacy-lyrics-saved', label: 'Saved lyrics',
+          hint: 'Lyrics are kept on this PC so a song needs only one lookup. The files show which songs you have played',
+          control: <ClearSavedLyrics />,
+        },
         {
           id: 'privacy-services', label: 'Online services', stacked: true,
           hint: 'Everything this app can contact, what it sends, and how to stop it',
@@ -1010,9 +1027,9 @@ const PC_ONLY_ROWS = new Set([
   'appearance-fullscreen', 'appearance-display', 'system-start-in-tray', 'account-spotify', 'account-discord', 'account-homeassistant',
   'shortcuts-global', 'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
-  'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all',
+  'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all', 'privacy-lyrics-saved',
   'performance-game-mode', 'performance-game-ignore', 'performance-save-power',
-  'system-bookmarks', 'system-report', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
+  'system-bookmarks', 'system-browser-signout', 'system-report', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
 export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[] {
@@ -1034,7 +1051,7 @@ function AccountControl({ connected, onOpen, accent }: { connected: boolean; onO
 }
 
 function SpotifyAccount(props: { onOpen: () => void; accent: string }) {
-  const { state } = useSpotify();
+  const { state } = useSpotify(false);
   return <AccountControl connected={state.connected && !state.needs_reauth} {...props} />;
 }
 
@@ -1377,6 +1394,37 @@ function SettingsButton({ label, onClick, accent }: { label: string; onClick: ()
       }}
     >{label}</button>
   );
+}
+
+function BrowserSignOut() {
+  const [label, setLabel] = useState('Sign out of all sites');
+  const signOut = async () => {
+    if (!isTauri) return;
+    setLabel('Signing out…');
+    try {
+      await (await import('@tauri-apps/api/core')).invoke('browser_tile_sign_out');
+      setLabel('Signed out');
+    } catch (err) {
+      console.warn('browser_tile_sign_out failed', err);
+      setLabel('Failed. Try again');
+    }
+  };
+  return <SettingsButton label={label} onClick={() => void signOut()} />;
+}
+
+function ClearSavedLyrics() {
+  const [label, setLabel] = useState('Delete');
+  const clear = async () => {
+    try {
+      if (isTauri) await (await import('@tauri-apps/api/core')).invoke('lyrics_clear_saved');
+      forgetSongDelays();
+      setLabel('Deleted');
+    } catch (err) {
+      console.warn('lyrics_clear_saved failed', err);
+      setLabel('Failed. Try again');
+    }
+  };
+  return <SettingsButton label={label} onClick={() => void clear()} />;
 }
 
 function AutostartSwitch({ accent }: { accent: string }) {

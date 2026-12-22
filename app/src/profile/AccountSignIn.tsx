@@ -1,5 +1,5 @@
-import { useEffect, useId, useState } from 'react';
-import { useMarketplaceAuth, register, verifyAccount, sendLink } from '../state/marketplaceAuth';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useMarketplaceAuth, register, verifyAccount, sendLink, sendsMail } from '../state/marketplaceAuth';
 import { cfgUrl } from '../state/marketplaceConfig';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -38,7 +38,7 @@ function ActionButton({ label, onClick, accent }: { label: string; onClick: () =
  *  profile popout — behaviour unchanged. The comments below each document a
  *  deliberate decision; they moved with the code so nobody "simplifies" them
  *  away. */
-export function AccountSignIn({ accent }: { accent: string }) {
+export function AccountSignIn({ accent, autoFocus = false }: { accent: string; autoFocus?: boolean }) {
   const { state, signIn, signOut } = useMarketplaceAuth();
   const fieldId = useId();
   const [email, setEmail] = useState('');
@@ -51,9 +51,22 @@ export function AccountSignIn({ accent }: { accent: string }) {
   const [registerNote, setRegisterNote] = useState('');
   const [registerError, setRegisterError] = useState('');
   const [invite, setInvite] = useState('');
+  const [hasInvite, setHasInvite] = useState(false);
+  const [mail, setMail] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (mode !== 'register') return;
+    let cancelled = false;
+    sendsMail(cfgUrl()).then((v) => { if (!cancelled) setMail(v); }).catch(() => { /* not known */ });
+    return () => { cancelled = true; };
+  }, [mode]);
 
   const busy = state.status === 'checking' || state.status === 'signing-in' || registering;
   const canSubmit = !busy && email.trim() !== '' && password !== '';
+
+  // Disabled until the session check is back, so `autoFocus` itself can't work.
+  const emailRef = useRef<HTMLInputElement>(null);
+  const checking = state.status === 'checking';
+  useEffect(() => { if (autoFocus && !checking) emailRef.current?.focus(); }, [autoFocus, checking]);
 
   // The password only ever needs to live in this state for the duration of
   // one sign-in attempt — leaving it in the JS heap for the rest of the
@@ -171,7 +184,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
         <label htmlFor={`${fieldId}-email`} style={fieldLabelStyle}>Email</label>
         <input
           id={`${fieldId}-email`}
-          type="email" value={email}
+          type="email" value={email} ref={emailRef}
           onChange={(e) => setEmail(e.target.value)}
           disabled={busy}
           spellCheck={false}
@@ -199,7 +212,16 @@ export function AccountSignIn({ accent }: { accent: string }) {
           </div>
         )}
       </div>
-      {mode === 'register' && (
+      {mode === 'register' && mail && !hasInvite && (
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+          We’ll email you a link to confirm the address.{' '}
+          <button
+            type="button" onClick={() => setHasInvite(true)}
+            style={{ background: 'transparent', border: 'none', padding: 0, font: 'inherit', color: 'rgba(255,255,255,0.7)', textDecoration: 'underline', cursor: 'pointer' }}
+          >I have an invite code</button>
+        </div>
+      )}
+      {mode === 'register' && (!mail || hasInvite) && (
         <div>
           <label htmlFor={`${fieldId}-invite`} style={fieldLabelStyle}>Invite code</label>
           <input
@@ -212,11 +234,13 @@ export function AccountSignIn({ accent }: { accent: string }) {
             autoCapitalize="characters"
             style={{ ...fieldInputStyle, fontFamily: MONO, letterSpacing: '0.06em' }}
           />
-          {/* Said plainly, because "leave it blank" only works on a server
-              that can send mail — and this one may not be able to. */}
+          {/* "Leave it blank" only works on a server that can send mail. */}
           <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
-            A code gets you in straight away. Without one, this marketplace has to
-            email you a confirmation — which only works if its owner has set up mail.
+            {mail
+              ? 'A code gets you in straight away, without a confirmation email.'
+              : mail === false
+                ? 'This marketplace is invite-only for now. You need a code to join.'
+                : 'A code gets you in straight away. Without one you need to confirm your email address first.'}
           </div>
         </div>
       )}

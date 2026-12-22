@@ -1,4 +1,5 @@
 import type { RatingAgg } from '../state/catalog';
+import { useSignInGate } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const FILLED = '#fbbf24';
@@ -51,14 +52,14 @@ export function ratingDisplay(rating: RatingAgg | null, signedIn: boolean, ratab
     ? 'Built-in features aren’t rated'
     : signedIn
       ? `${summary} — click a star to rate`
-      : 'Sign in (Settings → Marketplace) to rate';
+      : `${summary} — click a star to sign in and rate`;
   return { filledStars, countLabel, interactive, tooltip };
 }
 
 /** A catalog card's star rating: the aggregate average/count from `GET
- *  /ratings`, and — only when signed in AND `ratable` — a click-to-rate
- *  affordance that posts through `marketplace_rate`. Signed out, or for a
- *  non-ratable (first-party) item, the same five stars render but neither
+ *  /ratings`, and — only when `ratable` — a click-to-rate affordance that
+ *  posts through `marketplace_rate`, after signing in if need be. For a
+ *  non-ratable (first-party) item the same five stars render but neither
  *  respond to clicks nor change cursor; `ratingDisplay`'s `tooltip` is the
  *  only signal telling the user why, exactly like a disabled action button
  *  elsewhere in this card. The optimistic update itself (recomputing
@@ -67,7 +68,7 @@ export function ratingDisplay(rating: RatingAgg | null, signedIn: boolean, ratab
  *  `handleRate` — this component only renders whatever `rating` it's
  *  handed. */
 export function StarRating({
-  rating, signedIn, ratable, busy, onRate,
+  rating, signedIn, ratable, busy, onRate, accent = FILLED,
 }: {
   rating: RatingAgg | null;
   signedIn: boolean;
@@ -80,9 +81,13 @@ export function StarRating({
    *  second click can't race the first's optimistic update. */
   busy: boolean;
   onRate: (stars: number) => void;
+  /** For the sign-in form. */
+  accent?: string;
 }) {
+  const { ask, dialog } = useSignInGate(accent);
   const view = ratingDisplay(rating, signedIn, ratable);
-  const clickable = view.interactive && !busy;
+  const clickable = ratable && !busy;
+  const rate = (n: number) => { if (view.interactive) onRate(n); else ask(() => onRate(n)); };
   return (
     <div
       title={view.tooltip}
@@ -91,7 +96,7 @@ export function StarRating({
       {[1, 2, 3, 4, 5].map((n) => (
         <span
           key={n}
-          onClick={clickable ? () => onRate(n) : undefined}
+          onClick={clickable ? () => rate(n) : undefined}
           role={clickable ? 'button' : undefined}
           aria-label={clickable ? `Rate ${n} star${n === 1 ? '' : 's'}` : undefined}
           style={{
@@ -107,6 +112,7 @@ export function StarRating({
           {view.countLabel}
         </span>
       )}
+      {dialog}
     </div>
   );
 }

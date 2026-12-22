@@ -7,7 +7,7 @@ import { BUILTIN_VIZ_STYLES } from '../components/viz-styles';
 
 test('no permissions reads as offline-safe, which is a selling point not an absence', () => {
   const b = permissionBadges([], 'declared');
-  assert.deepEqual(b.map((x) => x.text), ['no network']);
+  assert.deepEqual(b.map((x) => x.text), ['no permissions']);
   assert.equal(b[0].tone, 'neutral');
 });
 
@@ -19,7 +19,7 @@ const catalog = (o: Partial<Parameters<typeof mergeCatalog>[0]> = {}) => mergeCa
 test('no built-in ever claims it cannot reach the network', () => {
   for (const item of catalog()) {
     assert.deepEqual(permissionBadges(item.permissions, item.trust).map((b) => b.text), ['part of the app'], item.key);
-    assert.doesNotMatch(describeNoPermissions(item.trust, item.id), /cannot reach the network/, item.key);
+    assert.doesNotMatch(describeNoPermissions(item.trust, item.id), /gives it no internet access/, item.key);
   }
   assert.match(describeNoPermissions('built-in', 'aircraft'), /adsb\.lol/);
 });
@@ -40,7 +40,7 @@ test('an installed bundle claims nothing until the signed index describes it', (
   const online = find(catalog({ installedTiles: [folder], index: [entry] }));
   assert.deepEqual(permissionBadges(online.permissions, online.trust).map((b) => b.text), ['internet']);
   const silent = find(catalog({ installedTiles: [folder], index: [{ ...entry, permissions: [] }] }));
-  assert.deepEqual(permissionBadges(silent.permissions, silent.trust).map((b) => b.text), ['no network']);
+  assert.deepEqual(permissionBadges(silent.permissions, silent.trust).map((b) => b.text), ['no permissions']);
 });
 
 test('a net permission surfaces as internet, with the host in the tooltip', () => {
@@ -70,7 +70,7 @@ test('a command permission is the warning tone -- running an app command is the 
 
 test('offline never appears alongside a real capability', () => {
   const b = permissionBadges(['net:a.example']);
-  assert.equal(b.some((x) => x.text === 'no network'), false);
+  assert.equal(b.some((x) => x.text === 'no permissions'), false);
 });
 
 test('an unparseable permission still produces a badge rather than vanishing', () => {

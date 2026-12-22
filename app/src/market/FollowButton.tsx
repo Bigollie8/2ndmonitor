@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchFollowStatus, setFollow } from '../state/social';
+import { useSignInGate } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -34,8 +35,10 @@ export function FollowButton({ handle, accent, signedIn }: {
     return () => { cancelled = true; };
   }, [handle]);
 
+  const { ask, dialog } = useSignInGate(accent);
+
   const toggle = async () => {
-    if (!signedIn || busy) return;
+    if (busy) return;
     const next = !following;
     setBusy(true);
     setError('');
@@ -56,16 +59,15 @@ export function FollowButton({ handle, accent, signedIn }: {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <button
-        onClick={() => void toggle()}
-        disabled={!signedIn || busy}
+        onClick={() => { if (signedIn) void toggle(); else ask(() => void toggle()); }}
+        disabled={busy}
         title={signedIn ? undefined : 'Sign in to follow creators'}
         style={{
           padding: '4px 12px', fontSize: 11, fontWeight: 600, borderRadius: 999,
           background: following ? 'rgba(255,255,255,0.05)' : `${accent}22`,
           color: following ? 'rgba(255,255,255,0.65)' : accent,
           border: following ? '1px solid rgba(255,255,255,0.14)' : `1px solid ${accent}44`,
-          cursor: signedIn && !busy ? 'pointer' : 'not-allowed',
-          opacity: signedIn ? 1 : 0.55,
+          cursor: busy ? 'not-allowed' : 'pointer',
         }}
       >{following ? 'Following' : 'Follow'}</button>
       {followers != null && (
@@ -74,6 +76,7 @@ export function FollowButton({ handle, accent, signedIn }: {
         </span>
       )}
       {error && <span style={{ fontSize: 11, color: '#fb7185' }}>{error}</span>}
+      {dialog}
     </div>
   );
 }

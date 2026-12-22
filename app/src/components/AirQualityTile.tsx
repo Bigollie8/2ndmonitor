@@ -1,5 +1,6 @@
 import React from 'react';
 import { HFTile } from './tiles';
+import { OPEN_METEO_CREDIT } from '../state/dataSources';
 import {
   aqiCategory,
   fetchAirQuality,
@@ -49,7 +50,7 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
   const hint = aqi.hint || uv.hint;
 
   return (
-    <HFTile title="Air & UV" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile credit={OPEN_METEO_CREDIT} title="Air & UV" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 8,

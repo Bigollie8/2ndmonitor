@@ -12,8 +12,9 @@
 //! Every step of a lookup is emitted as `lyrics:update` with the track it is
 //! for and a status, so the UI can tell "still looking", "there are none" and
 //! "the service didn't answer" apart. `lyrics:clear` means there is nothing to
-//! show, with the reason when it is one the user can change. A small LRU cache
-//! makes seek-back, and re-opening the lyrics view, instant.
+//! show, with the reason when it is one the user can change. Answers are kept
+//! in memory and on disk (lyrics_store.rs), and with Spotify connected the next
+//! song in the queue is looked up ahead of time (`prefetch`).
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -21,7 +22,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, Runtime};
+use crate::lyrics_store as store;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 const CACHE_CAP: usize = 50;
 const HTTP_TIMEOUT_SECS: u64 = 8;
@@ -64,6 +66,21 @@ impl LyricsPayload {
         }
     }
 
+    /// The outcome of a lookup that got an answer.
+    fn answer(track_key: &str, found: Option<LrcResp>) -> Self {
+        match found {
+            Some(r) => Self {
+                track_key: track_key.to_string(),
+                status: LyricsStatus::Found,
+                synced_lrc: r.synced_lyrics,
+                plain_lyrics: r.plain_lyrics,
+                instrumental: r.instrumental,
+                version_secs: r.duration,
+            },
+            None => Self::empty(track_key, LyricsStatus::None),
+        }
+    }
+
     fn holds_lyrics_for(&self, track_key: &str) -> bool {
         self.status == LyricsStatus::Found && self.track_key == track_key
     }
@@ -78,12 +95,12 @@ pub struct TrackInfo {
     pub source_app_id: String,
 }
 
-#[derive(Deserialize, Debug, Clone, Default)]
-struct LrcResp {
-    #[serde(rename = "syncedLyrics")] synced_lyrics: Option<String>,
-    #[serde(rename = "plainLyrics")]  plain_lyrics: Option<String>,
-    #[serde(default)] instrumental: bool,
-    #[serde(default)] duration: Option<f64>,
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub(crate) struct LrcResp {
+    #[serde(rename = "syncedLyrics")] pub(crate) synced_lyrics: Option<String>,
+    #[serde(rename = "plainLyrics")]  pub(crate) plain_lyrics: Option<String>,
+    #[serde(default)] pub(crate) instrumental: bool,
+    #[serde(default)] pub(crate) duration: Option<f64>,
 }
 
 /// "Keep looking lyrics up", from the desktop webview.
@@ -118,6 +135,8 @@ fn send(msg: Msg) {
 
 /// Called by nowplaying.rs when the current track changes.
 pub fn set_track(track: Option<TrackInfo>) {
+    let spotify = track.as_ref().is_some_and(|t| t.source_app_id.to_ascii_lowercase().contains("spotify"));
+    SPOTIFY_NOW.store(spotify, Ordering::Relaxed);
     send(Msg::Track(track));
 }
 
@@ -151,6 +170,114 @@ pub fn set_phone_active(active: bool) {
     if PHONE_ACTIVE.swap(active, Ordering::Relaxed) != active {
         send(Msg::Recheck);
     }
+}
+
+/// Whether knowing the next song would let its lyrics be fetched ahead.
+pub fn wants_next() -> bool {
+    ONLINE.load(Ordering::Relaxed)
+        && (ACTIVE.load(Ordering::Relaxed) || PHONE_ACTIVE.load(Ordering::Relaxed))
+}
+
+// ── The next song ────────────────────────────────────────────────────────────
+
+/// Spotify is what plays on this PC, so its queue says what plays next. It also
+/// describes playback on other devices, which is none of the lyrics view's business.
+static SPOTIFY_NOW: AtomicBool = AtomicBool::new(false);
+/// Long enough for the current song's own lookup to go first.
+const PREFETCH_DELAY: Duration = Duration::from_secs(3);
+
+/// The song being looked up ahead, or its answer.
+#[derive(Default)]
+struct Ahead {
+    name: String,
+    duration_secs: f64,
+    /// Outer None: still looking.
+    found: Option<Option<LrcResp>>,
+}
+
+static AHEAD: Mutex<Ahead> = Mutex::new(Ahead { name: String::new(), duration_secs: 0.0, found: None });
+
+/// The queue and the media session may name different albums for one song, and
+/// may list its artists differently, so only the first artist counts. Where a
+/// comma is part of a name, both are cut at the same place.
+pub(crate) fn song_name(t: &TrackInfo) -> String {
+    let artist = t.artist.split([',', ';']).next().unwrap_or_default();
+    format!("{}|{}", artist.trim().to_lowercase(), t.title.trim().to_lowercase())
+}
+
+/// Look `next` up so its lyrics are there when it starts. Given another song,
+/// it drops the one it was working on. A failure is forgotten: the song's own
+/// lookup reports it.
+pub fn prefetch<R: Runtime>(app: &AppHandle<R>, next: TrackInfo) {
+    if !wants_next() || !SPOTIFY_NOW.load(Ordering::Relaxed) || next.title.is_empty() {
+        return;
+    }
+    let name = song_name(&next);
+    {
+        let mut ahead = AHEAD.lock();
+        if ahead.name == name {
+            return;
+        }
+        *ahead = Ahead { name: name.clone(), duration_secs: next.duration_secs, found: None };
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(PREFETCH_DELAY);
+        let wanted = || wants_next() && AHEAD.lock().name == name;
+        let found = if wanted() { look_up(saved_dir(&app).as_deref(), &next, &wanted) } else { Err("dropped".into()) };
+        let mut ahead = AHEAD.lock();
+        if ahead.name == name {
+            match found {
+                Ok(found) => ahead.found = Some(found),
+                Err(_) => *ahead = Ahead::default(),
+            }
+        }
+    });
+}
+
+/// The answer fetched ahead for `t`. The media session can report the previous
+/// song's length at first, so the name decides, until the length has `settled`.
+fn ready_ahead(ahead: &Ahead, t: &TrackInfo, settled: bool) -> Option<Option<LrcResp>> {
+    if ahead.name != song_name(t) || (settled && (ahead.duration_secs - t.duration_secs).abs() > DURATION_TOLERANCE_SECS) {
+        return None;
+    }
+    ahead.found.clone()
+}
+
+// ── Kept answers ─────────────────────────────────────────────────────────────
+
+fn saved_dir<R: Runtime>(app: &AppHandle<R>) -> Option<std::path::PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("lyrics"))
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// From disk, or else from the service, and then kept.
+fn look_up(dir: Option<&std::path::Path>, t: &TrackInfo, wanted: &dyn Fn() -> bool) -> Result<Option<LrcResp>, String> {
+    if let Some(found) = dir.and_then(|d| store::load(d, t, now_secs())) {
+        return Ok(found);
+    }
+    let found = fetch(t, wanted)?;
+    if let Some(d) = dir {
+        store::save(d, t, &found, now_secs());
+    }
+    Ok(found)
+}
+
+/// Set by `lyrics_clear_saved` for the worker to drop its own copies.
+static FORGET: AtomicBool = AtomicBool::new(false);
+
+/// Settings → Privacy: delete the saved lyrics.
+#[tauri::command]
+pub async fn lyrics_clear_saved<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
+    FORGET.store(true, Ordering::Relaxed);
+    *AHEAD.lock() = Ahead::default();
+    let dir = saved_dir(&app).ok_or("No app data folder")?;
+    tauri::async_runtime::spawn_blocking(move || store::clear(&dir))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// A phone that has just opened its lyrics view missed the last event.
@@ -288,8 +415,12 @@ struct Playing {
 fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<Msg>) {
     let mut cache: VecDeque<LyricsPayload> = VecDeque::with_capacity(CACHE_CAP);
     let mut playing: Option<Playing> = None;
+    let dir = saved_dir(&app);
 
     while let Some(msg) = next_msg(rx, playing.as_ref().and_then(|p| p.retry_at)) {
+        if FORGET.swap(false, Ordering::Relaxed) {
+            cache.clear();
+        }
         match msg {
             Msg::Track(track) => match track.filter(|t| !t.title.is_empty()) {
                 None => playing = None,
@@ -343,6 +474,15 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<Msg>) {
             publish(&app, hit.clone());
             continue;
         }
+        let ready = ready_ahead(&AHEAD.lock(), &p.track, p.rechecked);
+        if let Some(found) = ready {
+            let payload = LyricsPayload::answer(&p.key, found);
+            p.failures = 0;
+            p.retry_at = None;
+            remember(&mut cache, &payload);
+            publish(&app, payload);
+            continue;
+        }
         // While rechecking, what is on screen stays until there is an answer.
         let shown = CURRENT.lock().clone().filter(|c| c.holds_lyrics_for(&p.key));
         let keep_shown = shown.is_some();
@@ -355,23 +495,12 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<Msg>) {
         if !keep_shown {
             publish(&app, LyricsPayload::empty(&p.key, LyricsStatus::Loading));
         }
-        match fetch(&p.track) {
+        match look_up(dir.as_deref(), &p.track, &|| true) {
             Ok(found) => {
-                let payload = match found {
-                    Some(r) => LyricsPayload {
-                        track_key: p.key.clone(),
-                        status: LyricsStatus::Found,
-                        synced_lrc: r.synced_lyrics,
-                        plain_lyrics: r.plain_lyrics,
-                        instrumental: r.instrumental,
-                        version_secs: r.duration,
-                    },
-                    None => LyricsPayload::empty(&p.key, LyricsStatus::None),
-                };
+                let payload = LyricsPayload::answer(&p.key, found);
                 p.failures = 0;
                 p.retry_at = None;
-                if cache.len() >= CACHE_CAP { cache.pop_front(); }
-                cache.push_back(payload.clone());
+                remember(&mut cache, &payload);
                 publish(&app, payload);
             }
             Err(e) => {
@@ -387,10 +516,65 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<Msg>) {
     }
 }
 
+fn remember(cache: &mut VecDeque<LyricsPayload>, payload: &LyricsPayload) {
+    if cache.len() >= CACHE_CAP { cache.pop_front(); }
+    cache.push_back(payload.clone());
+}
+
 /// `Ok(None)` is "LRCLIB has nothing"; `Err` is "couldn't ask". The first error
 /// ends the lookup: with the service down each further strategy would only wait
-/// out another timeout.
-fn fetch(t: &TrackInfo) -> Result<Option<LrcResp>, String> {
+/// out another timeout. Once not `wanted`, no further request is made.
+fn fetch(t: &TrackInfo, wanted: &dyn Fn() -> bool) -> Result<Option<LrcResp>, String> {
+    if let Some(hit) = fetch_as_named(t, wanted)? {
+        return Ok(Some(hit));
+    }
+    // Stored under the plain title, perhaps.
+    match plain_title(&t.title) {
+        Some(title) => fetch_as_named(&TrackInfo { title, album: String::new(), ..t.clone() }, wanted),
+        None => Ok(None),
+    }
+}
+
+/// "Song - 2011 Remaster" and "Song (feat. X)" without the additions that do
+/// not change the words or the timing. None when there are none. Live takes,
+/// remixes and radio edits are other recordings and keep their names.
+fn plain_title(title: &str) -> Option<String> {
+    const WORDS: &[&str] = &[
+        "remaster", "remastered", "feat", "ft", "featuring", "edition", "deluxe", "mono", "stereo", "explicit",
+    ];
+    const PHRASES: &[&str] = &["album version", "single version", "bonus track"];
+    fn is_addition(s: &str) -> bool {
+        let s = s.to_lowercase();
+        s.split(|c: char| !c.is_alphanumeric()).any(|w| WORDS.contains(&w)) || PHRASES.iter().any(|p| s.contains(p))
+    }
+
+    let mut out = title.to_string();
+    for (open, close) in [('(', ')'), ('[', ']')] {
+        let mut from = 0;
+        while let Some(start) = out[from..].find(open).map(|i| i + from) {
+            let Some(end) = out[start..].find(close).map(|i| i + start) else { break };
+            if is_addition(&out[start + 1..end]) {
+                out.replace_range(start..=end, "");
+            } else {
+                from = end;
+            }
+        }
+    }
+    while let Some(at) = out.rfind(" - ").filter(|&at| is_addition(&out[at..])) {
+        out.truncate(at);
+    }
+    for tail in [" feat. ", " ft. "] {
+        // ASCII needles, so lowercasing only ASCII keeps the offsets right.
+        if let Some(at) = out.to_ascii_lowercase().find(tail) {
+            out.truncate(at);
+        }
+    }
+    let out = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!out.is_empty() && out != title.trim()).then_some(out)
+}
+
+fn fetch_as_named(t: &TrackInfo, wanted: &dyn Fn() -> bool) -> Result<Option<LrcResp>, String> {
+    let ask = || if wanted() { Ok(()) } else { Err("no longer wanted".to_string()) };
     // Strategy 1: strict /api/get with all four fields (requires duration match
     // within ~2 seconds). When LRCLIB has the track and our metadata is clean
     // this is fastest and gives the best-quality match.
@@ -401,12 +585,14 @@ fn fetch(t: &TrackInfo) -> Result<Option<LrcResp>, String> {
             if with_album && t.album.is_empty() {
                 continue;
             }
+            ask()?;
             if let Some(hit) = get_json::<LrcResp>(&get_url(t, with_album))?.and_then(usable) {
                 eprintln!("lyrics:   ✓ /api/get hit (album {with_album}, synced={})", hit.synced_lyrics.is_some());
                 return Ok(Some(hit));
             }
         }
     }
+    ask()?;
     // Strategy 3: fuzzy /api/search by track + artist.
     let url = format!(
         "https://lrclib.net/api/search?track_name={}&artist_name={}",
@@ -561,6 +747,46 @@ mod tests {
         // Losing the duration, or a rounding change, says nothing new.
         assert!(!duration_calls_for_recheck(200.0, 0.0, Some(&timed(Some(320.0)))));
         assert!(!duration_calls_for_recheck(200.0, 201.0, Some(&timed(Some(320.0)))));
+    }
+
+    #[test]
+    fn additions_to_a_title_are_dropped_but_other_recordings_keep_theirs() {
+        for (title, plain) in [
+            ("Song - 2011 Remaster", "Song"),
+            ("Song - Remastered 2009", "Song"),
+            ("Song (feat. X)", "Song"),
+            ("Song (feat. X) - Remix", "Song - Remix"),
+            ("Song [Deluxe Edition]", "Song"),
+            ("Song - Live - 2011 Remaster", "Song - Live"),
+            ("Été feat. X", "Été"),
+            ("Song (Part 1) (Remastered)", "Song (Part 1)"),
+        ] {
+            assert_eq!(plain_title(title).as_deref(), Some(plain), "{title}");
+        }
+        for title in ["Song", "Song - Live", "Song (Acoustic)", "Left - Right", "Drift", "Remastered - Explicit (", "(Mono)"] {
+            assert!(plain_title(title).map_or(true, |p| title.starts_with(&p) && !p.is_empty()), "{title}");
+        }
+        assert_eq!(plain_title("Drift (Live)"), None, "ft inside a word");
+    }
+
+    #[test]
+    fn an_answer_fetched_ahead_survives_a_length_that_has_not_settled() {
+        let found = usable(entry(200.0, Some("words"), None));
+        let mut ahead = Ahead { name: "artist|song".into(), duration_secs: 200.0, found: Some(found) };
+        let now = |duration_secs| TrackInfo {
+            title: "Song".into(), artist: "Artist ".into(), album: "Other".into(), duration_secs, ..Default::default()
+        };
+        assert!(ready_ahead(&ahead, &now(312.0), false).unwrap().is_some(), "the previous song's length");
+        assert!(ready_ahead(&ahead, &now(312.0), true).is_none(), "really another version");
+        assert!(ready_ahead(&ahead, &now(201.0), true).is_some());
+        assert!(ready_ahead(&ahead, &TrackInfo { title: "B".into(), ..now(200.0) }, false).is_none());
+        let by = |artist: &str| TrackInfo { artist: artist.into(), ..now(200.0) };
+        for artist in ["Artist, Guest", "Artist; Guest"] {
+            assert!(ready_ahead(&ahead, &by(artist), true).is_some(), "{artist}");
+        }
+        assert!(ready_ahead(&ahead, &by("Guest"), true).is_none());
+        ahead.found = None;
+        assert!(ready_ahead(&ahead, &now(200.0), false).is_none(), "still looking");
     }
 
     #[test]

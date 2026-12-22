@@ -9,11 +9,14 @@ test('browser webview serializes late create/close and keeps overlay sessions al
   let finishClose!: () => void;
   let failCreate = false;
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
     __TAURI_INTERNALS__: {
+      transformCallback: () => 1,
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       invoke(command: string) {
         calls.push(command);
-        if (command.endsWith('create_webview')) return failCreate ? Promise.reject('create failed')
+        if (command.endsWith('get_all_webviews')) return Promise.resolve([{ label: 'browser-tile', windowLabel: 'main' }]);
+        if (command === 'browser_tile_open') return failCreate ? Promise.reject('create failed')
           : new Promise<void>(resolve => { finishCreate = resolve; });
         if (command.endsWith('close')) return new Promise<void>(resolve => { finishClose = resolve; });
         return Promise.resolve();
@@ -31,11 +34,11 @@ test('browser webview serializes late create/close and keeps overlay sessions al
   await act(async () => { tree = create(createElement(Probe)); await settle(); });
   url = 'https://example.org';
   await act(async () => { tree.update(createElement(Probe)); await settle(); });
-  assert.equal(calls.filter(c => c.endsWith('create_webview')).length, 1);
+  assert.equal(calls.filter(c => c === 'browser_tile_open').length, 1);
   await act(async () => { finishCreate(); await settle(); });
-  assert.equal(calls.filter(c => c.endsWith('create_webview')).length, 1, 'wait for old close');
+  assert.equal(calls.filter(c => c === 'browser_tile_open').length, 1, 'wait for old close');
   await act(async () => { finishClose(); await settle(); });
-  assert.equal(calls.filter(c => c.endsWith('create_webview')).length, 2);
+  assert.equal(calls.filter(c => c === 'browser_tile_open').length, 2);
   await act(async () => { finishCreate(); await settle(); });
   const closeCount = calls.filter(c => c.endsWith('close')).length;
   hidden = true;
@@ -56,10 +59,13 @@ test('coming back from an overlay moves the webview to its tile before showing i
   const calls: { command: string; args: { value?: unknown } }[] = [];
   let holdMove: (() => void) | null = null;
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
     __TAURI_INTERNALS__: {
+      transformCallback: () => 1,
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       invoke(command: string, args: { value?: unknown }) {
         calls.push({ command, args });
+        if (command.endsWith('get_all_webviews')) return Promise.resolve([{ label: 'browser-tile', windowLabel: 'main' }]);
         if (holdMove && command.endsWith('set_webview_position')) {
           return new Promise<void>(resolve => { holdMove = resolve; });
         }
@@ -149,4 +155,11 @@ test('the native view is reported where it really is, not where it was asked to 
     setAlertRect(null);
     Reflect.deleteProperty(globalThis, 'window');
   }
+});
+
+test('a long host keeps the end, which says whose site it is', async () => {
+  const { shownHost } = await import('../components/browser-player');
+  assert.equal(shownHost('www.netflix.com'), 'netflix.com');
+  const long = shownHost('www.netflix.com.account.sign-in.secure.billing.evil.example');
+  assert.ok(long.startsWith('…') && long.endsWith('billing.evil.example') && long.length === 40, long);
 });

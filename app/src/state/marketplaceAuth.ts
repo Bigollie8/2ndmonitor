@@ -130,6 +130,13 @@ export async function sendLink(url: string, kind: 'reset' | 'verify', email: str
   await invoke('marketplace_send_link', { url, kind, email });
 }
 
+/** Whether this marketplace can send email, so someone can sign up without an
+ *  invite code. Null when it does not say (an older server, or unreachable). */
+export async function sendsMail(url: string): Promise<boolean | null> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<boolean | null>('marketplace_sends_mail', { url });
+}
+
 // ---------------------------------------------------------------------------
 // React binding.
 // ---------------------------------------------------------------------------

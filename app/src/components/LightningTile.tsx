@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HFTile } from './tiles';
+import { BLITZORTUNG_CREDIT } from '../state/dataSources';
 import { MapView, RecenterButton, type ProjectFn } from './map/MapView';
 import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
@@ -117,7 +118,7 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
   );
 
   return (
-    <HFTile title="Lightning · live" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
+    <HFTile credit={BLITZORTUNG_CREDIT} title="Lightning · live" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',

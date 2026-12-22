@@ -83,7 +83,12 @@ fn static_check_code(code: &str) -> Result<(), String> {
     }
     // Obfuscated-eval is exactly what the human queue is for; the static gate
     // just removes the trivially rejectable cases early.
-    for needle in ["eval(", "new Function"] {
+    // The second line names ways to reach a host that the app's sandbox either
+    // had to remove or cannot block (app/scripts/sandbox-escape.ts).
+    for needle in [
+        "eval(", "new Function",
+        "RTCPeerConnection", "WebTransport", "preconnect", "dns-prefetch",
+    ] {
         if code.contains(needle) {
             return Err(format!("code contains disallowed pattern {needle:?}"));
         }

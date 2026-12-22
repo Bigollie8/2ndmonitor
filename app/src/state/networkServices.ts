@@ -41,7 +41,7 @@ export const NETWORK_SERVICES: NetworkService[] = [
     id: 'lyrics', name: 'LRCLIB', hosts: ['lrclib.net'],
     purpose: 'Song lyrics',
     sends: 'Title, artist, album and length of the song. Only for music apps, unless you allow other sources',
-    when: 'When the song changes while a lyrics view or the lyrics overlay is on screen, here or on a paired phone',
+    when: 'When the song changes while a lyrics view or the lyrics overlay is on screen, here or on a paired phone. With Spotify connected, also for the next song in your queue. Each song is asked for once and then kept on this PC',
     stop: 'Settings → Privacy → Look up lyrics online',
     tiles: ['viz', 'spotify', 'musicLyrics'],
   },
@@ -56,7 +56,7 @@ export const NETWORK_SERVICES: NetworkService[] = [
     id: 'spotify', name: 'Spotify', hosts: ['accounts.spotify.com', 'api.spotify.com', 'i.scdn.co'],
     purpose: 'Your queue, search, volume and playback controls',
     sends: 'Your Spotify sign-in, your searches and the controls you press',
-    when: 'Only after you connect Spotify: every 5 seconds while the app runs. On a Mac, also the album cover of each song you play in the Spotify app, connected or not',
+    when: 'Only after you connect Spotify: every 5 seconds while a tile shows it and music plays, every 30 seconds while paused, and once per song while lyrics are on screen. On a Mac, also the album cover of each song you play in the Spotify app, connected or not',
     stop: 'Sign out on the Up next tab. On a Mac, turning Spotify off for this app under System Settings > Privacy & Security > Automation stops the covers',
     tiles: ['spotify', 'musicPlayer', 'musicQueue'],
   },
@@ -228,6 +228,7 @@ ${rows.join('\n')}
 - Spotify, Discord and marketplace sign-ins, and any API keys you enter, are encrypted: with your
   Windows account on Windows, in the Keychain on macOS. They are sent only to the service they belong to.
 - Audio is analysed on your computer to draw the visualizer. It is not recorded or sent anywhere.
+- Lyrics that were looked up are kept in the app's data folder. You can delete them under Settings → Privacy.
 - The crash log is a local file. It leaves your computer only if you attach it to a bug report yourself.
 - A paired phone talks to your computer directly.
 

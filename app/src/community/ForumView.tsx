@@ -6,6 +6,7 @@ import {
 import { avatarSrc } from '../state/avatarUrl';
 import { report, setBlock } from '../state/social';
 import { Offline } from './Offline';
+import { SignInPrompt } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -217,9 +218,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
-            Sign in to reply.
-          </div>
+          <SignInPrompt accent={accent} to="to reply." style={{ marginTop: 16 }} />
         )}
       </div>
     );

@@ -10,6 +10,13 @@ canvas[hidden],#root[hidden]{display:none}</style>
 <div id="root"></div>
 <script>
 'use strict';
+// Must stay first. No CSP directive covers WebRTC, so while these exist a
+// bundle can send anything to anyone. Child frames cannot get them back: see
+// SANDBOX_HEADER_CSP. scripts/sandbox-escape.ts tries.
+['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'WebTransport'].forEach(function (name) {
+  delete window[name];
+  Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+});
 // Proof that this document came from the Rust protocol handler. The handler
 // substitutes a per-process random value for the placeholder below on every
 // response, and the host refuses to init a frame whose 'ready' does not echo

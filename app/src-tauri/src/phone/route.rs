@@ -116,6 +116,7 @@ const RELAYED: &[(&str, Class)] = &[
     ("mixer_set_session_mute", Class::Control),
     ("mixer_set_default_output", Class::Control),
     ("mixer_refresh", Class::View),
+    ("mixer_output_id", Class::View),
     // installed content
     ("presets_list", Class::View),
     ("presets_read", Class::View),
@@ -177,8 +178,9 @@ const RELAYED: &[(&str, Class)] = &[
 /// Commands that never run for a phone, with the reason it is told.
 const PC_ONLY: &[(&str, &str)] = &[
     // Native child webviews and window chrome belong to the PC's window.
-    ("position_tile", "Browser tiles only run on the PC"),
-    ("close_tile", "Browser tiles only run on the PC"),
+    ("browser_tile_open", "Browser tiles only run on the PC"),
+    ("browser_tile_go", "Browser tiles only run on the PC"),
+    ("browser_tile_sign_out", "Browser tiles only run on the PC"),
     ("set_close_to_tray", WINDOW),
     ("set_tray_state", WINDOW),
     ("set_global_hotkeys", WINDOW),
@@ -226,11 +228,13 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("spotify_cancel_connect", ACCOUNTS),
     ("spotify_disconnect", ACCOUNTS),
     ("set_lyrics_policy", "Lyrics lookup is switched on or off on the PC"),
+    ("lyrics_clear_saved", "Saved lyrics are managed on the PC"),
     ("marketplace_login", ACCOUNTS),
     ("marketplace_logout", ACCOUNTS),
     ("marketplace_register", ACCOUNTS),
     ("marketplace_verify_account", ACCOUNTS),
     ("marketplace_send_link", ACCOUNTS),
+    ("marketplace_sends_mail", ACCOUNTS),
     ("marketplace_staff_whoami", STAFF),
     ("marketplace_staff_users", STAFF),
     ("marketplace_staff_reports", STAFF),
@@ -257,6 +261,7 @@ pub fn route(cmd: &str, grants: Grants) -> Route {
         "set_mixer_active" => return Route::Demand(Flag::Mixer),
         "set_claude_active" => return Route::Demand(Flag::Claude),
         "set_lyrics_active" => return Route::Demand(Flag::Lyrics),
+        "set_spotify_active" => return Route::Demand(Flag::Spotify),
         "set_content_editing" => return Route::Demand(Flag::ContentEditing),
         "set_spectrum_enabled" => return Route::Demand(Flag::Spectrum),
         "set_waveform_enabled" => return Route::Demand(Flag::Waveform),
@@ -370,7 +375,7 @@ mod tests {
         for c in [
             "secret_get", "secret_set", "secret_delete", "marketplace_login", "spotify_disconnect",
             "marketplace_moderate", "marketplace_create_invite",
-            "position_tile", "close_tile", "set_glass", "set_close_to_tray", "set_tray_state", "set_global_hotkeys", "set_lyrics_policy",
+            "browser_tile_open", "browser_tile_go", "browser_tile_sign_out", "set_glass", "set_close_to_tray", "set_tray_state", "set_global_hotkeys", "set_lyrics_policy",
             "app_ready", "prepare_restart", "restore_quietly", "displays_list",
             "tweaks_export", "tweaks_import", "tweaks_backup_create", "tweaks_backups_list",
             "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "log_frontend_error",

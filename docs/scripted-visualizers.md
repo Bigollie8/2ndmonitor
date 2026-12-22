@@ -91,6 +91,10 @@ Runtime errors surface as an overlay on the tile (and in the editor) with a line
 
 - iframe `sandbox="allow-scripts"` (opaque origin — no storage, no cookies, no app bridge)
 - CSP `default-src 'none'` — `fetch`, XHR, images, external scripts and styles are all blocked
+- inline `<script>` elements and `onclick=`-style attributes do not run, in the frame or in a frame you
+  create; attach handlers with `addEventListener`
+- WebRTC and WebTransport are removed. The marketplace also refuses code that mentions them, or
+  `preconnect` and `dns-prefetch` links, which no browser policy can block
 - the only channel in or out is the frame/settings message protocol above
 
 ## First-party surfaces on the sandbox runtime

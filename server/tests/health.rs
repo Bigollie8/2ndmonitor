@@ -18,6 +18,22 @@ async fn health_returns_ok() {
 }
 
 #[tokio::test]
+async fn health_says_whether_sign_up_can_be_confirmed_by_email() {
+    for (relay, expected) in [(None, false), (Some("smtps://mail.example.com"), true)] {
+        let mut state = test_state();
+        state.cfg.smtp_url = relay.map(String::from);
+        state.cfg.dev_email = false;
+        let res = router(state)
+            .oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = res.into_body().collect().await.unwrap().to_bytes();
+        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(v["mail"], expected);
+    }
+}
+
+#[tokio::test]
 async fn ready_means_the_index_can_be_served_and_health_does_not() {
     let state = test_state();
     let app = router(state.clone());

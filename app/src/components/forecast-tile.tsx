@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { HFTile } from './tiles';
+import { OPEN_METEO_CREDIT } from '../state/dataSources';
 import type { Density } from '../types';
 import { RetryButton } from './tileStates';
 import { useWeather } from '../state/tauri';
@@ -60,7 +61,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
     .map((h) => h.iso)), [weather, location.lat, location.lon]);
 
   return (
-    <HFTile
+    <HFTile credit={OPEN_METEO_CREDIT}
       title="Now & forecast"
       density={density}
       headRight={

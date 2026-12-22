@@ -32,6 +32,7 @@ mod glass;
 mod home_assistant;
 mod hotkeys;
 mod lyrics;
+mod lyrics_store;
 /// GPU use from the IO registry, for sysmon.rs.
 #[cfg(target_os = "macos")]
 mod mac_gpu;
@@ -168,8 +169,9 @@ pub fn run() {
         // See sandbox.rs for why srcdoc could not work in a packaged build.
         .register_uri_scheme_protocol(sandbox::SCHEME, sandbox::handle)
         .invoke_handler(tauri::generate_handler![
-            webtiles::position_tile,
-            webtiles::close_tile,
+            webtiles::browser_tile_open,
+            webtiles::browser_tile_go,
+            webtiles::browser_tile_sign_out,
             nowplaying::nowplaying_current,
             nowplaying::nowplaying_art,
             nowplaying::media_toggle,
@@ -233,6 +235,7 @@ pub fn run() {
             weather::weather_refetch,
             lyrics::lyrics_current,
             lyrics::lyrics_retry,
+            lyrics::lyrics_clear_saved,
             audio::set_audio_emit_hz,
             audio::set_spectrum_enabled,
             audio::set_waveform_enabled,
@@ -262,6 +265,7 @@ pub fn run() {
             marketplace::marketplace_register,
             marketplace::marketplace_verify_account,
             marketplace::marketplace_send_link,
+            marketplace::marketplace_sends_mail,
             marketplace::marketplace_publish_layout,
             marketplace::marketplace_fetch_layout,
             marketplace::marketplace_follow_status,
@@ -316,9 +320,11 @@ pub fn run() {
             mixer::mixer_set_session_mute,
             mixer::mixer_set_default_output,
             mixer::mixer_refresh,
+            mixer::mixer_output_id,
             mixer::set_mixer_active,
             claude::set_claude_active,
             lyrics::set_lyrics_active,
+            spotify::set_spotify_active,
             lyrics::set_lyrics_policy,
             background::set_content_editing,
             secrets::secret_get,

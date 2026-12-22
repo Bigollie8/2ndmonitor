@@ -538,6 +538,20 @@ pub async fn marketplace_send_link(url: String, kind: String, email: String) -> 
     }
 }
 
+/// Whether the server says it can send account email. None when it does not say.
+#[tauri::command]
+pub async fn marketplace_sends_mail(url: String) -> Result<Option<bool>, String> {
+    let endpoint = format!("{}/health", url.trim_end_matches('/'));
+    let (status, body) = tauri::async_runtime::spawn_blocking(move || get_capped_status(&endpoint, AUTH_CAP))
+        .await
+        .map_err(|e| format!("mail check failed: {e}"))??;
+    Ok(if status == 200 { mail_flag(&body) } else { None })
+}
+
+fn mail_flag(body: &[u8]) -> Option<bool> {
+    serde_json::from_slice::<serde_json::Value>(body).ok()?.get("mail")?.as_bool()
+}
+
 fn send_link_status_message(status: u16) -> Option<String> {
     match status {
         200..=299 => None,
@@ -2786,6 +2800,13 @@ pub async fn broker_fetch(
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
+
+    #[test]
+    fn an_older_server_does_not_say_whether_it_can_mail() {
+        assert_eq!(mail_flag(br#"{"ok":true,"mail":false}"#), Some(false));
+        assert_eq!(mail_flag(br#"{"ok":true}"#), None);
+        assert_eq!(mail_flag(b"<html>"), None);
+    }
 
     #[test]
     fn index_signature_round_trips() {

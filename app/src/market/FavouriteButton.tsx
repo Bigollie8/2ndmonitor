@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchFavourites, setFavourite } from '../state/social';
+import { useSignInGate } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -34,8 +35,10 @@ export function FavouriteButton({ bundleId, accent, signedIn }: {
     return () => { cancelled = true; };
   }, [bundleId]);
 
+  const { ask, dialog } = useSignInGate(accent);
+
   const toggle = async () => {
-    if (!signedIn || busy) return;
+    if (busy) return;
     const next = !mine;
     setBusy(true);
     setError('');
@@ -55,22 +58,22 @@ export function FavouriteButton({ bundleId, accent, signedIn }: {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
       <button
-        onClick={() => void toggle()}
-        disabled={!signedIn || busy}
+        onClick={() => { if (signedIn) void toggle(); else ask(() => void toggle()); }}
+        disabled={busy}
         aria-label={mine ? 'Remove from favourites' : 'Add to favourites'}
         title={signedIn ? (mine ? 'Remove from favourites' : 'Add to favourites') : 'Sign in to favourite'}
         style={{
           background: 'transparent', border: 'none', padding: 0,
-          cursor: signedIn && !busy ? 'pointer' : 'not-allowed',
+          cursor: busy ? 'not-allowed' : 'pointer',
           fontSize: 15, lineHeight: 1,
           color: mine ? accent : 'var(--text-muted)',
-          opacity: signedIn ? 1 : 0.55,
         }}
       >{mine ? '★' : '☆'}</button>
       {count != null && (
         <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>{count}</span>
       )}
       {error && <span style={{ fontSize: 11, color: '#fb7185' }}>{error}</span>}
+      {dialog}
     </div>
   );
 }

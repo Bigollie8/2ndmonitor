@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { HFTile } from './tiles';
+import { OPEN_METEO_CREDIT } from '../state/dataSources';
 import {
   type PollenSample,
   fetchPollenSample,
@@ -82,7 +83,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
   );
 
   return (
-    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}
+    <HFTile credit={OPEN_METEO_CREDIT} title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}
       onSettings={token ? () => setSetupOpen((v) => !v) : undefined}>
       <div style={{
         position: 'absolute', inset: 0,

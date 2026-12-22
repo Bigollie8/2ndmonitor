@@ -65,8 +65,12 @@ pub fn log_sqlite_errors() {
 
 /// The process is up. Deliberately touches nothing else, so something that
 /// restarts on failure does not restart over a problem a restart cannot fix.
-pub async fn health() -> Json<Value> {
-    Json(json!({ "ok": true }))
+/// `mail` lets the app's sign-up form ask for an invite code only when there is
+/// no other way in.
+pub async fn health(State(state): State<AppState>) -> Json<Value> {
+    use crate::email::{email_mode, EmailMode};
+    let mail = email_mode(state.cfg.smtp_url.as_deref(), state.cfg.dev_email) != EmailMode::Refuse;
+    Json(json!({ "ok": true, "mail": mail }))
 }
 
 /// The server can do its job: the database answers and the index can be built.

@@ -1,5 +1,6 @@
 import React from 'react';
 import { HFTile } from './tiles';
+import { YAHOO_CREDIT } from '../state/dataSources';
 import { fetchStockQuotes, mergeQuotes } from '../state/stocks';
 import { goldPricing, GOLD_SYMBOL } from '../state/gold';
 import { usePoll } from '../state/usePoll';
@@ -39,7 +40,7 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
   );
 
   return (
-    <HFTile title="Gold" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile credit={YAHOO_CREDIT} title="Gold" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 8,

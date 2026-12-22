@@ -3,6 +3,7 @@ import { fetchShouts, postShout, type Shout } from '../state/community';
 import { avatarSrc } from '../state/avatarUrl';
 import { report, setBlock } from '../state/social';
 import { Offline } from './Offline';
+import { SignInPrompt } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const MAX = 240;
@@ -187,9 +188,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
             >Shout</button>
           </div>
         ) : (
-          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-            Sign in to shout.
-          </div>
+          <SignInPrompt accent={accent} to="to shout." style={{ fontSize: 11 }} />
         )}
       </div>
     </div>

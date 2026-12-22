@@ -101,11 +101,30 @@ export const SANDBOX_SRC = `${SANDBOX_ORIGIN}/index.html`;
 // remote page mounted as a webtile child webview.
 export const SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'";
 
+/** The policy the frame is really served with: like SANDBOX_CSP, but the only
+ *  inline script allowed is the runtime below, by hash. sandbox.rs fills in the
+ *  hash, because it also fills in the token inside that script. The <meta> copy
+ *  cannot carry it; two policies combine to the stricter one.
+ *
+ *  This is about child frames. A bundle can make a srcdoc frame, which gets
+ *  fresh globals (RTCPeerConnection included) but inherits this policy. With
+ *  'unsafe-inline' it could run anything there. With the hash it can run only
+ *  the runtime, which removes those globals first. Bundle code itself arrives
+ *  through new Function, so it needs only 'unsafe-eval'. */
+export const SANDBOX_HEADER_CSP = "default-src 'none'; script-src 'sha256-__SCRIPT_HASH__' 'unsafe-eval'; style-src 'unsafe-inline'";
+
 /** The runtime shim. Kept as a plain string (not a bundled module) so the
  *  served document is fully self-contained and inspectable. See manifest.ts
  *  for the message shapes. */
 const RUNTIME = String.raw`
 'use strict';
+// Must stay first. No CSP directive covers WebRTC, so while these exist a
+// bundle can send anything to anyone. Child frames cannot get them back: see
+// SANDBOX_HEADER_CSP. scripts/sandbox-escape.ts tries.
+['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'WebTransport'].forEach(function (name) {
+  delete window[name];
+  Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+});
 // Proof that this document came from the Rust protocol handler. The handler
 // substitutes a per-process random value for the placeholder below on every
 // response, and the host refuses to init a frame whose 'ready' does not echo

@@ -15,6 +15,8 @@ import type { Todo } from '../types';
 import { setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
 import { type Playback, type SpectrumState, mediaControls, useNowPlayingBlocked, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
 import { useLyrics, currentLineIndex, lyricsViewState, retryLyrics, trackKeyOf } from '../state/lyrics';
+import { countIn, useLyricTiming } from '../state/lyricsTiming';
+import { LyricTimingControl } from './LyricTimingControl';
 import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
@@ -30,9 +32,11 @@ import { LARGE_W, useTileBox } from '../phone/tileBox';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 import { Icon } from './Icon';
+import { TileCreditLine } from './DataCredit';
+import type { TileCredit } from '../state/dataSources';
 
 export function HFTile({
-  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, bodyPadding = 'normal',
+  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, bodyPadding = 'normal', credit,
 }: {
   title?: React.ReactNode;
   badge?: React.ReactNode;
@@ -47,6 +51,8 @@ export function HFTile({
   onClick?: () => void;
   /** The poll behind this tile; its header then says when the data is old. */
   source?: TileSource;
+  /** Whose data this is, on a line at the foot of the tile. */
+  credit?: TileCredit;
   /** Reopens the tile's setup. Adds a gear to the header, shown on hover. */
   onSettings?: () => void;
   /** 'none' for maps, pictures and tiles with full-width bars. Those pad their
@@ -120,6 +126,7 @@ export function HFTile({
       {source
         ? <StaleBody source={source} style={bodyStyle}>{body}</StaleBody>
         : <div style={bodyStyle}>{body}</div>}
+      {credit && <TileCreditLine credit={credit} />}
     </div>
   );
 }
@@ -666,6 +673,13 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     );
   }
 
+  // Offline or told to slow down: what is shown may be out of date.
+  const staleNote = state.error && !state.needs_reauth ? (
+    <div role="status" style={{ margin: '6px 12px 0', fontSize: 11, lineHeight: 1.45, color: 'var(--text-muted)' }}>
+      {state.error}
+    </div>
+  ) : null;
+
   const reauthBanner = state.needs_reauth ? (
     <div style={{
       margin: '6px 10px 0',
@@ -699,7 +713,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     return (
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-        {reauthBanner}
+        {reauthBanner}{staleNote}
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1.55 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 6 }}>Premium required</div>
@@ -714,7 +728,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     return (
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-        {reauthBanner}
+        {reauthBanner}{staleNote}
         {/* An empty queue is exactly when you want to pick a song (0.9.4). */}
         <SpotifyPickASong accent={accent} play={play} queueAdd={queueAdd} search={search} />
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11 }}>
@@ -727,7 +741,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-      {reauthBanner}
+      {reauthBanner}{staleNote}
       <SpotifyPickASong accent={accent} play={play} queueAdd={queueAdd} search={search} />
       <div style={{ flex: 1, overflowY: 'auto', padding: '4px 8px 10px' }}>
         {state.queue.map((q, i) => (
@@ -895,8 +909,6 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
   );
 }
 
-// GSMTC lags real audio by ~300-800ms; same forward offset as the viz overlay.
-const LYRICS_FORWARD_OFFSET_SECS = 0.4;
 /** A new song's lyrics ease in over the skeleton (keyframes in styles.css). */
 const LYRICS_FADE = 'lyrics-in var(--dur-base) var(--ease-out)';
 
@@ -905,7 +917,9 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   const key = trackKeyOf(track);
   const view = lyricsViewState(lyrics, key);
   const pos = useLivePosition(playback ?? null);
-  const idx = currentLineIndex(lyrics.syncedLines, pos + LYRICS_FORWARD_OFFSET_SECS);
+  const timing = useLyricTiming(key, view === 'found' && lyrics.syncedLines.length > 0);
+  const idx = currentLineIndex(lyrics.syncedLines, pos + timing.offsetSecs);
+  const dots = countIn(lyrics.syncedLines[0]?.tsMs, pos + timing.offsetSecs);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
   // Opened large, the tile is a page of lyrics to read from across the room.
@@ -950,13 +964,16 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
   // Synced view
   if (lyrics.syncedLines.length > 0) {
     return (
+      <>
       <div ref={containerRef} key={key} style={{
-        flex: 1, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE,
+        flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE, position: 'relative',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
         ...(large && { fontSize: large, lineHeight: 1.4, fontFamily: 'inherit', textAlign: 'center' as const, padding: '6% 8% 30%' }),
         scrollBehavior: 'smooth',
       }}>
+        {/* Over the padding, so the lines do not move when it goes. */}
+        {dots > 0 && <div aria-hidden style={{ position: 'absolute', top: 0, left: 16, color: accent, fontSize: 11, lineHeight: '14px', letterSpacing: 4 }}>{'●'.repeat(dots)}</div>}
         {lyrics.syncedLines.map((line, i) => {
           const active = i === idx;
           return (
@@ -979,6 +996,8 @@ function SpotifyLyricsView({ accent, track, playback }: { accent: string; track:
           );
         })}
       </div>
+      <LyricTimingControl timing={timing} accent={accent} />
+      </>
     );
   }
 

@@ -28,7 +28,7 @@ export type CatalogSource = 'first-party' | 'bundle';
  *  Not derivable from `source`: most built-ins are labelled 'bundle'. */
 export type PermissionTrust =
   /** From the signed index: the sandbox holds the bundle to exactly this list,
-   *  so an empty one means it cannot reach the network. */
+   *  so an empty one means the app gives it no network access. */
   | 'declared'
   /** Compiled into the app and not sandboxed, so it declares nothing. */
   | 'built-in'

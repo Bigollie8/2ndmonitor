@@ -620,6 +620,7 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let handle = app.clone();
     crate::supervise::supervise(&handle, "nowplaying-poll", move || {
         let mut last_track_key: Option<String> = None;
+        let mut last_spotify: Option<(String, bool)> = None;
         let mut played = crate::lyrics::PlayedGate::default();
         let mut poller = backend::Poller::new();
         let mut gate = EmitGate::default();
@@ -635,6 +636,12 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
             let key = named.then(|| {
                 format!("{}\0{}\0{}\0{}\0{:.0}", np.source_app_id, np.artist, np.title, np.album, np.duration)
             });
+            let spotify = np.source_app_id.to_ascii_lowercase().contains("spotify")
+                .then(|| (np.track_key(), np.playing));
+            if spotify != last_spotify {
+                last_spotify = spotify;
+                crate::spotify::playback_changed();
+            }
             if key != last_track_key {
                 last_track_key = key;
                 crate::lyrics::set_track(named.then(|| crate::lyrics::TrackInfo {

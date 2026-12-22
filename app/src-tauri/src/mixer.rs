@@ -295,6 +295,13 @@ pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> {
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> { Ok(vec![]) }
 
+/// The current default output, to keep a lyrics delay per headphone or speaker
+/// without the mixer running.
+#[tauri::command]
+pub async fn mixer_output_id() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| default_endpoint_id().ok()).await.ok().flatten()
+}
+
 /// Device id of the current default *render* endpoint (`eConsole` role) — the
 /// one WASAPI loopback captures. The audio supervisor polls this to notice a
 /// playback-device switch (including one made from the mixer tile's own

@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { isTauri } from '../state/tauri';
 import { cfgUrl } from '../state/marketplaceConfig';
 import { useMarketplaceAuth } from '../state/marketplaceAuth';
+import { SignInPrompt } from '../profile/SignInGate';
 
 interface PushResult { uploaded: number; skipped: number }
 interface PullResult { downloaded: number; conflicts: number }
@@ -44,9 +45,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
   }
   if (auth.status === 'checking') return null;
   if (auth.status !== 'signed-in') {
-    return <Hint text={auth.status === 'signed-out' && auth.ended
-      ? 'Your marketplace session ended. Sign in again (Community tab) to back up your presets.'
-      : 'Sign in to the marketplace (Community tab) to back up your presets.'} />;
+    return <SignInPrompt accent={accent} to={`to the marketplace to back up your presets.${auth.status === 'signed-out' && auth.ended ? ' Your session ended.' : ''}`} style={{ fontSize: 11, textAlign: 'right', maxWidth: 240 }} />;
   }
 
   const run = async (which: 'push' | 'pull') => {
