@@ -1368,11 +1368,12 @@ export default function App() {
    *  new overlays HERE and every consumer stays correct. Distinct from
    *  `overlaysOpen` above, which is only the top-bar pin predicate. */
   const anyOverlayOpen = showGallery || editMode || showContentLibrary
-    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts;
+    || showSettings || showMarket || showSwitcher || showOnboarding || showShortcuts
+    || showProfile || showCommunity || showAdmin || showNotifications;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
-    blocked: !tweaksHydrated || anyOverlayOpen || showProfile || showCommunity || showAdmin || showNotifications,
+    blocked: !tweaksHydrated || anyOverlayOpen,
     select: id => setTweak('activeProfileId', id), setScale: scale => setTweak('uiScale', scale),
   });
   const selectProfileManually = (id: string) => { automation.pause(); setTweak('activeProfileId', id); };

@@ -188,7 +188,7 @@ export function ProfileView({ accent, catalogRemoved, onClose }: {
           width: 'min(560px, 92vw)', maxHeight: '86vh', minHeight: 320,
           display: 'flex', flexDirection: 'column', borderRadius: 14,
           background: 'rgba(16,17,22,0.97)', border: '1px solid rgba(255,255,255,0.1)',
-          backdropFilter: 'blur(18px)', overflow: 'hidden',
+          overflow: 'hidden',
         }}
       >
         <div style={{
