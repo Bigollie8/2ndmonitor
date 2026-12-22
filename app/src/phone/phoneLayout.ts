@@ -86,6 +86,21 @@ export function setTileSize(tiles: PhoneTile[], instanceId: string, size: PhoneT
   return tiles.map((t) => (t.instanceId === instanceId ? { ...t, size } : t));
 }
 
+export function setTileConfig(tiles: PhoneTile[], instanceId: string, config: Record<string, unknown>): PhoneTile[] {
+  return tiles.map((t) => (t.instanceId === instanceId ? { ...t, config } : t));
+}
+
+/** Tiles whose settings only appear while the tile is being edited, so the
+ *  phone's edit mode offers to open them. The others need no setup or keep
+ *  their controls on the tile. */
+const CONFIGURABLE: ReadonlySet<string> = new Set([
+  'streamDeck', 'stocks', 'tides', 'streamChat', 'energy', 'homeAssistant', 'pomodoro', 'lawsOfPower',
+]);
+
+export function isConfigurable(type: TileType): boolean {
+  return CONFIGURABLE.has(type) || type.startsWith('bundle:');
+}
+
 export function removeTile(tiles: PhoneTile[], instanceId: string): PhoneTile[] {
   return tiles.filter((t) => t.instanceId !== instanceId);
 }

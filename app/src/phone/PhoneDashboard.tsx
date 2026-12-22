@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import type { TileType } from '../state/layout';
 import type { TileEntry } from '../tiles/tileRegistry';
 import {
-  ROW_PX, SIZE_LABELS, SPLIT_MIN_WIDTH, addTile, hingeGapPx, moveTile, removeTile, setTileSize, splitHalves,
+  ROW_PX, SIZE_LABELS, SPLIT_MIN_WIDTH, addTile, hingeGapPx, isConfigurable, moveTile, removeTile, setTileSize, splitHalves,
   type PhoneTile, type PhoneTileSize,
 } from './phoneLayout';
 import { PhoneTileBox } from './tileBox';
@@ -20,7 +20,8 @@ export interface PhoneDashboardProps {
   onManageProfiles: () => void;
   tiles: PhoneTile[];
   setTiles: (next: PhoneTile[]) => void;
-  renderTile: (tile: PhoneTile) => ReactNode;
+  /** `editing` shows the tile's own settings. */
+  renderTile: (tile: PhoneTile, editing: boolean) => ReactNode;
   catalog: TileEntry[];
   newId: () => string;
   editMode: boolean;
@@ -54,6 +55,8 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
   const halves = useMemo(() => (split ? splitHalves(tiles) : [tiles]), [split, tiles]);
   const [sheet, setSheet] = useState<null | 'add' | 'profiles' | 'menu'>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  const [configId, setConfigId] = useState<string | null>(null);
+  const configuring = editMode ? tiles.find((t) => t.instanceId === configId) : undefined;
   const tilesRef = useRef(tiles);
   tilesRef.current = tiles;
   const active = p.profiles.find((x) => x.id === p.activeProfileId);
@@ -108,12 +111,15 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
     return (
       <div key={t.instanceId} data-phone-tile={t.instanceId} style={style}>
         <div style={{ position: 'absolute', inset: 0, pointerEvents: editMode ? 'none' : 'auto' }}>
-          <PhoneTileBox type={t.type}>{p.renderTile(t)}</PhoneTileBox>
+          {/* While its settings are open the tile lives there; it mounts here
+              again afterwards, which picks up what changed. */}
+          {t !== configuring && <PhoneTileBox type={t.type}>{p.renderTile(t, false)}</PhoneTileBox>}
         </div>
         {editMode && <EditOverlay
           tile={t} accent={accent} label={labelFor(p.catalog, t.type)}
           onGrip={startDrag(t.instanceId)}
           onSize={(s) => p.setTiles(setTileSize(tiles, t.instanceId, s))}
+          onConfigure={isConfigurable(t.type) ? () => setConfigId(t.instanceId) : undefined}
           onRemove={() => p.setTiles(removeTile(tiles, t.instanceId))}
         />}
       </div>
@@ -169,6 +175,20 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         )}
       </div>
 
+      {configuring && (
+        <div style={{
+          position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column',
+          background: '#0b0c10', padding: 'env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px)',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `8px ${PAD + 4}px` }}>
+            <span style={{ flex: 1, fontSize: 16, fontWeight: 700, color: '#fff' }}>{labelFor(p.catalog, configuring.type)}</span>
+            <button onClick={() => setConfigId(null)} style={{ ...pill, background: accent, color: '#000' }}>Done</button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, maxHeight: 520, margin: PAD, position: 'relative', isolation: 'isolate', borderRadius: 14, overflow: 'hidden' }}>
+            <PhoneTileBox type={configuring.type}>{p.renderTile(configuring, true)}</PhoneTileBox>
+          </div>
+        </div>
+      )}
       {sheet === 'add' && (
         <Sheet title="Add a tile" onClose={() => setSheet(null)}>
           {p.catalog.map((e) => {
@@ -221,9 +241,9 @@ function labelFor(catalog: TileEntry[], type: TileType): string {
   return catalog.find((e) => e.type === type)?.meta.label ?? type;
 }
 
-function EditOverlay({ tile, accent, label, onGrip, onSize, onRemove }: {
+function EditOverlay({ tile, accent, label, onGrip, onSize, onConfigure, onRemove }: {
   tile: PhoneTile; accent: string; label: string;
-  onGrip: (e: React.PointerEvent) => void; onSize: (s: PhoneTileSize) => void; onRemove: () => void;
+  onGrip: (e: React.PointerEvent) => void; onSize: (s: PhoneTileSize) => void; onConfigure?: () => void; onRemove: () => void;
 }) {
   return (
     <div style={{
@@ -247,6 +267,12 @@ function EditOverlay({ tile, accent, label, onGrip, onSize, onRemove }: {
             border: '1px solid rgba(255,255,255,0.12)',
           }}>{SIZE_LABELS[s]}</button>
         ))}
+        {onConfigure && (
+          <button onClick={onConfigure} aria-label={`Set up ${label}`} style={{
+            minWidth: 38, padding: '7px 0', borderRadius: 8, fontSize: 14, fontWeight: 700,
+            background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.85)', border: '1px solid rgba(255,255,255,0.12)',
+          }}>⚙</button>
+        )}
         <button onClick={onRemove} aria-label="Remove tile" style={{
           minWidth: 38, padding: '7px 0', borderRadius: 8, fontSize: 14, fontWeight: 700,
           background: 'rgba(239,68,68,0.16)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.3)',
