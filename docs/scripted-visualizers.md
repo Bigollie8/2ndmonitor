@@ -55,6 +55,7 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 | `bands` | `{ bass, mid, treble }` | musical-thirds means, 0..1 |
 | `onset` | `{ kick, snare, hat }` | transient envelopes that decay ~150 ms, 0..1 |
 | `level` | `number` | overall loudness, 0..1 |
+| `gain` | `number` | the user's sensitivity times adaptive gain; already applied to `spectrum` and `bands`, not to `waveform` |
 | `dt` | `number` | seconds since previous frame (capped at 0.25) |
 | `size` | `{ width, height }` | canvas size in pixels (canvas is auto-resized); CSS pixels with `hidpi`, see below |
 | `dpr` | `number` | canvas pixels per unit of `size`; always 1 without `hidpi` |

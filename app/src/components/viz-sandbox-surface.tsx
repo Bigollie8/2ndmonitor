@@ -134,7 +134,7 @@ export function SandboxVizSurface({
   /** First-party code to run instead of an installed bundle. When set, the
    *  surface skips visualizers_read and manifest validation entirely and grants
    *  NO broker permissions. MUST be a module-scope constant (stable identity). */
-  localSource?: { code: string; surface?: 'canvas' | 'dom'; hidpi?: boolean };
+  localSource?: { code: string; surface?: 'canvas' | 'dom'; hidpi?: boolean; stereo?: boolean };
   /** Payloads the frame sends via viz.post. Only honoured after the frame has
    *  proven itself (readyRef) — same gate as every other message. */
   onData?: (payload: unknown) => void;
@@ -329,6 +329,7 @@ export function SandboxVizSurface({
       brokerRef.current = null;
       surfaceRef.current = local.surface ?? 'canvas';
       hidpiRef.current = local.hidpi === true;
+      setWantsStereo(local.stereo === true);
       setWantsSync(false);
       codeRef.current = local.code;
       sendInit();
@@ -596,6 +597,7 @@ export function SandboxVizSurface({
         bands: reader.bands,
         onset: reader.onset,
         level: spectrumRef?.current.level ?? 0,
+        gain: reader.gain,
         dtMs,
         ...resolutionRef.current(),
         theme: fade.at(now),

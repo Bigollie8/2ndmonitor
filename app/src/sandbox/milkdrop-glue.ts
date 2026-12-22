@@ -20,8 +20,8 @@ export const MILKDROP_GLUE = String.raw`
   var presets = PACK.getPresets();
 
   // AudioProcessor.updateAudio wants three Uint8Array(1024) time-domain
-  // buffers (getByteTimeDomainData convention, 128 = silence). Mono capture,
-  // so L/R duplicate. Allocated once, mutated per frame.
+  // buffers (getByteTimeDomainData convention, 128 = silence). L/R repeat the
+  // mono mix until stereo arrives. Allocated once, mutated per frame.
   var W = 1024;
   var levels = {
     timeByteArray: new Uint8Array(W),
@@ -29,6 +29,13 @@ export const MILKDROP_GLUE = String.raw`
     timeByteArrayR: new Uint8Array(W),
   };
   levels.timeByteArray.fill(128); levels.timeByteArrayL.fill(128); levels.timeByteArrayR.fill(128);
+
+  // f.gain is Sensitivity times Adaptive gain. The waveform bytes are raw, so
+  // without it neither setting would reach a preset.
+  function copyWave(dst, src, gain) {
+    var n = Math.min(W, src.length);
+    for (var i = 0; i < n; i++) dst[i] = Math.max(0, Math.min(255, 128 + (src[i] - 128) * gain));
+  }
 
   // The runtime's applySize has already stamped the init size onto the canvas.
   var canvas = viz.canvas;
@@ -79,10 +86,10 @@ export const MILKDROP_GLUE = String.raw`
       visualizer.setRendererSize(lastW, lastH, RATIO);
     }
     if (f.waveform) {
-      var src = f.waveform.length > 1024 ? f.waveform.subarray(0, 1024) : f.waveform;
-      levels.timeByteArray.set(src);
-      levels.timeByteArrayL.set(src);
-      levels.timeByteArrayR.set(src);
+      var gain = f.gain == null ? 1 : f.gain;
+      copyWave(levels.timeByteArray, f.waveform, gain);
+      copyWave(levels.timeByteArrayL, f.waveformL || f.waveform, gain);
+      copyWave(levels.timeByteArrayR, f.waveformR || f.waveform, gain);
     }
     visualizer.render({ audioLevels: levels });
   });

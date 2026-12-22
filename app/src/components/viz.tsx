@@ -78,10 +78,12 @@ export function makeSpectrumReader(
   const sm = Math.max(0, Math.min(0.95, smoothing));
   const bands = { bass: 0, mid: 0, treble: 0 };
   const onset = { kick: 0, snare: 0, hat: 0 };
-  return {
+  const reader = {
     out,
     bands,
     onset,
+    /** Total gain of the last read: sensitivity times the adaptive part. */
+    gain: sensitivity,
     /** Call once per frame; mutates `out`, `bands`, `onset` in place.
      *  Returns the bass scalar (mean of low ~12.5% of bins).
      *
@@ -113,6 +115,7 @@ export function makeSpectrumReader(
         }
         gain = agc.step(peak, dtSec);
       }
+      reader.gain = sensitivity * gain;
       const smDt = Math.pow(sm, dtScale);
       let bassSum = 0, midSum = 0, trebleSum = 0;
       // Musical thirds in log-frequency space (Rust emits 30Hz–16kHz log-spaced).
@@ -189,6 +192,7 @@ export function makeSpectrumReader(
       return bass;
     },
   };
+  return reader;
 }
 
 export interface VizProps {

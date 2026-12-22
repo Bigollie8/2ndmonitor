@@ -29,9 +29,9 @@ const USER_PRESETS_HINT = IS_MAC
  *  data channel. In `preview` mode (gallery grid) renders a cheap 2D
  *  placeholder instead: the gallery mounts all surfaces simultaneously and
  *  Chromium caps live WebGL contexts (~16). */
-export function VizMilkdrop({ accent, accent2, spectrumRef, paused, followSound, preview, track, onOpenLibrary }: VizProps) {
+export function VizMilkdrop({ accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, preview, track, onOpenLibrary }: VizProps) {
   if (preview) return <MilkdropPreviewCard accent={accent} accent2={accent2} />;
-  return <MilkdropSurface accent={accent} accent2={accent2} spectrumRef={spectrumRef} paused={paused} followSound={followSound} track={track} onOpenLibrary={onOpenLibrary} />;
+  return <MilkdropSurface accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} followSound={followSound} track={track} onOpenLibrary={onOpenLibrary} />;
 }
 
 const BLEND_SECONDS = 2.7;
@@ -45,13 +45,13 @@ const ORIGINAL_ROWS = ORIGINALS.map((o) => ({ id: o.id, label: o.label }));
 
 /** Stable identity is load-bearing: SandboxVizSurface documents localSource
  *  as a module-scope constant; an inline literal would re-init per render. */
-const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE, hidpi: true };
+const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE, hidpi: true, stereo: true };
 /** Distinct from any installable marketplace id ('builtin-' prefix) so the
  *  settings key and perf-HUD bucket can never collide with a shop bundle. */
 const MILKDROP_BUNDLE_ID = 'builtin-milkdrop';
 const LOAD_TIMEOUT_MS = 5000;
 
-function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, track, onOpenLibrary }: Pick<VizProps, 'accent' | 'accent2' | 'spectrumRef' | 'paused' | 'followSound' | 'track' | 'onOpenLibrary'>) {
+function MilkdropSurface({ accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, track, onOpenLibrary }: Pick<VizProps, 'accent' | 'accent2' | 'spectrumRef' | 'sensitivity' | 'smoothing' | 'autoGain' | 'paused' | 'followSound' | 'track' | 'onOpenLibrary'>) {
   const libraryRef = useRef<PresetEntry[]>([]);
   const indexRef = useRef(0);
   /** key → resolution error message, shown as ⚠ in the picker. */
@@ -413,6 +413,9 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, followSound, tr
         accent={accent}
         accent2={accent2}
         spectrumRef={spectrumRef}
+        sensitivity={sensitivity}
+        smoothing={smoothing}
+        autoGain={autoGain}
         paused={paused}
         followSound={followSound}
       />

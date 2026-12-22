@@ -317,6 +317,7 @@ function drawFrame(msg) {
     bands: msg.bands,
     onset: msg.onset,
     level: msg.level,
+    gain: msg.gain == null ? 1 : msg.gain,
     dt: msg.dt,
     size: msg.size,
     dpr: msg.dpr || 1,

@@ -333,6 +333,9 @@ export interface FrameMessage {
   bands: { bass: number; mid: number; treble: number };
   onset: { kick: number; snare: number; hat: number };
   level: number;
+  /** Sensitivity times Adaptive gain. Already in `spectrum` and `bands`, not in
+   *  the raw waveforms. */
+  gain?: number;
   /** Seconds since previous frame. */
   dt: number;
   size: VizSize;
