@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LayoutHistory } from './layoutHistory';
 import type { OrientationLayout } from './layout';
-import { matchingProfile, parseAutomation, StableProfileMatch } from './profileAutomation';
+import { DEFAULT_AUTOMATION, fallbackProfile, isNeutralApp, matchingProfile, parseAutomation, StableProfileMatch } from './profileAutomation';
 import { buildSetupExport } from './profileIO';
 import { setupRequirements } from './setupRequirements';
 import { freshness, pollHealth } from './pollHealth';
@@ -63,11 +63,27 @@ test('live configuration updates do not create undo steps', () => {
 });
 test('automation is opt-in, exact match only, and ignores deleted profiles', () => {
   assert.equal(parseAutomation({ enabled: 'true', rules: [null], displays: [{}] }).enabled, false);
-  assert.deepEqual(parseAutomation(null), { enabled: false, rules: [], displays: [] });
+  assert.deepEqual(parseAutomation(null), { enabled: false, rules: [], displays: [], fallback: 'previous' });
   const rules = [{ app: 'Code.exe', profileId: 'work' }];
   assert.equal(matchingProfile(rules, 'code.EXE', ['work']), 'work');
   assert.equal(matchingProfile(rules, 'my-code.exe', ['work']), null);
   assert.equal(matchingProfile(rules, 'code.exe', []), null);
+});
+test('going back is the default for new setups only, and survives saving', () => {
+  const rules = [{ app: 'game.exe', profileId: 'gaming' }];
+  // useTweaks merges the defaults into saved settings, which must not opt anyone in.
+  assert.equal(parseAutomation({ ...DEFAULT_AUTOMATION, enabled: true, rules, displays: [] }).fallback, 'stay');
+  assert.equal(parseAutomation(DEFAULT_AUTOMATION).fallback, 'previous');
+  for (const fallback of ['stay', 'previous', 'profile:work']) assert.equal(parseAutomation({ rules, fallback }).fallback, fallback);
+  assert.equal(parseAutomation({ rules, fallback: 'nonsense' }).fallback, 'stay');
+});
+test('the profile to go back to must still exist', () => {
+  assert.equal(fallbackProfile('previous', 'work', ['work']), 'work');
+  assert.equal(fallbackProfile('previous', 'work', ['gaming']), null);
+  assert.equal(fallbackProfile('profile:chill', 'work', ['work', 'chill']), 'chill');
+  assert.equal(fallbackProfile('stay', 'work', ['work']), null);
+  assert.equal(isNeutralApp('Second-Monitor-Hub.exe') && isNeutralApp(''), true);
+  assert.equal(isNeutralApp('explorer.exe'), false);
 });
 test('profile matching waits four seconds and resets after interruption', () => {
   const match = new StableProfileMatch();
