@@ -20,6 +20,7 @@ import { MarketSidebar, MarketKindStrip } from './MarketSidebar';
 import { FilterChips } from './FilterChips';
 import { MarketGrid } from './MarketGrid';
 import { MarketShelf } from './MarketShelf';
+import { MarketSkeleton } from './MarketSkeleton';
 import { MarketDetail } from './MarketDetail';
 import { CollectionDetail } from './CollectionDetail';
 import { AuthorPage } from './AuthorPage';
@@ -91,7 +92,7 @@ export function MarketView({
     initialFacets,
     (f) => (f ? { ...INITIAL_BROWSE, view: 'grid' as const, facets: f, sort: 'name' as const } : INITIAL_BROWSE),
   );
-  const data = useCatalogData({ catalogRemoved });
+  const data = useCatalogData({ catalogRemoved, holdLive: true });
   const [width, setWidth] = useState(() => window.innerWidth);
   useEffect(() => {
     const onResize = () => setWidth(window.innerWidth);
@@ -170,6 +171,11 @@ export function MarketView({
     if (escapedAt > 0 && prevBrowse.current === browse) onClose();
     prevBrowse.current = browse;
   }, [browse, escapedAt, onClose]);
+
+  // Going somewhere else is when nothing is under the pointer, so that is when
+  // a newer index waiting in the wings may take over.
+  const { applyPending } = data;
+  useEffect(() => { applyPending(); }, [browse.view, applyPending]);
 
   // ── derived lists ─────────────────────────────────────────────────────────
 
@@ -475,9 +481,17 @@ export function MarketView({
 
   const discoverBody = (
     <div style={{ flex: 1, overflowY: 'auto', padding: '16px 18px 18px' }}>
-      {shelves.length === 0 ? (
+      {data.status === 'loading' ? (
+        <MarketSkeleton cardMin={layout.cardMin} />
+      ) : shelves.length === 0 ? (
         <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', padding: '28px 0' }}>
-          Nothing to show yet — the marketplace has no approved bundles this app can see.
+          {data.status === 'offline'
+            ? 'The marketplace could not be reached. Everything you have installed still works. '
+            : 'Nothing to show yet — the marketplace has no approved bundles this app can see. '}
+          <button
+            onClick={() => dispatch({ type: 'open-shelf', facets: { ...EMPTY_FACETS, installed: true }, sort: 'name' })}
+            style={{ background: 'transparent', border: 'none', padding: 0, color: accent, cursor: 'pointer', fontSize: 11.5 }}
+          >Show what is installed</button>
         </div>
       ) : shelves.map((s) => (
         <MarketShelf
@@ -619,8 +633,8 @@ export function MarketView({
         }}>
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', flex: 1 }}>
             {data.indexUnreachable
-              ? 'marketplace unreachable — showing local content'
-              : 'showing cached catalog — marketplace unreachable'}
+              ? 'The marketplace could not be reached.'
+              : 'The marketplace could not be reached. This is the last copy saved on this PC.'}
           </span>
           <button
             onClick={() => void data.retryIndex()}
@@ -658,6 +672,17 @@ export function MarketView({
           {body}
         </div>
       </div>
+
+      {data.hasNews && (
+        <button
+          onClick={applyPending}
+          style={{
+            position: 'absolute', top: 62, left: '50%', transform: 'translateX(-50%)', zIndex: 1,
+            padding: '5px 14px', borderRadius: 999, fontSize: 11, fontWeight: 600, cursor: 'pointer',
+            background: 'rgba(20,22,28,0.96)', color: accent, border: `1px solid ${accent}55`,
+          }}
+        >The market has new items. Show them</button>
+      )}
 
       {notice && (
         <div style={{
