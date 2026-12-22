@@ -40,6 +40,8 @@ pub fn route(cmd: &str) -> Route {
         // Everything else on the PC's settings store (backups, recovery): a
         // phone must not be able to read or roll back the PC's own settings.
         _ if cmd.starts_with("tweaks_") => Route::Deny("Settings backups are managed on the PC"),
+        // The crash log describes this PC's app; a phone's own errors would mislead.
+        "log_frontend_error" => Route::Deny("The crash log only records errors on the PC"),
         _ if cmd.starts_with("phone_") => Route::Deny("Phone pairing is managed on the PC"),
         // Plugin commands are answered by the phone shim itself; one reaching
         // the server would act on the PC's window/updater/process.
@@ -87,7 +89,7 @@ mod tests {
         for c in [
             "position_tile", "close_tile", "set_glass", "set_close_to_tray",
             "tweaks_export", "tweaks_import", "tweaks_backup_create", "tweaks_backups_list",
-            "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "phone_revoke", "phone_relay_reply",
+            "tweaks_backup_read", "tweaks_set_aside_damaged", "tweaks_open_folder", "log_frontend_error", "phone_revoke", "phone_relay_reply",
             "plugin:process|restart", "plugin:updater|check", "plugin:window|close",
         ] {
             assert!(matches!(route(c), Route::Deny(_)), "{c} should be denied");

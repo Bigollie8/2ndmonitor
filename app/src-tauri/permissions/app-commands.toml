@@ -100,6 +100,7 @@ commands.allow = [
   # News tile: category RSS headlines via the BBC/Guardian proxy (0.8.6).
   "fetch_news_headlines",
   "crash_log_path",
+  "log_frontend_error",
   "fetch_tide_predictions",
   "fetch_aircraft_states",
 

@@ -126,9 +126,69 @@ fn crash_log_path_blocking<R: Runtime>(app: AppHandle<R>) -> Result<String, Stri
     Ok(path.display().to_string())
 }
 
+/// Longest single field a frontend report may write.
+const FIELD_CAP: usize = 8 * 1024;
+/// Backstop behind the frontend's own de-duplication (state/errorReport.ts):
+/// reports accepted per minute, so nothing can churn the whole log away.
+const REPORTS_PER_MINUTE: usize = 12;
+static RECENT_REPORTS: parking_lot::Mutex<Vec<std::time::Instant>> = parking_lot::Mutex::new(Vec::new());
+
+fn capped(text: &str) -> &str {
+    let mut end = text.len().min(FIELD_CAP);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].trim_end()
+}
+
+fn frontend_entry(surface: &str, message: &str, stack: &str, component_stack: &str) -> String {
+    // Header fields stay on one line so an entry cannot pose as another one.
+    let one_line = |s: &str| capped(s).replace(['\r', '\n'], " ");
+    let mut entry = format!("frontend error in '{}': {}", one_line(surface), one_line(message));
+    for (label, text) in [("stack", capped(stack)), ("component stack", capped(component_stack))] {
+        if !text.is_empty() {
+            entry.push_str(&format!("\n  {label}:\n    {}", text.trim_start_matches('\n').replace('\n', "\n    ")));
+        }
+    }
+    entry
+}
+
+/// A tile, overlay or script failure in the webview. React catches these, so
+/// neither the panic hook nor the WebView2 handler ever sees them. The
+/// frontend strips URL queries and home folders before calling.
+#[tauri::command]
+pub async fn log_frontend_error<R: Runtime>(
+    app: AppHandle<R>,
+    surface: String,
+    message: String,
+    stack: String,
+    component_stack: String,
+) -> Result<(), String> {
+    {
+        let mut recent = RECENT_REPORTS.lock();
+        recent.retain(|at| at.elapsed().as_secs() < 60);
+        if recent.len() >= REPORTS_PER_MINUTE {
+            return Ok(());
+        }
+        recent.push(std::time::Instant::now());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        record(&app, &frontend_entry(&surface, &message, &stack, &component_stack));
+    })
+    .await
+    .map_err(|e| format!("log_frontend_error worker failed: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{append_line, now_iso, CAP_BYTES};
+    use super::{append_line, capped, frontend_entry, now_iso, CAP_BYTES, FIELD_CAP};
+
+    #[test]
+    fn frontend_entries_are_bounded_and_keep_their_header_on_one_line() {
+        assert!(capped(&"€".repeat(FIELD_CAP)).len() <= FIELD_CAP);
+        let entry = frontend_entry("Weather", "bad\n[2026] panic", "Error\n at x", "");
+        assert_eq!(entry, "frontend error in 'Weather': bad [2026] panic\n  stack:\n    Error\n     at x");
+    }
 
     #[test]
     fn rotation_handles_multibyte_text_without_panicking() {

@@ -1,4 +1,5 @@
 import React from 'react';
+import { reportError } from '../state/errorReport';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The app had NO error boundary anywhere (0.8.5).
@@ -44,6 +45,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
     // Keep the full detail in the console for anyone who can open devtools,
     // while the UI below shows the readable part.
     console.error(`[${this.props.surface}] crashed:`, error, info.componentStack);
+    reportError(this.props.surface, error, info.componentStack ?? '');
   }
 
   render() {
