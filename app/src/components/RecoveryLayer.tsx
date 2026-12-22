@@ -18,8 +18,10 @@ export function PausedTile({ title, density, accent }: { title: string; density:
   );
 }
 
+/** At the top: alerts, toasts and the undo offer all come up at the bottom, and
+ *  a todo is often due on the first start after a crash. */
 const bar: React.CSSProperties = {
-  position: 'fixed', bottom: 48, left: '50%', transform: 'translateX(-50%)', zIndex: 55,
+  position: 'fixed', top: 64, left: '50%', transform: 'translateX(-50%)', zIndex: 55,
   display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center', gap: 10,
   width: 'max-content', maxWidth: 'calc(100vw - 32px)', boxSizing: 'border-box',
   padding: '10px 14px', borderRadius: 10, fontSize: 12.5, color: '#fff',
