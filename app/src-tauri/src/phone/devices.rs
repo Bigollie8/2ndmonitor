@@ -129,8 +129,12 @@ pub fn clean_name(name: &str) -> String {
     if n.is_empty() { "Phone".into() } else { n }
 }
 
+pub fn is_paired<R: Runtime>(app: &AppHandle<R>, id: &str) -> bool {
+    valid_id(id) && list(app).iter().any(|d| d.id == id)
+}
+
 pub fn key<R: Runtime>(app: &AppHandle<R>, id: &str) -> Option<Key> {
-    if !valid_id(id) || !list(app).iter().any(|d| d.id == id) {
+    if !is_paired(app, id) {
         return None;
     }
     crate::secrets::secret_get_inner(app, &secret_key(id)).and_then(|s| crypto::key_from_b64(&s))
@@ -200,6 +204,10 @@ pub fn save_tweaks<R: Runtime>(app: &AppHandle<R>, id: &str, value: &Value) -> R
     }
     let _g = LOCK.lock();
     let path = tweaks_path(app, id)?;
+    // A removed phone must not bring its settings folder back.
+    if !is_paired(app, id) {
+        return Err("This phone is no longer paired".into());
+    }
     write_atomic(&path, serde_json::to_string_pretty(value).unwrap().as_bytes())
 }
 

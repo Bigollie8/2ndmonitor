@@ -23,7 +23,7 @@ use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, EventId, Listener};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 pub const DEFAULT_PORT: u16 = 47290;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
@@ -77,6 +77,9 @@ pub(crate) struct Conn {
     pub device: String,
     pub tx: mpsc::Sender<Out>,
     pub subs: HashSet<String>,
+    /// Set to true to end the session now, whatever the phone does next. Not a
+    /// message on `tx`: that queue can be full exactly when this matters.
+    cancel: watch::Sender<bool>,
 }
 
 struct Pairing {
@@ -158,15 +161,12 @@ fn start(port: u16) {
 }
 
 fn stop() {
-    let (server, conns) = {
+    let server = {
         let mut st = STATE.lock();
         st.pairing = None;
-        let conns: Vec<_> = st.conns.values().map(|c| c.tx.clone()).collect();
-        (st.server.take(), conns)
+        disconnect(&st, |_| true);
+        st.server.take()
     };
-    for tx in conns {
-        let _ = tx.try_send(Out::Close);
-    }
     if let Some(s) = server {
         let _ = s.shutdown.send(());
     }
@@ -174,15 +174,40 @@ fn stop() {
 
 // ---------------------------------------------------------------- connections
 
-pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> u64 {
+/// End every matching session. The connection task sees this at once and stops
+/// reading; it does not wait for the phone to answer the WebSocket close.
+fn disconnect(st: &State, which: impl Fn(&Conn) -> bool) {
+    for c in st.conns.values().filter(|c| which(c)) {
+        c.cancel.send_replace(true);
+    }
+}
+
+/// Add an authenticated session. None if phone access was turned off or the
+/// phone was removed while it was still connecting.
+pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watch::Receiver<bool>)> {
     let id = next_id();
-    STATE.lock().conns.insert(
-        id,
-        Conn { device: device.to_string(), tx, subs: HashSet::new() },
-    );
+    let (cancel, cancelled) = watch::channel(false);
+    {
+        let mut st = STATE.lock();
+        st.server.as_ref()?;
+        st.conns.insert(
+            id,
+            Conn { device: device.to_string(), tx, subs: HashSet::new(), cancel },
+        );
+    }
     CONNECTED.fetch_add(1, Ordering::Relaxed);
+    // Checked after the insert: phone_revoke updates the list first and then
+    // looks for sessions, so one of the two always sees the other.
+    if !devices::is_paired(app(), device) {
+        unregister(id);
+        return None;
+    }
     notify_status();
-    id
+    Some((id, cancelled))
+}
+
+fn is_live(conn_id: u64) -> bool {
+    STATE.lock().conns.get(&conn_id).is_some_and(|c| !*c.cancel.borrow())
 }
 
 pub(crate) fn unregister(conn_id: u64) {
@@ -258,8 +283,16 @@ fn forward_event(event: &str, payload: &str) {
 
 // ---------------------------------------------------------------- invoke
 
-pub(crate) async fn handle_invoke(device: &str, cmd: &str, args: Value) -> Result<Value, Value> {
+pub(crate) async fn handle_invoke(
+    conn_id: u64,
+    device: &str,
+    cmd: &str,
+    args: Value,
+) -> Result<Value, Value> {
     use route::Route;
+    if !is_live(conn_id) {
+        return Err(Value::from("This phone was disconnected"));
+    }
     // Read fresh, so turning a permission off applies to the next command.
     let grants = if route::needs_grants(cmd) {
         devices::grants(app(), device)
@@ -530,16 +563,7 @@ pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> 
 #[tauri::command]
 pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
     devices::revoke(&app, &id)?;
-    let txs: Vec<_> = STATE
-        .lock()
-        .conns
-        .values()
-        .filter(|c| c.device == id)
-        .map(|c| c.tx.clone())
-        .collect();
-    for tx in txs {
-        let _ = tx.try_send(Out::Close);
-    }
+    disconnect(&STATE.lock(), |c| c.device == id);
     demand::DEMANDS.lock().remove_device(&id);
     demand::apply();
     notify_status();
