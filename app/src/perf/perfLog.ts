@@ -89,15 +89,21 @@ export const MAX_VIZ_COSTS = 16;
 
 const longestWait = (r: VizCostSample) => Math.max(r.longestWaitMs ?? -1, r.oldestWaitingMs ?? -1);
 
+/** As viz-sandbox-surface.tsx names the surface of a preview card. */
+const isPreview = (r: VizCostSample) => r.name.endsWith(' (preview)');
+
 /** The visualizer part of a sample. Rows of surfaces with nothing sent, answered
- *  or waiting are left out first, then those with the fewest frames sent, then
- *  answered, then the newest surface. Not by ticks: those differ by one from
- *  surface to surface by chance. What is left out is still added up. */
+ *  or waiting are left out first, then previews, then the others: a slow or
+ *  stuck main visualizer sends little, and is the row to look at. Among equals
+ *  the shortest wait goes first (over or still going on), then the fewest frames
+ *  sent, then the newest surface. Not by ticks: those differ by one from surface
+ *  to surface by chance. What is left out is still added up. */
 export function keepVizRows(rows: readonly VizCostSample[]): Pick<PerfSample,
   'vizSchema' | 'viz' | 'vizRows' | 'vizCut' | 'vizCutSent' | 'vizCutAnswered' | 'vizCutLongestWaitMs'> {
   const active = (r: VizCostSample) => Number(r.sent > 0 || r.answered > 0 || r.waitingAtEnd > 0);
   const cut = new Set([...rows]
-    .sort((a, b) => active(b) - active(a) || b.sent - a.sent || b.answered - a.answered || a.id - b.id)
+    .sort((a, b) => active(b) - active(a) || Number(isPreview(a)) - Number(isPreview(b))
+      || longestWait(b) - longestWait(a) || b.sent - a.sent || a.id - b.id)
     .slice(MAX_VIZ_COSTS));
   let sent = 0, answered = 0, wait = -1;
   for (const r of cut) {
@@ -311,8 +317,8 @@ export const VIZ_NOTES: readonly string[] = [
   'sent counts the frames the app sent to the visualizer. answered counts the answers that came back. The runtime merges frames that arrive together and answers once, so answered can be lower than sent. An answer means the runtime took the frame, not that a picture was drawn: see handled.',
   'tickGap, sentGap and answerGap are the times between one tick, frame or answer and the next. A gap counts in the row it ends in, in full, even if it began many rows earlier or before the log was cleared. The first tick, frame or answer of a surface has no gap. They are null when no gap ended in the row.',
   'tickGap is taken between the timestamps the browser gave the animation frames, so it shows the display\'s pace, the frames this window missed and any time the surface was not asking for them, and not how late a callback ran. sentGap and answerGap are taken when the app sent the frame or heard the answer, so they include that lateness. tickLate is how long after its frame\'s timestamp the callback of this surface ran: time the app\'s own thread was busy, with other surfaces\' callbacks too. tickGap and tickLate are null in a row with ticks if the browser gave no timestamps.',
-  'In a gap, min and max are exact; in tickLate, max is. p50 and p95 are the nearest-rank median and 95th percentile, found in buckets a 24th of a doubling wide from 0.25 ms to 8.2 s and placed inside the bucket by rank, so they are within 3% of the exact value, apart from the rounding. p50 equal to p95 means the same within that 3%, not that the pace was even: look at min and max too. Below 0.25 ms they are within 0.25 ms, and above 8.2 s only min and max can be relied on.',
-  'answeredPerSec is answered divided by elapsedMs in seconds, and sentPerSec is the same for sent. They are averages over the whole row and may be rates it never ran at: compare slices and answerGap. They are null in a row under 250 ms.',
+  'In a gap, min and max are exact; in tickLate, max is. p50 and p95 are the nearest-rank median and 95th percentile, found in buckets a 24th of a doubling wide from 0.25 ms to 8.2 s. Each is the mean of the times in its bucket, or the shortest or longest of them if the rank is that one\'s, so it is within 3% of the exact value, apart from the rounding, but may be a time that never occurred. A difference between two runs\' p50 or p95 smaller than the resolution (3%) is not evidence of a difference, and where many times lie close to the edge of a bucket the buckets alone can make one of nearly twice that. p50 equal to p95 means the same within that 3%, not that the pace was even: look at min and max too (the CSV has no min for tickGap). Below 0.25 ms they are within 0.25 ms, and above 8.2 s only min and max can be relied on.',
+  'answeredPerSec is answered divided by elapsedMs in seconds, and sentPerSec is the same for sent. They are averages over the whole row and may be rates it never ran at: compare slices and answerGap. They are null in a row under 250 ms, which is one where the n of slices is 0: elapsedMs is rounded and can then read 250.',
   'handled counts the answers in which at least one frame handler of the visualizer returned without throwing. errors counts those in which at least one threw. An answer can be in both. A handler that returns a promise has returned: if it fails later it still counts as handled, and the failure is not in the log. noHandler counts the answers in which there was no frame handler to run. That is so when the code did not load, and also for a visualizer that draws from an animation loop of its own. An answer that did not say is in none of the three.',
   'Everything that comes with an answer is the visualizer\'s own word: answered, answerGap, longestWaitMs, waitingAtEnd, oldestWaitingMs, slices, tailAnswered, handled, errors, noHandler, contextLost, ms, maxMs, gpuMs, level and scale. Its code can send false answers or hold true ones back, so these describe a visualizer that does not try to mislead. elapsedMs, ticks, tickGap, tickLate, sent and sentGap are the app\'s own, though what a visualizer answers decides when the next frame is sent.',
   'contextLost counts the answers given while the canvas had lost its WebGL context, so that nothing drawn on it can be seen. It covers only the canvas the app provides.',
@@ -324,8 +330,8 @@ export const VIZ_NOTES: readonly string[] = [
   'firstAnswerAtMs and lastAnswerAtMs are when the first and last answer came, from the start of the row. They are null if there was none.',
   'ms and maxMs are the mean and longest time spent in the visualizer\'s own frame handlers, over the answers counted in handled. This is script time, not graphics card time. They are null if there was no such answer.',
   'gpuMs, level and scale are the last values the visualizer itself reported in this row. They are null if it reported none, which says nothing about its cost.',
-  'vizSchema is the version of these rules; a sample without it, or with another number, was made under other ones. vizRows is how many rows there were, and vizCut how many of those were left out because a sample keeps 16. Rows with nothing sent, answered or waiting are left out first, then those with the fewest frames sent, then the fewest answered, then the highest id. vizCutSent and vizCutAnswered are the sums over the rows left out, and vizCutLongestWaitMs is the longest wait among them, over or still going on.',
-  'The CSV has the most useful of these in its viz cell, one [name] and key=value list for each row, with characters that would break the cell written as _ in the name. Null values are left out, px if the size is 0, and firstRow and removed unless they are true. This JSON has all of them.',
+  'vizSchema is the version of these rules; a sample without it, or with another number, was made under other ones. vizRows is how many rows there were, and vizCut how many of those were left out because a sample keeps 16. Rows with nothing sent, nothing answered and nothing waiting are left out first, then those of previews, then the others. Within each of these three the row with the shortest wait goes first (the longer of longestWaitMs and oldestWaitingMs, none being the shortest), then the one with the fewest frames sent, then the one with the highest id. vizCutSent and vizCutAnswered are the sums over the rows left out, and vizCutLongestWaitMs is the longest wait among them, over or still going on.',
+  'The CSV has these in its viz cell, except the min of tickGap, firstAnswerAtMs, lastAnswerAtMs and the ms of slices: one [name] and key=value list for each row, with characters that would break the cell written as _ in the name. Null values are left out, px if the size is 0, and firstRow and removed unless they are true. This JSON has all of them.',
   'The perf debug HUD shows the newest sample, so it is up to one interval old. Its draw rates, long tasks and resizes cover the last 5 seconds.',
 ];
 
@@ -363,8 +369,8 @@ export function encodeVizCosts(list: readonly Partial<VizCostSample>[] | undefin
     + part('id', c.id) + part('elapsed', c.elapsedMs) + (c.width ? ` px=${c.width}x${c.height}` : '')
     + part('ticks', c.ticks) + part('tick50', c.tickGap?.p50) + part('tick95', c.tickGap?.p95) + part('tickMax', c.tickGap?.max)
     + part('late50', c.tickLate?.p50) + part('late95', c.tickLate?.p95) + part('lateMax', c.tickLate?.max)
-    + part('sent', c.sent) + part('sentGap50', c.sentGap?.p50) + part('sentGap95', c.sentGap?.p95) + part('sentGapMax', c.sentGap?.max)
-    + part('answered', c.answered) + part('gap50', c.answerGap?.p50) + part('gap95', c.answerGap?.p95) + part('gapMax', c.answerGap?.max)
+    + part('sent', c.sent) + part('sentGapMin', c.sentGap?.min) + part('sentGap50', c.sentGap?.p50) + part('sentGap95', c.sentGap?.p95) + part('sentGapMax', c.sentGap?.max)
+    + part('answered', c.answered) + part('gapMin', c.answerGap?.min) + part('gap50', c.answerGap?.p50) + part('gap95', c.answerGap?.p95) + part('gapMax', c.answerGap?.max)
     + part('perSec', c.answeredPerSec) + part('sentPerSec', c.sentPerSec)
     + part('wait', c.longestWaitMs) + part('waiting', c.waitingAtEnd) + part('oldest', c.oldestWaitingMs)
     + part('slices', c.slices?.n) + part('sliceMin', c.slices?.minAnswered) + part('sliceMax', c.slices?.maxAnswered) + part('empty', c.slices?.emptyCount)

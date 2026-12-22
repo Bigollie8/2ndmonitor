@@ -9,7 +9,7 @@
  *  numbers it likes. So those are checked and clamped, and nothing but the perf
  *  HUD and the session log may read them.
  *
- *  Memory is the same however much happens: about 22 KB a surface, nearly all of
+ *  Memory is the same however much happens: about 35 KB a surface, nearly all of
  *  it the four histograms. Counting an event makes no object; creating a record
  *  and ending or restarting a row do.
  *
@@ -19,7 +19,8 @@
  *  the version that labelled them. */
 export const VIZ_SCHEMA = 3;
 
-/** Times in ms. p50 and p95 are nearest-rank, to the width of a bucket (3%). */
+/** Times in ms. p50 and p95 are nearest-rank, to the width of a bucket (3%):
+ *  see percentile. */
 export interface Spread { p50: number; p95: number; max: number }
 /** From one event to the next. */
 export interface Gaps extends Spread { min: number }
@@ -51,7 +52,7 @@ export interface VizCostSample {
   /** `drawn` messages received. Two frames may be merged into one answer. */
   answered: number;
   answerGap: Gaps | null;
-  /** Arithmetic on the fields above; null in a row shorter than a slice. */
+  /** Arithmetic on the fields above; null in a row without a whole slice. */
   answeredPerSec: number | null;
   sentPerSec: number | null;
   /** Answers in which a frame handler finished, in which one threw (both can be
@@ -86,10 +87,11 @@ export interface VizCostSample {
 }
 
 const SLICE_MS = 250;
-/** Histogram buckets: 24 to a doubling, from 0.25 ms to 8.2 s. */
+/** Histogram buckets: 24 to a doubling. The first is for all up to 0.25 ms and
+ *  the last for all from 8.4 s. */
 const FIRST_EDGE_MS = 0.25;
 const PER_DOUBLING = 24;
-const BUCKETS = 15 * PER_DOUBLING;
+const BUCKETS = 1 + (15 * PER_DOUBLING + 1) + 1;
 /** Send times kept: of this many of the oldest frames waiting, and of as many of
  *  the newest. The host re-sends every half second at the most, so all of them
  *  are known for the first minute of a freeze. */
@@ -99,11 +101,10 @@ interface Histogram {
   n: number;
   min: number;
   max: number;
-  /** Per bucket: how many, the shortest and the longest. A percentile is placed
-   *  between those two by its rank. So an even pace reads as itself, and times
-   *  that fall now on one side of an edge and now on the other move it by less
-   *  than a bucket, which the mean of a bucket would not promise. */
+  /** Per bucket: how many, their sum, the shortest and the longest. The last
+   *  three are only valid if there are any. */
   counts: Uint32Array;
+  sums: Float64Array;
   lows: Float32Array;
   highs: Float32Array;
 }
@@ -154,7 +155,8 @@ interface Row {
 function newHistogram(): Histogram {
   return {
     n: 0, min: 0, max: 0,
-    counts: new Uint32Array(BUCKETS), lows: new Float32Array(BUCKETS), highs: new Float32Array(BUCKETS),
+    counts: new Uint32Array(BUCKETS), sums: new Float64Array(BUCKETS),
+    lows: new Float32Array(BUCKETS), highs: new Float32Array(BUCKETS),
   };
 }
 
@@ -182,9 +184,11 @@ export function createVizCost(name: string, now: number, id: number): VizCost {
 }
 
 function add(h: Histogram, ms: number): void {
-  const i = ms > FIRST_EDGE_MS ? Math.min(BUCKETS - 1, Math.floor(Math.log2(ms / FIRST_EDGE_MS) * PER_DOUBLING)) : 0;
-  if (h.counts[i]! === 0 || ms < h.lows[i]!) h.lows[i] = ms;
-  if (h.counts[i]! === 0 || ms > h.highs[i]!) h.highs[i] = ms;
+  const i = ms > FIRST_EDGE_MS ? Math.min(BUCKETS - 1, 1 + Math.floor(Math.log2(ms / FIRST_EDGE_MS) * PER_DOUBLING)) : 0;
+  const first = h.counts[i]! === 0;
+  h.sums[i] = first ? ms : h.sums[i]! + ms;
+  if (first || ms < h.lows[i]!) h.lows[i] = ms;
+  if (first || ms > h.highs[i]!) h.highs[i] = ms;
   h.counts[i]! += 1;
   if (h.n === 0 || ms < h.min) h.min = ms;
   if (ms > h.max) h.max = ms;
@@ -306,14 +310,18 @@ export function addDrawn(c: VizCost, msg: unknown, now: number): void {
 /** To a hundredth, which is finer than the clock. */
 const round = (v: number) => Math.round(v * 100) / 100;
 
+/** The mean of the bucket the rank falls in, so one odd time among many hardly
+ *  moves it. The bucket's first and last rank are its shortest and longest time,
+ *  which are known. An even pace reads as itself. */
 function percentile(h: Histogram, q: number): number {
   const rank = Math.ceil(q * h.n);
   let below = 0;
   for (let i = 0; i < BUCKETS; i++) {
     const n = h.counts[i]!;
     if (below + n >= rank) {
-      const low = h.lows[i]!;
-      const at = n > 1 ? low + (h.highs[i]! - low) * (rank - below - 1) / (n - 1) : low;
+      const low = h.lows[i]!, high = h.highs[i]!;
+      const at = rank === below + 1 ? low : rank === below + n ? high : Math.max(low, Math.min(high, h.sums[i]! / n));
+      // The bucket's ends are kept in single precision, these two are not.
       return round(Math.max(h.min, Math.min(h.max, at)));
     }
     below += n;
@@ -354,7 +362,7 @@ export function takeRow(c: VizCost, now: number, removed = false): VizCostSample
   const elapsedMs = round(now - c.start);
   const n = sliceAt(c, now);
   endSlices(r, n);
-  const perSec = (count: number) => (elapsedMs < SLICE_MS ? null : round(count / (elapsedMs / 1000)));
+  const perSec = (count: number) => (n === 0 ? null : round(count / (elapsedMs / 1000)));
   const answered = c.answers.count;
   const waiting = c.lastSent - c.lastAnswered;
   const sample: VizCostSample = {

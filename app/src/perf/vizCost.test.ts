@@ -390,6 +390,15 @@ test('9. a row knows its own length, and the quotients follow it', () => {
   }
 });
 
+test('9. a row has quotients exactly when it has a slice, whatever its length rounds to', () => {
+  for (const start of [0, 2000.1]) for (const [ms, n] of [[249.99, 0], [249.996, 0], [250, 1], [250.004, 1]] as const) {
+    const c = createVizCost('a', start, 1);
+    addSent(c, 1, start, 1, 1); addDrawn(c, { ...OK, seq: 1 }, start);
+    const r = takeRow(c, start + ms);
+    assert.deepEqual([r.slices.n, r.answeredPerSec, r.sentPerSec], n ? [1, 4, 4] : [0, null, null], `${ms} ms from ${start}`);
+  }
+});
+
 test('9. a first row starts at its first frame, so its quotient reads high', () => {
   const c = createVizCost('a', 1600, 1);
   const list = times(() => 1000 / 12, 1600, 4000);
@@ -599,14 +608,48 @@ test('13. a few waits at the other end of the buckets beside an edge do not pull
   near(run(-0.001), 16, 0.012, 'and from below');
 });
 
+test('13. one odd wait among 119 even ones leaves p50 and p95 where they were', () => {
+  for (const at of [0, 60, 119]) for (const odd of [16.46, 15.99]) {
+    const waits = Array.from({ length: 120 }, (_, i) => (i === at ? odd : 16.02));
+    assert.deepEqual(gapsOf(waits), sortedGaps(waits), `${odd} at ${at}`);
+  }
+});
+
+test('13. two waits in turn that share a bucket read as their mean, less than a bucket from the exact ones', () => {
+  const waits = Array.from({ length: 120 }, (_, i) => (i % 2 ? 16.44 : 16.02));
+  assert.deepEqual(sortedGaps(waits), { min: 16.02, p50: 16.02, p95: 16.44, max: 16.44 });
+  // Buckets cannot tell these two apart; min and max do.
+  assert.deepEqual(checkGaps(waits, 'in turn'), { min: 16.02, p50: 16.23, p95: 16.23, max: 16.44 });
+});
+
+test('13. the lowest and the highest wait of a bucket are exact when the rank is theirs', () => {
+  assert.deepEqual(gapsOf([16.02, 16.44]), { min: 16.02, p50: 16.02, p95: 16.44, max: 16.44 });
+});
+
+test('13. a row\'s means hold nothing of the row before', () => {
+  const c = createVizCost('a', 0, 1);
+  let t = 0;
+  tickAt(c, 0);
+  for (const w of [16.4, 16.05]) {
+    for (let i = 0; i < 50; i++) tickAt(c, (t += w));
+    assert.deepEqual(takeRow(c, t).tickGap, { min: w, p50: w, p95: w, max: w });
+  }
+});
+
 test('13. waits 5% apart are told apart', () => {
   assert.deepEqual(gapsOf([...Array<number>(95).fill(16), ...Array<number>(5).fill(16.9)]), { min: 16, p50: 16, p95: 16, max: 16.9 });
 });
 
 test('13. outside 0.25 ms to 8.2 s only min and max are exact', () => {
-  assert.deepEqual(gapsOf([9000, 12_000, 30_000]), { min: 9000, p50: 19_500, p95: 30_000, max: 30_000 }, 'one bucket for everything longer');
-  assert.deepEqual(gapsOf([0.05, 0.07, 0.25]), { min: 0.05, p50: 0.15, p95: 0.25, max: 0.25 }, 'one for everything shorter');
+  assert.deepEqual(gapsOf([9000, 12_000, 30_000]), { min: 9000, p50: 17_000, p95: 30_000, max: 30_000 }, 'one bucket for everything longer');
+  assert.deepEqual(gapsOf([0.05, 0.07, 0.25]), { min: 0.05, p50: 0.12, p95: 0.25, max: 0.25 }, 'one for everything shorter');
   assert.deepEqual(gapsOf([3000, 5000]), { min: 3000, p50: 3000, p95: 5000, max: 5000 });
+});
+
+test('13. the ends of the range are not mixed with what is beyond them', () => {
+  assert.deepEqual(gapsOf([8000, 8010, 8020, 20_000]), { min: 8000, p50: 8010, p95: 20_000, max: 20_000 });
+  checkGaps([8190, 8195, 8200, 8200, 20_000, 20_000, 20_000], 'just inside the top');
+  checkGaps([0.01, 0.01, 0.251, 0.252, 0.253], 'just inside the bottom');
 });
 
 // ── what a bundle may send ───────────────────────────────────────────────────

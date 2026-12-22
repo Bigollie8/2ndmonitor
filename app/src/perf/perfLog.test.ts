@@ -285,7 +285,7 @@ function row(over: Partial<VizCostSample> = {}): VizCostSample {
 }
 const cutNothing = { vizSchema: VIZ_SCHEMA, vizRows: 0, vizCut: 0, vizCutSent: 0, vizCutAnswered: 0, vizCutLongestWaitMs: null };
 
-test('8. nine to twenty surfaces: the cut totals add up, and an idle one goes before a frozen one', () => {
+test('8. nine to twenty surfaces: the cut totals add up, and an idle one goes before a waiting one', () => {
   const busy = (i: number) => row({ name: `busy ${i}`, ticks: 120 + i, sent: 120, answered: 119, longestWaitMs: 8 });
   const frozen = (i: number) => row({ name: `frozen ${i}`, ticks: 120, sent: 4, waitingAtEnd: 9, oldestWaitingMs: 5000 + i });
   // Its row fell between two attempts of the host.
@@ -309,8 +309,10 @@ test('8. nine to twenty surfaces: the cut totals add up, and an idle one goes be
     const waits = cut.flatMap((x) => [x.longestWaitMs, x.oldestWaitingMs]).filter((x) => x !== null);
     assert.equal(k.vizCutLongestWaitMs, waits.length ? Math.max(...waits) : null, why);
     if (cut.some((x) => x.name.startsWith('frozen'))) assert.ok(!kept.some((x) => x.name.startsWith('idle')), why);
-    const least = Math.min(...kept.map((x) => x.sent));
-    assert.ok(cut.every((x) => x.sent <= least), `${why}: fewest sent first`);
+    const active = kept.filter((x) => !x.name.startsWith('idle'));
+    const waited = (x: VizCostSample) => Math.max(x.longestWaitMs ?? -1, x.oldestWaitingMs ?? -1);
+    const least = Math.min(...active.map(waited));
+    assert.ok(cut.every((x) => waited(x) <= least), `${why}: shortest wait first`);
   }
   assert.equal(MAX_VIZ_COSTS, 16);
 });
@@ -324,9 +326,43 @@ test('8. what is cut does not hang on one tick more or less', () => {
     assert.deepEqual(k.viz!.map((r) => r.id), Array.from({ length: 16 }, (_, i) => i + 1), 'the newest preview goes, whatever the order they came in');
     assert.deepEqual([k.vizCut, k.vizCutSent], [1, 15]);
   }
-  // Fewest answered decides between equal sent, before the number does.
-  const slow = previews.map((r) => (r.id === 3 ? { ...r, answered: 14 } : r));
-  assert.ok(!keepVizRows([...slow, main(119, 119)]).viz!.some((r) => r.id === 3));
+});
+
+test('8. a slow or frozen main visualizer keeps its row, however little it sent', () => {
+  // A preview usually has a frame on its way when the sample is taken.
+  const previews = Array.from({ length: 16 }, (_, i) => row({ id: i + 1, name: 'p (preview)', ticks: 120, sent: 30, answered: 29, longestWaitMs: 9, waitingAtEnd: 1, oldestWaitingMs: 4 }));
+  for (const main of [
+    row({ id: 17, name: 'main', ticks: 120, sent: 20, answered: 20, longestWaitMs: 90 }),
+    row({ id: 17, name: 'main', ticks: 120, sent: 20, answered: 20, longestWaitMs: 2 }),
+    row({ id: 17, name: 'main', ticks: 120, sent: 4, answered: 0, waitingAtEnd: 4, oldestWaitingMs: 1500 }),
+  ]) for (const all of [[...previews, main], [main, ...previews]]) {
+    const k = keepVizRows(all);
+    assert.deepEqual(k.viz!.map((r) => r.id), [...Array.from({ length: 15 }, (_, i) => i + 1), 17]);
+    assert.deepEqual([k.vizRows, k.vizCut, k.vizCutSent, k.vizCutAnswered, k.vizCutLongestWaitMs], [17, 1, 30, 29, 9]);
+  }
+});
+
+test('8. the order of cutting: idle, then previews, then the rest; shortest wait, fewest sent, highest number', () => {
+  const p = 'p (preview)';
+  const order = [ // first to go first
+    row({ id: 1, name: 'main, idle', ticks: 900 }),
+    row({ id: 9, name: p, sent: 5, answered: 5, longestWaitMs: 3 }),
+    row({ id: 8, name: p, sent: 6, answered: 6, longestWaitMs: 3 }),
+    row({ id: 7, name: p, sent: 6, answered: 6, longestWaitMs: 3 }),
+    row({ id: 10, name: p, sent: 1, answered: 1, longestWaitMs: 4 }),
+    row({ id: 11, name: p, waitingAtEnd: 1, oldestWaitingMs: 900 }),
+    row({ id: 12, name: 'main', sent: 50, answered: 50, longestWaitMs: 2 }),
+    row({ id: 13, name: 'main', sent: 4, waitingAtEnd: 4, oldestWaitingMs: 1500 }),
+    row({ id: 14, name: 'main', sent: 1, answered: 1, longestWaitMs: 1600 }),
+  ];
+  const filler = Array.from({ length: 15 }, (_, i) => row({ id: 20 + i, name: 'main', sent: 200, answered: 200, longestWaitMs: 5000 }));
+  for (let n = 1; n < order.length; n++) {
+    // Sixteen places: the filler has all but as many as are left.
+    const all = [...filler.slice(0, 16 - (order.length - n)), ...order].reverse();
+    const k = keepVizRows(all);
+    assert.deepEqual(all.filter((r) => !k.viz!.includes(r)).map((r) => r.id).sort(), order.slice(0, n).map((r) => r.id).sort(), `${n} cut`);
+    assert.equal(k.vizCutSent! + k.viz!.reduce((s, r) => s + r.sent, 0), all.reduce((s, r) => s + r.sent, 0));
+  }
 });
 
 test('8. a surface that changed bundle has two rows of one number, the ended one first', () => {
@@ -378,7 +414,7 @@ test('11. CSV: a figure that is not there is left out, and the rest are named', 
     longestWaitMs: 8.1, waitingAtEnd: 1, oldestWaitingMs: 3, contextLost: 2, gpuMs: 4.5, removed: true, tailMs: 249.9, tailAnswered: 14,
   })]);
   assert.equal(full, '[idle] id=4 elapsed=2000 ticks=288 tick50=6.94 tick95=6.95 tickMax=14 late50=0.2 late95=1.5 lateMax=3'
-    + ' sent=0 sentGap50=13.9 sentGap95=20.8 sentGapMax=21 answered=0 gap50=13.8 gap95=20.9 gapMax=22'
+    + ' sent=0 sentGapMin=13 sentGap50=13.9 sentGap95=20.8 sentGapMax=21 answered=0 gapMin=12 gap50=13.8 gap95=20.9 gapMax=22'
     + ' perSec=0 sentPerSec=0 wait=8.1 waiting=1 oldest=3 slices=8 sliceMin=0 sliceMax=0 empty=8 tail=249.9 tailAnswered=14'
     + ' handled=0 errors=0 noHandler=0 contextLost=2 gpu=4.5 removed=1');
 });
@@ -410,6 +446,7 @@ test('the JSON export explains every field, and the CSV is only a table', () => 
   }
   assert.doesNotMatch(text, /\b(partial|stalled|frozen|steady|fault)\b/i, 'facts, not verdicts');
   assert.match(text, /p50 equal to p95 means the same within that 3%, not that the pace was even/);
+  assert.match(text, /smaller than the resolution \(3%\) is not evidence of a difference/);
   assert.match(text, /compared only between rows with the same n,/);
   assert.ok(VIZ_NOTES.every((n) => !/[\r\n]/.test(n)));
   assert.deepEqual(toCSV([sample()]).split('\n').map((l) => l.split(',').length), [CSV_COLUMNS.length, CSV_COLUMNS.length, 1]);
