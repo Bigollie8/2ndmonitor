@@ -306,11 +306,11 @@ if (cmd === 'publish') {
     // validate()'s shallow JSON checks) but must never be published, since a
     // published preset with no preview is indistinguishable from one nobody got
     // around to generating a preview for. One gate-rejected preset must not
-    // block the rest of the batch — same isolation principle as the
-    // bad-preview handling a few lines below.
+    // block the rest of the batch, and is no failure either: some presets
+    // render black for good. Only asking for one by name and not getting it is.
     if (b.kind === 'preset' && !existsSync(join(BUNDLES, b.id, 'preview.png'))) {
-      console.error(`✗ ${b.id}: preset has no preview.png (render-gate reject) — not publishing`);
-      process.exitCode = 1;
+      console.log(`- ${b.id}: preset has no preview.png (render-gate reject), not publishing`);
+      if (only.length) process.exitCode = 1;
       continue;
     }
 

@@ -19,6 +19,7 @@
 // The presets are not in git. Before running this, make them:
 //   1. node scripts/extract-presets.mjs      -> bundles-presets/<id>/
 //   2. scripts/preset-preview-capture.ts     -> their preview.png (see its header)
+// A few presets render black, never get a preview and are left out on purpose.
 // Without that folder everything else still runs, and this says so at the end.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -156,9 +157,11 @@ try {
   run({ file: 'bundles.mjs', args: ['publish'] }, { MARKET_TOKEN: token, BUNDLES_DIR: BUNDLES });
   await approveOurs();
 
-  const presets = existsSync(PRESETS)
-    && readdirSync(PRESETS).some((id) => existsSync(join(PRESETS, id, 'preset.json')));
-  if (presets) {
+  const staged = existsSync(PRESETS)
+    ? readdirSync(PRESETS).filter((id) => existsSync(join(PRESETS, id, 'preset.json')))
+    : [];
+  const noPreview = staged.filter((id) => !existsSync(join(PRESETS, id, 'preview.png')));
+  if (staged.length) {
     step('Publishing presets');
     run({ file: 'bundles.mjs', args: ['publish'] }, { MARKET_TOKEN: token, BUNDLES_DIR: PRESETS });
   }
@@ -175,7 +178,11 @@ try {
     .map((d) => d.name);
   const count = (kind) => bundles.filter((b) => b.kind === kind).length;
   console.log(`${count('tile')} tiles, ${count('visualizer')} visualizers, ${count('preset')} presets listed`);
-  if (!presets) console.log('No presets were published: bundles-presets/ is not there. See the top of this file.');
+  if (!staged.length) console.log('No presets were published: bundles-presets/ is not there. See the top of this file.');
+  if (noPreview.length) {
+    console.log(`${noPreview.length} of ${staged.length} presets were left out because they have no preview.png.`
+      + ' More than a few means step 2 at the top of this file was not finished.');
+  }
   if (missing.length) throw new Error(`still missing: ${missing.join(', ')}`);
 } catch (e) {
   console.error(`\n${e.message}`);
