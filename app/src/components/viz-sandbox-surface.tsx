@@ -143,9 +143,10 @@ export function SandboxVizSurface({
     const host = hostRef.current;
     if (!host) return;
     const measure = (e?: unknown) => {
-      const rect = host.getBoundingClientRect();
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
+      // Layout size, not getBoundingClientRect: that includes the transform of
+      // a tile gliding to a new place, and nothing would re-measure at the end.
+      const width = host.clientWidth;
+      const height = host.clientHeight;
       // App fires a window resize when the render resolution changes, so that
       // one counts even at the same size.
       if (width === sizeRef.current.width && height === sizeRef.current.height

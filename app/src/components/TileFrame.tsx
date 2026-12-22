@@ -85,6 +85,8 @@ export function TileFrame({
         // because the press itself can commit a number still being typed for
         // this tile. Capturing here too leaves a plain click on its own target.
         m.orig = rectRef.current;
+        // Grabbed while still gliding from an Auto-fit or Undo: land now.
+        elRef.current?.getAnimations().forEach((a) => a.cancel());
         try { elRef.current?.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
       }
       const orig = m.orig;

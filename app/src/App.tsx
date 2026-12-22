@@ -119,6 +119,7 @@ import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
 import { TileFrame } from './components/TileFrame';
 import { EXIT_MS, PendingScrim, Presence } from './components/Presence';
+import { useTileMotion } from './components/useTileMotion';
 import { useLinger } from './state/useLinger';
 import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
@@ -1449,6 +1450,7 @@ export default function App() {
             nudgeCanvas,
             nudgeInset,
           );
+          tileMotion.hold(selectedInstanceId);
           updateActiveOrientationRef.current({
             tiles: updateInstance(tiles, selectedInstanceId, { rect: moved }),
           }, `nudge:${selectedInstanceId}`);
@@ -1595,6 +1597,16 @@ export default function App() {
   const [checkpointNotice, setCheckpointNotice] = useState('');
   useEffect(() => setCheckpointNotice(''), [activeProfile.id, orientation]);
   const historyAvailable = layoutHistory.available(activeProfile.id, orientation);
+
+  const tileMotion = useTileMotion({
+    tiles: activeOrientation.tiles,
+    rectOf: (tile) => renderRectFrac(tile.rect, canvas, topInsetPx),
+    canvas,
+    scope: `${activeProfile.id}:${orientation}:${canvas.w}x${canvas.h}:${topInsetPx}`,
+    accent,
+    off: isPhone || !tweaksHydrated,
+    snaps: (tile) => tile.type === 'viz' && t.videoEnabled,
+  });
 
   const visibleTileCount = activeOrientation.tiles.length;
   useEffect(() => {
@@ -2282,7 +2294,7 @@ export default function App() {
         {accentLinked && !showOnboarding && themeToast !== null && (
           <ThemeToast accent={accent} title={themeToast} />
         )}
-        {!isPhone && paintOrder(activeOrientation.tiles).map((instance) => {
+        {!isPhone && paintOrder(tileMotion.shown).map((instance) => {
           // Backdrop-blur suppression (0.9.13): blurring an ANIMATING
           // backdrop costs ~10x blurring a static one (measured — see
           // TileFrame). Tiles overlapping a viz rect drop their glass blur;
@@ -2303,9 +2315,12 @@ export default function App() {
               selected={selectedInstanceId === instance.instanceId}
               highlight={spotlightId === instance.instanceId}
               onSelect={() => setSelectedInstanceId(instance.instanceId)}
-              onChange={(r) => updateActiveOrientation({
-                tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { rect: r }),
-              })}
+              onChange={(r) => {
+                tileMotion.hold(instance.instanceId); // it is under the pointer already
+                updateActiveOrientation({
+                  tiles: updateInstance(activeOrientation.tiles, instance.instanceId, { rect: r }),
+                });
+              }}
               accent={accent}
             >
               {/* Per-tile boundary (0.9.14): one tile's throw renders as
