@@ -91,6 +91,18 @@ const TABLE: { match: RegExp; info: MediaSourceInfo }[] = [
   }},
 ];
 
+/** Apps that only play music. Everything else (browsers, video players, apps we
+ *  don't know) can be reporting the title of a private video, a call or a film,
+ *  so titles from those stay on this PC unless the user opts in. Keep in step
+ *  with MUSIC_APPS in src-tauri/src/lyrics.rs. */
+const MUSIC_KINDS: ReadonlySet<MediaSourceKind> = new Set<MediaSourceKind>([
+  'spotify', 'appleMusic', 'youtubeMusic', 'tidal', 'amazonMusic', 'foobar',
+]);
+
+export function isMusicSource(aumid: string | null | undefined): boolean {
+  return MUSIC_KINDS.has(mediaSourceFor(aumid).kind);
+}
+
 export function mediaSourceFor(aumid: string | null | undefined): MediaSourceInfo {
   if (!aumid) return NONE;
   for (const row of TABLE) {

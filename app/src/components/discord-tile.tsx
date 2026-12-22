@@ -40,7 +40,13 @@ function guildInitials(name: string): string {
   return (parts[0]![0]! + parts[1]![0]!).toUpperCase();
 }
 
-export function DiscordTile({ density, accent }: { density: Density; accent: string }) {
+export function DiscordTile({ density, accent, askPresence = false, onAnswerPresence }: {
+  density: Density;
+  accent: string;
+  /** Rich Presence has never been decided on: ask, once, after connecting. */
+  askPresence?: boolean;
+  onAnswerPresence?: (share: boolean) => void;
+}) {
   const { state, connect, cancelConnect, disconnect, getStoredClientId } = useDiscord();
   const [storedClientId, setStoredClientId] = useState<string | null>(null);
 
@@ -104,6 +110,7 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
             error={state.error}
             onReconnect={reauthorize}
             clientId={storedClientId}
+            onAnswerPresence={askPresence ? onAnswerPresence : undefined}
           />
         ) : state.connected ? (
           // Signed in, but the profile has not arrived: the app was started
@@ -129,7 +136,7 @@ export function DiscordTile({ density, accent }: { density: Density; accent: str
   );
 }
 
-function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clientId }: {
+function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clientId, onAnswerPresence }: {
   user: DiscordUser;
   guilds: DiscordGuild[];
   accent: string;
@@ -137,6 +144,7 @@ function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clie
   error: string | null;
   onReconnect: () => Promise<void>;
   clientId: string | null;
+  onAnswerPresence?: (share: boolean) => void;
 }) {
   const rpc = useDiscordRpc();
   const inVoice = !!rpc.voice.channel_id;
@@ -165,6 +173,8 @@ function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clie
         </div>
         <RpcStatusDot connected={rpc.connected} error={rpc.error} />
       </div>
+
+      {onAnswerPresence && <PresenceQuestion accent={accent} onAnswer={onAnswerPresence} />}
 
       {error && (
         <div style={{
@@ -251,6 +261,50 @@ function ConnectedView({ user, guilds, accent, hasData, error, onReconnect, clie
         )}
       </div>
     </>
+  );
+}
+
+/** Asked once after connecting. The card shows what other people would see. */
+function PresenceQuestion({ accent, onAnswer }: { accent: string; onAnswer: (share: boolean) => void }) {
+  return (
+    <div style={{
+      padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.05)',
+      background: 'rgba(255,255,255,0.02)', flexShrink: 0,
+      display: 'flex', flexDirection: 'column', gap: 8,
+    }}>
+      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.85)', lineHeight: 1.45 }}>
+        Show the song you’re playing on your Discord profile? Other people will see this:
+      </div>
+      <div style={{
+        padding: '7px 10px', borderRadius: 6, fontSize: 11, lineHeight: 1.45,
+        background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
+        color: 'rgba(255,255,255,0.7)',
+      }}>
+        <div style={{ color: '#fff', fontWeight: 600 }}>2ndMonitor</div>
+        <div>Listening to Song title</div>
+        <div>by Artist</div>
+      </div>
+      <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', lineHeight: 1.45 }}>
+        Music apps only, never browser videos. You can change this in Settings → System.
+      </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button
+          onClick={() => onAnswer(true)}
+          style={{
+            padding: '6px 12px', fontSize: 11, fontWeight: 700,
+            background: accent, color: '#000', border: 'none', borderRadius: 6, cursor: 'pointer',
+          }}
+        >Show it</button>
+        <button
+          onClick={() => onAnswer(false)}
+          style={{
+            padding: '6px 12px', fontSize: 11, fontWeight: 600,
+            background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.75)',
+            border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, cursor: 'pointer',
+          }}
+        >Keep it private</button>
+      </div>
+    </div>
   );
 }
 
@@ -578,8 +632,8 @@ function ConnectView({ connecting, error, accent, connect, cancelConnect, getSto
     // perceptible at 1440p; everything now fits without scrolling at 1080p.
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '10px 12px', gap: 8, minHeight: 0, overflow: 'auto' }}>
       <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.85)', lineHeight: 1.45 }}>
-        Connect Discord to show your user, server list, and avatars in this tile. Read-only —
-        we never post on your behalf.
+        Connect Discord to show your servers, voice calls and recent notifications in this tile.
+        The app never sends messages, and nothing appears on your profile unless you say so.
       </div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

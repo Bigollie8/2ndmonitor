@@ -614,6 +614,30 @@ export function useDiscordRpc(): DiscordRpcState {
   return state;
 }
 
+/** Just whether the local Discord connection is up. For callers near the App
+ *  root: the full state changes with every speaking indicator in a call. */
+export function useDiscordRpcConnected(): boolean {
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const { invoke } = await import('@tauri-apps/api/core');
+      const unlisten = await listen<DiscordRpcState>('discord_rpc:state', (e) => {
+        if (!cancelled) setConnected(e.payload.connected);
+      });
+      if (cancelled) { unlisten(); return; }
+      cleanup = unlisten;
+      const initial = await invoke<DiscordRpcState>('discord_rpc_status');
+      if (!cancelled) setConnected(initial.connected);
+    })().catch((err) => console.error('discord_rpc listen failed', err));
+    return () => { cancelled = true; cleanup?.(); };
+  }, []);
+  return connected;
+}
+
 export function useDiscord(): {
   state: DiscordState;
   connect: (clientId: string) => Promise<void>;

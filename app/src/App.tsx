@@ -63,7 +63,8 @@ import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
 import { PhoneDashboard } from './phone/PhoneDashboard';
 import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
-import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri';
+import { useSysmon, useNowPlaying, useSpectrumRef, useDiscordRpcConnected, isTauri } from './state/tauri';
+import { presenceActivity, migratePresence } from './state/richPresence';
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
@@ -210,6 +211,11 @@ interface TweakState extends Record<string, unknown> {
   /** Discord Rich Presence (0.9.13): publish 2ndMonitor + now-playing on
    *  the user's Discord profile over the existing RPC session. */
   discordRichPresence: boolean;
+  /** The user has answered the Discord tile's one-time question, or had
+   *  already turned Rich Presence off. See state/richPresence.ts. */
+  discordPresenceAsked: boolean;
+  /** Also name what browsers and video players are playing. */
+  discordPresenceAllSources: boolean;
   /** Liquid glass: translucent surfaces + Windows acrylic behind the
    *  transparent window. Off by default — glass off must render
    *  pixel-identical to pre-0.6.6 (see state/theme.ts). */
@@ -308,7 +314,9 @@ const TWEAK_DEFAULTS: TweakState = {
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
-  discordRichPresence: true,
+  discordRichPresence: false,
+  discordPresenceAsked: false,
+  discordPresenceAllSources: false,
   glassEnabled: false,
   glassStrength: DEFAULT_GLASS_STRENGTH,
   surfaceTheme: 'default',
@@ -375,6 +383,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
   if (loaded.vizSensitivityBySource !== undefined) {
     loaded.vizSensitivityBySource = migrateSensitivity(loaded.vizSensitivityBySource);
   }
+  migratePresence(loaded);
   const profilesField = loaded.profiles;
   // True first launch: nothing was loaded from disk at all (no profiles, no
   // legacy layout, no todos). Used below to seed demo todos.
@@ -687,36 +696,44 @@ export default function App() {
   // Publishes over the existing RPC session; every failure is silent by
   // design (Discord closed / not connected is normal, not an error). The
   // 1.5s debounce keeps rapid track skips from spamming SET_ACTIVITY, and
-  // the key comparison means steady playback posts nothing.
+  // the key comparison means steady playback posts nothing. The key is what
+  // Discord is known to be showing: null until a publish has succeeded, and
+  // again whenever the connection drops, so reconnecting publishes afresh.
   const richPresenceKeyRef = useRef<string | null>(null);
+  const discordRpcConnected = useDiscordRpcConnected();
   useEffect(() => {
     // The PC's Discord status belongs to the desktop, not to a phone viewing it.
     if (isPhone) return;
-    const playing = livePlayback?.playing === true && !!track.title;
-    const key = !t.discordRichPresence ? 'off' : playing ? `p|${track.title}|${track.artist}` : 'idle';
+    if (!discordRpcConnected) { richPresenceKeyRef.current = null; return; }
+    const activity = presenceActivity({
+      enabled: t.discordRichPresence,
+      allSources: t.discordPresenceAllSources,
+      playing: livePlayback?.playing === true,
+      title: track.title,
+      artist: track.artist,
+      sourceAppId: liveSourceAppId,
+    });
+    const key = JSON.stringify(activity);
     if (key === richPresenceKeyRef.current) return;
-    richPresenceKeyRef.current = key;
+    let cancelled = false;
     const id = setTimeout(() => {
       void (async () => {
         try {
           const { invoke } = await import('@tauri-apps/api/core');
-          if (!t.discordRichPresence) {
-            await invoke('discord_rpc_set_activity', {});
-          } else if (playing) {
-            await invoke('discord_rpc_set_activity', {
-              details: `Listening to ${track.title}`.slice(0, 120),
-              state: track.artist ? `by ${track.artist}`.slice(0, 120) : null,
-              startMs: Date.now() - Math.round((livePlayback?.positionAtSync ?? 0) * 1000),
-            });
-          } else {
-            await invoke('discord_rpc_set_activity', { details: 'Watching the dashboard', state: null, startMs: null });
-          }
+          richPresenceKeyRef.current = null;
+          await invoke('discord_rpc_set_activity', activity === null ? {} : {
+            ...activity,
+            startMs: activity.state !== null
+              ? Date.now() - Math.round((livePlayback?.positionAtSync ?? 0) * 1000)
+              : null,
+          });
+          if (!cancelled) richPresenceKeyRef.current = key;
         } catch { /* RPC not connected — silent, retried on the next change */ }
       })();
     }, 1500);
-    return () => clearTimeout(id);
+    return () => { cancelled = true; clearTimeout(id); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [t.discordRichPresence, track.title, track.artist, livePlayback?.playing]);
+  }, [discordRpcConnected, t.discordRichPresence, t.discordPresenceAllSources, track.title, track.artist, livePlayback?.playing, liveSourceAppId]);
   const vizAccent  = t.vizColorOverride.enabled ? t.vizColorOverride.accent  : accent;
   const vizAccent2 = t.vizColorOverride.enabled ? t.vizColorOverride.accent2 : accent2;
 
@@ -1553,7 +1570,13 @@ export default function App() {
   const renderTile = (instance: TileInstance) => {
     switch (instance.type) {
       case 'discord':
-        return <DiscordTile density={t.density} accent={accent} />;
+        return (
+          <DiscordTile
+            density={t.density} accent={accent}
+            askPresence={!isPhone && !t.discordPresenceAsked && !t.discordRichPresence}
+            onAnswerPresence={(share) => { setTweak('discordRichPresence', share); setTweak('discordPresenceAsked', true); }}
+          />
+        );
       case 'spotify':
         return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} onPick={setTrack} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicPlayer':
