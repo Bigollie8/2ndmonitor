@@ -3,6 +3,7 @@ import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './
 import { Icon } from './Icon';
 import { useWaveformRef } from '../state/waveform';
 import { useSpectrumDemand } from '../state/spectrumDemand';
+import { keepKeyboardOutOf } from '../state/frameFocus';
 import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
 import { startFrameLoop } from '../state/frameLoop';
@@ -150,6 +151,9 @@ export function SandboxVizSurface({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // A click on the picture lands in the frame and would take the keyboard with
+  // it, silencing V, F11, Esc and Ctrl+K until something else was clicked.
+  useEffect(() => keepKeyboardOutOf(() => iframeRef.current), []);
   // Label the perf-debug draw-rate bucket with the concrete bundle (or the
   // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
   // installed bundle styles otherwise collapse into a single indistinguishable
