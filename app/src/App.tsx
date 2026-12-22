@@ -1742,6 +1742,7 @@ export default function App() {
             density={t.density}
             accent={accent}
             editing={editMode}
+            location={displayLocation}
             config={instance.config as Record<string, unknown> | undefined}
             setConfig={configSetterFor(instance.instanceId)}
             streamer={t.streamerMode}

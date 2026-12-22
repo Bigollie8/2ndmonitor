@@ -8,7 +8,7 @@ import {
 } from '../state/pollen';
 import { useSecret } from '../state/secrets';
 import { usePoll } from '../state/usePoll';
-import { TileBody } from './tileStates';
+import { TileBody, TileNeedsSetup } from './tileStates';
 import type { Density, WeatherLocation } from '../types';
 
 const REFRESH_MS = 30 * 60 * 1000;
@@ -26,6 +26,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
   const { value: token, loaded, save: saveToken, clear: clearToken } =
     useSecret('google_pollen_key', { legacyLocalStorageKey: '2mh.googlePollen.token' });
   const [tipIndex, setTipIndex] = useState(0);
+  const [setupOpen, setSetupOpen] = useState(false);
 
   /* Until the secret store has loaded we don't know whether a Google key
    * exists, so hold off (needsSetup lets the poll return null without that
@@ -79,7 +80,8 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
   );
 
   return (
-    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
+    <HFTile title="Pollen & smoke" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}
+      onSettings={token ? () => setSetupOpen((v) => !v) : undefined}>
       <div style={{
         position: 'absolute', inset: 0, padding: 12,
         display: 'flex', flexDirection: 'column', gap: 6,
@@ -186,12 +188,22 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
         )}
 
         {/* No pollen data: the user is in a region Open-Meteo doesn't cover
-         *  AND hasn't set up a Google Pollen key yet. Walk them through it. */}
-        {loaded && sample && !hasPollenData && !token && (
+         *  AND hasn't set up a Google Pollen key yet. */}
+        {loaded && sample && !hasPollenData && !token && !(editing || setupOpen) && (
+          <div style={{ flex: 1, minHeight: 90, position: 'relative' }}>
+            <TileNeedsSetup
+              accent={accent}
+              line="Pollen counts for your area need a free Google key."
+              buttonLabel="Add a key →"
+              onSetup={() => setSetupOpen(true)}
+            />
+          </div>
+        )}
+        {loaded && ((sample && !hasPollenData && !token && (editing || setupOpen)) || (token && setupOpen)) && (
           <ConnectPanel
-            editing={editing}
             accent={accent}
-            onSave={(t) => { void saveToken(t); }}
+            onSave={(t) => { void saveToken(t); setSetupOpen(false); }}
+            onCancel={setupOpen ? () => setSetupOpen(false) : undefined}
           />
         )}
 
@@ -259,8 +271,8 @@ function PollenCell({ label, value, inSeason }: { label: string; value: number |
 }
 
 function ConnectPanel({
-  editing, accent, onSave,
-}: { editing: boolean; accent: string; onSave: (token: string) => void }) {
+  accent, onSave, onCancel,
+}: { accent: string; onSave: (token: string) => void; onCancel?: () => void }) {
   const [token, setToken] = useState('');
   return (
     <div style={{
@@ -275,31 +287,29 @@ function ConnectPanel({
         <span style={{ color: accent, fontFamily: 'monospace' }}>console.cloud.google.com</span>
         , create credentials, paste below.
       </div>
-      {editing ? (
-        <>
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            placeholder="AIza…"
-            style={inputStyle}
-          />
-          <button
-            onClick={() => { if (token.trim()) onSave(token.trim()); }}
-            disabled={!token.trim()}
-            style={{
-              padding: '7px 12px', fontSize: 11, fontWeight: 700,
-              background: token.trim() ? accent : 'rgba(255,255,255,0.06)',
-              color: token.trim() ? '#000' : 'rgba(255,255,255,0.4)',
-              border: 'none', borderRadius: 5,
-              cursor: token.trim() ? 'pointer' : 'not-allowed',
-            }}
-          >Connect</button>
-        </>
-      ) : (
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)' }}>
-          Enter edit mode to configure.
-        </div>
+      <input
+        type="password"
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+        placeholder="AIza…"
+        style={inputStyle}
+      />
+      <button
+        onClick={() => { if (token.trim()) onSave(token.trim()); }}
+        disabled={!token.trim()}
+        style={{
+          padding: '7px 12px', fontSize: 11, fontWeight: 700,
+          background: token.trim() ? accent : 'rgba(255,255,255,0.06)',
+          color: token.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+          border: 'none', borderRadius: 5,
+          cursor: token.trim() ? 'pointer' : 'not-allowed',
+        }}
+      >Connect</button>
+      {onCancel && (
+        <button onClick={onCancel} style={{
+          background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+          fontSize: 10, color: 'rgba(255,255,255,0.5)',
+        }}>Not now</button>
       )}
     </div>
   );

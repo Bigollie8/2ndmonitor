@@ -137,6 +137,7 @@ pub fn run() {
             news::fetch_news_headlines,
             crash_log::crash_log_path,
             market::fetch_tide_predictions,
+            market::fetch_tide_stations_near,
             market::fetch_aircraft_states,
             foreground::foreground_get,
             docker_tile::docker_list_containers,

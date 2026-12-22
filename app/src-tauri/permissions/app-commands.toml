@@ -101,6 +101,7 @@ commands.allow = [
   "fetch_news_headlines",
   "crash_log_path",
   "fetch_tide_predictions",
+  "fetch_tide_stations_near",
   "fetch_aircraft_states",
 
   # foreground / docker (src/state/{foreground,docker}.ts).

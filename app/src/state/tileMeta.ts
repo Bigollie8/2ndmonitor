@@ -31,6 +31,8 @@ export interface TileMeta {
   category: TileCategory;
   /** Requires an API key / token before it shows anything useful. */
   needsKey?: boolean;
+  /** Needs a choice (a station, a channel) before it shows anything. */
+  needsConfig?: boolean;
   /** Ties to an external account (OAuth-style) rather than a pasted key. */
   account?: boolean;
 }
@@ -57,8 +59,8 @@ export const TILE_META: Record<BuiltinTileType, TileMeta> = {
   airQuality: { icon: '▒', label: 'Air quality', description: 'AQI, UV index, PM2.5/PM10 for your saved location', multiInstance: false, category: 'weather' },
   stocks: { icon: '▲', label: 'Stock ticker', description: 'Live quotes for your watchlist (configurable)', multiInstance: true, category: 'productivity' },
   news: { icon: '¶', label: 'News ticker', description: 'BBC + Guardian headlines by category — no API key', multiInstance: true, category: 'productivity' },
-  tides: { icon: '≈', label: 'Tide chart', description: 'Next high/low tides from NOAA station', multiInstance: false, category: 'weather' },
-  streamChat: { icon: '◱', label: 'Stream chat', description: 'Live Twitch chat scroll for any channel', multiInstance: true, category: 'integrations' },
+  tides: { icon: '≈', label: 'Tide chart', description: 'Next high and low tides, US coasts only (NOAA)', multiInstance: false, category: 'weather', needsConfig: true },
+  streamChat: { icon: '◱', label: 'Stream chat', description: 'Live Twitch chat scroll for any channel', multiInstance: true, category: 'integrations', needsConfig: true },
   homeAssistant: { icon: '⌂', label: 'Smart home', description: 'Home Assistant entities — toggle, status', multiInstance: false, category: 'integrations', needsKey: true },
   scratchpad: { icon: '✎', label: 'Scratchpad', description: 'Free-form notes that persist per tile', multiInstance: true, category: 'productivity' },
   onThisDay: { icon: '◴', label: 'On this day', description: 'Wikipedia events / births / deaths from history', multiInstance: false, category: 'ambient' },

@@ -71,3 +71,9 @@ test('catalogCardTags: removed outranks every other condition', () => {
   }));
   assert.deepEqual(tags.map((t) => t.text), ['removed'], 'removed is the only tag shown');
 });
+
+test('a tile that shows nothing until it is set up says so up front', () => {
+  const tides = { ...item({}), setupFirst: true };
+  assert.ok(catalogCardTags(tides).some((x) => x.text === 'needs setup'));
+  assert.ok(!catalogCardTags(item({})).some((x) => x.text === 'needs setup'));
+});
