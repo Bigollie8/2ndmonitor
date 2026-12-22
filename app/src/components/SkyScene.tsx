@@ -2,6 +2,7 @@ import React, { memo, useEffect, useRef, useState, useSyncExternalStore } from '
 import { isAppHidden, subscribeVisibility } from '../state/framePace';
 import { cloudSeconds, CLOUD_ALPHA, skyGradient, skyMood, type SkyMood } from '../state/sky';
 import { useReducedMotion } from '../state/motion';
+import { ambientSteps } from '../state/ambientMotion';
 import type { SunPhase } from '../state/solar';
 
 /** A background that fades to its next value. The old one stays underneath
@@ -126,7 +127,8 @@ export const WeatherScene = memo(function WeatherScene({ code, windMph, phase, m
         <div style={{
           position: 'absolute', inset: 0, opacity: 0,
           background: 'radial-gradient(ellipse 60% 70% at 70% 0%, rgba(167,139,250,0.16), transparent)',
-          animation: 'sky-glow 24s ease-in-out infinite', animationPlayState: playState,
+          // The flash itself takes 1.2 s of the 24: stepped so the long dark part costs nothing.
+          animation: `sky-glow 24s ${ambientSteps(1.2)} infinite`, animationPlayState: playState,
         }} />
       )}
     </div>

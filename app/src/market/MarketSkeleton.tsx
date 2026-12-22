@@ -1,4 +1,5 @@
 import { PREVIEW_ASPECT } from '../components/previewSource';
+import { ambientSteps } from '../state/ambientMotion';
 
 /** Two shelves' worth of empty cards, shown only while nothing at all is known
  *  yet: no cached index and no answer from the server. Sized like the real
@@ -9,7 +10,7 @@ export function MarketSkeleton({ cardMin }: { cardMin: number }) {
   );
   return (
     <div role="status" aria-label="Loading the market" style={{
-      animation: 'pulse-soft calc(var(--dur-ambient) * 2) ease-in-out infinite',
+      animation: `pulse-soft calc(var(--dur-ambient) * 2) ${ambientSteps(1.2)} infinite`,
     }}>
       {[0, 1].map((row) => (
         <div key={row} style={{ marginBottom: 22 }}>

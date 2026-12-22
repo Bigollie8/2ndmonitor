@@ -15,6 +15,7 @@ import {
   tickPet,
 } from '../state/pet';
 import type { Density } from '../types';
+import { ambientSteps } from '../state/ambientMotion';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -242,6 +243,8 @@ function ActionButton({ onClick, accent, primary, children }: {
 // ---------------------------------------------------------------- CSS
 // All idle motion is transform/opacity keyframes (compositor-only, no layout
 // or paint on the main thread) and stops when motion is reduced (styles.css).
+// The endless ones move in steps: a smooth endless animation redraws the whole
+// dashboard on every display refresh (state/ambientMotion.ts).
 
 const PET_CSS = `
 .pet-stage { position: relative; width: 72px; height: 66px; flex-shrink: 0; }
@@ -249,16 +252,16 @@ const PET_CSS = `
   position: absolute; left: 6px; top: 4px; width: 60px; height: 52px;
   border-radius: 48% 52% 50% 50% / 60% 60% 40% 40%;
   transform-origin: 50% 100%;
-  animation: pet-breathe 3.6s ease-in-out infinite;
+  animation: pet-breathe 3.6s ${ambientSteps(1.8)} infinite;
 }
 .pet-sleepy { animation-duration: 5.5s; }
-.pet-sad { transform: translateY(3px) scale(0.96, 0.92); animation: pet-breathe-slow 4.8s ease-in-out infinite; }
+.pet-sad { transform: translateY(3px) scale(0.96, 0.92); animation: pet-breathe-slow 4.8s ${ambientSteps(2.4)} infinite; }
 .pet-hungry { animation-duration: 2.6s; }
 .pet-face { position: absolute; left: 0; right: 0; top: 40%; display: flex; justify-content: center; gap: 14px; }
 .pet-eye {
   width: 7px; height: 9px; border-radius: 50%; background: rgba(12,14,20,0.9);
   transform-origin: 50% 50%;
-  animation: pet-blink 4.2s ease-in-out infinite;
+  animation: pet-blink 4.2s ${ambientSteps(0.13)} infinite;
 }
 .pet-eye:nth-child(2) { animation-delay: 0.08s; }
 .pet-eye-closed { height: 2px; border-radius: 2px; animation: none; }
@@ -276,11 +279,11 @@ const PET_CSS = `
 .pet-shadow {
   position: absolute; left: 14px; right: 14px; bottom: 0; height: 6px; border-radius: 50%;
   background: rgba(0,0,0,0.35); filter: blur(2px);
-  animation: pet-shadow 3.6s ease-in-out infinite;
+  animation: pet-shadow 3.6s ${ambientSteps(1.8)} infinite;
 }
 .pet-zz {
   position: absolute; right: -2px; top: -4px; font: 700 14px ${MONO}; opacity: 0.8;
-  animation: pet-zz 2.4s ease-in-out infinite;
+  animation: pet-zz 2.4s ${ambientSteps(0.72)} infinite;
 }
 .pet-zz span { font-size: 11px; margin-left: 1px; }
 .pet-crumb { position: absolute; left: 50%; bottom: 10px; width: 5px; height: 5px; border-radius: 50%; margin-left: -2px; animation: pet-crumb ${REACT_MS}ms ease-out forwards; }

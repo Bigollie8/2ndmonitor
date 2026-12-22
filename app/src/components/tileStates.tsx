@@ -1,5 +1,6 @@
 import React from 'react';
 import { Glyph } from './Icon';
+import { ambientSteps } from '../state/ambientMotion';
 
 /** Standard tile-state primitives — one visual language for loading, empty,
  *  needs-setup, and error across every tile. All four fill their parent
@@ -38,7 +39,7 @@ export function TileSkeleton({ rows = 3 }: { rows?: number; accent?: string }) {
           borderRadius: 5,
           width: SKELETON_WIDTHS[i % SKELETON_WIDTHS.length],
           background: i % 2 === 0 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.05)',
-          animation: 'pulse-soft calc(var(--dur-ambient) * 1.4) ease-in-out infinite',
+          animation: `pulse-soft calc(var(--dur-ambient) * 1.4) ${ambientSteps(0.84)} infinite`,
           animationDelay: `${i * 0.15}s`,
         }} />
       ))}

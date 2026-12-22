@@ -3,6 +3,7 @@ import { TileEmpty } from './tileStates';
 import { Redacted, useStreamerHides } from './Redacted';
 import type { Density } from '../types';
 import { type ClaudeSession, type ClaudeStatus, useClaudeSessions } from '../state/tauri';
+import { ambientSteps } from '../state/ambientMotion';
 
 export function ClaudeCodeTile({ density, accent }: { density: Density; accent: string }) {
   const sessions = useClaudeSessions();
@@ -69,7 +70,8 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
         background: sty.dot,
         boxShadow: sty.glow ? `0 0 8px ${sty.dot}` : 'none',
         flexShrink: 0,
-        animation: sty.pulse ? 'pulse-deep var(--dur-ambient) ease-in-out infinite' : undefined,
+        // Stepped, not eased: this dot alone used to cost 46% of the GPU (state/ambientMotion.ts).
+        animation: sty.pulse ? `pulse-deep var(--dur-ambient) ${ambientSteps(0.6)} infinite` : undefined,
       }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
