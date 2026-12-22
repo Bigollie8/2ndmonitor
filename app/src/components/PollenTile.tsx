@@ -7,6 +7,7 @@ import {
   smokeLevel,
 } from '../state/pollen';
 import { useSecret } from '../state/secrets';
+import { isPhone } from '../phone/env';
 import { usePoll } from '../state/usePoll';
 import type { Density, WeatherLocation } from '../types';
 
@@ -185,7 +186,12 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
 
         {/* No pollen data: the user is in a region Open-Meteo doesn't cover
          *  AND hasn't set up a Google Pollen key yet. Walk them through it. */}
-        {loaded && sample && !hasPollenData && !token && (
+        {loaded && sample && !hasPollenData && !token && isPhone && (
+          <div style={{ color: 'rgba(255,255,255,0.6)', fontSize: 11, padding: 8, lineHeight: 1.5 }}>
+            Pollen here needs a free Google key. Add it in this tile on the PC.
+          </div>
+        )}
+        {loaded && sample && !hasPollenData && !token && !isPhone && (
           <ConnectPanel
             editing={editing}
             accent={accent}
@@ -206,7 +212,7 @@ function PollenTileImpl({ density, accent, editing, location }: PollenTileProps)
           </div>
         )}
 
-        {token && editing && (
+        {token && editing && !isPhone && (
           <button
             onClick={() => { void clearToken(); }}
             style={{

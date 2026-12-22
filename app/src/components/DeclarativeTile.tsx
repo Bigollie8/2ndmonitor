@@ -5,17 +5,13 @@ import { TileCredentialPanel } from './TileCredentialPanel';
 import { usePoll } from '../state/usePoll';
 import { bundleSecretKey, deleteSecret, getSecret } from '../state/secrets';
 import { appActions } from '../state/tauri';
-import {
-  validateManifest,
-  type ConfigDecl,
-  type Permission,
-  type SecretDecl,
-  type VizManifest,
-} from '../sandbox/manifest';
-import { brokerDecide, permissionsOf } from '../sandbox/broker';
-import { validateViewSpec, type ListRow, type TileView, type TileViewSpec } from '../tiles/viewSpec';
+import type { ConfigDecl, SecretDecl } from '../sandbox/manifest';
+import { brokerDecide } from '../sandbox/broker';
+import type { ListRow, TileView, TileViewSpec } from '../tiles/viewSpec';
 import { resolvePath, substitute, type TemplateScope } from '../tiles/template';
-import { buildRequest } from '../tiles/request';
+import { fetchTileHttp, loadTileBundle, redactSecrets, type LoadedBundle } from '../tiles/tileSource';
+import { isPhone } from '../phone/env';
+import { fetchTileViaPc } from '../phone/pcApi';
 import type { Density } from '../types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -42,12 +38,6 @@ export interface DeclarativeTileProps {
   density: Density;
   accent: string;
   editing: boolean;
-}
-
-interface LoadedBundle {
-  manifest: VizManifest;
-  spec: TileViewSpec;
-  perms: Permission[];
 }
 
 type LoadState =
@@ -141,40 +131,7 @@ function safeExternalUrl(raw: string | undefined): string | undefined {
   }
 }
 
-/** Parses a `broker_fetch` response body. An empty 200 body is not malformed
- *  JSON — it's the absence of data (e.g. an ntfy topic with no new messages,
- *  the majority state for `tile-phonenotifs`) — so it is treated as `null`
- *  rather than a parse failure. `data == null` already renders `TileEmpty`
- *  for free (see `ViewRenderer` below); before this fix an empty body threw
- *  "response body was not valid JSON" and surfaced as a raw `TileError`
- *  instead. Whitespace-only bodies (e.g. a lone newline some servers emit
- *  for an empty 200) are treated the same way. */
-export function parseResponseBody(body: string): unknown {
-  if (body.trim() === '') return null;
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new Error('response body was not valid JSON');
-  }
-}
-
-/** Redacts every known secret VALUE from an error message before it's ever
- *  rendered — `TileError` shows `error` verbatim. `broker_fetch` (marketplace.
- *  rs) surfaces `format!("request failed: {e}")` on any HTTP failure, and
- *  ureq's error `Display` includes the full request URL; the view-spec
- *  grammar explicitly blesses secrets in `source.url` (e.g.
- *  `?key={{secret.api_key}}`). Without this, a 401/DNS/TLS/timeout would put
- *  a live credential in plain text on screen (I1). Applied at the one place
- *  this component produces an error string, since that's where the secret
- *  values are in scope. */
-function redactSecrets(message: string, secretValues: Record<string, string>): string {
-  let out = message;
-  for (const value of Object.values(secretValues)) {
-    if (!value) continue;
-    out = out.split(value).join('***');
-  }
-  return out;
-}
+export { parseResponseBody } from '../tiles/tileSource';
 
 /** `brokerDecide`'s reason strings are precise on purpose (host names,
  *  command names) but the "command not broker-exposable" case is a policy
@@ -203,31 +160,9 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        const raw = await invoke<{ manifest: string; view: string }>('tiles_read', { id: bundleId });
-
-        let manifestJson: unknown;
-        try {
-          manifestJson = JSON.parse(raw.manifest);
-        } catch {
-          throw new Error('manifest.json is not valid JSON');
-        }
-        const mv = validateManifest(manifestJson, { allowPermissions: true });
-        if (!mv.ok) throw new Error(`manifest.json: ${mv.error}`);
-
-        let viewJson: unknown;
-        try {
-          viewJson = JSON.parse(raw.view);
-        } catch {
-          throw new Error('view.json is not valid JSON');
-        }
-        const vv = validateViewSpec(viewJson);
-        if (!vv.ok) throw new Error(`view.json: ${vv.error}`);
-
+        const bundle = await loadTileBundle(invoke, bundleId);
         if (cancelled) return;
-        setLoadState({
-          kind: 'ready',
-          bundle: { manifest: mv.manifest, spec: vv.spec, perms: permissionsOf(mv.manifest.permissions) },
-        });
+        setLoadState({ kind: 'ready', bundle });
       } catch (e) {
         if (cancelled) return;
         setLoadState({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
@@ -260,6 +195,11 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     })
   );
 
+  // Credentials are entered on the PC only, so a phone says so instead of asking.
+  const missingOnPc = isPhone && secretsLoaded
+    ? secretDecls.filter((d) => !secretValues[d.key]).map((d) => d.label)
+    : [];
+
   const saveConfig = (next: Record<string, unknown>) => {
     writeStoredConfig(bundleId, instanceId, next);
     setConfigValues(next);
@@ -290,24 +230,13 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
         return await invoke(spec.source.command, spec.source.args);
       }
 
-      // http source. Secrets are injected right here, host-side, and only
-      // into the outgoing request — buildRequest's returned url/headers are
-      // the only place a credential value ever exists in this component.
-      const req = buildRequest(spec.source, { config: configValues, secret: secretValues });
-      const decision = brokerDecide(perms, { rpc: 'net.fetch', url: req.url });
-      if (!decision.allow) throw new Error(decision.reason);
+      // A phone never holds the credential: the PC makes the request for it.
+      if (isPhone && secretKeys.length > 0) return await fetchTileViaPc(bundleId, configValues);
 
+      // http source. Secrets are only ever injected into the outgoing request
+      // (fetchTileHttp), never into anything this component renders.
       const { invoke } = await import('@tauri-apps/api/core');
-      // Send `undefined` rather than `{}` when there are no headers, so the
-      // common no-header case is unchanged on the wire (and the Rust side's
-      // `Option<HashMap<...>>` sees `None`, skipping header validation
-      // entirely instead of validating an empty map).
-      const headers = Object.keys(req.headers).length > 0 ? req.headers : undefined;
-      const res = await invoke<{ status: number; body: string }>('broker_fetch', { url: req.url, headers });
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(`request failed: HTTP ${res.status}`);
-      }
-      return parseResponseBody(res.body);
+      return await fetchTileHttp(invoke, { perms, source: spec.source }, configValues, secretValues);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       throw new Error(redactSecrets(message, secretValues));
@@ -328,7 +257,10 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
 
         {loadState.kind === 'ready' && !secretsLoaded && <TileSkeleton rows={3} />}
 
-        {loadState.kind === 'ready' && secretsLoaded && needsSetup && !editing && !setupOpen && (
+        {loadState.kind === 'ready' && secretsLoaded && needsSetup && missingOnPc.length > 0 && (
+          <TileNeedsSetup line={`Connect ${missingOnPc.join(', ')} in this tile on the PC. It stays saved there.`} />
+        )}
+        {loadState.kind === 'ready' && secretsLoaded && needsSetup && missingOnPc.length === 0 && !editing && !setupOpen && (
           <TileNeedsSetup
             accent={accent}
             line={setupHintLine(secretDecls, configDecls)}
@@ -346,15 +278,18 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
             treat an already-configured secret as optional to retype, so
             reopening this panel to tweak one config field doesn't also force
             re-entering every working credential. */}
-        {loadState.kind === 'ready' && secretsLoaded && (editing || (needsSetup && setupOpen)) && (
+        {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && editing && isPhone && configDecls.length === 0 && (
+          <TileEmpty icon="◇" line="Nothing to set here. Accounts for this tile are managed on the PC." />
+        )}
+        {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && !(isPhone && configDecls.length === 0) && (editing || (needsSetup && setupOpen)) && (
           <TileCredentialPanel
             bundleId={bundleId}
             accent={accent}
-            secrets={secretDecls}
+            secrets={isPhone ? [] : secretDecls}
             config={configDecls}
             storedSecretKeys={Object.keys(secretValues)}
             initialConfig={configValues}
-            introLine={setupHintLine(secretDecls, configDecls)}
+            introLine={setupHintLine(isPhone ? [] : secretDecls, configDecls)}
             onSaveConfig={saveConfig}
             onSecretsSaved={() => { setSecretsVersion((v) => v + 1); setSetupOpen(false); refresh(); }}
           />
@@ -370,7 +305,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
           <ViewRenderer spec={bundle!.spec} data={data} configValues={configValues} accent={accent} />
         )}
 
-        {loadState.kind === 'ready' && secretsLoaded && !needsSetup && editing && secretDecls.length > 0 && (
+        {loadState.kind === 'ready' && secretsLoaded && !needsSetup && editing && !isPhone && secretDecls.length > 0 && (
           <button
             onClick={() => {
               void Promise.all(secretDecls.map((d) => deleteSecret(bundleSecretKey(bundleId, d.key))))

@@ -11,6 +11,7 @@ import {
   setStoredUrl,
 } from '../state/homeAssistant';
 import { useSecret } from '../state/secrets';
+import { isPhone } from '../phone/env';
 import { usePoll } from '../state/usePoll';
 import { TileEmpty, TileNeedsSetup } from './tileStates';
 import type { Density } from '../types';
@@ -72,7 +73,10 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
         display: 'flex', flexDirection: 'column', gap: 6,
         overflow: 'hidden',
       }}>
-        {loaded && !configured && !(editing || setupOpen) && (
+        {loaded && !configured && isPhone && (
+          <TileNeedsSetup line="Connect Home Assistant on the PC, then reopen this page. The access token stays there." />
+        )}
+        {loaded && !configured && !isPhone && !(editing || setupOpen) && (
           <TileNeedsSetup
             accent={accent}
             line={
@@ -84,7 +88,7 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
             onSetup={() => setSetupOpen(true)}
           />
         )}
-        {loaded && !configured && (editing || setupOpen) && (
+        {loaded && !configured && !isPhone && (editing || setupOpen) && (
           <ConnectPanel
             accent={accent}
             initialUrl={url}
@@ -125,14 +129,14 @@ function HomeAssistantTileImpl({ density, accent, editing }: HomeAssistantTilePr
                 cursor: 'pointer',
               }}
             >{showEntityEditor ? 'done' : 'entities'}</button>
-            <button
+            {!isPhone && <button
               onClick={() => { setStoredUrl(''); void clearToken(); setUrl(''); }}
               style={{
                 padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
                 background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
                 border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
               }}
-            >disconnect</button>
+            >disconnect</button>}
           </div>
         )}
         {configured && editing && showEntityEditor && (

@@ -260,7 +260,13 @@ fn forward_event(event: &str, payload: &str) {
 
 pub(crate) async fn handle_invoke(device: &str, cmd: &str, args: Value) -> Result<Value, Value> {
     use route::Route;
-    match route::route(cmd) {
+    // Read fresh, so turning a permission off applies to the next command.
+    let grants = if route::needs_grants(cmd) {
+        devices::grants(app(), device)
+    } else {
+        devices::Grants::default()
+    };
+    match route::route(cmd, grants) {
         Route::Relay => relay(cmd, args).await,
         Route::TweaksLoad => devices::load_tweaks(app(), device).map_err(Value::from),
         Route::TweaksSave => {
@@ -512,6 +518,13 @@ pub fn phone_set_enabled(app: AppHandle, enabled: bool, port: Option<u16>) -> Re
     }
     notify_status();
     Ok(phone_status(app))
+}
+
+#[tauri::command]
+pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> Result<(), String> {
+    devices::set_grants(&app, &id, grants)?;
+    notify_status();
+    Ok(())
 }
 
 #[tauri::command]

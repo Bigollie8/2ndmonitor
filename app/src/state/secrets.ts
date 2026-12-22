@@ -8,10 +8,19 @@
  *  One-time migration: callers that historically kept a credential in plain
  *  localStorage pass `legacyLocalStorageKey`. The first `getSecret` that
  *  finds nothing in the store checks that legacy key — if present, the value
- *  is moved into the store, removed from localStorage, and returned. */
+ *  is moved into the store, removed from localStorage, and returned.
+ *
+ *  On a phone (phone/env.ts) a secret's value is never available: `getSecret`
+ *  answers `ON_PC` when the PC has one saved, and anything that needs the real
+ *  value asks the PC to make the request (phone/pcApi.ts). */
 
 import { useCallback, useEffect, useState } from 'react';
 import { isTauri } from './tauri';
+import { isPhone } from '../phone/env';
+import { pcHasSecret } from '../phone/pcApi';
+
+/** Stands in for a credential that is saved on the PC. Not a secret. */
+export const ON_PC = '(saved on the PC)';
 
 export interface SecretOpts {
   /** Plain-localStorage key this secret used to live under, for one-time
@@ -47,6 +56,13 @@ async function invokeSecret<T>(cmd: string, args: Record<string, unknown>): Prom
 
 export async function getSecret(key: string, opts?: SecretOpts): Promise<string | null> {
   if (cache.has(key)) return cache.get(key)!;
+
+  if (isPhone) {
+    const onPc = await pcHasSecret(key);
+    // Only "yes" is remembered: the person may be about to connect it.
+    if (onPc) cache.set(key, ON_PC);
+    return onPc ? ON_PC : null;
+  }
 
   let value: string | null;
   if (isTauri) {

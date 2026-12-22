@@ -59,8 +59,12 @@ static STORE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 /// `is_reserved`'s own test and the source-pin test both cover it uniformly.
 const RESERVED_KEYS: &[&str] = &["marketplace_session"];
 
+/// Same rule for a family of keys: each paired phone's bridge key is stored
+/// as `phone-device:<id>` (phone/devices.rs), and only Rust ever needs it.
+const RESERVED_PREFIXES: &[&str] = &["phone-device:"];
+
 fn is_reserved(key: &str) -> bool {
-    RESERVED_KEYS.contains(&key)
+    RESERVED_KEYS.contains(&key) || RESERVED_PREFIXES.iter().any(|p| key.starts_with(p))
 }
 
 fn secrets_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
@@ -334,6 +338,13 @@ mod tests {
         assert!(!is_reserved("bundle.some-id.api_key"));
         assert!(!is_reserved(""));
         assert!(!is_reserved("marketplace_session_status")); // must be exact, not a prefix match
+    }
+
+    #[test]
+    fn is_reserved_blocks_every_phones_bridge_key() {
+        assert!(is_reserved("phone-device:0123456789abcdef"));
+        assert!(is_reserved("phone-device:"));
+        assert!(!is_reserved("bundle.phone-device:x.key"));
     }
 
     /// Guards against someone deleting the `is_reserved` guard from a command

@@ -5,7 +5,7 @@
 // MUST be the first import in main.tsx: several modules capture
 // `isTauri = '__TAURI_INTERNALS__' in window` at import time.
 import { Bridge, type SocketLike } from './bridge';
-import { phoneConfig, setPhoneLinkState } from './env';
+import { isPermissionRefusal, phoneConfig, setPhoneLinkState, showPhoneNotice } from './env';
 
 type Handler = (ev: { event: string; id: number; payload: unknown }) => void;
 
@@ -138,7 +138,12 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
         if (a.ok) return a.value;
         throw a.error;
       }
-      return bridge.invoke(cmd, args);
+      try {
+        return await bridge.invoke(cmd, args);
+      } catch (e) {
+        if (isPermissionRefusal(e)) showPhoneNotice(e);
+        throw e;
+      }
     },
   };
 

@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { isTauri } from '../state/tauri';
 
 interface Host { addr: string; kind: 'lan' | 'tailscale' }
-interface PhoneDevice { id: string; name: string; createdAt: number; lastSeenAt: number; connected: boolean }
+interface Grants { shortcuts: boolean; content: boolean }
+interface PhoneDevice { id: string; name: string; createdAt: number; lastSeenAt: number; connected: boolean; grants: Grants }
 export interface PhoneStatus {
   enabled: boolean;
   port: number;
@@ -88,6 +89,11 @@ export function PhonePanel({ accent }: { accent: string }) {
     try { await call('phone_revoke', { id: d.id }); await refresh(); } catch (e) { setError(String(e)); }
   };
 
+  const setGrants = async (d: PhoneDevice, patch: Partial<Grants>) => {
+    setError(null);
+    try { await call('phone_set_grants', { id: d.id, grants: { ...d.grants, ...patch } }); await refresh(); } catch (e) { setError(String(e)); }
+  };
+
   const lan = status.hosts.filter((h) => h.kind === 'lan');
   const tailscale = status.hosts.filter((h) => h.kind === 'tailscale');
   const secsLeft = pairing ? Math.max(0, Math.ceil((pairing.expiresAt - now) / 1000)) : 0;
@@ -145,7 +151,8 @@ export function PhonePanel({ accent }: { accent: string }) {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           <div style={{ fontSize: 10, letterSpacing: 1, textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)' }}>Paired phones</div>
           {status.devices.map((d) => (
-            <Row key={d.id}>
+            <div key={d.id} style={{ display: 'flex', flexDirection: 'column', gap: 5, padding: '6px 0' }}>
+            <Row>
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                 <span style={{ width: 7, height: 7, borderRadius: 4, flexShrink: 0, background: d.connected ? accent : 'rgba(255,255,255,0.2)' }} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
@@ -153,12 +160,20 @@ export function PhonePanel({ accent }: { accent: string }) {
               </span>
               <Btn onClick={() => void revoke(d)} label="Remove" />
             </Row>
+            <Permission accent={accent} on={d.grants.shortcuts}
+              label="Send shortcuts, open links and copy text on this PC"
+              onClick={() => void setGrants(d, { shortcuts: !d.grants.shortcuts })} />
+            <Permission accent={accent} on={d.grants.content}
+              label="Install and edit add-ons, and post to the marketplace"
+              onClick={() => void setGrants(d, { content: !d.grants.content })} />
+            </div>
           ))}
         </div>
       )}
 
       <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', lineHeight: 1.5 }}>
-        Each phone has its own profiles and layout, edited on the phone. Accounts stay on this PC.
+        Each phone has its own profiles and layout, edited on the phone. A paired phone can show tiles and control
+        media and volume. Anything more is off until you allow it above. Accounts, saved keys and tokens stay on this PC.
         Traffic between the phone and this PC is encrypted with the key exchanged when you pair.
         The page itself loads over your local network, so pair only on a network you trust.
       </div>
@@ -169,6 +184,15 @@ export function PhonePanel({ accent }: { accent: string }) {
 
 function Row({ children }: { children: ReactNode }) {
   return <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>{children}</div>;
+}
+
+function Permission({ label, on, onClick, accent }: { label: string; on: boolean; onClick: () => void; accent: string }) {
+  return (
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, paddingLeft: 15, fontSize: 10.5, color: 'rgba(255,255,255,0.65)', cursor: 'pointer' }}>
+      <input type="checkbox" checked={on} onChange={onClick} style={{ accentColor: accent, margin: 0 }} />
+      {label}
+    </label>
+  );
 }
 
 function Btn({ label, onClick, accent }: { label: string; onClick: () => void; accent?: string }) {

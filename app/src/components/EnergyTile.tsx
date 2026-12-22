@@ -4,6 +4,7 @@ import { fetchEntityState, getStoredUrl } from '../state/homeAssistant';
 import { getSecret } from '../state/secrets';
 import { type EnergyConfig, parseEnergyConfig, parseEntityNumber } from '../state/energy';
 import { usePoll } from '../state/usePoll';
+import { isPhone } from '../phone/env';
 import type { Density } from '../types';
 
 const POLL_MS = 15 * 1000;
@@ -92,7 +93,9 @@ function EnergyTileImpl({ density, accent, accent2, editing, config, setConfig }
             background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)',
             borderRadius: 5, lineHeight: 1.5,
           }}>
-            Connect to Home Assistant via the Smart home tile first.
+            {isPhone
+              ? 'Connect Home Assistant on the PC first, in its Smart home tile.'
+              : 'Connect to Home Assistant via the Smart home tile first.'}
           </div>
         )}
         {haReady && !configured && (

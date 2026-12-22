@@ -42,6 +42,24 @@ export function onPhoneLinkState(fn: StateListener): () => void {
   return () => listeners.delete(fn);
 }
 
+/** A short message for the person holding the phone (PhoneLinkBanner). */
+const noticeListeners = new Set<(text: string) => void>();
+
+export function onPhoneNotice(fn: (text: string) => void): () => void {
+  noticeListeners.add(fn);
+  return () => { noticeListeners.delete(fn); };
+}
+
+export function showPhoneNotice(text: string): void {
+  for (const fn of noticeListeners) fn(text);
+}
+
+/** True for a refusal the owner can lift on the PC (route.rs, `NEEDS_*`).
+ *  Buttons swallow command errors, so these are shown instead of nothing. */
+export function isPermissionRefusal(err: unknown): err is string {
+  return typeof err === 'string' && err.includes('Settings → Phone');
+}
+
 export function setPhoneLinkState(s: PhoneLinkState): void {
   if (s === current) return;
   current = s;

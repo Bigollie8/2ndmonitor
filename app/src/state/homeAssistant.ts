@@ -9,6 +9,12 @@
 // state/secrets.ts, key "ha_token"; legacy localStorage key "2mh.ha.token"
 // is migrated on first read). Base URL + entity list are not secrets and
 // stay in plain localStorage.
+//
+// On a phone both the address and the token stay on the PC, which makes the
+// requests (phone/pcApi.ts); the phone only keeps its own entity list.
+import { isPhone } from '../phone/env';
+import { fetchHaStatesViaPc, pressHaEntityViaPc } from '../phone/pcApi';
+
 const URL_KEY = '2mh.ha.url';
 const ENTITIES_KEY = '2mh.ha.entities';
 
@@ -20,6 +26,7 @@ export interface HaState {
 }
 
 export function getStoredUrl(): string {
+  if (isPhone) return 'pc';
   return localStorage.getItem(URL_KEY) ?? '';
 }
 export function setStoredUrl(u: string): void {
@@ -59,6 +66,7 @@ async function authedFetch(url: string, token: string, init?: RequestInit): Prom
 
 export async function fetchEntityState(baseUrl: string, token: string, entityId: string): Promise<HaState | null> {
   try {
+    if (isPhone) return (await fetchHaStatesViaPc([entityId]))[0] ?? null;
     const res = await authedFetch(`${baseUrl}/api/states/${encodeURIComponent(entityId)}`, token);
     if (!res.ok) return null;
     const data = await res.json();
@@ -78,6 +86,7 @@ export async function fetchEntityState(baseUrl: string, token: string, entityId:
 }
 
 export async function fetchAllStates(baseUrl: string, token: string, entityIds: string[]): Promise<HaState[]> {
+  if (isPhone) return fetchHaStatesViaPc(entityIds);
   const out = await Promise.all(entityIds.map((id) => fetchEntityState(baseUrl, token, id)));
   return out.filter((s): s is HaState => s !== null);
 }
@@ -122,6 +131,7 @@ export async function callService(
 /** For toggleable entities, "on" is the on-state; for scene/script we treat
  *  every press as a fire (no toggle semantics). */
 export async function pressEntity(baseUrl: string, token: string, entity: HaState): Promise<boolean> {
+  if (isPhone) return pressHaEntityViaPc(entity.entity_id, entity.state).catch(() => false);
   const dot = entity.entity_id.indexOf('.');
   if (dot === -1) return false;
   const domain = entity.entity_id.slice(0, dot);

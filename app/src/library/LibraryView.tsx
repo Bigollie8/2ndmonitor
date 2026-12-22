@@ -9,6 +9,7 @@ import { searchItems } from '../components/catalogSearch';
 import { rowPlanFor, sectionFacets, type LibrarySection, type RowAction } from '../state/libraryRows';
 import { parsePermission } from '../sandbox/manifest';
 import { getSecret, bundleSecretKey } from '../state/secrets';
+import { isPhone } from '../phone/env';
 import { TileCredentialPanel } from '../components/TileCredentialPanel';
 import { useContentMutations } from './useContentMutations';
 import { LibraryRow } from './LibraryRow';
@@ -126,6 +127,7 @@ export function LibraryView({
         return;
       }
       case 'setup':
+        if (isPhone) { mutations.flash('Connect accounts for this tile on the PC.'); return; }
         void openSetup(item);
         return;
       case 'update': {
