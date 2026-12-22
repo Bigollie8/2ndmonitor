@@ -1,13 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { Rect } from '../state/layout';
-import { MIN_SIZE_PX, CHROME_TOP_PX, clampRectFrac, moveRectFrac, snapFrac } from '../state/layout';
+import type { Rect, ResizeEdge } from '../state/layout';
+import { CHROME_TOP_PX, moveRectFrac, resizeRectFrac, snapFrac } from '../state/layout';
 
 type Mode =
   | { kind: 'idle' }
   | { kind: 'move'; startX: number; startY: number; orig: Rect }
   | { kind: 'resize'; startX: number; startY: number; orig: Rect; edge: ResizeEdge };
-
-type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 function pointerToFraction(e: PointerEvent | React.PointerEvent): { x: number; y: number } {
   const root = document.querySelector<HTMLElement>('[data-canvas-root]');
@@ -80,8 +78,6 @@ export function TileFrame({
       if (m.kind === 'idle') return;
       const p = pointerToFraction(e);
       const canvasPx = getCanvasPx();
-      const minWFrac = MIN_SIZE_PX.w / canvasPx.w;
-      const minHFrac = MIN_SIZE_PX.h / canvasPx.h;
       const free = !snapRef.current || e.altKey;
       let next: Rect;
       if (m.kind === 'move') {
@@ -92,28 +88,8 @@ export function TileFrame({
         // Clamped after snapping, so a tile can still sit flush with an edge.
         next = moveRectFrac(next, canvasPx, topInsetRef.current);
       } else {
-        const dx = p.x - m.startX;
-        const dy = p.y - m.startY;
-        next = { ...m.orig };
-        if (m.edge.includes('e')) next.w = m.orig.w + dx;
-        if (m.edge.includes('s')) next.h = m.orig.h + dy;
-        if (m.edge.includes('w')) { next.x = m.orig.x + dx; next.w = m.orig.w - dx; }
-        if (m.edge.includes('n')) { next.y = m.orig.y + dy; next.h = m.orig.h - dy; }
-        if (next.w < minWFrac) {
-          if (m.edge.includes('w')) next.x = m.orig.x + m.orig.w - minWFrac;
-          next.w = minWFrac;
-        }
-        if (next.h < minHFrac) {
-          if (m.edge.includes('n')) next.y = m.orig.y + m.orig.h - minHFrac;
-          next.h = minHFrac;
-        }
-        if (!free) {
-          next.x = snapFrac(next.x);
-          next.y = snapFrac(next.y);
-          next.w = Math.max(minWFrac, snapFrac(next.w));
-          next.h = Math.max(minHFrac, snapFrac(next.h));
-        }
-        next = clampRectFrac(next, canvasPx, topInsetRef.current);
+        next = resizeRectFrac(m.orig, m.edge, p.x - m.startX, p.y - m.startY, canvasPx,
+          { snap: !free, topInsetPx: topInsetRef.current });
       }
       liveRectRef.current = next;
       applyRectToDom(next);

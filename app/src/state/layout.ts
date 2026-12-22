@@ -329,6 +329,42 @@ export function moveRectFrac(
   };
 }
 
+export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+/** Resize by dragging one edge or corner. Works on edges, not x/y/w/h: only
+ *  the edges named by `edge` are moved, snapped and clamped, so the rest of the
+ *  tile cannot shift — including when it starts off the snap grid. */
+export function resizeRectFrac(
+  orig: Rect,
+  edge: ResizeEdge,
+  dx: number,
+  dy: number,
+  canvasPx: { w: number; h: number },
+  { snap, topInsetPx = CHROME_TOP_PX }: { snap: boolean; topInsetPx?: number },
+): Rect {
+  const at = snap ? snapFrac : (v: number) => v;
+  // A tile already under the minimum (see renderRectFrac) keeps its size as its
+  // own floor instead of jumping up to the minimum on the first pointer move.
+  const minW = Math.min(orig.w, MIN_SIZE_PX.w / canvasPx.w);
+  const minH = Math.min(orig.h, MIN_SIZE_PX.h / canvasPx.h);
+  const right = orig.x + orig.w;
+  const bottom = orig.y + orig.h;
+  const next = { ...orig };
+  if (edge.includes('e')) {
+    next.w = Math.max(minW, Math.min(1, at(right + dx)) - orig.x);
+  } else if (edge.includes('w')) {
+    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx)));
+    next.w = right - next.x;
+  }
+  if (edge.includes('s')) {
+    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy)) - orig.y);
+  } else if (edge.includes('n')) {
+    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy)));
+    next.h = bottom - next.y;
+  }
+  return next;
+}
+
 /** Fine arrow-key step (Shift): one pixel at the 2560px design width. */
 const FINE_NUDGE_FRAC = 1 / 2560;
 

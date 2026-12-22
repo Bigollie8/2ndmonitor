@@ -5,6 +5,7 @@ import {
   clampRectFrac,
   moveRectFrac,
   nudgeStep,
+  resizeRectFrac,
   renderRectFrac,
   snapFrac,
   legacyRectToFraction,
@@ -690,6 +691,48 @@ test('moveRectFrac: a tile below the resize minimum is not inflated, an oversize
   assert.equal(huge.w, 1);
   assert.equal(huge.y, CHROME_TOP_PX / HD.h);
   assert.ok(Math.abs(huge.y + huge.h - (1 - CHROME_BOTTOM_PX / HD.h)) < 1e-12);
+});
+
+const EDGES = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as const;
+
+test('resizeRectFrac: only the held edges move, from an off-grid start, snapped or free', () => {
+  const orig = { x: 15 / HD.w, y: 0.3123, w: 0.2871, h: 192 / HD.h };
+  const right = orig.x + orig.w;
+  const bottom = orig.y + orig.h;
+  for (const snap of [true, false]) for (const edge of EDGES) for (const d of [-0.031, 0, 0.027]) {
+    const r = resizeRectFrac(orig, edge, d, d, HD, { snap });
+    const at = `${edge} snap=${snap} d=${d}`;
+    const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 1e-12, `${what} ${at}`);
+    if (!edge.includes('w')) assert.equal(r.x, orig.x, at); else near(r.x + r.w, right, 'right');
+    if (!edge.includes('n')) assert.equal(r.y, orig.y, at); else near(r.y + r.h, bottom, 'bottom');
+    if (!/[ew]/.test(edge)) assert.equal(r.w, orig.w, at);
+    if (!/[ns]/.test(edge)) assert.equal(r.h, orig.h, at);
+    if (edge.includes('e')) near(r.x + r.w, snap ? snapFrac(right + d) : right + d, 'held right');
+    if (edge.includes('w')) near(r.x, Math.max(0, snap ? snapFrac(orig.x + d) : orig.x + d), 'held left');
+  }
+});
+
+test('resizeRectFrac: a held edge stops at the canvas and chrome, the opposite edge stays', () => {
+  const orig = { x: 0.2, y: 0.2, w: 0.3, h: 0.2 };
+  const nw = resizeRectFrac(orig, 'nw', -2, -2, HD, { snap: true });
+  assert.equal(nw.x, 0);
+  assert.equal(nw.y, CHROME_TOP_PX / HD.h);
+  assert.ok(Math.abs(nw.x + nw.w - 0.5) < 1e-12);
+  assert.ok(Math.abs(nw.y + nw.h - 0.4) < 1e-12);
+  const se = resizeRectFrac(orig, 'se', 2, 2, HD, { snap: true });
+  assert.ok(Math.abs(se.x + se.w - 1) < 1e-12);
+  assert.ok(Math.abs(se.y + se.h - (1 - CHROME_BOTTOM_PX / HD.h)) < 1e-12);
+  assert.equal(resizeRectFrac(orig, 'n', 0, -2, HD, { snap: true, topInsetPx: 0 }).y, 0);
+});
+
+test('resizeRectFrac: minimum size holds against the fixed edge and never inflates a smaller tile', () => {
+  const orig = { x: 0.2, y: 0.2, w: 0.3, h: 0.2 };
+  const nw = resizeRectFrac(orig, 'nw', 2, 2, HD, { snap: true });
+  assert.ok(Math.abs(nw.w - MIN_SIZE_PX.w / HD.w) < 1e-12);
+  assert.ok(Math.abs(nw.h - MIN_SIZE_PX.h / HD.h) < 1e-12);
+  assert.ok(Math.abs(nw.x + nw.w - 0.5) < 1e-12);
+  const small = { x: 0.2, y: 0.2, w: 0.05, h: 0.06 };
+  assert.equal(resizeRectFrac(small, 'e', 0, 0, HD, { snap: false }).w, small.w);
 });
 
 test('nudgeStep: a full nudge stays on the drag grid on both axes; a fine one is square', () => {
