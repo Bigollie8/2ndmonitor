@@ -35,6 +35,10 @@ export interface VizManifest {
    *  for WebGL viewports and image data. Absent = `f.size` is canvas pixels and
    *  the canvas never exceeds 1x, as before. */
   hidpi?: boolean;
+  /** Declares that this bundle draws `f.track.art`, the album cover, so the
+   *  host sends it. Ignored for a bundle with any permission: one that can
+   *  reach the network must not also be handed pictures. */
+  art?: boolean;
   /** Named credentials this tile needs. The host renders an input per entry,
    *  stores the value, and injects it into outgoing requests — the bundle
    *  itself never receives it. Every key here must also appear as a
@@ -243,6 +247,7 @@ export function validateManifest(
       stereo: m.stereo === true,
       sync: m.sync === true,
       hidpi: m.hidpi === true,
+      art: m.art === true && permissions.length === 0,
     },
   };
 }
@@ -250,6 +255,7 @@ export function validateManifest(
 // ── postMessage protocol ─────────────────────────────────────────────────────
 // Host → sandbox:
 //   { type: 'init', code, settings, size, theme, surface }
+//   { type: 'art', bitmap }    (once per cover, only for manifests with "art")
 //   { type: 'frame', spectrum, waveform, bands, onset, level, dt, size, theme, track, playback }
 // Sandbox → host:
 //   { type: 'ready', token }   (repeated until an 'init' arrives)
@@ -266,9 +272,15 @@ export const MSG_ERROR = 'error';
 export const MSG_SETTINGS_SET = 'settings:set';
 export const MSG_DATA = 'data';
 
-export interface VizTheme { accent: string; accent2: string }
+export interface VizTheme {
+  accent: string;
+  accent2: string;
+  /** Five hex colours: main, contrasting, supporting, highlight, near-black
+   *  background. From the album cover while the theme follows the music. */
+  palette?: string[];
+}
 export interface VizSize { width: number; height: number }
-export interface VizTrackInfo { title: string; artist: string }
+export interface VizTrackInfo { title: string; artist: string; album: string }
 
 /** Live playback state. Additive to api 1 — bundles that don't read it are
  *  unaffected. Used by tape/record-style visualizers (cassette, vinyl).

@@ -59,8 +59,8 @@ viz.bins(n);                       // resample the host's 64 spectrum bins to n 
 | `size` | `{ width, height }` | canvas size in pixels (canvas is auto-resized); CSS pixels with `hidpi`, see below |
 | `dpr` | `number` | canvas pixels per unit of `size`; always 1 without `hidpi` |
 | `pixelSize` | `{ width, height }` | the canvas's real pixel size |
-| `theme` | `{ accent, accent2 }` | current accent colors, hex strings |
-| `track` | `{ title, artist } \| null` | now-playing metadata |
+| `theme` | `{ accent, accent2, palette }` | current colors, hex strings. `palette` is five of them: main, contrasting, supporting, highlight, near-black background. They follow the album cover unless you picked a fixed theme, and fade over about a second when the song changes |
+| `track` | `{ title, artist, album, art } \| null` | now-playing metadata; `art` needs `"art": true`, see below |
 | `playback` | `{ playing, position, duration } \| null` | live playback state, position/duration in seconds |
 
 `track` and `playback` are both `null` when nothing is playing.
@@ -70,6 +70,10 @@ API v1 is frozen — future fields will be added, never changed or removed.
 ### Sharp drawing on scaled displays
 
 Add `"hidpi": true` to the manifest to draw at the display's real resolution when the performance mode allows it. `size` is then in CSS pixels and the 2D context is already scaled, so most code needs no change. Two things do: multiply `shadowBlur` by `dpr`, and use `pixelSize` for WebGL viewports and `getImageData`/`putImageData`.
+
+### Album art
+
+Add `"art": true` to the manifest to receive the album cover as `track.art`: a square 256 px `ImageBitmap` you can pass to `ctx.drawImage`. It is `null` when the song has no cover, and can arrive a moment after the title, so check it every frame. Bundles that declare any permission never receive it.
 
 ### Errors
 

@@ -20,8 +20,10 @@ export const NEW_VIZ_CODE = `// Second-Monitor Hub scripted visualizer (API v1).
 //   level     overall loudness 0..1
 //   dt        seconds since last frame
 //   size      { width, height } of the canvas in device pixels
-//   theme     { accent, accent2 } current accent colors (hex strings)
-//   track     { title, artist } or null
+//   theme     { accent, accent2, palette } current colors (hex strings); palette
+//             is five: main, contrast, support, highlight, near-black background
+//   track     { title, artist, album, art } or null; art is the album cover as an
+//             ImageBitmap when manifest.json has "art": true, otherwise null
 //   playback  { playing, position, duration } or null (null when nothing is playing)
 //
 // viz.settings.get(key) / viz.settings.set(key, value) — persisted per-visualizer.

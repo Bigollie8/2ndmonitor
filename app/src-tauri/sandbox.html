@@ -90,6 +90,9 @@ var lastSpectrum = null;
 // { type: 'sync' } - NOT per frame (it is kilobytes) - and handed to every
 // frame callback as f.sync (null when unavailable; fall back to f.onset).
 var lastSync = null;
+// The album cover, for manifests with "art": true. Sent once per cover via
+// { type: 'art' } and shown to frame callbacks as f.track.art (null without one).
+var lastArt = null;
 var binCache = {};
 
 // Broker RPC: requests go up as {type:'rpc', rpcId, rpc, ...}; the host
@@ -203,6 +206,7 @@ window.addEventListener('message', function (ev) {
     frameCbs = [];
     dataCbs = [];
     settingsCache = msg.settings || {};
+    lastArt = null; // the host sends it again after every init
     applySize(msg.size, msg.dpr);
     // Surface selection (I11): the host sends msg.surface (Task 3). Absent
     // means 'canvas', so every existing bundle is unaffected. Clearing root
@@ -229,6 +233,7 @@ window.addEventListener('message', function (ev) {
     // Every frame, because resizing the canvas resets the transform.
     if (ctx2d && msg.dpr && msg.dpr !== 1) ctx2d.setTransform(msg.dpr, 0, 0, msg.dpr, 0, 0);
     lastSpectrum = msg.spectrum;
+    if (msg.track) msg.track.art = lastArt;
     var payload = {
       ctx: ctx2d,
       spectrum: msg.spectrum,
@@ -252,6 +257,8 @@ window.addEventListener('message', function (ev) {
     }
   } else if (msg.type === 'sync') {
     lastSync = msg.grid || null;
+  } else if (msg.type === 'art') {
+    lastArt = msg.bitmap || null;
   } else if (msg.type === 'data') {
     for (var i = 0; i < dataCbs.length; i++) {
       try { dataCbs[i](msg.payload); } catch (e) { reportError(e); }

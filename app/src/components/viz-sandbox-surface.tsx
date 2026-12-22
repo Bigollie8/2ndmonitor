@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
 import { useWaveformRef } from '../state/waveform';
 import { useVizSync } from '../state/vizSync';
@@ -9,6 +9,9 @@ import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
 import { restartDelay } from '../state/contextLoss';
 import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from '../sandbox/frame';
+import { createThemeFade, FADE_MS } from '../sandbox/themeFade';
+import { paletteFromAccents } from '../state/artPalette';
+import { coverUrl } from './art-backdrop';
 import { makeBrokerHandler, permissionsOf, type RpcRequest } from '../sandbox/broker';
 import { effectivePermissions } from '../state/permissionDelta';
 
@@ -64,6 +67,20 @@ function loadSandboxToken(): Promise<void> {
  *  IPC round trip behind a dynamic import — never trips it, short enough that
  *  the frame has not yet stopped pinging when the banner appears. */
 const READY_TOKEN_GRACE_PINGS = 40;
+
+/** The cover as a small square picture a frame can draw. */
+async function coverBitmap(url: string): Promise<ImageBitmap> {
+  const image = new Image();
+  await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = ART_SIZE;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, ART_SIZE, ART_SIZE);
+  return createImageBitmap(canvas);
+}
+const ART_SIZE = 256;
 
 export type ScriptError = { message: string; line: number | null } | null;
 
@@ -253,8 +270,23 @@ export function SandboxVizSurface({
     setContextDead(false);
     return () => window.clearTimeout(restartTimerRef.current);
   }, [bundleId]);
-  const themeRef = useRef({ accent, accent2 });
-  themeRef.current = { accent, accent2 };
+  // The track's own colours unless a fixed theme or an override is in charge.
+  const trackPalette = track?.accent === accent && track.accent2 === accent2 ? track.palette : undefined;
+  const theme = useMemo(
+    () => ({ accent, accent2, palette: trackPalette ?? paletteFromAccents(accent, accent2) }),
+    [accent, accent2, trackPalette],
+  );
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const fadeRef = useRef<ReturnType<typeof createThemeFade> | null>(null);
+  const fade = fadeRef.current ??= createThemeFade(theme);
+  // Read when the loaded bundle's manifest asks for the cover. A ref beside the
+  // state: sendInit runs before the state has re-rendered, and the cover must
+  // never reach a bundle that did not ask.
+  const [wantsArt, setWantsArt] = useState(false);
+  const wantsArtRef = useRef(false);
+  const allowArt = (on: boolean) => { wantsArtRef.current = on; setWantsArt(on); };
+  const artRef = useRef<ImageBitmap | null>(null);
   const trackRef = useRef(track ?? null);
   trackRef.current = track ?? null;
   const playbackRef = useRef(playback ?? null);
@@ -286,6 +318,7 @@ export function SandboxVizSurface({
     brokerRef.current = null;
     surfaceRef.current = 'canvas';
     hidpiRef.current = false;
+    allowArt(false);
     const local = localSourceRef.current;
     if (local) {
       // First-party code shipped inside the app bundle: nothing to read over
@@ -313,6 +346,7 @@ export function SandboxVizSurface({
           } else {
             surfaceRef.current = v.manifest.surface ?? 'canvas';
             hidpiRef.current = v.manifest.hidpi === true;
+            allowArt(v.manifest.art === true);
             // Stereo waveform is opt-in per manifest (0.8.7): only bundles
             // declaring "stereo": true turn the second emit on, so the ~8 KB
             // per-frame stereo IPC is paid only while a stereo meter is up.
@@ -369,6 +403,7 @@ export function SandboxVizSurface({
     if (wantsSyncRef.current && syncGridRef.current) {
       win.postMessage({ type: 'sync', grid: syncGridRef.current }, '*');
     }
+    if (wantsArtRef.current && artRef.current) win.postMessage({ type: 'art', bitmap: artRef.current }, '*');
     // A new frame document is black until its first draw, and with no sound (or
     // behind a panel) no other draw is coming.
     gate.intro();
@@ -384,6 +419,28 @@ export function SandboxVizSurface({
     win.postMessage({ type: 'sync', grid: syncGrid }, '*');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncVersion, wantsSync]);
+
+  // The album cover, once per picture. Keyed on the cover rather than the song:
+  // it can arrive a moment after the title.
+  const artUrl = wantsArt && track ? coverUrl(track.cover) : null;
+  useEffect(() => {
+    if (!wantsArt) { artRef.current?.close(); artRef.current = null; return; }
+    let cancelled = false;
+    const show = (bitmap: ImageBitmap | null) => {
+      if (cancelled) { bitmap?.close(); return; }
+      artRef.current?.close();
+      artRef.current = bitmap;
+      const win = iframeRef.current?.contentWindow;
+      if (!win || !readyRef.current || !wantsArtRef.current) return;
+      win.postMessage({ type: 'art', bitmap }, '*');
+      gate.redraw();
+      wakePumpRef.current();
+    };
+    if (artUrl === null) show(null);
+    else coverBitmap(artUrl).then(show, () => show(null));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
+  }, [artUrl, wantsArt]);
 
   // Host→frame payload channel for first-party surfaces (see localSource).
   useEffect(() => {
@@ -533,8 +590,8 @@ export function SandboxVizSurface({
         level: spectrumRef?.current.level ?? 0,
         dtMs,
         ...resolutionRef.current(),
-        theme: themeRef.current,
-        track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
+        theme: fade.at(now),
+        track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist, album: trackRef.current.album } : null,
         playback: toVizPlayback(playbackRef.current, now),
       });
       win.postMessage(msg, '*');
@@ -549,12 +606,20 @@ export function SandboxVizSurface({
   }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
 
   useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
-  // Recolour a held picture when the theme changes under it.
+  // Fade to new colours. A held or paused picture gets no frames of its own, so
+  // it is nudged along until the fade is over.
   useEffect(() => {
-    gate.redraw();
-    wakePumpRef.current();
+    fade.to(theme, performance.now());
+    const nudge = () => { gate.redraw(); wakePumpRef.current(); };
+    nudge();
+    if (!fade.active(performance.now())) return;
+    const step = window.setInterval(() => {
+      if (gate.parked()) nudge();
+    }, 50);
+    const end = window.setTimeout(() => { window.clearInterval(step); nudge(); }, FADE_MS + 20);
+    return () => { window.clearInterval(step); window.clearTimeout(end); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
-  }, [accent, accent2]);
+  }, [theme]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>

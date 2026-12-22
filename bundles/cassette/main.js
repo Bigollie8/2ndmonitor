@@ -13,6 +13,9 @@
 // through refs (`trackRef.current?.title ?? 'NOW PLAYING'`,
 // `playbackRef.current?.duration ?? 0`); ported here as plain null-checks
 // since the sandbox delivers fresh track/playback on every frame already.
+//
+// The album cover (f.track.art) sits at the right end of the label when there
+// is one, and the text and bars make room for it.
 
 function fmtTime(seconds) {
   if (!isFinite(seconds) || seconds <= 0) return '—';
@@ -134,7 +137,11 @@ viz.on('frame', (f) => {
   // when f.track is null. Truncate visually with ellipsis when the canvas
   // can't fit the full string.
   const rawTitle = (f.track ? f.track.title : 'NOW PLAYING').toUpperCase();
-  const subMaxW = bw - labelPadX * 2 - u * 4;
+  const art = f.track ? f.track.art : null;
+  const artSize = art ? labelH - u * 2 : 0;
+  if (art) ctx.drawImage(art, bx + bw - labelPadX - u - artSize, by + labelPadY + u, artSize, artSize);
+  const labelW = bw - labelPadX * 2 - u * 4 - artSize;
+  const subMaxW = labelW;
   let subText = rawTitle;
   if (ctx.measureText(rawTitle).width > subMaxW) {
     // Trim until it fits with an ellipsis appended.
@@ -146,7 +153,7 @@ viz.on('frame', (f) => {
   // Volume bars in label — span the full label width
   const barCount = 32;
   const barAreaX = bx + labelPadX + u * 2;
-  const barAreaW = bw - labelPadX * 2 - u * 4;
+  const barAreaW = labelW;
   const barW = Math.max(2, barAreaW / barCount * 0.55);
   const barGap = barAreaW / barCount;
   const barBaseY = by + labelPadY + labelH - u * 2;

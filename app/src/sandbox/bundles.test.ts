@@ -314,6 +314,23 @@ for (const id of ids) {
     }
   });
 
+  if (manifestRaw.art === true) {
+    test(`bundle ${id}: draws the album cover it asks for`, () => {
+      const { cbs, root } = loadBundle(id);
+      const { ctx, calls } = fakeCtx();
+      const drawn: unknown[] = [];
+      const visit = (el: ReturnType<typeof fakeElement> & { getContext?: unknown }) => {
+        if (el.tagName === 'canvas') el.getContext = () => ({ drawImage: (img: unknown) => drawn.push(img) });
+        for (const c of el.children) visit(c as ReturnType<typeof fakeElement>);
+      };
+      visit(root);
+      const art = { width: 256, height: 256 };
+      const track = { title: 'Test', artist: 'Tester', art } as { title: string; artist: string };
+      for (const cb of cbs) cb({ ...frame({ track }), ctx });
+      assert.ok(drawn.includes(art) || calls.some((c) => c.startsWith('drawImage(')), 'the cover never reached a canvas');
+    });
+  }
+
   test(`bundle ${id}: survives a degenerate 0x0 surface`, () => {
     const { cbs } = loadBundle(id);
     const { ctx } = fakeCtx();
