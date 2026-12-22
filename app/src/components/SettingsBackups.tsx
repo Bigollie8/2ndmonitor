@@ -57,7 +57,8 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
   current: Current;
   migrate: Migrate;
   onRestoreAll: (values: Raw) => Promise<void>;
-  onRestoreProfile: (profile: Profile) => Promise<void>;
+  /** `tileData` is what the backup holds for the tiles of all its profiles. */
+  onRestoreProfile: (profile: Profile, tileData: unknown) => Promise<void>;
   onClose: () => void;
 }) {
   const [backups, setBackups] = useState<SettingsBackup[] | null>(null);
@@ -86,7 +87,7 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
   return (
     <SafetyDialog title="Backups" width={720} onClose={onClose}>
       <div style={safetyTextStyle}>
-        A copy of your profiles, to-dos and preferences is kept every day, and before an import, a layout reset, a deleted profile or an app update. Passwords and tokens are never included.
+        A copy of your profiles, to-dos, scratchpad notes and preferences is kept every day, and before an import, a layout reset, a deleted profile or an app update. Saved sign-ins and tokens are never included, but the settings you typed into installed tiles are.
       </div>
       {error && <div role="alert" style={safetyErrorStyle}>{error}</div>}
       <div style={{ overflowY: 'auto', marginTop: 12, minHeight: 60 }}>
@@ -110,7 +111,7 @@ export function BackupsDialog({ accent, current, migrate, onRestoreAll, onRestor
             {open?.id === b.id && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 10 }}>
                 {((open.values.profiles as Profile[] | undefined) ?? []).map((p) => (
-                  <ProfilePreview key={p.id} profile={p} accent={accent} busy={busy} onRestore={() => { void run(() => onRestoreProfile(p)); }} />
+                  <ProfilePreview key={p.id} profile={p} accent={accent} busy={busy} onRestore={() => { void run(() => onRestoreProfile(p, open.values.tileData)); }} />
                 ))}
               </div>
             )}

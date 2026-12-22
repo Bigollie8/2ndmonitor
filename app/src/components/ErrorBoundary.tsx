@@ -1,5 +1,9 @@
 import React from 'react';
 import { redactDetail, reportError } from '../state/errorReport';
+import { isPhone } from '../phone/env';
+
+// Lazy: this file has to load whatever else is broken.
+const ReportDialog = React.lazy(() => import('./ReportDialog').then((m) => ({ default: m.ReportDialog })));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The app had NO error boundary anywhere (0.8.5).
@@ -34,6 +38,7 @@ interface Props {
 interface State {
   error: Error | null;
   copied: boolean;
+  reporting: boolean;
 }
 
 /** Waits before a broken tile is tried again by itself: this app sits on a
@@ -44,12 +49,12 @@ export const TILE_RETRY_MS = [30_000, 120_000];
 export const TILE_STABLE_MS = 10 * 60_000;
 
 export class ErrorBoundary extends React.Component<Props, State> {
-  state: State = { error: null, copied: false };
+  state: State = { error: null, copied: false, reporting: false };
   private retries = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   static getDerivedStateFromError(error: Error): State {
-    return { error, copied: false };
+    return { error, copied: false, reporting: false };
   }
 
   componentWillUnmount() {
@@ -130,7 +135,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             padding: 10, margin: '0 0 14px', maxHeight: 220, overflow: 'auto',
             whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text',
           }}>{String(error?.stack || error?.message || error)}</pre>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button
               onClick={() => this.setState({ error: null })}
               style={{
@@ -162,6 +167,26 @@ export class ErrorBoundary extends React.Component<Props, State> {
                 }}
               >{this.state.copied ? 'Copied' : 'Copy details'}</button>
             )}
+            {this.props.allowReload && !isPhone && [
+              { label: 'Report a problem', act: () => this.setState({ reporting: true }) },
+              {
+                label: 'Restart in safe mode',
+                act: () => {
+                  void import('../state/recovery').then((m) => m.restartApp(true))
+                    .catch((err) => console.warn('safe mode restart failed:', err));
+                },
+              },
+            ].map(({ label, act }) => (
+              <button
+                key={label}
+                onClick={act}
+                style={{
+                  padding: '7px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
+                  background: 'rgba(255,255,255,0.08)', color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.15)', cursor: 'pointer',
+                }}
+              >{label}</button>
+            ))}
             {this.props.onClose && (
               <button
                 onClick={() => { this.setState({ error: null }); this.props.onClose?.(); }}
@@ -173,6 +198,13 @@ export class ErrorBoundary extends React.Component<Props, State> {
             )}
           </div>
         </div>
+        {this.state.reporting && (
+          <ErrorBoundary surface="The report" onClose={() => this.setState({ reporting: false })}>
+            <React.Suspense fallback={null}>
+              <ReportDialog accent="#a78bfa" onClose={() => this.setState({ reporting: false })} />
+            </React.Suspense>
+          </ErrorBoundary>
+        )}
       </div>
     );
   }

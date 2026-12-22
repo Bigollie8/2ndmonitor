@@ -9,6 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { downloadPercent } from './updater';
+import { announceUpdateInstall } from './recovery';
 import { flushTweaks } from './useTweaks';
 
 export interface AvailableUpdate {
@@ -54,7 +55,13 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
         // Same for the window's place. Never a reason not to update.
         await import('@tauri-apps/api/core').then(({ invoke }) => invoke('prepare_restart'))
           .catch((e) => console.warn('window place not saved before the update:', e));
-        await update.install();
+        await announceUpdateInstall(true);
+        try {
+          await update.install();
+        } catch (e) {
+          await announceUpdateInstall(false);
+          throw e;
+        }
         const { relaunch } = await import('@tauri-apps/plugin-process');
         await relaunch();
       },

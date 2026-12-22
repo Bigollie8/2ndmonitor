@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager, Window};
+use tauri::{AppHandle, Manager, Runtime, Window};
 use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 /// Not looked up as a webview window: that answers None while the web tile is
@@ -63,7 +63,7 @@ fn plan(autostart: bool, asked_for: bool, start_in_tray: bool, recovered: Option
     Launch { quiet, in_tray: quiet && start_in_tray }
 }
 
-fn marker(app: &AppHandle, name: &str) -> Option<PathBuf> {
+fn marker<R: Runtime>(app: &AppHandle<R>, name: &str) -> Option<PathBuf> {
     let dir = app.path().app_data_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join(name))
@@ -76,7 +76,7 @@ pub fn setup(app: &AppHandle) {
         autostart,
         asked_for,
         autostart && crate::tweaks::saved_flag(app, "startInTray"),
-        crate::recovery::take_restart_note(),
+        crate::webview_recovery::take_restart_note(),
     );
     QUIET.store(launch.quiet, Ordering::Relaxed);
     if launch.in_tray {
@@ -189,7 +189,7 @@ pub async fn app_ready(app: AppHandle) -> Result<AppReady, String> {
     on_main(&app, move || first_show(&main)).await?;
     Ok(AppReady {
         visible: crate::WINDOW_VISIBLE.load(Ordering::Relaxed),
-        recovered: crate::recovery::take_recovered(),
+        recovered: crate::webview_recovery::take_recovered(),
         workers_stopped: crate::supervise::stopped(),
     })
 }
@@ -203,7 +203,7 @@ pub async fn prepare_restart(app: AppHandle) -> Result<(), String> {
     on_main(&app, move || save_place(&main)).await
 }
 
-pub fn show_next_launch(app: &AppHandle) {
+pub fn show_next_launch<R: Runtime>(app: &AppHandle<R>) {
     if let Some(path) = marker(app, SHOW_NEXT) {
         let _ = std::fs::write(path, []);
     }

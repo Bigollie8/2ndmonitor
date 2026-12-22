@@ -135,6 +135,11 @@ export function planImport(raw: unknown, current: Raw & { profiles: Profile[]; t
     if (Array.isArray(now) !== Array.isArray(value) || isObject(now) !== isObject(value)) continue;
     values[key] = value;
   }
+  // Not a setting of its own (see tileData.ts), so `current` does not list it.
+  const notes = isObject(migrated.tileData) ? migrated.tileData : null;
+  if (notes) values.tileData = notes;
+  const pads = Object.values(notes ?? {})
+    .filter((n) => isObject(n) && n.type === 'scratchpad' && typeof n.value === 'string' && n.value.trim()).length;
   if (!Object.keys(values).some((k) => !PROFILE_FLAGS.includes(k))) {
     return { kind: 'error', message: 'This file does not contain any settings this app knows.' };
   }
@@ -150,7 +155,7 @@ export function planImport(raw: unknown, current: Raw & { profiles: Profile[]; t
   if (todos && !todos.every(isTodo)) return { kind: 'error', message: 'The to-do list in this file is damaged.' };
 
   const others = Object.keys(values).filter((k) =>
-    !['profiles', 'activeProfileId', 'todos', ...PROFILE_FLAGS].includes(k)
+    !['profiles', 'activeProfileId', 'todos', 'tileData', ...PROFILE_FLAGS].includes(k)
     && JSON.stringify(values[k]) !== JSON.stringify(current[k])).length;
   return {
     kind: 'settings',
@@ -162,6 +167,7 @@ export function planImport(raw: unknown, current: Raw & { profiles: Profile[]; t
       todos
         ? `Replaces your ${plural(current.todos.length, 'to-do')} with ${todos.length} from the file.`
         : 'Your to-dos stay as they are.',
+      ...(pads ? [`Brings back the text of ${plural(pads, 'scratchpad')}.`] : []),
       others ? `Changes ${plural(others, 'other setting')}.` : 'No other settings change.',
     ],
   };

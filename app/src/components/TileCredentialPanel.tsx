@@ -5,7 +5,7 @@ import { bundleSecretKey, setSecret } from '../state/secrets';
 /** Host-owned credential + config entry for an installed declarative tile.
  *  The bundle never sees these values — this panel writes secrets straight
  *  into the encrypted secret store and hands config back to the caller to
- *  persist (per-instance, in localStorage). Visually mirrors the built-in
+ *  persist (per-instance, in state/tileData.ts). Visually mirrors the built-in
  *  credentialed tiles' connect panels: one column of labelled inputs and a
  *  single primary action. */
 export interface TileCredentialPanelProps {
@@ -26,7 +26,7 @@ export interface TileCredentialPanelProps {
   initialConfig: Record<string, unknown>;
   introLine?: React.ReactNode;
   /** Called with the next config object once Save is pressed. The caller
-   *  persists it (localStorage key `tile.config.<bundleId>.<instanceId>`). */
+   *  persists it (state/tileData.ts). */
   onSaveConfig: (next: Record<string, unknown>) => void;
   /** Called after every declared secret with a non-empty draft has been
    *  written to the secret store, so the caller can re-read secrets and

@@ -215,6 +215,14 @@ mod tests {
     }
 }
 
+/// The log as it is now, for a problem report. Empty when there is none.
+pub fn read<R: Runtime>(app: &AppHandle<R>) -> String {
+    let _guard = LOG_LOCK.lock();
+    log_path(app)
+        .and_then(|path| std::fs::read(path).ok())
+        .map_or_else(String::new, |bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Sparse lifecycle diagnostics, not a polling loop. Never records page URLs.
 pub fn record<R: Runtime>(app: &AppHandle<R>, message: &str) {
     if let Some(path) = log_path(app) {
@@ -255,7 +263,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                         record(&callback_app, &format!("WebView2 ProcessFailed label={callback_label} kind={} status={status:?} detail={detail:?}", kind.0));
                         // Zero is also "browser exited", so a kind that was
                         // never filled in must not be acted on.
-                        use crate::recovery::Failure;
+                        use crate::webview_recovery::Failure;
                         let failure = match kind {
                             _ if !matches!(status, Some(Ok(()))) => None,
                             COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED => Some(Failure::BrowserExited),
@@ -264,7 +272,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                             _ => None,
                         };
                         if let Some(failure) = failure {
-                            crate::recovery::on_failure(&callback_app, &callback_label, failure);
+                            crate::webview_recovery::on_failure(&callback_app, &callback_label, failure);
                         }
                         Ok(())
                     }));

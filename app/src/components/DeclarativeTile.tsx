@@ -3,6 +3,8 @@ import { HFTile } from './tiles';
 import { TileEmpty, TileError, TileNeedsSetup, TileSkeleton } from './tileStates';
 import { TileCredentialPanel } from './TileCredentialPanel';
 import { usePoll } from '../state/usePoll';
+import { useTileData } from '../state/tileData';
+import { flushTweaks, isPlainObject } from '../state/useTweaks';
 import { bundleSecretKey, deleteSecret, getSecret } from '../state/secrets';
 import type { ConfigDecl, SecretDecl } from '../sandbox/manifest';
 import { brokerDecide } from '../sandbox/broker';
@@ -49,27 +51,7 @@ type LoadState =
  *  known); replaced the moment `spec.source.intervalMs` is available. */
 const FALLBACK_INTERVAL_MS = 60_000;
 
-const configStorageKey = (bundleId: string, instanceId: string) =>
-  `tile.config.${bundleId}.${instanceId}`;
-
-function readStoredConfig(bundleId: string, instanceId: string): Record<string, unknown> {
-  try {
-    const raw = localStorage.getItem(configStorageKey(bundleId, instanceId));
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredConfig(bundleId: string, instanceId: string, config: Record<string, unknown>): void {
-  try {
-    localStorage.setItem(configStorageKey(bundleId, instanceId), JSON.stringify(config));
-  } catch { /* storage full/unavailable — config just won't survive reload */ }
-}
+const NO_CONFIG: Record<string, unknown> = {};
 
 /** Reads every declared secret by key. Deliberately NOT one `useSecret(key)`
  *  call per declaration: the set of keys is only known once the manifest has
@@ -146,9 +128,8 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
   const [setupOpen, setSetupOpen] = useState(false);
   const [secretsVersion, setSecretsVersion] = useState(0);
-  const [configValues, setConfigValues] = useState<Record<string, unknown>>(
-    () => readStoredConfig(bundleId, instanceId),
-  );
+  const [storedConfig, setStoredConfig] = useTileData(instanceId, `bundle:${bundleId}`);
+  const configValues = isPlainObject(storedConfig) ? storedConfig : NO_CONFIG;
 
   // Load + validate manifest.json and view.json. Every failure — unreadable
   // folder, bad JSON, a validator rejection — becomes loadState.error so the
@@ -169,10 +150,6 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     })();
     return () => { cancelled = true; };
   }, [bundleId]);
-
-  useEffect(() => {
-    setConfigValues(readStoredConfig(bundleId, instanceId));
-  }, [bundleId, instanceId]);
 
   const bundle = loadState.kind === 'ready' ? loadState.bundle : null;
   const secretDecls: SecretDecl[] = bundle?.manifest.secrets ?? [];
@@ -200,8 +177,8 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     : [];
 
   const saveConfig = (next: Record<string, unknown>) => {
-    writeStoredConfig(bundleId, instanceId, next);
-    setConfigValues(next);
+    setStoredConfig(next);
+    void flushTweaks();
   };
 
   const intervalMs = bundle?.spec.source.intervalMs ?? FALLBACK_INTERVAL_MS;

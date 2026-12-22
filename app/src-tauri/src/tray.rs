@@ -212,13 +212,23 @@ fn build_menu(app: &AppHandle, shape: Shape) -> tauri::Result<(Menu<Wry>, Built)
         }
         menu.append(&displays)?;
     }
+    let restarts = if crate::recovery::boot(app).safe_mode {
+        vec![item("restart:normal", "Restart normally")?]
+    } else {
+        vec![item("restart", "Restart app")?, item("restart:safe", "Restart in safe mode")?]
+    };
     let autostart = CheckMenuItem::with_id(app, "autostart", AUTOSTART_LABEL, true, false, None::<&str>)?;
     menu.append_items(&[
         &item("fill", "Fill this display (on / off)")?,
         &PredefinedMenuItem::separator(app)?,
         &item("reload", "Reload dashboard")?,
-        &item("restart", "Restart app")?,
+    ])?;
+    for restart in &restarts {
+        menu.append(restart)?;
+    }
+    menu.append_items(&[
         &PredefinedMenuItem::separator(app)?,
+        &item("report", "Report a problemâ€¦")?,
         &item("settings", "Settings")?,
         &item("updates", "Check for updates")?,
         &autostart,
@@ -255,6 +265,12 @@ fn on_menu(app: &AppHandle, id: &str) {
         "restart" => {
             crate::main_window::show_next_launch(app);
             app.request_restart();
+        }
+        "restart:normal" => crate::recovery::restart(app, false),
+        "restart:safe" => crate::recovery::restart(app, true),
+        "report" => {
+            surface(app);
+            let _ = app.emit("hub://report-problem", ());
         }
         "fill" => place(app, None),
         "autostart" => toggle_autostart(app),

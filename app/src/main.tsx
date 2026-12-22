@@ -6,6 +6,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { installErrorReporting } from './state/errorReport';
+import { loadBoot } from './state/recovery';
 import './styles.css';
 
 // Root boundary (0.9.14): until now only the Marketplace overlay was guarded,
@@ -13,10 +14,11 @@ import './styles.css';
 // black" failure. Now the failure is legible (surface + stack, Reload
 // button) and the crash log records the same detail (state/errorReport.ts).
 installErrorReporting();
-ReactDOM.createRoot(document.getElementById('root')!).render(
+// Safe mode has to be known before any tile mounts.
+void loadBoot().then(() => ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary surface="2ndMonitor" allowReload>
       <App />
     </ErrorBoundary>
   </React.StrictMode>
-);
+));

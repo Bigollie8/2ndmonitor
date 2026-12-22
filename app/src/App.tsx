@@ -55,6 +55,7 @@ import { ProfileAutomationPanel } from './components/ProfileAutomationPanel';
 import { restoreLayout } from './state/layoutHistory';
 import { useLayoutHistory } from './state/useLayoutHistory';
 import { flushTweaks, useTweaks } from './state/useTweaks';
+import { tileData } from './state/tileData';
 import { planImport, storedProblem, type ImportPlan } from './state/settingsImport';
 import { createBackup, createBackupQuietly } from './state/settingsBackups';
 import { mergeSetupTiles } from './state/profileIO';
@@ -148,6 +149,9 @@ import { CommandPalette } from './components/CommandPalette';
 import type { PaletteItem } from './state/palette';
 import { NOT_ON_MAC, SETTINGS_ROWS } from './state/settingsRows';
 import { SETTINGS_KEYWORDS } from './state/settingsSearch';
+import { bootInfo, pausedInSafeMode } from './state/recovery';
+import { countTypes, setReportContext } from './state/problemReport';
+import { PausedTile, RecoveryLayer } from './components/RecoveryLayer';
 
 // Standalone tiles are lazy-loaded per-tile so the initial bundle only pays
 // for what's actually visible in the active profile/orientation. Kept EAGER:
@@ -676,7 +680,7 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
 }
 
 export default function App() {
-  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem });
+  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem, sidecar: tileData });
   const saveProfiles = useCallback((profiles: Profile[]) => setTweak('profiles', profiles), [setTweak]);
   const layoutHistory = useLayoutHistory(t.profiles, saveProfiles, tweaksHydrated);
   const setProfiles = layoutHistory.setProfiles;
@@ -726,6 +730,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [importPlan, setImportPlan] = useState<ImportPlan | null>(null);
   const [showBackups, setShowBackups] = useState(false);
+  const [showReport, setShowReport] = useState(false);
   /** Everything as it was before the last import or restore, while its Undo is on offer. */
   const [settingsUndo, setSettingsUndo] = useState<{ label: string; before: TweakState; at: number } | null>(null);
   // Which category Settings opens on; undefined = its default.
@@ -989,11 +994,11 @@ export default function App() {
   // hydration flips glassEnabled — acceptable, it matches today's boot frame).
   // Live glass settings, readable from callbacks (the F11 handler) without
   // making them depend on the tweak values.
-  // Off wherever the window cannot be made transparent, even if a saved or
-  // imported setting has it on: the see-through surfaces would sit on the web
-  // view's blank backing instead of the desktop.
+  // Off in safe mode, and wherever the window cannot be made transparent, even
+  // if a saved or imported setting has it on: the see-through surfaces would
+  // sit on the web view's blank backing instead of the desktop.
   const caps = useCapabilities();
-  const glassOn = t.glassEnabled && caps !== null && !caps.glass;
+  const glassOn = t.glassEnabled && caps !== null && !caps.glass && !bootInfo().safeMode;
   const glassRef = useRef({ enabled: glassOn, strength: t.glassStrength });
   glassRef.current = { enabled: glassOn, strength: t.glassStrength };
 
@@ -1369,7 +1374,7 @@ export default function App() {
   // key listener through a ref, so a panel missing from its deps cannot leave
   // it acting on old state (Esc ignored four panels that way).
   const openPanel = topOverlay({
-    closeChoice: closeChoice !== null, palette: showPalette, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
+    closeChoice: closeChoice !== null, palette: showPalette, report: showReport, publish: showPublish, settings: showSettings, onboarding: showOnboarding, gallery: showGallery,
     switcher: showSwitcher, shortcuts: showShortcuts, notifications: showNotifications,
     admin: showAdmin, profile: showProfile, market: showMarket,
     library: showContentLibrary, community: showCommunity,
@@ -1381,6 +1386,7 @@ export default function App() {
   const closePanel: Record<OverlayKind, () => void> = {
     closeChoice: cancelCloseChoice,
     palette: () => setShowPalette(false),
+    report: () => setShowReport(false),
     // Owns its own Esc, which waits while an upload is running (market/Dialog).
     publish: () => {},
     settings: () => setShowSettings(false),
@@ -1685,6 +1691,13 @@ export default function App() {
   useEffect(() => { if (enlargedId !== null && !enlarged) setEnlargedId(null); }, [enlargedId, enlarged]);
 
   const visibleTileCount = activeOrientation.tiles.length;
+  // What a problem report says about the dashboard.
+  useEffect(() => {
+    setReportContext({
+      perfMode: t.perfMode, vizMode: t.vizMode, glass: t.glassEnabled, uiScale: t.uiScale,
+      window: `${window.innerWidth}x${window.innerHeight}`, tiles: countTypes(activeOrientation.tiles),
+    });
+  }, [t.perfMode, t.vizMode, t.glassEnabled, t.uiScale, activeOrientation.tiles, canvas]);
   useEffect(() => {
     if (selectedInstanceId && activeOrientation.tiles.some((t) => t.instanceId === selectedInstanceId)) return;
     setSelectedInstanceId(activeOrientation.tiles[0]?.instanceId ?? '');
@@ -1709,6 +1722,7 @@ export default function App() {
   const applyImport = async (plan: ImportPlan) => {
     if (plan.kind === 'error') return;
     await createBackup('import');
+    const before = { ...t, ...tileData.saved(t) };
     let label = 'Settings imported.';
     if (plan.kind === 'settings') replaceTweaks(plan.values);
     else if (plan.kind === 'profile') {
@@ -1724,23 +1738,26 @@ export default function App() {
       label = `Added ${added} tile${added === 1 ? '' : 's'}${dropped ? `, ${dropped} did not fit` : ''}.`;
     }
     setImportPlan(null);
-    offerSettingsUndo({ label, before: t, at: Date.now() });
+    offerSettingsUndo({ label, before, at: Date.now() });
   };
   // Settings → Backups. Both reject, with nothing changed, when the current
   // settings could not be copied first.
   const restoreAll = async (values: Record<string, unknown>) => {
     await createBackup('restore');
+    const before = { ...t, ...tileData.saved(t) };
     tweaksStorage.restore(values);
     setShowBackups(false);
-    offerSettingsUndo({ label: 'Backup restored.', before: t, at: Date.now() });
+    offerSettingsUndo({ label: 'Backup restored.', before, at: Date.now() });
   };
-  const restoreProfile = async (profile: Profile) => {
+  const restoreProfile = async (profile: Profile, savedTileData: unknown) => {
     await createBackup('restore');
+    const before = { ...t, ...tileData.saved(t) };
+    tileData.takeProfile(profile, savedTileData);
     setProfiles(t.profiles.some((p) => p.id === profile.id)
       ? t.profiles.map((p) => (p.id === profile.id ? profile : p))
       : [...t.profiles, profile]);
     setShowBackups(false);
-    offerSettingsUndo({ label: `Profile “${profile.name}” restored.`, before: t, at: Date.now() });
+    offerSettingsUndo({ label: `Profile “${profile.name}” restored.`, before, at: Date.now() });
   };
   const removeTileByType = (type: TileType) => {
     const inst = findInstance(activeOrientation.tiles, type);
@@ -2010,6 +2027,10 @@ export default function App() {
           <CityPrompt accent={accent} streamer={t.streamerMode} onPick={pickCity} />
         </HFTile>
       );
+    }
+    if (bootInfo().safeMode && pausedInSafeMode(instance.type)) {
+      const title = instance.name ?? (isBundleTile(instance.type) ? bundleIdOf(instance.type) ?? instance.type : TILE_META[instance.type].label);
+      return <PausedTile title={title} density={t.density} accent={accent} />;
     }
     switch (instance.type) {
       case 'discord':
@@ -2496,7 +2517,11 @@ export default function App() {
             onUseTiles={(tiles) => updateActiveOrientation({ tiles })}
             onCopyOther={() => updateActiveOrientation({
               tiles: arrangeTiles(
-                activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => ({ ...structuredClone(tile), instanceId: newId() })),
+                activeProfile[orientation === 'landscape' ? 'portrait' : 'landscape'].tiles.map((tile) => {
+                  const copy = { ...structuredClone(tile), instanceId: newId() };
+                  tileData.copy(tile.instanceId, copy.instanceId);
+                  return copy;
+                }),
                 canvas, orientation,
               ),
             })}
@@ -2897,7 +2922,7 @@ export default function App() {
           onExportSettings={async () => {
             try {
               const { invoke } = await import('@tauri-apps/api/core');
-              await invoke('tweaks_export', { json: JSON.stringify(t) });
+              await invoke('tweaks_export', { json: JSON.stringify({ ...t, ...tileData.exported(t) }) });
             } catch (err) {
               console.warn('settings export/import failed:', err);
             }
@@ -2977,6 +3002,7 @@ export default function App() {
           onCancel={cancelCloseChoice}
         />
       )}
+      {!isPhone && <RecoveryLayer accent={accent} reporting={showReport} setReporting={setShowReport} onOpenBackups={() => setShowBackups(true)} />}
       <Presence>{showPalette && (
         <ErrorBoundary surface="Command palette" onClose={() => setShowPalette(false)}>
           <CommandPalette
