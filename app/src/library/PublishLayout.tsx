@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { TileInstance } from '../state/layout';
-import { toPublishedLayout, layoutDependencies, type PublishSource } from '../state/layoutPublish';
+import { toPublishedLayout, layoutDependencies, publishErrorMessage, type PublishSource } from '../state/layoutPublish';
 import { wireframePngBase64 } from '../state/layoutPreviewPng';
 import { wireframeDataUri } from '../state/layoutWireframe';
 import { cfgUrl } from '../state/marketplaceConfig';
@@ -67,7 +67,7 @@ export function PublishLayout({
     } catch (e) {
       // A publish failure must be visible: the user filled in a form and
       // pressed a button, unlike the read paths that fail silently.
-      setError(String(e));
+      setError(publishErrorMessage(String(e)));
     } finally {
       setBusy(false);
     }

@@ -131,3 +131,15 @@ export function isPublishedLayout(value: unknown): value is PublishedLayout {
   };
   return l.landscape.every(okTile) && l.portrait.every(okTile);
 }
+
+/** The two refusals that mean "pick another id", in words that say so. Anything
+ *  else is passed through as the server put it. */
+export function publishErrorMessage(raw: string): string {
+  if (raw.includes('belongs to another author')) {
+    return 'Someone else already uses that id. Choose a different one, for example with your name in it.';
+  }
+  if (raw.includes('id+version already exists')) {
+    return 'You have already published a layout with that id. Choose a different id to publish this one.';
+  }
+  return raw;
+}
