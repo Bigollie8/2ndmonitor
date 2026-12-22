@@ -8,6 +8,7 @@ import { withoutRemoval } from '../state/removedContent';
 import { applyOptimisticVote } from '../state/catalog';
 import { useCatalogData } from '../state/useCatalogData';
 import { bodyDepthOf, bodyViewOf, browseReducer, INITIAL_BROWSE } from '../state/browseState';
+import { paneArrowStep } from '../state/paneKeys';
 import { storeLayoutFor } from '../state/storeLayout';
 import { filterItems, EMPTY_FACETS, type Facets } from '../state/catalogFilter';
 import { sortItems, type SortMode } from '../state/catalogSort';
@@ -189,6 +190,7 @@ export function MarketView({
   // itself. Going from one body to another unmounts it, so each level of the
   // history remembers how far down it was, and Back puts that back.
   const bodyRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
   const bodyDepth = bodyDepthOf(browse);
   const scrollAt = useRef(new Map<number, number>());
   const lastDepth = useRef(bodyDepth);
@@ -395,7 +397,7 @@ export function MarketView({
       // tombstone writes (each install computes its next removal list from
       // state captured at call time), and firing five at once defeats it.
       for (let i = 0; i < plan.toInstall.length; i++) {
-        const { item } = plan.toInstall[i];
+        const { item, permissions } = plan.toInstall[i];
         setMultiProgress(`${i + 1} of ${plan.toInstall.length}`);
         const bundle = data.indexByKey.get(item.key);
         if (!bundle) { failed.push(item.name); continue; }
@@ -404,7 +406,9 @@ export function MarketView({
           await invoke('marketplace_install', {
             url: cfgUrl(), id: bundle.id, version: bundle.version,
             sha256: bundle.sha256, kind: bundle.kind,
-            approved: bundle.permissions,
+            // What the dialog listed, not what the index says by now: a newer
+            // version that wants more is refused rather than waved through.
+            approved: permissions,
           });
           setCatalogRemoved(withoutRemoval(catalogRemoved, item.key));
           if (item.kind === 'preset') window.dispatchEvent(new Event('market-presets:changed'));
@@ -506,8 +510,11 @@ export function MarketView({
         : bodyView === 'discover' ? [...new Set(shelves.flatMap((s) => s.items))] : [];
     const onKey = (e: KeyboardEvent) => {
       if (isDialogOpen() || isEditableTarget(e.target)) return;
-      const step = bodyView === 'grid' ? columns : 0;
-      const by = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: step, ArrowUp: -step }[e.key];
+      const by = paneArrowStep(e.key, {
+        handled: e.defaultPrevented,
+        insidePane: paneRef.current?.contains(e.target as Node) ?? false,
+        columns: bodyView === 'grid' ? columns : 0,
+      });
       const at = list.findIndex((i) => i.key === openKey);
       if (!by || at < 0) return;
       e.preventDefault();
@@ -766,7 +773,7 @@ export function MarketView({
               }}
             >{body}</div>
             {browse.view === 'detail' && (
-              <div style={layout.detailAsPane ? {
+              <div ref={paneRef} style={layout.detailAsPane ? {
                 width: layout.detailWidth, flexShrink: 0, display: 'flex', flexDirection: 'column',
                 borderLeft: '1px solid rgba(255,255,255,0.06)', minHeight: 0,
               } : {
