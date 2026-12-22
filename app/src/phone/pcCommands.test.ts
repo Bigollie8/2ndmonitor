@@ -86,6 +86,32 @@ test('errors do not carry the secret', async () => {
   );
 });
 
+test('a response that repeats the secret reaches the phone without it', async () => {
+  const { d } = deps({}, { 'bundle.prs.token': 'S/CRET' });
+  const invoke = d.invoke;
+  const body = JSON.stringify({
+    topic: 'S/CRET', n: 7, ok: true, none: null,
+    items: [{ link: 'https://x/?k=S%2FCRET', message: 'hi' }, 'at S/CRET'],
+    byTopic: { 'S/CRET': 1 },
+  });
+  d.invoke = async (cmd, args) => (cmd === 'broker_fetch' ? { status: 200, body } : invoke(cmd, args));
+  assert.deepEqual(await runPcCommand('hub_tile_fetch', { bundleId: 'prs', config: { path: 'p' } }, d.invoke, d), {
+    topic: '***', n: 7, ok: true, none: null,
+    items: [{ link: 'https://x/?k=***', message: 'hi' }, 'at ***'],
+    byTopic: { '***': 1 },
+  });
+});
+
+test('a numeric secret repeated as a number is removed too', async () => {
+  const { d } = deps({}, { 'bundle.prs.token': '48213377' });
+  const invoke = d.invoke;
+  d.invoke = async (cmd, args) => (cmd === 'broker_fetch' ? { status: 200, body: '{"id":48213377,"n":4}' } : invoke(cmd, args));
+  assert.deepEqual(
+    await runPcCommand('hub_tile_fetch', { bundleId: 'prs', config: { path: 'p' } }, d.invoke, d),
+    { id: '***', n: 4 },
+  );
+});
+
 test('a missing credential names what to connect', async () => {
   const { run } = deps();
   await assert.rejects(run('hub_tile_fetch', { bundleId: 'prs', config: {} }), /Connect Example token on the PC first/);

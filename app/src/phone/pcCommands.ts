@@ -61,6 +61,19 @@ async function withSecrets<T>(values: Record<string, string>, use: () => Promise
   }
 }
 
+/** A response without the secret values. Some APIs repeat the credential they
+ *  were called with (ntfy puts the topic in every message), and the phone must
+ *  not receive it that way either. */
+function redactResponse(v: unknown, values: Record<string, string>): unknown {
+  if (typeof v === 'string') return redactSecrets(v, values);
+  if (typeof v === 'number') return Object.values(values).includes(String(v)) ? '***' : v;
+  if (Array.isArray(v)) return v.map((x) => redactResponse(x, values));
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [redactSecrets(k, values), redactResponse(x, values)]));
+  }
+  return v;
+}
+
 async function homeAssistant(d: PcDeps): Promise<{ url: string; token: string }> {
   const url = d.haUrl();
   const token = await d.getSecret('ha_token');
@@ -110,7 +123,8 @@ const COMMANDS: Record<string, (args: Args, d: PcDeps) => Promise<unknown>> = {
       values[s.key] = v;
     }
     const cfg = config && typeof config === 'object' && !Array.isArray(config) ? (config as Args) : {};
-    return withSecrets(values, () => fetchTileHttp(invoke, { perms: bundle.perms, source }, cfg, values));
+    return withSecrets(values, async () =>
+      redactResponse(await fetchTileHttp(invoke, { perms: bundle.perms, source }, cfg, values), values));
   },
 };
 

@@ -67,7 +67,8 @@ export function parseResponseBody(body: string): unknown {
  *  a live credential in plain text on screen (I1). */
 export function redactSecrets(message: string, secretValues: Record<string, string>): string {
   let out = message;
-  for (const value of Object.values(secretValues)) {
+  // Longest first, so a secret that contains another is not left half visible.
+  for (const value of Object.values(secretValues).sort((a, b) => b.length - a.length)) {
     if (!value) continue;
     // Both spellings: a URL in the message carries the encoded one.
     out = out.split(value).join('***').split(encodeURIComponent(value)).join('***');
