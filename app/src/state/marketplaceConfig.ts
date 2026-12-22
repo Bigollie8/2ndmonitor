@@ -14,7 +14,9 @@ export const LS_PUBKEY = 'marketplace.pubkey';
 //
 // More than one, because a key can be lost or have to be replaced, and an app
 // that trusts only that key shows no store until it has been updated. So:
-//   - The first is the one the server signs with today.
+//   - The first is the one the server signs with today. A key that may still
+//     come back stays in the list; one that is given up moves to
+//     RETIRED_PUBKEYS.
 //   - Add a SPARE: run `hub-marketplace init` in an empty folder on a machine
 //     that is not the server, put the signing.key it makes in a password
 //     manager, and its public key here. TODO(owner): there is no spare yet.
@@ -22,6 +24,10 @@ export const LS_PUBKEY = 'marketplace.pubkey';
 //     the old key to RETIRED_PUBKEYS, add a new spare.
 export const DEFAULT_URL = 'https://market.basedsecurity.net';
 export const DEFAULT_PUBKEYS: readonly string[] = [
+  // The store on the Mac mini, made 2026-12-22.
+  '2e75637bbd0bea765a92b754f14a0d9de846a1326a1b664e9b036ad87d4cdaf8',
+  // The original server, now lost. Kept because its key may yet be recovered;
+  // retire it once it is certain that it will not be.
   '35a3b117c5e6ed793b5b78640db3075c48feb0d943541d86f3b462c9bed8d816',
 ];
 /** Keys the official server used to sign with. Not trusted; listed so that a
