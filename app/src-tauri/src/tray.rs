@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Runtime,
+    AppHandle, Emitter, Manager, Monitor, PhysicalPosition, PhysicalSize, Runtime, Window,
 };
 use tauri_plugin_autostart::ManagerExt;
 
@@ -95,8 +95,14 @@ pub fn emit_action<R: Runtime>(app: &AppHandle<R>, id: &str, arg: Option<&str>) 
     let _ = app.emit("hub://action", serde_json::json!({ "id": id, "arg": arg }));
 }
 
-fn show_window<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(win) = app.get_webview_window("main") {
+/// The main window. Not `get_webview_window`: that answers None while the web
+/// tile is open, because the window then holds a second webview.
+fn main_window<R: Runtime>(app: &AppHandle<R>) -> Option<Window<R>> {
+    app.get_window("main")
+}
+
+pub fn show_window<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(win) = main_window(app) {
         let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
@@ -105,7 +111,7 @@ fn show_window<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn toggle_window<R: Runtime>(app: &AppHandle<R>) {
-    let Some(win) = app.get_webview_window("main") else { return };
+    let Some(win) = main_window(app) else { return };
     // Win32 reports a minimized window as "visible" (is_visible() only
     // reflects WS_VISIBLE, not the minimized/iconic state), so without this
     // check a left-click on a minimized window would hide it instead of
@@ -232,9 +238,18 @@ fn placement(size: (u32, u32), area_pos: (i32, i32), area: (u32, u32)) -> ((i32,
     ((area_pos.0 + ((area.0 - w) / 2) as i32, area_pos.1 + ((area.1 - h) / 2) as i32), (w, h))
 }
 
+/// What to ask `set_size` for so the whole window comes out at `placed`. It sets
+/// the inner size, and even the undecorated window has a hidden frame around that.
+fn inner_for(placed: (u32, u32), outer: PhysicalSize<u32>, inner: PhysicalSize<u32>) -> PhysicalSize<u32> {
+    PhysicalSize::new(
+        placed.0.saturating_sub(outer.width.saturating_sub(inner.width)),
+        placed.1.saturating_sub(outer.height.saturating_sub(inner.height)),
+    )
+}
+
 /// Undo what the page's F11 does to the window. It keeps its own note of the
 /// rectangle to restore, so it is told to forget that too.
-fn leave_fullscreen<R: Runtime>(app: &AppHandle<R>, win: &tauri::WebviewWindow<R>) {
+fn leave_fullscreen<R: Runtime>(app: &AppHandle<R>, win: &Window<R>) {
     let _ = win.set_always_on_top(false);
     let _ = win.set_resizable(true);
     #[cfg(target_os = "macos")]
@@ -244,7 +259,7 @@ fn leave_fullscreen<R: Runtime>(app: &AppHandle<R>, win: &tauri::WebviewWindow<R
 
 fn move_to_monitor<R: Runtime>(app: &AppHandle<R>, id: &str) {
     let monitors = app.available_monitors().unwrap_or_default();
-    let (Some(win), Some(m)) = (app.get_webview_window("main"), monitors.iter().find(|m| monitor_id(m) == id)) else {
+    let (Some(win), Some(m)) = (main_window(app), monitors.iter().find(|m| monitor_id(m) == id)) else {
         return;
     };
     show_window(app);
@@ -262,7 +277,10 @@ fn move_to_monitor<R: Runtime>(app: &AppHandle<R>, id: &str) {
         (area.size.width, area.size.height),
     );
     let _ = win.set_position(PhysicalPosition::new(x, y));
-    let _ = win.set_size(PhysicalSize::new(w, h));
+    // Measured after the move: the frame changes with the display's scaling.
+    if let (Ok(outer), Ok(inner)) = (win.outer_size(), win.inner_size()) {
+        let _ = win.set_size(inner_for((w, h), outer, inner));
+    }
     if maximized {
         let _ = win.maximize();
     }
@@ -273,10 +291,10 @@ fn reload<R: Runtime>(app: &AppHandle<R>) {
     if let Some(tile) = app.get_webview("browser-tile") {
         let _ = tile.close();
     }
-    if let Some(win) = app.get_webview_window("main") {
+    if let (Some(win), Some(page)) = (main_window(app), app.get_webview("main")) {
         show_window(app);
         leave_fullscreen(app, &win);
-        if let Err(e) = win.reload() {
+        if let Err(e) = page.reload() {
             eprintln!("tray: reload failed: {e}");
         }
     }
@@ -346,6 +364,22 @@ mod tests {
         assert_eq!(placement((1000, 600), (0, 0), (1920, 1040)), ((460, 220), (1000, 600)));
         // Too big for a small display left of the main one: trimmed to it.
         assert_eq!(placement((2560, 1440), (-1280, 100), (1280, 680)), ((-1280, 100), (1280, 680)));
+    }
+
+    #[test]
+    fn moving_does_not_grow_the_window() {
+        // Windows 11: 8 px each side, 1 px on top and 8 below, hidden.
+        let (outer, inner) = (PhysicalSize::new(1016, 609), PhysicalSize::new(1000, 600));
+        assert_eq!(inner_for((1016, 609), outer, inner), inner);
+        // Trimmed to the work area: the frame counts towards it.
+        assert_eq!(inner_for((1280, 680), PhysicalSize::new(2576, 1449), PhysicalSize::new(2560, 1440)), PhysicalSize::new(1264, 671));
+    }
+
+    #[test]
+    fn the_window_is_found_while_a_web_tile_is_open() {
+        // That lookup answers None once the window has a second webview.
+        let forbidden = concat!("get_webview", "_window(");
+        assert!(!include_str!("tray.rs").contains(forbidden));
     }
 
     #[test]

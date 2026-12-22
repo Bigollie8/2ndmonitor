@@ -104,13 +104,7 @@ pub fn run() {
         // launch is intercepted before any other plugin does work. The
         // callback re-surfaces the existing window instead of opening a new one.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            use tauri::Manager;
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-                set_window_visible(app, true);
-            }
+            tray::show_window(app);
         }))
         // DECORATIONS excluded from saved state (0.9.6): the plugin restores
         // whatever the last run had, and every pre-0.9.6 install saved
