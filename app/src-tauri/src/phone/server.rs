@@ -1,7 +1,8 @@
 //! HTTP + WebSocket side of the phone companion.
 //!
 //! Routes:
-//! - `GET  /api/info`             unauthenticated probe the shell uses to pick a host
+//! - `GET  /api/info`             unauthenticated: is a Hub here (first pairing)
+//! - `GET  /api/prove?device=&nonce=`  shows a paired phone that this is its PC
 //! - `POST /api/pair`             one-time pairing, proven with the QR's key
 //! - `GET  /api/device?device=`   is this phone still paired (true/false)
 //! - `GET  /bridge?device=<id>`   encrypted WebSocket (protocol below)
@@ -13,11 +14,15 @@
 //! directions, is a secretbox under the device key (crypto.rs) of a JSON
 //! object carrying a strictly increasing `n`. The phone's first sealed frame
 //! must be `{"t":"auth","challenge":<same>,"n":1}`; the server answers
-//! `ready`. Then:
+//! `ready`. A phone that adds `"bin":1` to `auth` gets audio as binary
+//! messages (outbox.rs), which count in the same `n`. Then:
 //!   phone → `invoke {id, cmd, args}` · `listen {event}` · `unlisten {event}` · `ping`
 //!   PC    → `result {id, ok, value|error}` · `event {event, payload}` · `pong`
+//!           · `hosts {hosts}` (this PC's addresses changed; also in `ready`)
+//!           · `reload` (the phone's saved layout was replaced)
 //! A frame that fails to open, or replays/reorders `n`, ends the connection.
 
+use super::outbox::{write_loop, Latest};
 use super::{crypto, devices, gate, Out};
 use axum::body::Body;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -66,6 +71,7 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
     };
     let app = Router::new()
         .route("/api/info", get(info))
+        .route("/api/prove", get(prove))
         .route("/api/pair", post(pair))
         .route("/api/device", get(device_status))
         .route("/bridge", get(bridge))
@@ -73,17 +79,50 @@ pub(super) async fn serve(listener: std::net::TcpListener, shutdown: oneshot::Re
         .fallback(get(asset))
         .layer(DefaultBodyLimit::max(4096)); // only /api/pair takes a body
     let listener = gate::PhoneListener::new(listener, super::networks);
-    let _ = axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = shutdown.await;
-        })
-        .await;
+    let server = axum::serve(listener, app).with_graceful_shutdown(async {
+        let _ = shutdown.await;
+    });
+    tokio::select! {
+        _ = server => {}
+        _ = super::announce_hosts() => {}
+    }
 }
 
 /// Anyone on the network can ask, so it says what this is and nothing about
 /// the PC: a paired phone already has the name, and `ready` carries the version.
 async fn info() -> Json<Value> {
     Json(json!({ "app": "second-monitor-hub", "protocol": 1 }))
+}
+
+#[derive(Deserialize)]
+struct ProveQ {
+    device: String,
+    nonce: String,
+}
+
+/// The phone asks this before it loads the page, which gets its key: any
+/// machine at a saved address can claim to be a Hub, but only this PC can seal
+/// the phone's fresh nonce with that key. It stops a stranger at the same
+/// address, not someone on the path who passes the question on.
+async fn prove(Query(q): Query<ProveQ>) -> Response {
+    if !valid_nonce(&q.nonce) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let Some(key) = devices::key(super::app(), &q.device) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    ([(header::CACHE_CONTROL, "no-store")], Json(json!({ "sealed": proof(&key, &q.nonce) }))).into_response()
+}
+
+fn valid_nonce(nonce: &str) -> bool {
+    nonce.len() == 32 && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Anyone may ask for one of these, so it must be useless anywhere else under
+/// the same key: it has its own type, and no `n`, without which both ends of
+/// the bridge end the connection.
+fn proof(key: &crypto::Key, nonce: &str) -> String {
+    crypto::seal(key, json!({ "t": "hub-proof", "nonce": nonce }).to_string().as_bytes())
 }
 
 /// Lets a phone whose bridge keeps failing tell "PC unreachable" apart from
@@ -197,34 +236,20 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
     }
     let last_in = auth.get("n").and_then(Value::as_u64).unwrap_or(0);
 
-    let (tx, mut rx) = mpsc::channel::<Out>(512);
-    let Some((conn_id, cancelled)) = super::register(&device, tx.clone()) else {
+    let binary_audio = auth.get("bin").and_then(Value::as_u64) == Some(1);
+
+    let (tx, rx) = mpsc::channel::<Out>(512);
+    let latest = Arc::new(Latest::default());
+    let Some((conn_id, cancelled)) = super::register(&device, tx.clone(), latest.clone(), binary_audio) else {
         let _ = sink.send(Message::Close(None)).await;
         return;
     };
 
     let registered = super::Registered(conn_id);
 
-    let wkey = key;
-    let mut writer = tokio::spawn(async move {
-        let mut n: u64 = 0;
-        while let Some(out) = rx.recv().await {
-            match out {
-                Out::Close => {
-                    let _ = sink.send(Message::Close(None)).await;
-                    break;
-                }
-                Out::Msg(mut v) => {
-                    n += 1;
-                    v["n"] = Value::from(n);
-                    let frame = crypto::seal(&wkey, v.to_string().as_bytes());
-                    if sink.send(Message::Text(frame.into())).await.is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-    });
+    // Read once registered: a copy after this finds the session and tells it.
+    let layout_rev = devices::layout_rev(super::app(), &device);
+    let mut writer = tokio::spawn(write_loop(sink, rx, latest, key));
 
     let _ = tx
         .send(Out::Msg(json!({
@@ -232,6 +257,8 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
             "hub": super::hub_name(),
             "version": env!("CARGO_PKG_VERSION"),
             "deviceId": device,
+            "hosts": super::phone_hosts(),
+            "layout": layout_rev,
         })))
         .await;
 
@@ -255,7 +282,7 @@ async fn connection(socket: WebSocket, device: String, key: crypto::Key) {
                 tokio::spawn(async move {
                     let _place = place;
                     let _turn = running.acquire().await;
-                    let out = match super::handle_invoke(conn_id, &device, &cmd, args).await {
+                    let out = match super::handle_invoke(conn_id, &device, layout_rev, &cmd, args).await {
                         Ok(value) => json!({ "t": "result", "id": id, "ok": true, "value": value }),
                         Err(error) => json!({ "t": "result", "id": id, "ok": false, "error": error }),
                     };
@@ -472,6 +499,24 @@ mod tests {
         let s = session(key);
         drop(s.writer);
         ends(s.ended).await;
+    }
+
+    #[test]
+    fn only_a_plain_nonce_is_sealed() {
+        assert!(valid_nonce(&"0a".repeat(16)));
+        for bad in ["", "0a", &"0a".repeat(17), &"zz".repeat(16), &format!("{}\"", "a".repeat(31))] {
+            assert!(!valid_nonce(bad), "{bad}");
+        }
+    }
+
+    /// Anyone can get proofs from /api/prove; feeding one back does nothing.
+    #[tokio::test]
+    async fn a_proof_is_not_a_bridge_frame() {
+        let key = crypto::random_key();
+        let mut s = session(key);
+        s.phone.send(Ok(Message::Text(proof(&key, &"0a".repeat(16)).into()))).unwrap();
+        ends(s.ended).await;
+        assert_eq!(s.handled.recv().await, None);
     }
 
     #[tokio::test]

@@ -72,6 +72,7 @@ import { useAudioSource } from './state/useAudioSource';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { isPhone } from './phone/env';
 import { PhoneLinkBanner } from './phone/PhoneLinkBanner';
+import { reportUnsaved, useSaveOnReconnect } from './phone/phoneSaves';
 import { PhoneDashboard } from './phone/PhoneDashboard';
 import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, setTileConfig as setPhoneTileConfig, type PhoneTile } from './phone/phoneLayout';
 import { UpdateToast } from './components/UpdateToast';
@@ -683,7 +684,8 @@ function migrateTweaks(loaded: Record<string, unknown>): Record<string, unknown>
 }
 
 export default function App() {
-  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem, sidecar: tileData });
+  const [t, setTweak, replaceTweaks, tweaksHydrated, tweaksStorage] = useTweaks<TweakState>(TWEAK_DEFAULTS, { migrate: migrateTweaks, validate: storedProblem, sidecar: tileData, onUnsaved: reportUnsaved });
+  useSaveOnReconnect(tweaksStorage);
   const saveProfiles = useCallback((profiles: Profile[]) => setTweak('profiles', profiles), [setTweak]);
   const layoutHistory = useLayoutHistory(t.profiles, saveProfiles, tweaksHydrated);
   const setProfiles = layoutHistory.setProfiles;

@@ -31,9 +31,10 @@ export async function addHub(hub: Hub, key: string, replaces: Hub[]): Promise<Hu
   return next;
 }
 
-export async function updateHub(hub: Hub): Promise<void> {
-  const list = await loadHubs();
-  await saveHubs(list.map((h) => (h.deviceId === hub.deviceId ? hub : h)));
+export async function updateHub(hub: Hub): Promise<Hub[]> {
+  const next = (await loadHubs()).map((h) => (h.deviceId === hub.deviceId ? hub : h));
+  await saveHubs(next);
+  return next;
 }
 
 export async function removeHub(deviceId: string): Promise<Hub[]> {

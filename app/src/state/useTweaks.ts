@@ -106,7 +106,12 @@ export async function flushTweaks(): Promise<void> {
 
 export function useTweaks<T extends Record<string, unknown>>(
   defaults: T,
-  opts?: Upgrade & { sidecar?: Sidecar; store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> } },
+  opts?: Upgrade & {
+    sidecar?: Sidecar;
+    /** True from a change until it is stored. */
+    onUnsaved?: (on: boolean) => void;
+    store?: { load: () => Promise<unknown | null>; save: (value: unknown) => Promise<void> };
+  },
 ): [T, <K extends keyof T>(key: K, value: T[K]) => void, (raw: Record<string, unknown>) => void, boolean, { error: string | null; problem: LoadProblem | null; retry: () => void; restore: (raw: Record<string, unknown> | null) => void }] {
   const take = (raw: Record<string, unknown>) => opts?.sidecar?.take(raw) ?? raw;
   // Synchronous initial state from localStorage (browser dev + first-paint hint).
@@ -200,10 +205,16 @@ export function useTweaks<T extends Record<string, unknown>>(
   const saveNow = useRef<(() => void) | null>(null);
   /** Saves the current values after a wait; null while nothing may be saved. */
   const schedule = useRef<((ms: number) => void) | null>(null);
+  const changes = useRef(0);
   useEffect(() => {
     if (!hydrated || !loadOk) return;
     const save = () => {
       saveNow.current = null;
+      const change = changes.current;
+      const saved = () => {
+        setError(null);
+        if (change === changes.current) opts?.onUnsaved?.(false);
+      };
       const file = { ...values, ...opts?.sidecar?.saved(values) };
       // Under Tauri the file IS the store — the localStorage copy is only a
       // browser-dev fallback and the one-time migration source read on first
@@ -216,12 +227,14 @@ export function useTweaks<T extends Record<string, unknown>>(
       if (isTauri || opts?.store) {
         // Serialize native writes: a slow older save must not replace a newer one.
         saveQueue.current = saveQueue.current.catch(() => {}).then(() => (opts?.store?.save ?? tauriSave)(file))
-          .then(() => setError(null), err => setError(`Settings could not be saved: ${String(err)}`));
+          .then(saved, err => setError(`Settings could not be saved: ${String(err)}`));
       } else {
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(file)); setError(null); } catch (err) { setError(`Settings could not be saved: ${String(err)}`); }
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(file)); saved(); } catch (err) { setError(`Settings could not be saved: ${String(err)}`); }
       }
     };
     schedule.current = (ms) => {
+      changes.current++;
+      opts?.onUnsaved?.(true);
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveNow.current = save;
       saveTimer.current = setTimeout(save, ms);

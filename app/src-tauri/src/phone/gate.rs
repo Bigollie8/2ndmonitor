@@ -12,6 +12,7 @@ use std::future::Future;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -26,6 +27,14 @@ const TOTAL: usize = 64;
 /// Longer than the bridge's own silence limit (server.rs), so this only ever
 /// ends idle or stalled HTTP connections.
 const IDLE: Duration = Duration::from_secs(60);
+
+/// When a device last got through to the server, in ms since 1970. Zero while
+/// pairing usually means a firewall or a different network.
+static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn last_request_at() -> u64 {
+    LAST_REQUEST.load(Ordering::Relaxed)
+}
 
 /// `local` is this PC's address the connection arrived on, which says which
 /// network it came through. This PC itself is always allowed.
@@ -90,6 +99,9 @@ impl axum::serve::Listener for PhoneListener {
             let Ok(local) = io.local_addr() else { continue };
             if !allowed(local.ip(), peer.ip(), (self.networks)()) {
                 continue;
+            }
+            if !peer.ip().is_loopback() {
+                LAST_REQUEST.store(super::devices::now_ms(), Ordering::Relaxed);
             }
             let Some(slot) = admit(&self.counts, peer.ip()) else { continue };
             let stream = PhoneStream {

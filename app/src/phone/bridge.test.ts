@@ -17,6 +17,7 @@ class FakePc {
   inSeq = 0;
   received: Record<string, unknown>[] = [];
   authed = false;
+  layout = 0;
 
   connect = (_url: string): SocketLike => {
     const pc = this;
@@ -33,7 +34,7 @@ class FakePc {
         if (msg.t === 'auth') {
           assert.equal(msg.challenge, pc.challenge);
           pc.authed = true;
-          queueMicrotask(() => pc.push({ t: 'ready', hub: 'PC' }));
+          queueMicrotask(() => pc.push({ t: 'ready', hub: 'PC', layout: pc.layout }));
         } else pc.received.push(msg);
       },
       close() { queueMicrotask(() => this.onclose?.({})); },
@@ -48,6 +49,14 @@ class FakePc {
     this.sock.onmessage?.({ data: seal(keyBytes, JSON.stringify({ ...msg, n: this.seq })) });
   }
 }
+
+/** A binary message as the PC sends it: sealed, not base64. */
+function binary(plain: Uint8Array): ArrayBuffer {
+  const nonce = nacl.randomBytes(24);
+  const out = new Uint8Array([...nonce, ...nacl.secretbox(plain, nonce, keyBytes)]);
+  return out.buffer;
+}
+const audio = (kind: number, n: number, body: number[]) => new Uint8Array([kind, 0, 0, 0, 0, 0, 0, 0, n, ...body]);
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -105,6 +114,120 @@ test('events are delivered and subscriptions are re-sent after reconnect', async
   assert.ok(next.authed);
   assert.ok(next.received.some((m) => m.t === 'listen' && m.event === 'audio:spectrum'));
   pc = next;
+  b.stop();
+});
+
+test('audio frames arrive as the same events, in the same sequence as the rest', async () => {
+  const pc = new FakePc();
+  const got: [string, unknown][] = [];
+  const b = new Bridge({ url: 'x', key, connect: pc.connect, onEvent: (e, p) => got.push([e, p]), setTimer: () => 0, clearTimer: () => {} });
+  let closed = 0;
+  b.start();
+  await tick(); await tick();
+  pc.sock.close = () => { closed++; };
+  const push = (d: Uint8Array) => pc.sock.onmessage?.({ data: binary(d) });
+  push(audio(1, 2, [255, 0, 51]));
+  push(audio(2, 3, [128, 0, 255]));
+  push(audio(3, 4, [1, 2, 3, 4]));
+  const spectrum = got[0]![1] as { level: number; bands: Float32Array };
+  assert.equal(got[0]![0], 'audio:spectrum');
+  assert.equal(spectrum.level, 1);
+  assert.deepEqual([...spectrum.bands].map((v) => +v.toFixed(3)), [0, 0.2]);
+  assert.deepEqual([...(got[1]![1] as Uint8Array)], [128, 0, 255]);
+  const stereo = got[2]![1] as { left: Uint8Array; right: Uint8Array };
+  assert.deepEqual([[...stereo.left], [...stereo.right]], [[1, 2], [3, 4]]);
+  assert.equal(closed, 0);
+
+  // Replayed, unknown, and a JSON frame passed off as audio.
+  push(audio(2, 4, [9]));
+  push(audio(9, 5, [9]));
+  push(new TextEncoder().encode('{"t":"pong","n":99}'));
+  assert.equal(closed, 3);
+  assert.equal(got.length, 3);
+  b.stop();
+});
+
+test('moving to another address reconnects there with what was waiting', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  const urls: string[] = [];
+  let use = pc.connect;
+  const b = new Bridge({ url: 'home', key, connect: (u) => { urls.push(u); return use(u); }, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  const old = pc.sock;
+  pc.sock.close();
+  await tick();
+  const save = b.invoke('tweaks_save', { value: {} }); // made while offline
+  use = next.connect;
+  b.moveTo('away');
+  await tick(); await tick();
+  assert.deepEqual(urls, ['home', 'away']);
+  const inv = next.received.find((m) => m.cmd === 'tweaks_save')!;
+  old.onmessage?.({ data: 'late' }); // the old socket has no say any more
+  next.push({ t: 'result', id: inv.id, ok: true, value: 1 });
+  assert.equal(await save, 1);
+  b.moveTo('away');
+  assert.equal(urls.length, 2);
+  b.stop();
+});
+
+test('a save on the wire when the link drops is sent again', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  let use = pc.connect;
+  const b = new Bridge({ url: 'home', key, connect: (u) => use(u), setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  const save = b.invoke('tweaks_save', { value: { a: 1 } });
+  const later = b.invoke('tweaks_save', { value: { a: 2 } });
+  const other = assert.rejects(b.invoke('media_toggle', {}), /Lost connection/); // repeating this would undo it
+  assert.equal(pc.received.length, 3);
+  use = next.connect;
+  b.moveTo('away');
+  await other;
+  await tick(); await tick();
+  assert.deepEqual(next.received.map((m) => (m.args as { value: unknown }).value), [{ a: 1 }, { a: 2 }]);
+  for (const m of next.received) next.push({ t: 'result', id: m.id, ok: true, value: null });
+  await Promise.all([save, later]);
+  b.stop();
+});
+
+test('a layout replaced while the phone was away reloads the page and is never overwritten', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  let use = pc.connect;
+  let reloads = 0;
+  const b = new Bridge({ url: 'home', key, connect: (u) => use(u), onReload: () => { reloads++; }, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  const save = assert.rejects(b.invoke('tweaks_save', { value: {} }), (e) => /replaced/.test(String(e)));
+  next.layout = 1;
+  use = next.connect;
+  b.moveTo('away');
+  await tick(); await tick();
+  await save;
+  assert.equal(reloads, 1);
+  await assert.rejects(b.invoke('tweaks_save', { value: {} }), (e) => /replaced/.test(String(e)));
+  assert.equal(next.received.length, 0);
+  b.stop();
+});
+
+test('reconnecting with the same layout does not reload; the PC can ask for it', async () => {
+  const pc = new FakePc();
+  const next = new FakePc();
+  pc.layout = next.layout = 3;
+  let use = pc.connect;
+  let reloads = 0;
+  const b = new Bridge({ url: 'home', key, connect: (u) => use(u), onReload: () => { reloads++; }, setTimer: () => 0, clearTimer: () => {} });
+  b.start();
+  await tick(); await tick();
+  use = next.connect;
+  b.moveTo('away');
+  await tick(); await tick();
+  assert.equal(reloads, 0);
+  next.push({ t: 'reload' });
+  assert.equal(reloads, 1);
   b.stop();
 });
 

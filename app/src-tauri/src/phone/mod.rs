@@ -3,6 +3,8 @@
 //!
 //! - `server.rs` — HTTP (UI assets, /api/info, /api/pair) and the encrypted
 //!   WebSocket bridge.
+//! - `outbox.rs` — what waits to be sent to a phone: a queue for replies, only
+//!   the newest frame for live streams.
 //! - `gate.rs` — which networks may connect, connection limits, idle timeout.
 //! - `route.rs` — where each phone `invoke` goes (relay / native / denied).
 //! - `demand.rs` — per-phone "keep running" flags merged with the desktop's.
@@ -13,6 +15,7 @@ pub mod crypto;
 pub mod demand;
 pub mod devices;
 mod gate;
+mod outbox;
 pub mod route;
 mod server;
 
@@ -23,17 +26,26 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, EventId, Listener};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use outbox::{Frame, Latest};
+pub(crate) use outbox::Out;
+
 pub const DEFAULT_PORT: u16 = 47290;
 const PAIRING_TTL: Duration = Duration::from_secs(300);
+/// How often to look for a changed address while a phone is connected.
+const HOSTS_EVERY: Duration = Duration::from_secs(20);
 const RELAY_TIMEOUT: Duration = Duration::from_secs(60);
 /// Desktop webview event carrying relayed invokes (see app/src/phone/relay.ts).
 pub const RELAY_EVENT: &str = "phone://invoke";
 /// Tells the desktop Settings → Phone panel to refresh.
 pub const STATUS_EVENT: &str = "phone:status-changed";
+
+/// A phone finished pairing: `{id, again}`, `again` when it was paired before.
+const PAIRED_EVENT: &str = "phone:paired";
 
 // ---------------------------------------------------------------- config
 
@@ -80,7 +92,7 @@ pub struct Config {
     pub networks: Networks,
     /// Random, made once. Lets a phone recognise this PC when it pairs again
     /// without trusting the computer name, which anyone can use. Only ever
-    /// sent inside the sealed pairing reply.
+    /// shown in the pairing QR and sent inside the sealed pairing reply.
     #[serde(default)]
     pub hub_id: String,
 }
@@ -120,16 +132,12 @@ pub(crate) fn hub_id() -> Option<String> {
 
 // ---------------------------------------------------------------- shared state
 
-/// What a connection's writer task sends. Events are dropped when a slow phone
-/// falls behind (a stale spectrum frame is worthless); results never are.
-pub(crate) enum Out {
-    Msg(Value),
-    Close,
-}
-
 pub(crate) struct Conn {
     pub device: String,
     pub tx: mpsc::Sender<Out>,
+    pub latest: Arc<Latest>,
+    /// This page reads audio as binary frames (it said so in `auth`).
+    pub binary_audio: bool,
     pub subs: HashSet<String>,
     /// Set to true to end the session now, whatever the phone does next. Not a
     /// message on `tx`: that queue can be full exactly when this matters.
@@ -239,7 +247,12 @@ fn disconnect(st: &State, which: impl Fn(&Conn) -> bool) {
 
 /// Add an authenticated session. None if phone access was turned off or the
 /// phone was removed while it was still connecting.
-pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watch::Receiver<bool>)> {
+pub(crate) fn register(
+    device: &str,
+    tx: mpsc::Sender<Out>,
+    latest: Arc<Latest>,
+    binary_audio: bool,
+) -> Option<(u64, watch::Receiver<bool>)> {
     let id = next_id();
     let (cancel, cancelled) = watch::channel(false);
     {
@@ -247,7 +260,7 @@ pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watc
         st.server.as_ref()?;
         st.conns.insert(
             id,
-            Conn { device: device.to_string(), tx, subs: HashSet::new(), cancel },
+            Conn { device: device.to_string(), tx, latest, binary_audio, subs: HashSet::new(), cancel },
         );
     }
     CONNECTED.fetch_add(1, Ordering::Relaxed);
@@ -259,6 +272,7 @@ pub(crate) fn register(device: &str, tx: mpsc::Sender<Out>) -> Option<(u64, watc
     }
     demand::DEMANDS.lock().add_device(device);
     demand::apply();
+    devices::forget_old_key(app(), device);
     notify_status();
     Some((id, cancelled))
 }
@@ -278,14 +292,16 @@ impl Drop for Registered {
 }
 
 pub(crate) fn unregister(conn_id: u64) {
-    let (device, subs) = {
+    let (device, subs, binary_audio) = {
         let mut st = STATE.lock();
         let Some(conn) = st.conns.remove(&conn_id) else { return };
         let still = st.conns.values().any(|c| c.device == conn.device);
-        ((!still).then_some(conn.device), conn.subs)
+        ((!still).then_some(conn.device), conn.subs, conn.binary_audio)
     };
     for ev in subs {
-        release_listener(&ev);
+        if !direct(binary_audio, &ev) {
+            release_listener(&ev);
+        }
     }
     CONNECTED.fetch_sub(1, Ordering::Relaxed);
     if let Some(device) = device {
@@ -296,6 +312,12 @@ pub(crate) fn unregister(conn_id: u64) {
     notify_status();
 }
 
+/// Audio for a page that reads binary frames comes from `push_audio`, so its
+/// JSON events are not listened to at all.
+fn direct(binary_audio: bool, event: &str) -> bool {
+    binary_audio && outbox::audio_kind(event).is_some()
+}
+
 pub(crate) fn subscribe(conn_id: u64, event: &str) {
     if !route::may_listen(event) {
         return;
@@ -303,7 +325,7 @@ pub(crate) fn subscribe(conn_id: u64, event: &str) {
     {
         let mut st = STATE.lock();
         let Some(conn) = st.conns.get_mut(&conn_id) else { return };
-        if !conn.subs.insert(event.to_string()) {
+        if !conn.subs.insert(event.to_string()) || direct(conn.binary_audio, event) {
             return;
         }
     }
@@ -322,7 +344,7 @@ pub(crate) fn unsubscribe(conn_id: u64, event: &str) {
         .lock()
         .conns
         .get_mut(&conn_id)
-        .map(|c| c.subs.remove(event))
+        .map(|c| c.subs.remove(event) && !direct(c.binary_audio, event))
         .unwrap_or(false);
     if removed {
         release_listener(event);
@@ -340,11 +362,57 @@ fn release_listener(event: &str) {
     }
 }
 
+/// Tell phones that are connected where else this PC can be reached, whenever
+/// that changes (a new Wi-Fi, Tailscale installed later).
+async fn announce_hosts() {
+    let mut known = phone_hosts();
+    loop {
+        tokio::time::sleep(HOSTS_EVERY).await;
+        if !any_connected() {
+            continue; // `ready` tells the next one
+        }
+        let now = phone_hosts();
+        if now == known {
+            continue;
+        }
+        for c in STATE.lock().conns.values() {
+            let _ = c.tx.try_send(Out::Msg(json!({ "t": "hosts", "hosts": now })));
+        }
+        known = now;
+    }
+}
+
 fn forward_event(event: &str, payload: &str) {
     let payload: Value = serde_json::from_str(payload).unwrap_or(Value::Null);
     let st = STATE.lock();
-    for c in st.conns.values().filter(|c| c.subs.contains(event)) {
-        let _ = c.tx.try_send(Out::Msg(json!({ "t": "event", "event": event, "payload": payload })));
+    for c in st.conns.values().filter(|c| c.subs.contains(event) && !direct(c.binary_audio, event)) {
+        let msg = json!({ "t": "event", "event": event, "payload": payload });
+        if outbox::is_stream(event) {
+            c.latest.put(event, Frame::Json(msg));
+        } else {
+            let _ = c.tx.try_send(Out::Msg(msg));
+        }
+    }
+}
+
+/// Audio straight from the capture loop, for phones that read binary frames.
+/// `body` is only built when such a phone wants this event (see
+/// `outbox::audio_kind` for the layout).
+pub fn push_audio(event: &str, body: impl FnOnce() -> Vec<u8>) {
+    let Some(kind) = outbox::audio_kind(event).filter(|_| any_connected()) else { return };
+    let latest: Vec<Arc<Latest>> = STATE
+        .lock()
+        .conns
+        .values()
+        .filter(|c| c.binary_audio && c.subs.contains(event))
+        .map(|c| c.latest.clone())
+        .collect();
+    if latest.is_empty() {
+        return;
+    }
+    let body: Arc<[u8]> = body().into();
+    for l in latest {
+        l.put(event, Frame::Audio { kind, body: body.clone() });
     }
 }
 
@@ -353,6 +421,7 @@ fn forward_event(event: &str, payload: &str) {
 pub(crate) async fn handle_invoke(
     conn_id: u64,
     device: &str,
+    layout_rev: u64,
     cmd: &str,
     args: Value,
 ) -> Result<Value, Value> {
@@ -371,7 +440,7 @@ pub(crate) async fn handle_invoke(
         Route::TweaksLoad => devices::load_tweaks(app(), device).map_err(Value::from),
         Route::TweaksSave => {
             let value = args.get("value").cloned().unwrap_or(Value::Null);
-            devices::save_tweaks(app(), device, &value)
+            devices::save_tweaks(app(), device, &value, layout_rev)
                 .map(|_| Value::Null)
                 .map_err(Value::from)
         }
@@ -442,6 +511,7 @@ pub(crate) fn complete_pairing(
     let plain = crypto::open(&pkey, sealed).ok_or("Pairing proof did not verify")?;
     let msg: Value = serde_json::from_slice(&plain).map_err(|_| "Bad pairing message")?;
     let name = msg.get("name").and_then(Value::as_str).unwrap_or("Phone");
+    let known = earlier_device(&msg, pairing_id, |id| devices::re_pair_keys(app(), id));
     // One-time: consume before creating so a replay can't mint a second device.
     {
         let mut st = STATE.lock();
@@ -450,9 +520,37 @@ pub(crate) fn complete_pairing(
         }
         st.pairing = None;
     }
-    let (device, key) = devices::create(app(), name).map_err(|_| "Could not save the phone")?;
+    let again = known.is_some();
+    let (device, key) = match known {
+        Some((id, proven)) => {
+            let paired = devices::rotate_key(app(), &id, &proven);
+            disconnect(&STATE.lock(), |c| c.device == id); // it used the old key
+            paired
+        }
+        None => devices::create(app(), name),
+    }
+    .map_err(|_| "Could not save the phone")?;
     notify_status();
+    let _ = app().emit_to("main", PAIRED_EVENT, json!({ "id": device.id, "again": again }));
     Ok((pkey, device, key))
+}
+
+/// A phone that was paired before says which device it was, each claim sealed
+/// with that device's key: `"prev": [{"id", "proof"}]`. Returns the first that
+/// holds, with the key that proved it. The proof names this pairing, so one
+/// seen in another pairing is worth nothing.
+fn earlier_device(
+    msg: &Value,
+    pairing_id: &str,
+    keys: impl Fn(&str) -> Vec<crypto::Key>,
+) -> Option<(String, crypto::Key)> {
+    msg.get("prev")?.as_array()?.iter().take(4).find_map(|p| {
+        let (id, sealed) = (p.get("id")?.as_str()?, p.get("proof")?.as_str()?);
+        keys(id).into_iter().find_map(|key| {
+            let claim: Value = serde_json::from_slice(&crypto::open(&key, sealed)?).ok()?;
+            (claim["t"] == "re-pair" && claim["pairing"] == pairing_id).then(|| (id.to_string(), key))
+        })
+    })
 }
 
 #[derive(Serialize)]
@@ -473,11 +571,7 @@ pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
         .ok_or("Turn on phone access first")?;
     let id = crypto::random_b64(9).replace(['+', '/', '='], "");
     let key = crypto::random_key();
-    let hosts: Vec<String> = local_hosts()
-        .into_iter()
-        .filter(|h| networks().include(h.kind))
-        .map(|h| h.addr)
-        .collect();
+    let hosts = phone_hosts();
     if hosts.is_empty() {
         return Err("This PC is not connected to a network that phones may use".into());
     }
@@ -488,6 +582,7 @@ pub fn phone_begin_pairing() -> Result<PairingInfo, String> {
         "h": hosts,
         "i": id,
         "k": crypto::key_to_b64(&key),
+        "u": hub_id(),
     });
     let link = format!(
         "secondmonitor://pair?d={}",
@@ -555,6 +650,11 @@ pub fn local_hosts() -> Vec<Host> {
     found.into_iter().map(|(_, h)| h).collect()
 }
 
+/// Where phones may reach this PC, best first.
+pub(crate) fn phone_hosts() -> Vec<String> {
+    local_hosts().into_iter().filter(|h| networks().include(h.kind)).map(|h| h.addr).collect()
+}
+
 pub fn hub_name() -> String {
     // COMPUTERNAME on Windows; macOS GUI apps get no HOSTNAME, so ask the OS.
     std::env::var("COMPUTERNAME")
@@ -571,6 +671,8 @@ pub struct DeviceStatus {
     #[serde(flatten)]
     device: devices::Device,
     connected: bool,
+    /// Has saved profiles and tiles that another phone could start from.
+    has_layout: bool,
 }
 
 #[derive(Serialize)]
@@ -585,6 +687,7 @@ pub struct Status {
     hosts: Vec<Host>,
     devices: Vec<DeviceStatus>,
     pairing: bool,
+    last_request_at: u64,
 }
 
 #[tauri::command]
@@ -606,9 +709,14 @@ pub fn phone_status(app: AppHandle) -> Status {
         hosts: local_hosts(),
         devices: devices::list(&app)
             .into_iter()
-            .map(|d| DeviceStatus { connected: connected.contains(&d.id), device: d })
+            .map(|d| DeviceStatus {
+                connected: connected.contains(&d.id),
+                has_layout: devices::has_tweaks(&app, &d.id),
+                device: d,
+            })
             .collect(),
         pairing,
+        last_request_at: gate::last_request_at(),
     }
 }
 
@@ -657,6 +765,42 @@ pub fn phone_set_grants(app: AppHandle, id: String, grants: devices::Grants) -> 
 }
 
 #[tauri::command]
+pub async fn phone_rename(app: AppHandle, id: String, name: String) -> Result<(), String> {
+    devices::rename(&app, &id, &name)?;
+    notify_status();
+    Ok(())
+}
+
+/// Where the owner lets this app through the system firewall.
+#[tauri::command]
+pub async fn phone_open_firewall_settings() -> Result<(), String> {
+    #[cfg(windows)]
+    let (program, args) = ("control.exe", ["/name", "Microsoft.WindowsFirewall", "/page", "pageConfigureApps"]);
+    #[cfg(not(windows))]
+    let (program, args) = ("open", ["x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall"]);
+    std::process::Command::new(program)
+        .args(args)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the firewall settings: {e}"))
+}
+
+/// Start `to` off with the layout of `from`, replacing its own.
+#[tauri::command]
+pub async fn phone_copy_layout(app: AppHandle, from: String, to: String) -> Result<(), String> {
+    devices::copy_tweaks(&app, &from, &to)?;
+    // An open page still has the old layout. One that misses this message finds
+    // out from `ready` when it connects again; until then its saves are refused.
+    for c in STATE.lock().conns.values().filter(|c| c.device == to) {
+        if c.tx.try_send(Out::Msg(json!({ "t": "reload" }))).is_err() {
+            c.cancel.send_replace(true);
+        }
+    }
+    notify_status();
+    Ok(())
+}
+
+#[tauri::command]
 pub fn phone_revoke(app: AppHandle, id: String) -> Result<(), String> {
     devices::revoke(&app, &id)?;
     disconnect(&STATE.lock(), |c| c.device == id);
@@ -675,6 +819,30 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"enabled":true,"port":47290}"#).unwrap();
         assert_eq!(c.networks, Networks::All);
         assert_eq!(serde_json::to_value(Networks::Tailscale).unwrap(), "tailscale");
+    }
+
+    #[test]
+    fn a_phone_pairing_again_must_prove_which_device_it_was() {
+        let (mine, before) = ([1u8; 32], [2u8; 32]);
+        let keys = |id: &str| if id == "aa" { vec![mine, before] } else { vec![] };
+        let claim = |id: &str, key: &crypto::Key, t: &str, pairing: &str| {
+            let proof = crypto::seal(key, json!({ "t": t, "pairing": pairing }).to_string().as_bytes());
+            json!({ "id": id, "proof": proof })
+        };
+        let found = |prev: Vec<Value>| earlier_device(&json!({ "prev": prev }), "p1", keys);
+
+        assert_eq!(found(vec![claim("aa", &mine, "re-pair", "p1")]), Some(("aa".into(), mine)));
+        // The reply with the newer key never arrived.
+        assert_eq!(found(vec![claim("aa", &before, "re-pair", "p1")]), Some(("aa".into(), before)));
+        // One of several claims.
+        let other = claim("bb", &mine, "re-pair", "p1");
+        assert_eq!(found(vec![other.clone(), claim("aa", &mine, "re-pair", "p1")]), Some(("aa".into(), mine)));
+
+        assert_eq!(found(vec![other]), None);
+        assert_eq!(found(vec![claim("aa", &[3; 32], "re-pair", "p1")]), None);
+        assert_eq!(found(vec![claim("aa", &mine, "re-pair", "p0")]), None);
+        assert_eq!(found(vec![claim("aa", &mine, "hub-proof", "p1")]), None);
+        assert_eq!(earlier_device(&json!({ "name": "iPhone" }), "p1", keys), None);
     }
 
     #[test]

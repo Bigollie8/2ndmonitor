@@ -38,8 +38,13 @@ export function seal(key: Uint8Array, plain: string): string {
 export function open(key: Uint8Array, frame: string): string | null {
   let raw: Uint8Array;
   try { raw = b64decode(frame); } catch { return null; }
+  const plain = openBytes(key, raw);
+  return plain ? dec.decode(plain) : null;
+}
+
+/** `open` for a binary WebSocket message, which skips the base64. */
+export function openBytes(key: Uint8Array, raw: Uint8Array): Uint8Array | null {
   if (raw.length < nacl.secretbox.nonceLength + nacl.secretbox.overheadLength) return null;
   const nonce = raw.subarray(0, nacl.secretbox.nonceLength);
-  const plain = nacl.secretbox.open(raw.subarray(nacl.secretbox.nonceLength), nonce, key);
-  return plain ? dec.decode(plain) : null;
+  return nacl.secretbox.open(raw.subarray(nacl.secretbox.nonceLength), nonce, key);
 }

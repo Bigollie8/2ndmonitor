@@ -224,6 +224,14 @@ pub struct AudioFrame {
     pub level: f32,
 }
 
+/// The frame as a phone gets it: level, then the bands, each 0-255.
+fn spectrum_bytes(frame: &AudioFrame) -> Vec<u8> {
+    std::iter::once(&frame.level)
+        .chain(&frame.bands)
+        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect()
+}
+
 /// Not restarted after a panic, unlike the other workers: the two threads share
 /// live capture handles. The panic hook reports either one stopping.
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
@@ -1664,6 +1672,7 @@ fn process_loop<R: Runtime>(
         let display_settled = bands.iter().all(|b| *b < 0.004);
         frame.level = level;
         let _ = app.emit("audio:spectrum", &frame);
+        crate::phone::push_audio("audio:spectrum", || spectrum_bytes(&frame));
 
         // Stereo waveform (0.8.4) — the vectorscope and the correlation/width
         // meters need both channels, de-interleaved so the frontend does no
@@ -1686,6 +1695,9 @@ fn process_loop<R: Runtime>(
                 stereo_wave.right.push(sample_to_byte(sum(1) / factor as f32));
             }
             let _ = app.emit("audio:waveform_stereo", &stereo_wave);
+            crate::phone::push_audio("audio:waveform_stereo", || {
+                [stereo_wave.left.as_slice(), stereo_wave.right.as_slice()].concat()
+            });
         }
 
         if desktop && WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
@@ -1694,6 +1706,7 @@ fn process_loop<R: Runtime>(
             wave.clear();
             wave.extend(samples[FFT_SIZE - WAVEFORM_LEN..].iter().map(|s| sample_to_byte(*s)));
             let _ = app.emit("audio:waveform", &wave);
+            crate::phone::push_audio("audio:waveform", || wave.clone());
         }
 
         // Silence bookkeeping (0.9.6) — AFTER the emits, so the decaying
