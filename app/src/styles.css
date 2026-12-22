@@ -144,6 +144,13 @@ input:focus-visible, textarea:focus-visible, select:focus-visible {
 @keyframes lyrics-in { from { opacity: 0 } to { opacity: 1 } }
 /* One line of the visualizer's lyrics overlay. */
 @keyframes lyrics-line-in { from { opacity: 0; transform: translateY(-6px) } to { opacity: 1; transform: none } }
+/* Entrances for things that are not dialogs (those are ModalPanel's). The
+   "translate" and "scale" properties leave an inline transform alone. */
+@keyframes fade-in { from { opacity: 0 } to { opacity: 1 } }
+@keyframes toast-in { from { opacity: 0; translate: 0 8px } to { opacity: 1; translate: 0 0 } }
+@keyframes menu-in { from { opacity: 0; scale: .94 } to { opacity: 1; scale: 1 } }
+@keyframes step-next { from { opacity: 0; translate: 32px 0 } to { opacity: 1; translate: 0 0 } }
+@keyframes step-back { from { opacity: 0; translate: -32px 0 } to { opacity: 1; translate: 0 0 } }
 /* Loading skeletons, and a status dot that wants attention. */
 @keyframes pulse-soft { 0%, 100% { opacity: 1 } 50% { opacity: .5 } }
 @keyframes pulse-deep { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }

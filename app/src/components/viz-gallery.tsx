@@ -75,7 +75,7 @@ export function VizGallery({
   const focusedStyle = focused ? vizStyles.find((s) => s.id === focused) : null;
 
   return (
-    <ModalPanel label="Visualizer gallery" onClick={onClose} style={{
+    <ModalPanel page label="Visualizer gallery" onClick={onClose} style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-overlay, rgba(6,7,10,0.92))', backdropFilter: 'blur(20px)',
       overflowY: 'auto',
@@ -173,7 +173,7 @@ export function VizGallery({
       </div>
 
       {focusedStyle && (
-        <ModalPanel label={`${focusedStyle.label} preview`} onClick={() => setFocused(null)} style={{
+        <ModalPanel page label={`${focusedStyle.label} preview`} onClick={() => setFocused(null)} style={{
           position: 'fixed', inset: 0, zIndex: 100,
           background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(12px)',
           display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',

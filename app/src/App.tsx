@@ -118,6 +118,8 @@ import { LibraryView } from './library/LibraryView';
 import { ProfileSwitcher } from './components/profile';
 import { Onboarding } from './components/onboarding';
 import { TileFrame } from './components/TileFrame';
+import { EXIT_MS, PendingScrim, Presence } from './components/Presence';
+import { useLinger } from './state/useLinger';
 import { SettingsWindow } from './components/settings';
 import { TileSkeleton } from './components/tileStates';
 import { parseStreamDeckConfig } from './state/actions';
@@ -1547,8 +1549,10 @@ export default function App() {
    *  Derived once rather than hand-enumerated at each call site: that list has
    *  already been wrong three times. Add new overlays to state/overlays.ts and
    *  every consumer stays correct. Distinct from `overlaysOpen` above, which
-   *  is only the top-bar pin predicate. */
-  const anyOverlayOpen = editMode || openPanel !== null;
+   *  is only the top-bar pin predicate.
+   *
+   *  Held through a panel's closing fade, or the video would cover the end of it. */
+  const anyOverlayOpen = useLinger(openPanel !== null, EXIT_MS) || editMode;
   const automationSettings = useMemo(() => parseAutomation(t.profileAutomation), [t.profileAutomation]);
   const automation = useProfileAutomation({
     settings: automationSettings, profileIds: t.profiles.map(p => p.id), activeProfileId: t.activeProfileId,
@@ -2390,6 +2394,7 @@ export default function App() {
           />
         )}
       </div>
+        <Presence>
         {showSwitcher && (
           <ErrorBoundary surface="Profiles" onClose={() => setShowSwitcher(false)}>
           <ProfileSwitcher
@@ -2413,9 +2418,11 @@ export default function App() {
           />
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showPublish && (
           <ErrorBoundary surface="Publish layout" onClose={() => setShowPublish(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <PublishLayout
               accent={accent}
               layoutName={activeProfile.name}
@@ -2428,6 +2435,8 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showOnboarding && (
           <ErrorBoundary surface="Setup" onClose={() => { setTweak('onboardingDone', true); setShowOnboarding(false); }}>
           <Onboarding
@@ -2492,9 +2501,11 @@ export default function App() {
           />
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showGallery && (
           <ErrorBoundary surface="Visualizer gallery" onClose={() => setShowGallery(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <VizGallery
               accent={vizAccent}
               accent2={vizAccent2}
@@ -2511,6 +2522,8 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showContentLibrary && (
           <ErrorBoundary surface="Library" onClose={() => setShowContentLibrary(false)}>
           <LibraryView
@@ -2546,12 +2559,14 @@ export default function App() {
           />
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showMarket && (
           // Guarded (0.8.5): these overlays are lazy behind `fallback={null}`,
           // so before this a throw inside one unmounted the whole React tree
           // and the app simply went black with no message.
           <ErrorBoundary surface="Marketplace" onClose={() => { setShowMarket(false); setMarketKind(null); }}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <MarketView
               accent={accent}
               accent2={vizAccent2}
@@ -2573,9 +2588,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showNotifications && (
           <ErrorBoundary surface="Notifications" onClose={() => setShowNotifications(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <NotificationsPanel
               accent={accent}
               onClose={() => setShowNotifications(false)}
@@ -2588,9 +2605,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showAdmin && (
           <ErrorBoundary surface="Staff panel" onClose={() => setShowAdmin(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <AdminPanel
               accent={accent}
               onClose={() => setShowAdmin(false)}
@@ -2603,9 +2622,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showCommunity && (
           <ErrorBoundary surface="Community" onClose={() => setShowCommunity(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <CommunityView
               accent={accent}
               onClose={() => setShowCommunity(false)}
@@ -2620,9 +2641,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
+        <Presence>
         {showProfile && (
           <ErrorBoundary surface="Your profile" onClose={() => setShowProfile(false)}>
-          <Suspense fallback={null}>
+          <Suspense fallback={<PendingScrim />}>
             <ProfileView
               accent={accent}
               catalogRemoved={t.catalogRemoved}
@@ -2631,9 +2654,11 @@ export default function App() {
           </Suspense>
           </ErrorBoundary>
         )}
+        </Presence>
       </div>
 
       {isPhone && <PhoneLinkBanner />}
+      <Presence>
       {showSettings && (
         <ErrorBoundary surface="Settings" onClose={() => setShowSettings(false)}>
         <SettingsWindow
@@ -2714,6 +2739,7 @@ export default function App() {
         />
         </ErrorBoundary>
       )}
+      </Presence>
 
       {tweaksStorage.problem && (
         <ModalPanel role="alertdialog" label="Settings could not be loaded">
@@ -2723,6 +2749,7 @@ export default function App() {
         />
         </ModalPanel>
       )}
+      <Presence>
       {showBackups && (
         <ErrorBoundary surface="Backups" onClose={() => setShowBackups(false)}>
         <BackupsDialog
@@ -2731,9 +2758,13 @@ export default function App() {
         />
         </ErrorBoundary>
       )}
+      </Presence>
+      <Presence>
       {importPlan && (
         <ImportDialog plan={importPlan} accent={accent} onApply={() => applyImport(importPlan)} onClose={() => setImportPlan(null)} />
       )}
+      </Presence>
+      <Presence>
       {settingsUndo && (
         <UndoNotice
           key={settingsUndo.at} label={settingsUndo.label} accent={accent}
@@ -2741,10 +2772,13 @@ export default function App() {
           onClose={() => setSettingsUndo(null)}
         />
       )}
+      </Presence>
 
+      <Presence>
       {showShortcuts && (
         <ShortcutsOverlay accent={accent} onClose={() => setShowShortcuts(false)} />
       )}
+      </Presence>
 
       {t.perfDebug && <PerfDebugHUD />}
       {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={() => setF11Report(null)} />}
@@ -2758,7 +2792,7 @@ export default function App() {
           onCancel={cancelCloseChoice}
         />
       )}
-      {undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}
+      <Presence>{undoOffer && <UndoToast accent={accent} offer={undoOffer} onDone={() => setUndoOffer(null)} />}</Presence>
       <UpdateToast accent={accent} />
       {!isPhone && tweaksHydrated && (
         <WhatsNewCard
@@ -3030,12 +3064,14 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             background: menuOpen ? 'rgba(255,255,255,0.08)' : 'transparent',
           }}
         >⋯</button>
+        <Presence>
         {menuOpen && (
           <div style={{
             position: 'absolute', top: 'calc(100% + 6px)', right: 0, minWidth: 190,
             background: 'var(--surface-overlay, rgba(20,22,28,0.96))', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 8, padding: 4, zIndex: 30,
             boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
+            transformOrigin: 'top right', animation: 'menu-in var(--dur-fast) var(--ease-out)',
           }}>
             <button
               onClick={() => { closeMenuForDialog(); onOnboarding(); }}
@@ -3061,6 +3097,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             </button>
           </div>
         )}
+        </Presence>
       </div>
       {!IS_MAC && <WindowControls closeTitle={closeTitle} onClose={onCloseWindow} />}
     </div>

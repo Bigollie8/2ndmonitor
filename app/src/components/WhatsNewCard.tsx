@@ -33,6 +33,7 @@ export function WhatsNewCard({ accent, existingUser, onOpen }: {
       background: 'var(--surface-overlay, rgba(20,22,28,0.97))',
       border: '1px solid rgba(255,255,255,0.1)', borderRadius: 10, padding: '12px 14px',
       boxShadow: '0 12px 40px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: 12,
+      animation: 'toast-in var(--dur-base) var(--ease-out)',
     }}>
       <div style={{ display: 'flex', alignItems: 'center' }}>
         <span style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>What's new in {__APP_VERSION__}</span>

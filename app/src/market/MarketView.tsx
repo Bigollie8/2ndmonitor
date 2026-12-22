@@ -693,7 +693,7 @@ export function MarketView({
           : <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>{gridBody}</div>;
 
   return (
-    <ModalPanel label="Marketplace" style={{
+    <ModalPanel page label="Marketplace" style={{
       position: 'fixed', inset: 0, zIndex: 60,
       display: 'flex', flexDirection: 'column',
       background: 'rgba(9,10,13,0.97)',

@@ -28,6 +28,8 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
 }) {
   const [integrations, setIntegrations] = useState<('discord' | 'claude')[]>([]);
   const [step, setStep] = useState(0);
+  const [back, setBack] = useState(false);
+  const goTo = (next: number) => { setBack(next < step); setStep(next); };
   const [profile, setProfile] = useState<string | null>(null);
   const [location, setLocation] = useState<WeatherLocation | null>(null);
 
@@ -38,7 +40,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
   });
 
   return (
-    <ModalPanel label="Set up your dashboard" style={{
+    <ModalPanel page label="Set up your dashboard" style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-canvas, #06070a)',
       display: 'flex', flexDirection: 'column',
@@ -75,7 +77,11 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         <div style={{ flex: 1 }} />
         <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
       </div>
-      <div style={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
+      <div key={step} style={{
+        flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40,
+        // Slides in the way you are going. Not on the first step: the whole page is arriving then.
+        animation: step === 0 && !back ? undefined : `${back ? 'step-back' : 'step-next'} var(--dur-base) var(--ease-out)`,
+      }}>
         {step === 0 && <OnbWelcome accent={accent} />}
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
         {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
@@ -83,7 +89,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         {step === 4 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
       </div>
       <div style={{ position: 'relative', zIndex: 2, padding: '24px 48px', display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-        <button onClick={() => step > 0 && setStep(step - 1)} disabled={step === 0} style={{
+        <button onClick={() => step > 0 && goTo(step - 1)} disabled={step === 0} style={{
           padding: '10px 18px', fontSize: 13, fontWeight: 500,
           background: 'transparent', color: step === 0 ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
           border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8,
@@ -93,7 +99,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
         <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>Step {step + 1} of {STEPS.length}</span>
         <div style={{ flex: 1 }} />
         {step < STEPS.length - 1 ? (
-          <button onClick={() => setStep(step + 1)} style={{
+          <button onClick={() => goTo(step + 1)} style={{
             padding: '10px 22px', fontSize: 13, fontWeight: 600,
             background: accent, color: '#000', border: 'none', borderRadius: 8,
             cursor: 'pointer', boxShadow: `0 8px 24px -6px ${accent}aa`,

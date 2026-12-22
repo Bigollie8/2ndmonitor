@@ -20,6 +20,7 @@ export function UndoToast({ accent, offer, onDone }: { accent: string; offer: Un
       padding: '10px 10px 10px 16px', borderRadius: 10, fontSize: 12.5, color: 'rgba(255,255,255,0.9)',
       background: 'var(--surface-overlay, rgba(20,22,28,0.98))',
       border: '1px solid rgba(255,255,255,0.12)', boxShadow: '0 12px 40px rgba(0,0,0,0.5)',
+      animation: 'toast-in var(--dur-base) var(--ease-out)',
     }}>
       <span>{offer.message}</span>
       <button
