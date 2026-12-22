@@ -68,7 +68,7 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>
         {parsed.channel ? `#${parsed.channel}` : 'no channel'}
@@ -110,7 +110,7 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
             }}
           >
             {messages.length === 0 && (
-              <div style={{ color: 'var(--text-muted)', fontSize: 10, padding: 4 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>
                 {status.kind === 'connecting' ? 'connecting…'
                   : status.kind === 'connected' ? 'waiting for chatter…'
                   : 'disconnected.'}
@@ -133,7 +133,7 @@ export function StreamChatTile({ density, accent, editing, config, setConfig }: 
             <button
               onClick={() => setSetupOpen(true)}
               style={{
-                padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+                padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
                 background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
                 border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
               }}

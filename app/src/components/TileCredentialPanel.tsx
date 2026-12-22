@@ -144,16 +144,16 @@ export function TileCredentialPanel({
 }
 
 const labelStyle: React.CSSProperties = {
-  fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.55)',
+  fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.55)',
   letterSpacing: '0.04em',
 };
 
 const helpStyle: React.CSSProperties = {
-  fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4,
+  fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4,
 };
 
 const savedBadgeStyle: React.CSSProperties = {
-  marginLeft: 6, fontSize: 9, fontWeight: 700, letterSpacing: '0.06em',
+  marginLeft: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em',
   color: 'rgba(120,220,150,0.85)', textTransform: 'uppercase',
 };
 

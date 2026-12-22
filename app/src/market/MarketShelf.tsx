@@ -34,7 +34,7 @@ export function MarketShelf({
         <span style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
           {shelf.title}
         </span>
-        <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {shelf.items.length}
         </span>
         <div style={{ flex: 1 }} />
@@ -43,7 +43,7 @@ export function MarketShelf({
             onClick={action.onClick}
             disabled={action.disabled}
             style={{
-              padding: '3px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+              padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
               background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
               cursor: action.disabled ? 'not-allowed' : 'pointer', opacity: action.disabled ? 0.55 : 1,
             }}

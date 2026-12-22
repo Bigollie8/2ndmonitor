@@ -66,7 +66,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{formatTime(totalSec)}</span>
   );
@@ -86,7 +86,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
           flexShrink: 0,
         }}>
           <div style={{
-            fontSize: 9, color: 'var(--text-muted)',
+            fontSize: 11, color: 'var(--text-muted)',
             textTransform: 'uppercase', letterSpacing: '.06em',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}>now</div>
@@ -96,7 +96,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
             </span>
             {current?.title && !current.away && (
               <span style={{
-                fontSize: 10, color: 'var(--text-muted)', flex: 1,
+                fontSize: 11, color: 'var(--text-muted)', flex: 1,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}>{current.title}</span>
             )}

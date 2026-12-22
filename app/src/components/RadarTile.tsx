@@ -134,7 +134,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
   const headRight = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{location.label}</span>
       <button
@@ -225,7 +225,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
             padding: '6px 4px 0',
           }}>
             <span data-testid="radar-frame-time" style={{
-              fontSize: 10, color: 'rgba(255,255,255,0.6)',
+              fontSize: 11, color: 'rgba(255,255,255,0.6)',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               flexShrink: 0, minWidth: 110,
             }}>
@@ -310,7 +310,7 @@ function FooterSeg<T extends string>({ value, options, labels, onChange, accent,
             key={o}
             onClick={() => onChange(o)}
             style={{
-              padding: '2px 6px', fontSize: 9, borderRadius: 4,
+              padding: '2px 6px', fontSize: 11, borderRadius: 4,
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               fontWeight: active ? 600 : 400,
               background: active ? `${accent}22` : 'transparent',

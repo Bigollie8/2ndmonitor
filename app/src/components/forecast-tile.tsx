@@ -50,7 +50,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
       title="Now & forecast"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           {weather ? <span title={view?.staleText ?? undefined}>{redactLocation(weather.location, streamer)}</span> : ''}
         </span>
       }
@@ -124,7 +124,7 @@ function NowAndForecastTileImpl({ density, accent, accent2, streamer = false, ho
             {weather && (
               <div style={{
                 display: 'grid', gridTemplateColumns: 'repeat(2, auto)', gap: '4px 14px',
-                fontSize: 10.5, color: 'rgba(255,255,255,0.65)',
+                fontSize: 11, color: 'rgba(255,255,255,0.65)',
               }}>
                 <Stat icon="sunrise" label="rise" value={weather.sunrise} />
                 <Stat icon="sunset" label="set"  value={weather.sunset} />
@@ -239,7 +239,7 @@ function HourlyCell({
       position: 'relative',
     }}>
       <span style={{
-        fontSize: 9, fontWeight: 600,
+        fontSize: 11, fontWeight: 600,
         color: isNow ? accent : 'rgba(255,255,255,0.55)',
         textTransform: 'uppercase', letterSpacing: '.06em',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -253,7 +253,7 @@ function HourlyCell({
       }}>{hour ? formatTemp(hour.temp_f, 'f', tempUnit) : '—'}</span>
       {showRain && hour && (
         <span style={{
-          fontSize: 8, color: '#60a5fa',
+          fontSize: 11, color: '#60a5fa',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{hour.precip_pct}%</span>
       )}
@@ -286,7 +286,7 @@ function Stat({ icon, label, value }: { icon: IconName; label: string; value: st
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: label ? 6 : 4, fontFamily: '"JetBrains Mono", ui-monospace, monospace', whiteSpace: 'nowrap' }}>
       <Icon name={icon} size={13} style={{ opacity: 0.7 }} />
-      {label && <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
+      {label && <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', minWidth: 28 }}>{label}</span>}
       <span style={{ color: '#fff' }}>{value}</span>
     </div>
   );
@@ -311,7 +311,7 @@ function ForecastDay({
       background: isToday ? `${accent}12` : 'transparent',
     }}>
       <span style={{
-        fontSize: 10, fontWeight: 600, color: isToday ? accent : 'rgba(255,255,255,0.55)',
+        fontSize: 11, fontWeight: 600, color: isToday ? accent : 'rgba(255,255,255,0.55)',
         textTransform: 'uppercase', letterSpacing: '.06em',
       }}>
         {day?.day_of_week ?? '—'}
@@ -321,7 +321,7 @@ function ForecastDay({
         <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
           {day ? formatTemp(day.high_f, 'f', tempUnit) : '—'}
         </span>
-        <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           {day ? formatTemp(day.low_f, 'f', tempUnit) : ''}
         </span>
       </div>

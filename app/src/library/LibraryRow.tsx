@@ -79,13 +79,13 @@ export function LibraryRow({
             }}>{item.name}</span>
             {tags.map((t) => (
               <span key={t.text} style={{
-                fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
+                fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
                 padding: '2px 5px', borderRadius: 4, flexShrink: 0,
                 color: t.color, background: t.bg, textTransform: 'uppercase',
               }}>{t.text}</span>
             ))}
           </div>
-          <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+          <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {item.kind} · v{version ?? '—'}
             {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
             {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
@@ -99,7 +99,7 @@ export function LibraryRow({
               onClick={() => onAction(a)}
               disabled={disabled}
               style={{
-                padding: '3px 10px', fontSize: 10, fontWeight: 600, borderRadius: 5,
+                padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
                 background: a === 'remove' || a === 'hide' ? 'rgba(255,255,255,0.04)' : `${accent}22`,
                 color: a === 'remove' || a === 'hide' ? 'rgba(255,255,255,0.65)' : accent,
                 border: a === 'remove' || a === 'hide'

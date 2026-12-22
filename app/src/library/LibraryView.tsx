@@ -221,7 +221,7 @@ export function LibraryView({
                   border: on ? `1px solid ${accent}44` : '1px solid rgba(255,255,255,0.08)',
                   cursor: 'pointer',
                 }}
-              >{s.label} <span style={{ fontFamily: MONO, fontSize: 9.5 }}>{counts[s.id]}</span></button>
+              >{s.label} <span style={{ fontFamily: MONO, fontSize: 11 }}>{counts[s.id]}</span></button>
             );
           })}
         </div>
@@ -240,7 +240,7 @@ export function LibraryView({
                 onClick={() => void mutations.restoreAllDefaults()}
                 disabled={mutations.anyBusy}
                 style={{
-                  padding: '3px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+                  padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
                   background: 'transparent', color: 'rgba(255,255,255,0.7)',
                   border: '1px solid rgba(255,255,255,0.15)',
                   cursor: mutations.anyBusy ? 'not-allowed' : 'pointer',
@@ -263,7 +263,7 @@ export function LibraryView({
                 onClick={() => void updateAll()}
                 disabled={mutations.anyBusy || updatingAll}
                 style={{
-                  padding: '3px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+                  padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
                   background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
                   cursor: mutations.anyBusy || updatingAll ? 'not-allowed' : 'pointer',
                   opacity: mutations.anyBusy || updatingAll ? 0.55 : 1,
@@ -278,7 +278,7 @@ export function LibraryView({
               never-seen bundle still cannot be classified, so this section can
               under-report. It never over-reports. */}
           {section === 'needs-setup' && (
-            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 10 }}>
               Only bundles the marketplace index describes can be classified here.
             </div>
           )}
@@ -323,7 +323,7 @@ export function LibraryView({
                   onClick={() => setKind(k.id)}
                   aria-pressed={on}
                   style={{
-                    padding: '4px 10px', fontSize: 10.5, fontWeight: on ? 700 : 500,
+                    padding: '4px 10px', fontSize: 11, fontWeight: on ? 700 : 500,
                     fontFamily: MONO, borderRadius: 999, cursor: 'pointer',
                     background: on ? `${accent}22` : 'transparent',
                     color: on ? accent : 'rgba(255,255,255,0.55)',

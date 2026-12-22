@@ -82,7 +82,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{location.label}</span>
   );
@@ -109,7 +109,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
               </span>
             </div>
             <span style={{
-              fontSize: 10, fontWeight: 600,
+              fontSize: 11, fontWeight: 600,
               color: VIS_COLOR[visibility],
               textTransform: 'uppercase', letterSpacing: '0.05em',
             }}>
@@ -120,7 +120,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
             {forecastBars.length > 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span style={{
-                  fontSize: 9, color: 'var(--text-muted)',
+                  fontSize: 11, color: 'var(--text-muted)',
                   textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
                 }}>Next 24h{peak && ` · peak Kp ${peak.kp.toFixed(1)} at ${hourOf(peak)}`}</span>
                 <div style={{
@@ -142,7 +142,7 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
                   ))}
                 </div>
                 <div style={{
-                  display: 'flex', gap: 2, fontSize: 8.5, color: 'var(--text-muted)',
+                  display: 'flex', gap: 2, fontSize: 11, color: 'var(--text-muted)',
                   fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 }}>
                   {forecastBars.map((entry, i) => (
@@ -167,12 +167,12 @@ function AuroraTileImpl({ density, accent, location, hour12 }: AuroraTileProps) 
           <span style={{ fontSize: 18, lineHeight: 1 }}>{moonPhaseEmoji(moon.phase)}</span>
           <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minWidth: 0 }}>
             <span style={{
-              fontSize: 10, fontWeight: 600,
+              fontSize: 11, fontWeight: 600,
               color: 'rgba(255,255,255,0.75)',
               overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             }}>{moon.name}</span>
             <span style={{
-              fontSize: 9,
+              fontSize: 11,
               color: 'var(--text-muted)',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             }}>{Math.round(moon.illumination * 100)}% lit</span>

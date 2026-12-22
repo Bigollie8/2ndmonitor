@@ -14,7 +14,7 @@ const fieldInputStyle: React.CSSProperties = {
   borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 10.5, color: 'var(--text-muted)',
+  fontSize: 11, color: 'var(--text-muted)',
 };
 
 function ActionButton({ label, onClick, accent }: { label: string; onClick: () => void; accent?: string }) {
@@ -160,7 +160,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 460 }}>
-      <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
         {mode === 'register' ? 'Creating an account on' : 'Signing in to'}{' '}
         <span style={{ fontFamily: MONO, color: accent }}>{targetHost}</span>
       </div>
@@ -191,7 +191,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
           style={fieldInputStyle}
         />
         {mode === 'register' && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
             At least 8 characters.
           </div>
         )}
@@ -211,7 +211,7 @@ export function AccountSignIn({ accent }: { accent: string }) {
           />
           {/* Said plainly, because "leave it blank" only works on a server
               that can send mail — and this one may not be able to. */}
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
             A code gets you in straight away. Without one, this marketplace has to
             email you a confirmation — which only works if its owner has set up mail.
           </div>

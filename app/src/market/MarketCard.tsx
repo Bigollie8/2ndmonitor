@@ -116,7 +116,7 @@ export function MarketCard({
         }}>{item.name}</span>
         {tags.map((t) => (
           <span key={t.text} style={{
-            fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
+            fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
             padding: '2px 5px', borderRadius: 4, flexShrink: 0,
             color: t.color, background: t.bg, textTransform: 'uppercase',
           }}>{t.text}</span>
@@ -135,7 +135,7 @@ export function MarketCard({
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
         {badges.map((b) => (
           <span key={b.text} title={b.title} style={{
-            fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
+            fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
             padding: '2px 5px', borderRadius: 4, textTransform: 'uppercase',
             color: b.tone === 'warn' ? '#fbbf24' : 'var(--text-muted)',
             background: b.tone === 'warn' ? 'rgba(245,158,11,0.12)' : 'rgba(255,255,255,0.05)',
@@ -143,7 +143,7 @@ export function MarketCard({
         ))}
         {!compatible && (
           <span title={`Requires app ${item.minAppVersion}`} style={{
-            fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
+            fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
             padding: '2px 5px', borderRadius: 4, textTransform: 'uppercase',
             color: '#ff9b9b', background: 'rgba(255,90,90,0.14)',
           }}>needs {item.minAppVersion}</span>
@@ -162,7 +162,7 @@ export function MarketCard({
         />
         <div style={{ flex: 1 }} />
         {item.downloads != null && (
-          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {item.downloads} installs
           </span>
         )}

@@ -167,7 +167,7 @@ export function CreatorProfile({
               ))}
             </div>
           )}
-          <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
+          <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
             {creator.bundles.length} published · {creator.totalDownloads} installs
           </div>
           <div style={{ marginTop: 10 }}>

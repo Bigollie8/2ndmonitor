@@ -45,7 +45,7 @@ export function F11DiagnosticCard({ report, onDismiss }: { report: string; onDis
           border: '1px solid rgba(255,255,255,0.08)',
           borderRadius: 4,
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-          fontSize: 10.5,
+          fontSize: 11,
           whiteSpace: 'pre-wrap',
           overflowX: 'auto',
         }}

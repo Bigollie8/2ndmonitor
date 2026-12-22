@@ -22,7 +22,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <div style={{ marginTop: 18 }}>
     <div style={{
-      fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+      fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
       color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 7,
     }}>{title}</div>
     {children}
@@ -105,7 +105,7 @@ export function MarketDetail({
         <span style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
           {item.name}
         </span>
-        <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {item.kind} · v{item.installed ? item.installedVersion : item.availableVersion ?? '—'}
         </span>
       </div>
@@ -178,7 +178,7 @@ export function MarketDetail({
               key={t}
               onClick={() => onTag(t)}
               style={{
-                padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontFamily: MONO,
+                padding: '3px 9px', borderRadius: 999, fontSize: 11, fontFamily: MONO,
                 background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.6)',
                 border: '1px solid rgba(255,255,255,0.09)', cursor: 'pointer',
               }}
@@ -208,7 +208,7 @@ export function MarketDetail({
                   <span style={{ fontSize: 11.5, fontFamily: MONO, color: 'rgba(255,255,255,0.75)' }}>
                     v{v.version}
                   </span>
-                  <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                  <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                     {dateOf(v.approvedAt)}
                   </span>
                 </div>

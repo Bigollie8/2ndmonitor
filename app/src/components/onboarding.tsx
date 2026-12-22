@@ -73,7 +73,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, ui
                   background: i < step ? accent : 'transparent',
                   border: i === step ? `2px solid ${accent}` : (i < step ? 'none' : '2px solid rgba(255,255,255,0.15)'),
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 10, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'var(--text-muted)'),
+                  fontSize: 11, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'var(--text-muted)'),
                 }}>{i < step ? '✓' : i + 1}</div>
                 <span style={{ fontSize: 12, color: i <= step ? '#fff' : 'var(--text-muted)', fontWeight: i === step ? 600 : 400 }}>{s}</span>
               </div>

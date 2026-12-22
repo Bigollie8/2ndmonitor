@@ -116,7 +116,7 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
           onClick={() => setOpen((v) => !v)}
           style={{
             background: 'transparent', border: 'none', cursor: 'pointer', padding: 0,
-            color: 'rgba(255,255,255,0.55)', fontSize: 10, fontWeight: 600,
+            color: 'rgba(255,255,255,0.55)', fontSize: 11, fontWeight: 600,
             letterSpacing: '.08em', textTransform: 'uppercase',
             display: 'flex', alignItems: 'center', gap: 6,
           }}
@@ -131,7 +131,7 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
             title="Reset all bands to 0 dB"
             style={{
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-              color: 'rgba(255,255,255,0.7)', fontSize: 10, padding: '2px 8px',
+              color: 'rgba(255,255,255,0.7)', fontSize: 11, padding: '2px 8px',
               borderRadius: 3, cursor: 'pointer',
             }}
           >Flat</button>
@@ -146,7 +146,7 @@ function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
               background: enabled ? accent : 'rgba(255,255,255,0.06)',
               border: '1px solid ' + (enabled ? accent : 'rgba(255,255,255,0.1)'),
               color: enabled ? '#000' : 'rgba(255,255,255,0.7)',
-              fontSize: 10, fontWeight: 700, padding: '2px 10px',
+              fontSize: 11, fontWeight: 700, padding: '2px 10px',
               borderRadius: 3, cursor: 'pointer',
             }}
           >{enabled ? 'ON' : 'OFF'}</button>
@@ -245,7 +245,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
           borderRadius: 2, minHeight: value === 0 ? 0 : 2,
         }} />
       </div>
-      <div style={{ fontSize: 8.5, textAlign: 'center', color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
+      <div style={{ fontSize: 11, textAlign: 'center', color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
     </div>
   );
 }
@@ -253,7 +253,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
 function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accent: string }) {
   const current = devices.find((d) => d.is_default);
   if (devices.length === 0) {
-    return <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>—</span>;
+    return <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>—</span>;
   }
   return (
     <select
@@ -270,7 +270,7 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
         background: 'rgba(0,0,0,0.3)',
         border: '1px solid rgba(255,255,255,0.08)',
         color: 'rgba(255,255,255,0.8)',
-        fontSize: 10,
+        fontSize: 11,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         borderRadius: 4,
         padding: '2px 6px',
@@ -337,7 +337,7 @@ function MasterRow({
                   onToggle={() => master && mixerControls.setMasterMute(!master.mute)} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
-          fontSize: 10, color: 'rgba(255,255,255,0.55)', letterSpacing: '.06em',
+          fontSize: 11, color: 'rgba(255,255,255,0.55)', letterSpacing: '.06em',
           textTransform: 'uppercase', fontWeight: 600, marginBottom: 4,
           display: 'flex', justifyContent: 'space-between',
         }}>
@@ -429,7 +429,7 @@ function SessionRow({
             {displayName}
           </span>
           <span style={{
-            fontSize: 10, color: 'var(--text-muted)',
+            fontSize: 11, color: 'var(--text-muted)',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0,
           }}>
             {Math.round((session.mute ? 0 : session.volume) * 100)}%

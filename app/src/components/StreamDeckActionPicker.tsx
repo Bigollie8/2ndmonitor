@@ -275,7 +275,7 @@ export function StreamDeckActionPicker({
                   ))}
                 </select>
               </div>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
                 Sent globally — works in any focused application.
               </span>
             </Field>
@@ -384,7 +384,7 @@ const optionStyle: React.CSSProperties = {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-      <span style={{ fontSize: 10, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{label}</span>
       {children}
     </label>
   );
@@ -392,7 +392,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function FieldError({ children }: { children: React.ReactNode }) {
   return (
-    <span style={{ fontSize: 10, color: '#fca5a5', marginTop: 2 }}>{children}</span>
+    <span style={{ fontSize: 11, color: '#fca5a5', marginTop: 2 }}>{children}</span>
   );
 }
 

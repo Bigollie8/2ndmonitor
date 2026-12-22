@@ -76,7 +76,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
       disabled={busy !== null}
       title={title}
       style={{
-        padding: '4px 10px', fontSize: 10.5, fontWeight: 600,
+        padding: '4px 10px', fontSize: 11, fontWeight: 600,
         borderRadius: 'var(--control-radius, 5px)',
         background: 'var(--control-bg, rgba(255,255,255,0.06))',
         color: busy === which ? accent : 'rgba(255,255,255,0.85)',
@@ -94,7 +94,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
       </div>
       {status && (
         <div style={{
-          fontSize: 10, textAlign: 'right', maxWidth: 260,
+          fontSize: 11, textAlign: 'right', maxWidth: 260,
           color: status.error ? '#fca5a5' : 'rgba(255,255,255,0.55)',
         }}>{status.text}</div>
       )}
@@ -104,7 +104,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
 
 function Hint({ text }: { text: string }) {
   return (
-    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', textAlign: 'right', maxWidth: 240 }}>
+    <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'right', maxWidth: 240 }}>
       {text}
     </div>
   );

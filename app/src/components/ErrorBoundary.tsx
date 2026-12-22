@@ -89,17 +89,17 @@ export class ErrorBoundary extends React.Component<Props, State> {
           <div style={{ fontSize: 11, fontWeight: 700, color: '#fca5a5', marginBottom: 4 }}>
             <Icon name="triangle-alert" size={12} /> {this.props.surface} hit an error
           </div>
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
+          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
             The rest of the dashboard is unaffected. Details are in the crash log (Settings → Advanced).
           </div>
           <pre style={{
-            fontSize: 9.5, color: '#fca5a5', margin: '0 0 8px', whiteSpace: 'pre-wrap',
+            fontSize: 11, color: '#fca5a5', margin: '0 0 8px', whiteSpace: 'pre-wrap',
             wordBreak: 'break-word', userSelect: 'text', maxHeight: 120, overflow: 'auto',
           }}>{String(error?.message || error)}</pre>
           <button
             onClick={this.retry}
             style={{
-              padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
               background: 'rgba(255,255,255,0.08)', color: '#fff',
               border: '1px solid var(--control-border, rgba(255,255,255,0.15))', cursor: 'pointer',
             }}

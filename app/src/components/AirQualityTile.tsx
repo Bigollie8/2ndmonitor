@@ -41,7 +41,7 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{location.label}</span>
   );
@@ -72,7 +72,7 @@ function AirQualityTileImpl({ density, accent, location }: AirQualityTileProps) 
         {/* Health hint, only when something non-trivial to say */}
         {hint && (
           <div style={{
-            fontSize: 10, color: 'rgba(255,255,255,0.6)',
+            fontSize: 11, color: 'rgba(255,255,255,0.6)',
             padding: '5px 8px', borderRadius: 5,
             background: 'rgba(255,255,255,0.03)',
             border: '1px solid rgba(255,255,255,0.06)',
@@ -97,7 +97,7 @@ function Pillar({
       justifyContent: 'center', minWidth: 0, gap: 2,
     }}>
       <span style={{
-        fontSize: 9, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         letterSpacing: '0.08em', textTransform: 'uppercase',
       }}>{label}</span>
@@ -115,7 +115,7 @@ function Pillar({
       }}>{category}</span>
       {sub && (
         <span style={{
-          fontSize: 9, color: 'var(--text-muted)',
+          fontSize: 11, color: 'var(--text-muted)',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           marginTop: 2,
         }}>{sub}</span>

@@ -102,7 +102,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{
-              fontSize: 10, fontFamily: MONO,
+              fontSize: 11, fontFamily: MONO,
               color: over ? '#ff9b9b' : 'var(--text-muted)',
             }}>{draft.length}/{MAX_BODY}</span>
             <div style={{ flex: 1 }} />
@@ -141,7 +141,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                 <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>
                   {c.handle ? `@${c.handle}` : c.displayName ?? 'someone'}
                 </span>
-                <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>
+                <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   {new Date(c.createdAt * 1000).toLocaleDateString()}
                 </span>
                 <div style={{ flex: 1 }} />
@@ -153,7 +153,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                     onClick={() => void doDelete(c)}
                     style={{
                       background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                      fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
+                      fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
                     }}
                   >delete</button>
                 ) : signedIn && (
@@ -162,7 +162,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                       onClick={() => void doReport(c)}
                       style={{
                         background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                        fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
+                        fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
                       }}
                     >report</button>
                     {c.handle && (
@@ -170,7 +170,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
                         onClick={() => void doBlock(c)}
                         style={{
                           background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-                          fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)',
+                          fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
                         }}
                       >block</button>
                     )}

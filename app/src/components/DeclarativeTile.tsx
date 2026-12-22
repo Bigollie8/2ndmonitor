@@ -311,7 +311,7 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
                 .then(() => setSecretsVersion((v) => v + 1));
             }}
             style={{
-              padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
               background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
               border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
               alignSelf: 'flex-start', flexShrink: 0,
@@ -427,7 +427,7 @@ function ListPrimitive({
             }}>{title}</span>
             {right && (
               <span style={{
-                fontSize: 9.5, color: 'var(--text-muted)', flexShrink: 0,
+                fontSize: 11, color: 'var(--text-muted)', flexShrink: 0,
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{right}</span>
             )}
@@ -451,7 +451,7 @@ function StatPrimitive({
     }}>
       {label && (
         <span style={{
-          fontSize: 9, color: 'var(--text-muted)', letterSpacing: '0.08em',
+          fontSize: 11, color: 'var(--text-muted)', letterSpacing: '0.08em',
           textTransform: 'uppercase', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{label}</span>
       )}
@@ -518,7 +518,7 @@ function BadgePrimitive({
         padding: '4px 10px', borderRadius: 999, background: `${accent}22`, color: accent,
         fontSize: 12, fontWeight: 700, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{value}</span>
-      {label && <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{label}</span>}
+      {label && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{label}</span>}
     </div>
   );
 }

@@ -49,7 +49,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
   // the publisher list is derived from the selected region.
   const headRight = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
         {regionDef.publishers.join(' · ')}
       </span>
       <div style={{ display: 'flex', gap: 2 }}>
@@ -62,7 +62,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
               data-no-drag
               title={`${r.label} publishers: ${r.publishers.join(', ')}`}
               style={{
-                padding: '1px 6px', fontSize: 9, fontFamily: MONO, fontWeight: on ? 700 : 400,
+                padding: '1px 6px', fontSize: 11, fontFamily: MONO, fontWeight: on ? 700 : 400,
                 borderRadius: 'var(--control-radius, 4px)', cursor: 'pointer',
                 background: on ? `${accent}22` : 'transparent',
                 color: on ? accent : 'var(--text-muted)',
@@ -92,7 +92,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                 onClick={() => setCategory(c.id)}
                 data-no-drag
                 style={{
-                  padding: '2px 8px', fontSize: 9.5, fontFamily: MONO, fontWeight: on ? 700 : 400,
+                  padding: '2px 8px', fontSize: 11, fontFamily: MONO, fontWeight: on ? 700 : 400,
                   borderRadius: 999, cursor: 'pointer',
                   background: on ? `${accent}22` : 'transparent',
                   color: on ? accent : 'var(--text-muted)',
@@ -126,7 +126,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                 }}
               >
                 <span style={{
-                  fontSize: 9, fontFamily: MONO, fontWeight: 700, flexShrink: 0,
+                  fontSize: 11, fontFamily: MONO, fontWeight: 700, flexShrink: 0,
                   color: regionDef.publishers.indexOf(h.source as never) === 0 ? '#fca5a5' : accent, minWidth: 26,
                 }}>{sourceBadge(h.source)}</span>
                 <span style={{
@@ -135,7 +135,7 @@ function NewsTileImpl({ density, accent, editing, config, setConfig }: NewsTileP
                   display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
                 }}>{h.title}</span>
                 {age && (
-                  <span style={{ fontSize: 9, fontFamily: MONO, color: 'var(--text-muted)', flexShrink: 0 }}>
+                  <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', flexShrink: 0 }}>
                     {age}
                   </span>
                 )}

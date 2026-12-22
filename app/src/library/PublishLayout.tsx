@@ -100,7 +100,7 @@ export function PublishLayout({
       />
 
       <div style={{
-        fontSize: 10.5, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.5,
+        fontSize: 11, color: 'var(--text-muted)', marginTop: 10, lineHeight: 1.5,
       }}>
         This publishes the <strong>arrangement only</strong> — {tileCount} tile
         {tileCount === 1 ? '' : 's'} and your theme. Tile settings are never
@@ -133,13 +133,13 @@ export function PublishLayout({
       {deps.length > 0 && (
         <div style={{ marginTop: 12 }}>
           <div style={{
-            fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+            fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
             color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 5,
           }}>Needs these bundles</div>
           <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
             {deps.join(', ')}
           </div>
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 3 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
             Anyone installing this layout is asked to install these too, and told what each one can do.
           </div>
         </div>

@@ -38,7 +38,7 @@ export function LicenceNotices() {
           tabIndex={0} aria-label="Open-source licences"
           style={{
             margin: '8px 0 0', padding: 10, height: 320, overflow: 'auto',
-            fontSize: 10.5, lineHeight: 1.5, fontFamily: MONO,
+            fontSize: 11, lineHeight: 1.5, fontFamily: MONO,
             whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', userSelect: 'text',
             color: 'rgba(255,255,255,0.7)', background: 'rgba(0,0,0,0.3)',
             border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6,

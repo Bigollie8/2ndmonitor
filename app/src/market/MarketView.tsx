@@ -728,7 +728,7 @@ export function MarketView({
             onClick={() => void data.retryIndex()}
             disabled={data.retrying}
             style={{
-              padding: '3px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+              padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
               background: 'transparent', color: 'rgba(255,255,255,0.7)',
               border: '1px solid rgba(255,255,255,0.15)',
               cursor: data.retrying ? 'not-allowed' : 'pointer',

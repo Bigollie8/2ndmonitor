@@ -83,13 +83,13 @@ export function CreatorsDirectory({ accent, onOpenCreator }: {
                     fontSize: 12.5, fontWeight: 600, color: 'rgba(255,255,255,0.9)',
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   }}>{c.displayName ?? c.handle}</div>
-                  <div style={{ fontSize: 10, fontFamily: MONO, color: tint, marginTop: 1 }}>
+                  <div style={{ fontSize: 11, fontFamily: MONO, color: tint, marginTop: 1 }}>
                     @{c.handle}
                   </div>
                   <div style={{ marginTop: 4 }}>
                     <BadgeChips badges={c.badges} size="small" />
                   </div>
-                  <div style={{ fontSize: 9.5, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 4 }}>
+                  <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 4 }}>
                     {c.published} published · {c.followers} follower{c.followers === 1 ? '' : 's'}
                   </div>
                 </div>

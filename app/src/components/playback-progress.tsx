@@ -63,7 +63,7 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, accen
 
   const inline = variant === 'inline';
   const time: React.CSSProperties = {
-    fontSize: 10, color: `rgba(255,255,255,${inline ? 0.5 : 0.4})`,
+    fontSize: 11, color: `rgba(255,255,255,${inline ? 0.5 : 0.4})`,
     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
   };
   // Left empty: the effect above owns this text.

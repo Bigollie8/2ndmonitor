@@ -170,7 +170,7 @@ function EditHint({ accent, onDismiss }: { accent: string; onDismiss: () => void
       <div style={{ display: 'flex', alignItems: 'center', marginBottom: 8 }}>
         <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', flex: 1 }}>Drag a tile to move it, or its handles to resize</span>
         <button onClick={onDismiss} style={{
-          padding: '5px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6,
+          padding: '5px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6,
           background: `${accent}20`, color: accent, border: `1px solid ${accent}55`, cursor: 'pointer',
         }}>Got it</button>
       </div>
@@ -218,7 +218,7 @@ function EditToolbar({
       <ToolToggle label="Grid" active={showGrid} onClick={() => setShowGrid(!showGrid)} accent={accent} />
       <ToolToggle label="Guides" active={showGuides} onClick={() => setShowGuides(!showGuides)} accent={accent} />
       <Divider />
-      <span style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', padding: '0 8px' }}>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', padding: '0 8px' }}>
         Editing · "{profileName}"
       </span>
       <Divider />
@@ -233,7 +233,7 @@ function EditToolbar({
 function ToolToggle({ label, active, onClick, accent }: { label: string; active: boolean; onClick: () => void; accent: string }) {
   return (
     <button onClick={onClick} aria-pressed={active} style={{
-      padding: '6px 10px', fontSize: 10.5, fontWeight: 500, borderRadius: 6,
+      padding: '6px 10px', fontSize: 11, fontWeight: 500, borderRadius: 6,
       background: active ? `${accent}20` : 'transparent',
       color: active ? accent : 'var(--text-muted)',
       border: active ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.06)',
@@ -284,7 +284,7 @@ function SmartGuides({ rect, accent, canvas }: { rect: Rect; accent: string; can
 function DistanceMarker({ x, y, w, h, accent, value, orient }: { x: number; y: number; w: number; h: number; accent: string; value: number; orient: 'vertical' | 'horizontal' }) {
   const labelStyle: React.CSSProperties = {
     position: 'absolute', padding: '2px 6px',
-    background: accent, color: '#000', fontSize: 10, fontWeight: 600,
+    background: accent, color: '#000', fontSize: 11, fontWeight: 600,
     borderRadius: 3, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     pointerEvents: 'none', zIndex: 46,
   };
@@ -330,7 +330,7 @@ function PropertiesPanel({
       <div {...drag.handleProps} style={{ padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: 8, ...drag.handleProps.style }}>
         <div style={{ width: 8, height: 8, background: accent, borderRadius: 2 }} />
         <span style={{ fontSize: 12, fontWeight: 600, color: '#fff' }}>{tile.label}</span>
-        <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tile.kind} · {selectedInstanceId.slice(0, 8)}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tile.kind} · {selectedInstanceId.slice(0, 8)}</span>
       </div>
       <div style={{ overflow: 'auto', padding: '4px 0' }}>
         <PropSection title="Position & size">
@@ -346,7 +346,7 @@ function PropertiesPanel({
           disabled={!onReset}
           title="Restore this tile to its default position and size"
           style={{
-            flex: 1, padding: '7px', fontSize: 10.5, fontWeight: 600,
+            flex: 1, padding: '7px', fontSize: 11, fontWeight: 600,
             background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.75)',
             border: '1px solid rgba(255,255,255,0.1)', borderRadius: 5,
             cursor: onReset ? 'pointer' : 'not-allowed',
@@ -357,7 +357,7 @@ function PropertiesPanel({
           disabled={!onRemove}
           title={onRemove ? 'Remove this tile (add it back from the Library)' : 'This tile cannot be removed here'}
           style={{
-            flex: 1, padding: '7px', fontSize: 10.5, fontWeight: 600,
+            flex: 1, padding: '7px', fontSize: 11, fontWeight: 600,
             background: 'rgba(239,68,68,0.1)', color: onRemove ? '#fca5a5' : 'rgba(239,68,68,0.4)',
             border: '1px solid rgba(239,68,68,0.2)', borderRadius: 5,
             cursor: onRemove ? 'pointer' : 'not-allowed',
@@ -371,7 +371,7 @@ function PropertiesPanel({
 function PropSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div style={{ padding: '8px 14px', borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-      <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8, fontWeight: 600 }}>{title}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', marginBottom: 8, fontWeight: 600 }}>{title}</div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>{children}</div>
     </div>
   );
@@ -380,7 +380,7 @@ function PropSection({ title, children }: { title: string; children: React.React
 function PropRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-      <span style={{ width: 70, fontSize: 10.5, color: 'var(--text-muted)' }}>{label}</span>
+      <span style={{ width: 70, fontSize: 11, color: 'var(--text-muted)' }}>{label}</span>
       <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6 }}>{children}</div>
     </div>
   );
@@ -441,7 +441,7 @@ export function PropNum({ v, onChange, label, cell }: {
           width: '100%',
         }}
       />
-      <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>px</span>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>px</span>
     </>
   );
 }
@@ -469,7 +469,7 @@ function LayersPanel({ accent, selectedInstanceId, setSelectedInstanceId, tiles,
     }}>
       <div {...drag.handleProps} style={{ padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', gap: 8, ...drag.handleProps.style }}>
         <span style={{ fontSize: 11, fontWeight: 600, color: '#fff' }}>Layers</span>
-        <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tiles.length} tiles</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginLeft: 'auto' }}>{tiles.length} tiles</span>
       </div>
       <div style={{ padding: 6 }}>
         {tiles.map((inst) => {
@@ -484,7 +484,7 @@ function LayersPanel({ accent, selectedInstanceId, setSelectedInstanceId, tiles,
             }}>
               <Glyph value={kindIcon(inst.type)} size={14} />
               <span style={{ fontSize: 11, flex: 1 }}>{inst.name ?? labelFor(inst.type)}</span>
-              <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
                 {Math.round(inst.rect.w * canvas.w)}×{Math.round(inst.rect.h * canvas.h)}
               </span>
             </button>

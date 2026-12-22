@@ -134,7 +134,7 @@ export function PomodoroTile({
   const headRight = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{state.todayCount} today</span>
       <button
@@ -229,7 +229,7 @@ function ActionButton({
     <button
       onClick={onClick}
       style={{
-        padding: '5px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+        padding: '5px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
         background: primary && accent ? `${accent}22` : 'rgba(255,255,255,0.05)',
         color: primary && accent ? accent : 'rgba(255,255,255,0.75)',
         border: primary && accent ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.08)',
@@ -301,7 +301,7 @@ function SettingsPopover({
       <button
         onClick={() => setSettings({ ...DEFAULT_POMODORO_SETTINGS })}
         style={{
-          marginTop: 4, padding: '4px 8px', fontSize: 10.5,
+          marginTop: 4, padding: '4px 8px', fontSize: 11,
           background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.7)',
           border: `1px solid ${accent}33`, borderRadius: 4, cursor: 'pointer',
         }}
@@ -312,7 +312,7 @@ function SettingsPopover({
 
 function SettingRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 10.5 }}>
+    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11 }}>
       <span style={{ flex: 1, color: 'rgba(255,255,255,0.6)' }}>{label}</span>
       {children}
     </label>

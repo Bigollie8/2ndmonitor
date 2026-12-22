@@ -2951,7 +2951,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         <Icon name="pencil" size={13} />
         <span>Edit</span>
         <span style={{
-          fontSize: 9.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           color: editMode ? 'rgba(0,0,0,0.55)' : 'var(--text-muted)',
           fontWeight: 500, letterSpacing: '.03em',
         }}>{shortcutLabel('mod+E')}</span>
@@ -2984,9 +2984,9 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
         <Icon name="bell" size={15} />
         {unread > 0 && (
           <span style={{
-            position: 'absolute', top: 1, right: 1, minWidth: 13, height: 13,
+            position: 'absolute', top: -5, right: -5, minWidth: 16, height: 16,
             borderRadius: 999, background: accent, color: '#06070a',
-            fontSize: 8, fontWeight: 800, lineHeight: '13px', textAlign: 'center',
+            fontSize: 11, fontWeight: 800, lineHeight: '16px', textAlign: 'center',
             padding: '0 3px',
           }}>{unread > 99 ? '99+' : unread}</span>
         )}
@@ -3053,7 +3053,7 @@ function TopChrome({ accent, editMode, setEditMode, streamerMode, setStreamerMod
             >
               <span>Keyboard shortcuts</span>
               <span style={{
-                fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+                fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 color: 'var(--text-muted)',
                 background: 'rgba(255,255,255,0.06)', borderRadius: 4, padding: '1px 6px',
               }}>?</span>
@@ -3155,7 +3155,7 @@ function ThemeToast({ accent, title }: { accent: string; title: string }) {
     <div style={{
       position: 'absolute', top: 64, left: '50%', transform: 'translateX(-50%)',
       zIndex: 11, pointerEvents: 'none',
-      fontSize: 10, color: accent, padding: '4px 10px',
+      fontSize: 11, color: accent, padding: '4px 10px',
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(8px)',
       borderRadius: 5, border: `1px solid ${accent}44`,
       boxShadow: `0 4px 18px rgba(0,0,0,0.4), 0 0 12px ${accent}22`,
@@ -3193,14 +3193,14 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
             Keyboard shortcuts
           </span>
           <span style={{
-            fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+            fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             color: accent, background: `${accent}15`, border: `1px solid ${accent}44`,
             borderRadius: 4, padding: '1px 7px',
           }}>?</span>
         </div>
         {(['Everywhere', 'Editing'] as const).map((group) => (
           <Fragment key={group}>
-          <div style={{ fontSize: 9, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text-muted)', padding: '10px 0 4px' }}>{group}</div>
+          <div style={{ fontSize: 11, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.08em', color: 'var(--text-muted)', padding: '10px 0 4px' }}>{group}</div>
           {SHORTCUTS.filter((s) => s.group === group).map(({ id, combos, desc }, i) => (
           <div key={id} style={{
             display: 'flex', alignItems: 'center', gap: 14, padding: '7px 0',
@@ -3326,7 +3326,7 @@ function BottomStatus({
       background: 'var(--surface-chrome, rgba(8,9,12,0.85))', backdropFilter: 'blur(10px)',
       borderTop: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       display: 'flex', alignItems: 'center', padding: '0 18px', gap: 18, zIndex: 10,
-      fontSize: 10.5, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+      fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>
       <span style={{ color: accent }}>● {tileCount} tile{tileCount === 1 ? '' : 's'}</span>
       {streamer && (

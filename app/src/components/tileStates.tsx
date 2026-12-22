@@ -88,7 +88,7 @@ export function RetryButton({ onRetry }: { onRetry: () => void }) {
       onClick={onRetry}
       style={{
         pointerEvents: 'auto',
-        padding: '5px 12px', fontSize: 10, fontWeight: 600,
+        padding: '5px 12px', fontSize: 11, fontWeight: 600,
         background: 'transparent', color: '#fca5a5',
         border: '1px solid rgba(252,165,165,0.4)', borderRadius: 5,
         cursor: 'pointer',

@@ -34,7 +34,7 @@ export function MarketSidebar({ accent, rows, activeFacets, width, onPick }: {
         if (r.heading) {
           return (
             <div key={r.id} style={{
-              fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+              fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
               color: 'var(--text-muted)', textTransform: 'uppercase',
               padding: '12px 8px 4px',
             }}>{r.label}</div>
@@ -57,7 +57,7 @@ export function MarketSidebar({ accent, rows, activeFacets, width, onPick }: {
             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {r.label}
             </span>
-            <span style={{ fontSize: 9.5, fontFamily: MONO }}>{r.count}</span>
+            <span style={{ fontSize: 11, fontFamily: MONO }}>{r.count}</span>
           </button>
         );
       })}
@@ -91,7 +91,7 @@ export function MarketKindStrip({ accent, rows, activeFacets, onPick }: {
           border: on ? `1px solid ${accent}44` : '1px solid rgba(255,255,255,0.08)',
           cursor: 'pointer', flexShrink: 0, whiteSpace: 'nowrap',
         }}
-      >{r.label} <span style={{ fontFamily: MONO, fontSize: 9.5, opacity: 0.6 }}>{r.count}</span></button>
+      >{r.label} <span style={{ fontFamily: MONO, fontSize: 11, opacity: 0.6 }}>{r.count}</span></button>
     );
   };
   return (

@@ -45,7 +45,7 @@ export function CityPrompt({ accent, streamer, onPick }: {
           }}
         />
       )}
-      {note && <div role="status" style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{note}</div>}
+      {note && <div role="status" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{note}</div>}
       <div style={{ width: '100%', maxWidth: 280, marginBottom: 'auto' }}>
         {results.map((r) => (
           <button key={`${r.lat},${r.lon}`} onClick={() => onPick({ label: r.label, lat: r.lat, lon: r.lon })} style={{

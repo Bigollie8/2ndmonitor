@@ -45,7 +45,7 @@ export function UpdateCheckRow({ accent }: { accent: string }) {
   );
 
   const status = (text: string, color = 'var(--text-muted)') => (
-    <span style={{ fontSize: 10.5, fontFamily: MONO, color, textAlign: 'right' }}>{text}</span>
+    <span style={{ fontSize: 11, fontFamily: MONO, color, textAlign: 'right' }}>{text}</span>
   );
 
   return (
@@ -61,7 +61,7 @@ export function UpdateCheckRow({ accent }: { accent: string }) {
         <span
           title={phase.message}
           style={{
-            fontSize: 10.5, fontFamily: MONO, color: '#fb7185',
+            fontSize: 11, fontFamily: MONO, color: '#fb7185',
             textAlign: 'right', maxWidth: 260,
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             userSelect: 'text',

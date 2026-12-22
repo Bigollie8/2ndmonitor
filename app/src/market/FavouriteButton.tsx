@@ -68,9 +68,9 @@ export function FavouriteButton({ bundleId, accent, signedIn }: {
         }}
       >{mine ? '★' : '☆'}</button>
       {count != null && (
-        <span style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)' }}>{count}</span>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>{count}</span>
       )}
-      {error && <span style={{ fontSize: 10, color: '#fb7185' }}>{error}</span>}
+      {error && <span style={{ fontSize: 11, color: '#fb7185' }}>{error}</span>}
     </div>
   );
 }

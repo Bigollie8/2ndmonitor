@@ -5,7 +5,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const Head = ({ children }: { children: React.ReactNode }) => (
   <div style={{
-    fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+    fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
     color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 6px',
   }}>{children}</div>
 );
@@ -52,7 +52,7 @@ export function MultiInstallDialog({ plan, accent, busy, progress, onCancel, onC
             {plan.grants.map((g) => (
               <li key={g.permission} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.75)' }}>
                 · {g.description}
-                <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 10 }}>
+                <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 11 }}>
                   {' '}— for {g.wantedBy.join(', ')}
                 </span>
               </li>
@@ -86,7 +86,7 @@ export function MultiInstallDialog({ plan, accent, busy, progress, onCancel, onC
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 18 }}>
         {busy && progress && (
-          <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>
+          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {progress}
           </span>
         )}

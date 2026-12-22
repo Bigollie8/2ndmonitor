@@ -354,7 +354,7 @@ function VizEmptyState({ accent }: { accent: string }) {
         one — or use Restore defaults to bring the originals back.
       </div>
       <div style={{
-        marginTop: 4, fontSize: 10, letterSpacing: '.06em', color: accent,
+        marginTop: 4, fontSize: 11, letterSpacing: '.06em', color: accent,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>OPEN THE LIBRARY</div>
     </div>
@@ -466,7 +466,7 @@ export function VizOverlay({
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
           </div>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playback?.playing ? '● Now playing' : 'Paused'}</div>
+            <div style={{ fontSize: 11, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playback?.playing ? '● Now playing' : 'Paused'}</div>
             <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
             <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[track.artist, track.album].filter(Boolean).join(' — ')}</div>
           </div>

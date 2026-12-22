@@ -53,7 +53,7 @@ export function StaleChip({ source }: { source: TileSource }) {
   }, [stale, source.id]);
 
   const chip: React.CSSProperties = {
-    padding: '1px 6px', fontSize: 9, borderRadius: 999, flexShrink: 0, whiteSpace: 'nowrap',
+    padding: '1px 6px', fontSize: 11, borderRadius: 999, flexShrink: 0, whiteSpace: 'nowrap',
     fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     letterSpacing: 0, textTransform: 'none', fontWeight: 600,
   };

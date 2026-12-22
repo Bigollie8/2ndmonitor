@@ -143,7 +143,7 @@ function ScriptedSurface(props: VizProps) {
 
       {active && (
         <div style={{
-          position: 'absolute', left: 10, bottom: 8, fontSize: 10,
+          position: 'absolute', left: 10, bottom: 8, fontSize: 11,
           color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '55%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
@@ -219,7 +219,7 @@ function ScriptedPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {'{ scripted }'}
         </div>
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 4 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
           Your JS visualizers · sandboxed · hot reload
         </div>
       </div>

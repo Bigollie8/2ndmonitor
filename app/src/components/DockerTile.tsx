@@ -29,7 +29,7 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{result ? `${running}/${total}` : error ? 'unavailable' : ''}</span>
   );
@@ -80,13 +80,13 @@ function ContainerRow({ c, accent }: { c: DockerContainer; accent: string }) {
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }} title={c.names}>{c.names}</span>
       <span style={{
-        fontSize: 9.5, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         flexShrink: 0, maxWidth: 120,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }} title={c.image}>{c.image}</span>
       <span style={{
-        fontSize: 9.5, color: stateColor,
+        fontSize: 11, color: stateColor,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         flexShrink: 0,
       }}>{c.state}</span>

@@ -9,7 +9,7 @@ const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const Head = ({ children }: { children: React.ReactNode }) => (
   <div style={{
-    fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+    fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
     color: 'var(--text-muted)', textTransform: 'uppercase', margin: '14px 0 6px',
   }}>{children}</div>
 );
@@ -80,7 +80,7 @@ export function InstallLayoutDialog({
             {plan.grants.map((g) => (
               <li key={g.permission} style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.75)' }}>
                 · {g.description}
-                <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 10 }}>
+                <span style={{ color: 'var(--text-muted)', fontFamily: MONO, fontSize: 11 }}>
                   {' '}— for {g.wantedBy.join(', ')}
                 </span>
               </li>
@@ -117,7 +117,7 @@ export function InstallLayoutDialog({
           <div style={{ fontSize: 11.5, color: '#fbbf24' }}>
             {resolution.unavailable.join(', ')}
           </div>
-          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 3 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
             These keep their place in the layout and show as missing, so the arrangement stays
             intact and you can fill the gaps later.
           </div>
@@ -126,7 +126,7 @@ export function InstallLayoutDialog({
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 18 }}>
         {busy && progress && (
-          <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'var(--text-muted)' }}>{progress}</span>
+          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>{progress}</span>
         )}
         <div style={{ flex: 1 }} />
         <button
@@ -151,7 +151,7 @@ export function InstallLayoutDialog({
         >{busy ? 'Installing…' : plan.toInstall.length ? `Add profile and ${plan.toInstall.length} tile${plan.toInstall.length === 1 ? '' : 's'}` : 'Add profile'}</button>
       </div>
 
-      <div style={{ fontSize: 10, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
+      <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
         saves as “{uniqueLayoutName(layoutName, existingNames)}”
       </div>
     </Dialog>

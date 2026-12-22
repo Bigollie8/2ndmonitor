@@ -109,7 +109,7 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{fresh.length} strikes · {redactLocation(`${RADIUS_KM} km`, redacted)}</span>
       <StatusDot status={status} />
@@ -146,7 +146,7 @@ function LightningTileImpl({ density, accent, location, config, setConfig, redac
           padding: '6px 10px', flexShrink: 0,
           background: 'rgba(0,0,0,0.4)',
           borderTop: '1px solid rgba(255,255,255,0.06)',
-          fontSize: 10, color: 'rgba(255,255,255,0.7)',
+          fontSize: 11, color: 'rgba(255,255,255,0.7)',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           display: 'flex', justifyContent: 'space-between',
         }}>

@@ -68,7 +68,7 @@ export function HFTile({
         <div style={{
           display: 'flex', alignItems: 'center', gap: 8,
           padding: `${D.headerPad}px ${D.pad}px`,
-          fontSize: 10, color: 'rgba(255,255,255,0.55)',
+          fontSize: 11, color: 'rgba(255,255,255,0.55)',
           letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600,
           flexShrink: 0,
         }}>
@@ -258,7 +258,7 @@ function SourceBadge({ source, playback }: { source: MediaSourceInfo; playback?:
   const tone = playing ? source.color : 'rgba(255,255,255,0.55)';
   return (
     <span style={{
-      fontSize: 9, fontWeight: 700, color: tone,
+      fontSize: 11, fontWeight: 700, color: tone,
       padding: '2px 7px', borderRadius: 4,
       background: tone + '18',
       border: `1px solid ${tone}55`,
@@ -322,7 +322,7 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
             background: active ? `${accent}10` : 'transparent',
             border: 'none', borderBottom: active ? `2px solid ${accent}` : '2px solid transparent',
             color: active ? accent : 'rgba(255,255,255,0.55)',
-            fontSize: 10, fontWeight: 600, letterSpacing: '.06em',
+            fontSize: 11, fontWeight: 600, letterSpacing: '.06em',
             textTransform: 'uppercase',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             cursor: 'pointer',
@@ -454,7 +454,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
         <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
         {track.album && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
         )}
       </div>
       </>}
@@ -507,7 +507,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
         />
         {draftId.trim() !== '' && idCheck.problem && (
-          <span style={{ fontSize: 10.5, color: '#fca5a5', lineHeight: 1.45 }}>{idCheck.problem}</span>
+          <span style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.45 }}>{idCheck.problem}</span>
         )}
         <div style={{ display: 'flex', gap: 8 }}>
           <button
@@ -533,7 +533,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           )}
         </div>
         {state.connecting && (
-          <div style={{ fontSize: 10, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
             Waiting for the browser. Finish authorizing there, or Cancel to try a different ID.
           </div>
         )}
@@ -579,7 +579,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           background: 'transparent',
           border: '1px solid rgba(245, 158, 11, 0.55)',
           color: '#fbbf24',
-          fontSize: 10,
+          fontSize: 11,
           padding: '2px 8px',
           borderRadius: 4,
           cursor: 'pointer',
@@ -702,7 +702,7 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
       />
       {actionError && (
         <div style={{
-          marginTop: 6, fontSize: 10.5, lineHeight: 1.45, color: '#fca5a5',
+          marginTop: 6, fontSize: 11, lineHeight: 1.45, color: '#fca5a5',
           padding: '6px 8px', borderRadius: 5, background: 'rgba(239,68,68,0.08)',
           border: '1px solid rgba(239,68,68,0.25)',
         }}>{actionError}</div>
@@ -710,10 +710,10 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
       {query.trim() && (
         <div style={{ maxHeight: 180, overflowY: 'auto', marginTop: 4, borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: 4 }}>
           {searching && (
-            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '6px 6px' }}>Searching…</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px' }}>Searching…</div>
           )}
           {!searching && results && results.length === 0 && (
-            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '6px 6px' }}>No matches.</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px' }}>No matches.</div>
           )}
           {!searching && results?.map((t, i) => (
             <UpNextRow key={(t.id || t.title) + ':' + i} track={t} accent={accent}
@@ -730,7 +730,7 @@ function SpotifyConnectionHeader({ onDisconnect }: { onDisconnect: () => void })
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 10px 0' }}>
       <button onClick={onDisconnect} style={{
-        fontSize: 9, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         background: 'transparent', border: 'none', cursor: 'pointer',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>sign out</button>
@@ -768,7 +768,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
       )}
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 11.5, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
       </div>
       {onQueue && hover && (
         <button
@@ -782,7 +782,7 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
           }}
         >+</button>
       )}
-      <span style={{ fontSize: 10, color: hover && onPlay ? accent : 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
+      <span style={{ fontSize: 11, color: hover && onPlay ? accent : 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
         {hover && onPlay ? <Icon name="play" size={11} solid /> : `${mins}:${String(secs).padStart(2, '0')}`}
       </span>
     </div>
@@ -941,7 +941,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
           display: 'flex', justifyContent: 'space-between',
-          fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase',
+          fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase',
           color: 'var(--text-muted)',
           marginBottom: 2, gap: 8,
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -1117,7 +1117,7 @@ export function NotesTile({
       title="Todos"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           {undoneCount < todos.length && (
             <button
               onClick={() => removeTodos((t) => t.done)}
@@ -1145,9 +1145,9 @@ export function NotesTile({
             background: `${accent}1e`, border: `1px solid ${accent}66`, borderRadius: 5,
             flexShrink: 0, marginBottom: 2,
           }}>
-            <span style={{ fontSize: 10, color: accent, fontWeight: 700, flexShrink: 0 }}><Icon name="alarm-clock" size={12} /> Due now</span>
+            <span style={{ fontSize: 11, color: accent, fontWeight: 700, flexShrink: 0 }}><Icon name="alarm-clock" size={12} /> Due now</span>
             <span style={{
-              flex: 1, fontSize: 10.5, color: 'rgba(255,255,255,0.9)',
+              flex: 1, fontSize: 11, color: 'rgba(255,255,255,0.9)',
               overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
             }}>{reminder}</span>
             <button
@@ -1213,7 +1213,7 @@ export function NotesTile({
                     setOverId(null);
                   }}
                   style={{
-                    cursor: 'grab', color: 'var(--text-muted)', fontSize: 10,
+                    cursor: 'grab', color: 'var(--text-muted)', fontSize: 11,
                     flexShrink: 0, touchAction: 'none', userSelect: 'none',
                     width: 10, textAlign: 'center',
                   }}
@@ -1227,7 +1227,7 @@ export function NotesTile({
                   background: todo.done ? accent : 'transparent',
                   borderRadius: 3, cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 9, color: '#000', fontWeight: 700, lineHeight: 1,
+                  fontSize: 11, color: '#000', fontWeight: 700, lineHeight: 1,
                 }}
                 aria-label={todo.done ? 'Mark not done' : 'Mark done'}
               >
@@ -1246,7 +1246,7 @@ export function NotesTile({
                 if (todo.dueAt == null || todo.done) return null;
                 return (
                   <span style={{
-                    fontSize: 8.5, flexShrink: 0, lineHeight: 1,
+                    fontSize: 11, flexShrink: 0, lineHeight: 1,
                     color: urgency === 'overdue' ? '#f87171' : urgency === 'upcoming' ? '#fbbf24' : 'var(--text-muted)',
                     fontWeight: urgency === 'none' ? 400 : 700,
                   }}>{fmtDue(todo.dueAt, now)}</span>
@@ -1254,7 +1254,7 @@ export function NotesTile({
               })()}
               {/* the written-at fineprint — deliberately tiny and faint */}
               <span style={{
-                fontSize: 8, color: 'rgba(255,255,255,0.22)', flexShrink: 0, lineHeight: 1,
+                fontSize: 11, color: 'rgba(255,255,255,0.22)', flexShrink: 0, lineHeight: 1,
               }}>{fmtWhen(todo.createdAt, now)}</span>
               {hoveredId === todo.id && (
                 <>
@@ -1300,7 +1300,7 @@ export function NotesTile({
                     if (isFinite(ms)) setTodos(setDue(todos, dueEditId, ms));
                   }}
                   style={{
-                    flex: 1, fontSize: 10, padding: '2px 4px', borderRadius: 3,
+                    flex: 1, fontSize: 11, padding: '2px 4px', borderRadius: 3,
                     background: 'rgba(255,255,255,0.06)', color: '#fff',
                     border: '1px solid rgba(255,255,255,0.12)', fontFamily: 'inherit',
                     colorScheme: 'dark',
@@ -1311,7 +1311,7 @@ export function NotesTile({
                     onClick={() => { setTodos(setDue(todos, dueEditId, null)); setDueEditId(null); }}
                     style={{
                       background: 'transparent', border: 'none', cursor: 'pointer',
-                      color: 'rgba(255,255,255,0.55)', fontSize: 10, lineHeight: 1,
+                      color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1,
                     }}
                   >clear</button>
                 )}
@@ -1319,7 +1319,7 @@ export function NotesTile({
                   onClick={() => setDueEditId(null)}
                   style={{
                     background: 'transparent', border: 'none', cursor: 'pointer',
-                    color: accent, fontSize: 10, fontWeight: 600, lineHeight: 1,
+                    color: accent, fontSize: 11, fontWeight: 600, lineHeight: 1,
                   }}
                 >done</button>
               </div>
@@ -1385,7 +1385,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
   const Cell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '0 14px', borderRight: '1px solid rgba(255,255,255,0.05)' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{k}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{k}</span>
         <span style={{ fontSize: 18, fontWeight: 700, color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>{v}</span>
       </div>
       {temp && (
@@ -1396,7 +1396,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
       <div style={{ flex: 1, minHeight: 0 }}>
         <Sparkline data={data} color={color} height="100%" />
       </div>
-      <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{sub}</div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{sub}</div>
     </div>
   );
   const top = history.latest.top.slice(0, 4);
@@ -1410,12 +1410,12 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
     const NarrowCell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
-          <span style={{ fontSize: 10, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: mono }}>{k}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: mono }}>{k}</span>
           {temp && <span style={{ fontSize: 13, fontWeight: 700, color: temp.color, fontFamily: mono }}>{temp.text}</span>}
         </div>
         <span style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: mono, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v}</span>
         <div style={{ height: 26 }}><Sparkline data={data} color={color} height="100%" /></div>
-        <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
       </div>
     );
     return (
@@ -1444,7 +1444,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
   }
   return (
     <HFTile title="System · live" density={density}
-            headRight={<span style={{ fontSize: 10, color: 'var(--text-muted)' }}>1Hz</span>}
+            headRight={<span style={{ fontSize: 11, color: 'var(--text-muted)' }}>1Hz</span>}
             style={{ height: '100%' }}>
       <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
         <div style={{ display: 'flex', flex: 1, padding: '8px 0', minHeight: 0 }}>
@@ -1452,14 +1452,14 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
           <Cell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
           <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
           <Cell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          <div style={{ flex: 0.9, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
-            <div style={{ fontSize: 9, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>Top processes</div>
+          <div style={{ flex: 0.9, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Top processes</div>
             {top.length === 0 && (
-              <div style={{ fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'var(--text-muted)' }}>—</div>
+              <div style={{ fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'var(--text-muted)' }}>—</div>
             )}
             {top.map((p, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: i === 1 ? accent : 'rgba(255,255,255,0.7)' }}>
-                <span>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
+              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 6, fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: i === 1 ? accent : 'rgba(255,255,255,0.7)' }}>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
               </div>
             ))}
           </div>
@@ -1470,7 +1470,7 @@ function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Densi
             style={{
               display: 'flex', alignItems: 'center', flexShrink: 0,
               padding: '4px 14px 6px', borderTop: '1px solid rgba(255,255,255,0.05)',
-              fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+              fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               whiteSpace: 'nowrap', overflow: 'hidden',
             }}
           >

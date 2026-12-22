@@ -76,7 +76,7 @@ function TidesTileImpl({ density, accent, editing, location, config, setConfig, 
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{redactLocation(parsed.stationLabel || parsed.stationId || 'no station', streamer)}</span>
     </div>
@@ -141,7 +141,7 @@ function TidesTileImpl({ density, accent, editing, location, config, setConfig, 
                   }}>{formatTideHeight(e.v, parsed.unit)}</span>
                   <span style={{
                     color: 'var(--text-muted)', minWidth: 50, textAlign: 'right',
-                    fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+                    fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                   }}>{formatRelative(dtMin)}</span>
                 </div>
               );
@@ -154,7 +154,7 @@ function TidesTileImpl({ density, accent, editing, location, config, setConfig, 
           <button
             onClick={() => setSetupOpen(true)}
             style={{
-              padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
               background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
               border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
               alignSelf: 'flex-start', flexShrink: 0,
@@ -224,7 +224,7 @@ function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCanc
               }}
             >
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
-              <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
                 {Math.round(s.distance_km)} km
               </span>
             </button>
@@ -248,7 +248,7 @@ function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCanc
           placeholder="or a station ID"
           aria-label="NOAA station ID"
           maxLength={16}
-          style={{ ...inputStyle, flex: 1, minWidth: 0, padding: '4px 8px', fontSize: 10 }}
+          style={{ ...inputStyle, flex: 1, minWidth: 0, padding: '4px 8px', fontSize: 11 }}
         />
         {id.trim() && (
           <button onClick={() => onSave({ stationId: id.trim(), stationLabel: '' })} style={{ ...smallBtnStyle, color: accent }}>use</button>
@@ -259,7 +259,7 @@ function SetupPanel({ accent, streamer, location, config, onSave, onUnit, onCanc
 }
 
 const smallBtnStyle: React.CSSProperties = {
-  padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4, flexShrink: 0,
+  padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4, flexShrink: 0,
   background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
   border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
 };

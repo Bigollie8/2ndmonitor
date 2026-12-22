@@ -51,7 +51,7 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <Icon name={meta.icon} size={14} style={{ color: meta.color }} />
       <span style={{
-        fontSize: 10, color: meta.color,
+        fontSize: 11, color: meta.color,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
       }}>{meta.label}</span>
@@ -90,7 +90,7 @@ function Row({
   return (
     <div style={{
       display: 'flex', alignItems: 'baseline', gap: 6,
-      fontSize: subtle ? 10 : 11, lineHeight: 1.4,
+      fontSize: 11, lineHeight: 1.4,
     }}>
       <span style={{
         width: 14, textAlign: 'center', flexShrink: 0,
@@ -119,7 +119,7 @@ function NextEventLine({ now, location }: { now: Date; location: WeatherLocation
   return (
     <div style={{
       marginTop: 'auto', paddingTop: 4,
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       textAlign: 'center',
     }}>

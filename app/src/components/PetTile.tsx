@@ -91,7 +91,7 @@ export function PetTile({ density, accent, editing, state, setState }: PetTilePr
   };
 
   const headRight = (
-    <span style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: MONO }}>
+    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
       {ageDays === 0 ? 'new' : `${ageDays}d`}
     </span>
   );
@@ -195,7 +195,7 @@ function NameLine({ name, mood, editing, onRename }: {
         />
       )}
       <span style={{
-        fontSize: 10, color: 'var(--text-muted)',
+        fontSize: 11, color: 'var(--text-muted)',
         textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600,
       }}>{MOOD_LABELS[mood]}</span>
     </div>
@@ -207,7 +207,7 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
   return (
     <div style={{ flex: 1, minWidth: 0 }} title={`${label} ${pct}%`}>
       <div style={{
-        display: 'flex', justifyContent: 'space-between', fontSize: 9, marginBottom: 2,
+        display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 2,
         color: 'var(--text-muted)', fontFamily: MONO, letterSpacing: '0.06em',
       }}>
         <span>{label.toUpperCase()}</span><span>{pct}</span>
@@ -230,7 +230,7 @@ function ActionButton({ onClick, accent, primary, children }: {
     <button
       onClick={onClick}
       style={{
-        padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+        padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
         background: primary ? `${accent}22` : 'rgba(255,255,255,0.05)',
         color: primary ? accent : 'rgba(255,255,255,0.75)',
         border: primary ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.08)',

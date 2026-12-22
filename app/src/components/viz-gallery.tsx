@@ -144,7 +144,7 @@ export function VizGallery({
                 }}>{title}</h2>
                 <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{blurb}</span>
                 <span style={{
-                  fontSize: 10, color: 'var(--text-muted)',
+                  fontSize: 11, color: 'var(--text-muted)',
                   fontFamily: '"JetBrains Mono", ui-monospace, monospace',
                 }}>{members.length}</span>
               </div>
@@ -301,7 +301,7 @@ function GalleryCard({
         )}
         <div style={{
           position: 'absolute', top: 12, left: 12,
-          padding: '3px 8px', fontSize: 10, fontWeight: 600,
+          padding: '3px 8px', fontSize: 11, fontWeight: 600,
           background: 'rgba(0,0,0,0.5)', backdropFilter: 'blur(8px)',
           color: '#fff', borderRadius: 4,
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -321,7 +321,7 @@ function GalleryCard({
         {active && (
           <div style={{
             position: 'absolute', bottom: 12, left: 12,
-            padding: '3px 8px', fontSize: 10, fontWeight: 700, letterSpacing: '.05em',
+            padding: '3px 8px', fontSize: 11, fontWeight: 700, letterSpacing: '.05em',
             background: accent, color: '#000', borderRadius: 4,
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}>● ACTIVE</div>
@@ -353,7 +353,7 @@ function GalleryCard({
           <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 3 }}>{style.label}</div>
           <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{style.desc}</div>
         </div>
-        <span style={{ fontSize: 9, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', textTransform: 'uppercase', letterSpacing: '.06em' }}>
           #{style.id}
         </span>
       </div>
@@ -389,12 +389,12 @@ function BundleCard({ style, accent, accent2 }: { style: VizStyleEntry; accent: 
         <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>by {style.author}</div>
       )}
       {style.version && (
-        <div style={{ fontSize: 10, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
           v{style.version}
         </div>
       )}
       <span style={{
-        marginTop: 4, padding: '3px 9px', fontSize: 9, fontWeight: 700,
+        marginTop: 4, padding: '3px 9px', fontSize: 11, fontWeight: 700,
         letterSpacing: '.06em', textTransform: 'uppercase', borderRadius: 999,
         background: `${accent}22`, color: accent, border: `1px solid ${accent}55`,
       }}>Installed</span>
