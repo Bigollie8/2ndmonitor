@@ -3,16 +3,21 @@
 //! API (src/state/browserWebview.ts); it is created here because only Rust can
 //! watch where it navigates and give it a profile of its own.
 
+use parking_lot::Mutex;
 use serde::Serialize;
+use std::time::Duration;
 use tauri::{
     webview::WebviewBuilder, AppHandle, Emitter, EventTarget, LogicalPosition, LogicalSize, Manager,
-    Runtime, Url, WebviewUrl,
+    Runtime, Url, Webview, WebviewUrl,
 };
 
 /// `WEBVIEW_LABEL` in browserWebview.ts.
 const LABEL: &str = "browser-tile";
 /// macOS keeps profiles by id instead of by folder. Changing it signs everyone out.
 const DATA_STORE: [u8; 16] = *b"hub-browser-tile";
+
+/// The address the tile was opened with, to return to after signing out.
+static START: Mutex<Option<Url>> = Mutex::new(None);
 
 /// Which page the tile is on, for the bar above it.
 #[derive(Clone, Serialize)]
@@ -76,7 +81,9 @@ pub async fn browser_tile_open<R: Runtime>(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let builder = builder(&app, parse_start(&url)?)?.on_page_load(|webview, load| {
+    let start = parse_start(&url)?;
+    *START.lock() = Some(start.clone());
+    let builder = builder(&app, start)?.on_page_load(|webview, load| {
         if let Some(page) = page_of(load.url()) {
             let _ = webview.app_handle().emit_to(EventTarget::webview("main"), "browser-tile:page", page);
         }
@@ -108,18 +115,92 @@ pub async fn browser_tile_go<R: Runtime>(app: AppHandle<R>, action: String) -> R
 /// Forget every sign-in and all site data of the browser tile.
 #[tauri::command]
 pub async fn browser_tile_sign_out<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    // Until 0.9.23 the tile shared the app's profile, and those cookies are still
-    // there. The app itself uses none.
-    if let Some(main) = app.get_webview("main") {
-        for cookie in main.cookies().map_err(|e| e.to_string())? {
-            main.delete_cookie(cookie).map_err(|e| e.to_string())?;
+    let tile = match app.get_webview(LABEL) {
+        Some(webview) => clear_open(&app, webview).await,
+        None => clear_closed(app.clone()).await,
+    };
+    // Whatever became of the other one, clear both.
+    let old = clear_old_profile(&app);
+    tile.and(old)
+}
+
+/// Until 0.9.23 the tile shared the app's profile, and those cookies are still
+/// there. The app itself uses none.
+fn clear_old_profile<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let Some(main) = app.get_webview("main") else { return Ok(()) };
+    let mut result = Ok(());
+    for cookie in main.cookies().map_err(|e| e.to_string())? {
+        result = result.and(main.delete_cookie(cookie).map_err(|e| e.to_string()));
+    }
+    result
+}
+
+async fn pause(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await;
+}
+
+/// The page leaves first, or it could write its session back while it is cleared.
+async fn clear_open<R: Runtime>(app: &AppHandle<R>, webview: Webview<R>) -> Result<(), String> {
+    webview.navigate(blank()?).map_err(|e| e.to_string())?;
+    let mut left = false;
+    for _ in 0..30 {
+        pause(100).await;
+        left = webview.url().is_ok_and(|u| u.scheme() == "about");
+        if left {
+            break;
         }
     }
-    if let Some(webview) = app.get_webview(LABEL) {
-        webview.clear_all_browsing_data().map_err(|e| e.to_string())?;
-        return webview.reload().map_err(|e| e.to_string());
+    let cleared = clear_and_wait(&webview).await;
+    // The tile may have been closed or given another address meanwhile.
+    let start = START.lock().clone();
+    if let (Some(webview), Some(start)) = (app.get_webview(LABEL), start) {
+        webview.navigate(start).map_err(|e| e.to_string())?;
     }
-    clear_closed(app).await
+    cleared?;
+    if left { Ok(()) } else { Err("The page did not close".into()) }
+}
+
+fn blank() -> Result<Url, String> {
+    Url::parse("about:blank").map_err(|e| e.to_string())
+}
+
+/// Tauri's own call returns before the data is gone, so ask WebView2 directly.
+#[cfg(windows)]
+async fn clear_and_wait<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    webview
+        .with_webview(move |native| unsafe {
+            use webview2_com::{ClearBrowsingDataCompletedHandler, Microsoft::Web::WebView2::Win32::*};
+            use webview_windows_core::Interface;
+            let done = tx.clone();
+            let handler = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+                let _ = done.send(result.map_err(|e| e.to_string()));
+                Ok(())
+            }));
+            let started = native
+                .controller()
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_13>())
+                .and_then(|core| core.Profile())
+                .and_then(|profile| profile.cast::<ICoreWebView2Profile2>())
+                .and_then(|profile| profile.ClearBrowsingDataAll(&handler));
+            if let Err(e) = started {
+                let _ = tx.send(Err(e.to_string()));
+            }
+        })
+        .map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || rx.recv_timeout(Duration::from_secs(20)))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|_| "Clearing did not finish".to_string())?
+}
+
+/// Here it does not say when it is done, so allow it a moment.
+#[cfg(not(windows))]
+async fn clear_and_wait<R: Runtime>(webview: &Webview<R>) -> Result<(), String> {
+    webview.clear_all_browsing_data().map_err(|e| e.to_string())?;
+    pause(2000).await;
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -130,7 +211,7 @@ async fn clear_closed<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
         for _ in 0..10 {
             match std::fs::remove_dir_all(&dir) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    std::thread::sleep(Duration::from_millis(500));
                 }
                 _ => return Ok(()),
             }
@@ -144,15 +225,12 @@ async fn clear_closed<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
 /// Elsewhere only a webview can reach its data, so open one out of sight.
 #[cfg(not(windows))]
 async fn clear_closed<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
-    let blank = Url::parse("about:blank").map_err(|e| e.to_string())?;
     let webview = app
         .get_window("main")
         .ok_or("main window not found")?
-        .add_child(builder(&app, blank)?, LogicalPosition::new(-10.0, -10.0), LogicalSize::new(1.0, 1.0))
+        .add_child(builder(&app, blank()?)?, LogicalPosition::new(-10.0, -10.0), LogicalSize::new(1.0, 1.0))
         .map_err(|e| e.to_string())?;
-    let cleared = webview.clear_all_browsing_data().map_err(|e| e.to_string());
-    // It clears in the background and does not say when it is done.
-    let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(2))).await;
+    let cleared = clear_and_wait(&webview).await;
     let _ = webview.close();
     cleared
 }
