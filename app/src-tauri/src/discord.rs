@@ -26,7 +26,6 @@ use std::{
     fs,
     io::Cursor,
     path::PathBuf,
-    process::Command,
     sync::Arc,
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -133,18 +132,6 @@ fn pkce_challenge(verifier: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(verifier.as_bytes());
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize())
-}
-
-fn open_browser(url: &str) -> Result<(), String> {
-    // Avoid `cmd /C start ...` — cmd interprets `&` as a command separator,
-    // which silently strips everything after the first `&` in our query
-    // string (so client_id, redirect_uri, etc. all get lost). rundll32 isn't
-    // a shell, so the URL is passed through to the default browser intact.
-    Command::new("rundll32.exe")
-        .args(["url.dll,FileProtocolHandler", url])
-        .spawn()
-        .map_err(|e| format!("open browser: {e}"))?;
-    Ok(())
 }
 
 /// Sentinel error for a user-initiated cancel — the caller resets state
@@ -412,7 +399,7 @@ pub async fn discord_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
                 ru = "http%3A%2F%2Flocalhost%3A14201%2Fcallback",
                 ch = challenge,
             );
-            open_browser(&auth_url)?;
+            crate::external_url::open(&auth_url)?;
             let code = wait_for_callback()?;
             let tokens = exchange_code(&client_id, &code, &verifier)?;
             eprintln!("discord: token granted with scopes = [{}]", tokens.scope);

@@ -575,7 +575,7 @@ pub async fn spotify_connect<R: Runtime>(app: AppHandle<R>, client_id: String) -
             }
         };
 
-        let _ = open_browser(&auth_url);
+        let _ = crate::external_url::open(&auth_url);
 
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         loop {
@@ -1063,26 +1063,6 @@ fn percent_decode(s: &str) -> String {
         out.push(bytes[i]); i += 1;
     }
     String::from_utf8(out).unwrap_or_default()
-}
-
-fn open_browser(url: &str) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        // Avoid `cmd /C start ...` — cmd interprets `&` as a command separator,
-        // which silently strips everything after the first `&` in our query
-        // string (client_id, redirect_uri, etc. all get lost). rundll32 isn't
-        // a shell, so the URL is passed through to the default browser intact.
-        std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn()
-            .map_err(|e| format!("open browser: {e}"))?;
-        return Ok(());
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = url;
-        Err("non-windows browser open not implemented".into())
-    }
 }
 
 // ── Musically-synced visuals: the beat/bar/section grid (0.9.10) ─────────────

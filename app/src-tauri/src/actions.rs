@@ -1,8 +1,6 @@
 //! Stream Deck v2 action backends. All commands here are one-shot side-effects
 //! invoked by Stream Deck buttons — no spawn(), no global state.
 
-use std::process::Command;
-
 #[cfg(windows)]
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
@@ -17,66 +15,13 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_TAB, VK_UP, VK_CONTROL,
 };
 
-/// Open a URL in the user's default browser. http(s)/mailto only — no arbitrary
-/// shell strings (avoids accidental command injection through the picker text
-/// field).
+/// Open a URL in the user's default browser. http(s)/mailto only; see
+/// external_url.rs for the validation and why no shell is involved.
 #[tauri::command]
-pub fn app_open_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if trimmed.is_empty() {
-        return Err("empty URL".into());
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    if !(lower.starts_with("http://")
-        || lower.starts_with("https://")
-        || lower.starts_with("mailto:"))
-    {
-        return Err("URL must start with http://, https://, or mailto:".into());
-    }
-    // On Windows this string reaches `cmd /C start "" <url>`. Rust's own
-    // argument quoting (CommandLineToArgvW rules) is not what cmd.exe parses
-    // — cmd splits on its own metacharacters, so a `"` in the URL closes the
-    // quoted region early and anything after it (e.g. `& powershell ...`) is
-    // interpreted as a new command. This is the caller a marketplace tile's
-    // `openUrl` reaches (DeclarativeTile.tsx), and that value comes from a
-    // remote HTTP response — untrusted input, not something the manifest
-    // author controls. Reject rather than strip: a value that needed
-    // cleaning is a sign the caller should have refused it, not something to
-    // silently repair. Control characters (`is_control`) already cover CR/LF;
-    // check for them explicitly by name too so the intent reads clearly.
-    if trimmed.contains('"') || trimmed.chars().any(|c| c.is_control() || c == '\n' || c == '\r') {
-        return Err("URL must not contain quotes, newlines, or control characters".into());
-    }
-    #[cfg(windows)]
-    {
-        Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
-            .spawn()
-            .map_err(|e| format!("failed to launch browser: {e}"))?;
-        return Ok(());
-    }
-    // macOS has no `xdg-open` — `open` is the system launcher, and it takes the
-    // URL as a single argument with no shell in between (unlike the Windows
-    // `cmd /C start` path above), so no extra quoting concerns apply. The
-    // spawn error is propagated rather than discarded: a silently-ignored
-    // NotFound here is exactly how "every link affordance does nothing, with no
-    // error anywhere" happens.
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("failed to launch browser: {e}"))?;
-        return Ok(());
-    }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        Command::new("xdg-open")
-            .arg(trimmed)
-            .spawn()
-            .map_err(|e| format!("failed to launch browser: {e}"))?;
-        Ok(())
-    }
+pub async fn app_open_url(url: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || crate::external_url::open(&url))
+        .await
+        .map_err(|e| format!("open link task failed: {e}"))?
 }
 
 /// Copy plain text to the system clipboard.
@@ -195,54 +140,4 @@ fn parse_key(s: &str) -> Result<VIRTUAL_KEY, String> {
         _ => return Err(format!("unsupported key: {upper}")),
     };
     Ok(vk)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // These only exercise app_open_url's early-return validation paths (an
-    // Err never reaches Command::new), so no browser actually launches.
-
-    #[test]
-    fn app_open_url_rejects_embedded_double_quote() {
-        // The C3 attack shape: a quote closes cmd.exe's quoted region early,
-        // letting the rest of the string run as a new command.
-        let err = app_open_url(r#"http://x/a" & powershell -enc AAAA & ""#.into()).unwrap_err();
-        assert!(err.contains("quotes"), "{err}");
-    }
-
-    #[test]
-    fn app_open_url_rejects_control_characters() {
-        let err = app_open_url("http://x/a\u{0007}b".into()).unwrap_err();
-        assert!(err.contains("control"), "{err}");
-    }
-
-    #[test]
-    fn app_open_url_rejects_embedded_newline_and_carriage_return() {
-        assert!(app_open_url("http://x/a\nb".into()).is_err());
-        assert!(app_open_url("http://x/a\rb".into()).is_err());
-    }
-
-    #[test]
-    fn app_open_url_rejects_empty_and_disallowed_schemes() {
-        assert!(app_open_url("".into()).is_err());
-        assert!(app_open_url("   ".into()).is_err());
-        assert!(app_open_url("javascript:alert(1)".into()).is_err());
-        assert!(app_open_url("ftp://x".into()).is_err());
-    }
-
-    #[test]
-    fn app_open_url_accepts_a_clean_https_url() {
-        // Validation-only assertion: we don't call app_open_url here because
-        // a passing input reaches Command::spawn (would actually open a
-        // browser in CI). The scheme/quote/control-char checks above cover
-        // the rejection paths; this documents what a legitimate URL looks
-        // like without invoking the side effect.
-        let candidate = "https://example.com/a/b?c=1";
-        let lower = candidate.to_ascii_lowercase();
-        assert!(lower.starts_with("https://"));
-        assert!(!candidate.contains('"'));
-        assert!(!candidate.chars().any(|c| c.is_control()));
-    }
 }

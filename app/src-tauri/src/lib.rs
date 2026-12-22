@@ -22,6 +22,7 @@ mod claude;
 mod discord;
 mod discord_rpc;
 mod docker_tile;
+mod external_url;
 mod foreground;
 mod glass;
 mod lyrics;
