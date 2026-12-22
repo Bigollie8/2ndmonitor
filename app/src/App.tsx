@@ -67,8 +67,9 @@ import { useSysmon, useNowPlaying, useSpectrumRef, isTauri } from './state/tauri
 import { applySurfaces, computeSurfaces, glassTintAlpha, DEFAULT_GLASS_STRENGTH } from './state/theme';
 import { applySurfaceTheme, resolveSurfaceTheme } from './state/appTheme';
 import { setWindowHidden } from './state/framePace';
-import { VizHero, setVizDprCap, setVizMaxFps, getVizMaxFps } from './components/viz';
+import { VizHero, setVizDprCap, setVizHoldWhenQuiet, setVizMaxFps, getVizMaxFps } from './components/viz';
 import * as perfDebug from './perf/debug';
+import { takeVizFps } from './state/vizFrames';
 import { PerfDebugHUD } from './perf/PerfDebugHUD';
 import { IS_MAC } from './state/platform';
 import { setBrowserPlayerZoom } from './state/browserWebview';
@@ -746,6 +747,7 @@ export default function App() {
     if (t.perfDebug) perfDebug.enable();
     else perfDebug.disable();
   }, [t.perfDebug]);
+  useDisplayRateSampler(t.perfDebug);
 
   // Mirror the close-to-tray tweak into the Rust runtime flag that the
   // window's CloseRequested handler reads. Browser dev has no Tauri backend.
@@ -1160,6 +1162,7 @@ export default function App() {
 
   useEffect(() => {
     let audioHz = 30;
+    setVizHoldWhenQuiet(t.perfMode !== 'uncapped');
     switch (t.perfMode) {
       case 'uncapped':
         setVizDprCap(window.devicePixelRatio || 1);
@@ -1612,9 +1615,11 @@ export default function App() {
             // editMode (0.9.12): drag/resize gestures only exist in edit
             // mode, and a live (potentially 4K WebGL) draw loop competing
             // with pointer handling was the reported jank — freeze the viz
-            // for the whole editing session. useAnimateGate keeps scheduling
-            // rAF while paused, so leaving edit mode resumes instantly.
-            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen || (t.perfMode !== 'uncapped' && livePlayback?.playing !== true)}
+            // for the whole editing session.
+            // Silence is not a reason to pause here: the visualizer follows
+            // the audio itself (VizProps.followSound), so sound from an app
+            // without a media session still moves it.
+            paused={editMode || (t.videoEnabled && t.videoBookmarks.length > 0) || anyOverlayOpen}
             onConfigure={() => setShowGallery(true)}
             audioDebug={t.audioDebug}
             catalogRemoved={t.catalogRemoved}
@@ -1997,6 +2002,7 @@ export default function App() {
           tileCount={visibleTileCount}
           audioSource={t.vizAudioSource}
           streamer={t.streamerMode}
+          spectrumRef={spectrumRef}
         />}
         {tweaksStorage.error && <div role="alert" style={{ position: 'fixed', bottom: 40, left: 20, right: 20, zIndex: 3000, padding: 12, background: '#451a1a', borderRadius: 8 }}>
         {tweaksStorage.error} <button onClick={tweaksStorage.retry}>Retry</button>
@@ -2704,21 +2710,18 @@ function ShortcutsOverlay({ accent, onClose }: { accent: string; onClose: () => 
   );
 }
 
-/** Measures actual rAF frame interval as a rolling average and returns FPS.
- *  Updates state once per second so we don't trash React with 60Hz re-renders.
- *  Also pushes the rolling rate into perf-debug for spike snapshots. */
-function useFrameRate(): number {
-  const [fps, setFps] = useState(60);
+/** Feeds the page's frame rate into perf-debug for spike snapshots. Only while
+ *  the HUD is on: this loop keeps the renderer busy on every vsync. */
+function useDisplayRateSampler(enabled: boolean): void {
   useEffect(() => {
+    if (!enabled) return;
     let raf = 0;
     let frames = 0;
     let last = performance.now();
     const tick = (now: number) => {
       frames++;
       if (now - last >= 1000) {
-        const rate = Math.round((frames * 1000) / (now - last));
-        setFps(rate);
-        perfDebug.recordFps(rate);
+        perfDebug.recordFps(Math.round((frames * 1000) / (now - last)));
         frames = 0;
         last = now;
       }
@@ -2726,12 +2729,26 @@ function useFrameRate(): number {
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
+  }, [enabled]);
+}
+
+/** Pictures the visualizer drew in the last second; 0 while it holds still. */
+function useVizFps(): number {
+  const [fps, setFps] = useState(0);
+  useEffect(() => {
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      setFps(takeVizFps(now - last));
+      last = now;
+    }, 1000);
+    return () => window.clearInterval(id);
   }, []);
   return fps;
 }
 
 function BottomStatus({
-  accent, onSwitcher, profileName, tileCount, audioSource, streamer,
+  accent, onSwitcher, profileName, tileCount, audioSource, streamer, spectrumRef,
 }: {
   accent: string;
   onSwitcher: () => void;
@@ -2740,12 +2757,13 @@ function BottomStatus({
   audioSource: AudioSource;
   /** Streamer-mode indicator chip (0.7.1 §2). */
   streamer: boolean;
+  spectrumRef: { current: { live: boolean } };
 }) {
-  // The 1Hz sysmon subscription and rAF frame counter live HERE, not in App:
+  // The 1Hz sysmon subscription and draw counter live HERE, not in App:
   // this bar is the only chrome that displays them, and keeping them out of
   // the root means the ~36 tile subtrees no longer reconcile every second.
   const sysmon = useSysmon();
-  const fps = useFrameRate();
+  const fps = useVizFps();
   // `audioSource` (the tweak) is the requested source and updates the moment
   // the user picks one — no round trip needed. `status.live_exes` is the
   // only thing that has to come from Rust: which of the requested app(s), if
@@ -2781,13 +2799,14 @@ function BottomStatus({
   const cpuText = app ? `${app.cpu.toFixed(1)}%` : '—';
   const ramText = app ? (app.ram_mb >= 1024 ? `${(app.ram_mb / 1024).toFixed(2)} GB` : `${Math.round(app.ram_mb)} MB`) : '—';
   const gpuText = app && app.gpu != null ? `${app.gpu.toFixed(0)}%` : '—';
-  // Effective viz draw rate = min(rAF rate, configured cap). When uncapped, just rAF.
+  // What the visualizer really drew. Nothing at all is the normal resting state
+  // (silence, a panel open, no visualizer tile), not a failure to keep up.
   const cap = getVizMaxFps();
-  const effectiveFps = cap > 0 ? Math.min(fps, cap) : fps;
-  const fpsText = cap > 0 ? `${effectiveFps} fps · cap ${cap}` : `${fps} fps`;
+  const fpsText = fps === 0 ? 'viz idle' : cap > 0 ? `${fps} fps · cap ${cap}` : `${fps} fps`;
   // Color based on whether the cap is being met or we're falling behind.
   const target = cap > 0 ? cap : 60;
-  const fpsColor = effectiveFps >= target * 0.92 ? '#22c55e' : effectiveFps >= target * 0.5 ? '#facc15' : '#fb7185';
+  // In silence a low rate is intended, so it is not coloured as falling behind.
+  const fpsColor = fps === 0 || !spectrumRef.current.live ? 'inherit' : fps >= target * 0.92 ? '#22c55e' : fps >= target * 0.5 ? '#facc15' : '#fb7185';
   return (
     <div style={{
       position: 'absolute', bottom: 0, left: 0, right: 0, height: 32,
@@ -2806,7 +2825,7 @@ function BottomStatus({
       <span title="App CPU usage">CPU {cpuText}</span>
       <span title="App resident memory">RAM {ramText}</span>
       <span title="App GPU usage (via NVML, NVIDIA only)">GPU {gpuText}</span>
-      <span title="Render frame rate" style={{ color: fpsColor }}>{fpsText}</span>
+      <span title="Visualizer frame rate" style={{ color: fpsColor }}>{fpsText}</span>
       <span title="What the visualizer is listening to">Audio: {audioSourceText}</span>
       <div style={{ flex: 1 }} />
       <button onClick={onSwitcher} style={{ background: 'transparent', border: 'none', color: 'rgba(255,255,255,0.45)', fontFamily: 'inherit', fontSize: 'inherit', cursor: 'pointer', padding: 0 }}>{profileName}</button>

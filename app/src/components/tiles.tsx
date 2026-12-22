@@ -1,5 +1,6 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
+import { startFrameLoop } from '../state/frameLoop';
 import { getVizMaxFps } from './viz';
 import React, { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
@@ -869,17 +870,16 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
   const COUNT = 36;
   const refs = useRef<(HTMLDivElement | null)[]>([]);
   useEffect(() => {
-    let raf = 0;
     // Once we've painted the idle floor there's nothing to animate until real
     // audio arrives — skip the 36 DOM writes per frame instead of rewriting
     // the same scaleY(0.08) at 60fps.
     let settled = false;
     const shouldPaint = createMeterGate();
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
-      if (isAppHidden()) return;
+    // Returns false to stop the loop; returning audio wakes it.
+    const tick = (): boolean => {
+      if (isAppHidden()) return false;
       const sample = spectrumRef.current;
-      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return;
+      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return sample.live || !settled;
       const bands = spectrumRef.current.bands;
       const live = spectrumRef.current.live;
       const level = spectrumRef.current.level;
@@ -891,7 +891,7 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
           }
           settled = true;
         }
-        return;
+        return live;
       }
       settled = false;
       for (let i = 0; i < COUNT; i++) {
@@ -905,9 +905,9 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
         const el = refs.current[i];
         if (el) el.style.transform = `scaleY(${h})`;
       }
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return startFrameLoop(tick).stop;
   }, [spectrumRef]);
   return (
     <div style={{

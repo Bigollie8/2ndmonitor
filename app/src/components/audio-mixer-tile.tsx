@@ -1,5 +1,6 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
+import { startFrameLoop } from '../state/frameLoop';
 import { getVizMaxFps } from './viz';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { HFTile } from './tiles';
@@ -288,33 +289,32 @@ function MasterRow({
   // no spectrumRef (mock mode) or no live audio.
   useEffect(() => {
     if (!spectrumRef) return;
-    let raf = 0;
     // Once the idle glow is painted there's nothing to animate until audio
     // arrives — skip the style write instead of rewriting it at 60fps.
     let settled = false;
     const shouldPaint = createMeterGate();
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
-      if (isAppHidden()) return;
+    // Returns false to stop the loop; returning audio wakes it.
+    const tick = (): boolean => {
+      if (isAppHidden()) return false;
       const sample = spectrumRef.current;
-      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return;
+      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return sample.live || !settled;
       const el = trackRef.current;
-      if (!el) return;
+      if (!el) return true;
       const live = spectrumRef.current.live;
       if (!live) {
         if (!settled) {
           el.style.boxShadow = `0 0 10px ${accent}14`;
           settled = true;
         }
-        return;
+        return false;
       }
       settled = false;
       const lvl = spectrumRef.current.level;
       const intensity = Math.min(1, lvl * 1.2);
       el.style.boxShadow = `0 0 ${10 + intensity * 16}px ${accent}${Math.round(20 + intensity * 60).toString(16).padStart(2, '0')}`;
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return startFrameLoop(tick).stop;
   }, [spectrumRef, accent]);
 
   return (

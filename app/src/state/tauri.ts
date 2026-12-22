@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
 import { deriveNextPlayback, tickSignature } from './playbackDerive';
+import { wakeFrameLoops } from './frameLoop';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
@@ -237,7 +238,10 @@ export function useSpectrumRef(): MutableRefObject<SpectrumState> {
           const n = Math.min(arr.length, src.length);
           for (let i = 0; i < n; i++) arr[i] = src[i]!;
           ref.current.level = e.payload.level;
-          ref.current.live = true;
+          if (!ref.current.live) {
+            ref.current.live = true;
+            wakeFrameLoops(); // the visualizer and meters stop in silence
+          }
           ref.current.frameId = (ref.current.frameId ?? 0) + 1;
           lastFrameAt = performance.now();
         })

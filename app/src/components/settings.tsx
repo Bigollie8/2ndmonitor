@@ -762,10 +762,10 @@ export function SettingsWindow({
 }
 
 const PERF_MODE_HINTS: Record<PerfMode, string> = {
-  uncapped: 'Native DPR · uncapped fps · 60 Hz audio · always animating',
-  high:     'DPR cap 1.5× · 120 fps · 60 Hz audio · pauses when nothing plays',
-  balanced: 'DPR cap 1× · 60 fps · 30 Hz audio · pauses when nothing plays',
-  battery:  'DPR cap 1× · 30 fps · 15 Hz audio · pauses when nothing plays',
+  uncapped: 'Native DPR · uncapped fps · 60 Hz audio · keeps animating in silence',
+  high:     'DPR cap 1.5× · 120 fps · 60 Hz audio · holds still in silence',
+  balanced: 'DPR cap 1× · 60 fps · 30 Hz audio · holds still in silence',
+  battery:  'DPR cap 1× · 30 fps · 15 Hz audio · holds still in silence',
   custom:   'Tune each knob yourself — the presets above set these same three',
 };
 

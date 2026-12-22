@@ -3,6 +3,7 @@ import { useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
 import { useWaveformRef } from '../state/waveform';
 import { useVizSync } from '../state/vizSync';
 import { paceFrame, type PaceState } from '../state/framePace';
+import { startFrameLoop } from '../state/frameLoop';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
@@ -80,7 +81,7 @@ export type ScriptError = { message: string; line: number | null } | null;
  *  surface's concern. */
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
-  paused, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
+  paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
   localSource, onData, dataSenderRef,
 }: VizProps & {
   bundleId: string | null;
@@ -123,7 +124,16 @@ export function SandboxVizSurface({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // Label the perf-debug draw-rate bucket with the concrete bundle (or the
+  // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
+  // installed bundle styles otherwise collapse into a single indistinguishable
+  // bucket in the perf HUD.
+  // The gate rides the spectrum ref: full rate while real audio flows; in
+  // silence it holds or stages down (state/animatePace.ts, state/idlePace.ts).
+  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef, followSound);
   const sizeRef = useRef({ width: 0, height: 0 });
+  /** Restarts the frame pump after it parked (paused, silent, not ready). */
+  const wakePumpRef = useRef<() => void>(() => {});
   // Layout size changes far less often than audio frames. Keep geometry
   // reads out of the frame pump, including while resizing or changing zoom.
   useEffect(() => {
@@ -131,13 +141,20 @@ export function SandboxVizSurface({
     if (!host) return;
     const measure = () => {
       const rect = host.getBoundingClientRect();
-      sizeRef.current = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      const width = Math.round(rect.width);
+      const height = Math.round(rect.height);
+      if (width === sizeRef.current.width && height === sizeRef.current.height) return;
+      sizeRef.current = { width, height };
+      // A held or paused picture would just be stretched to the new shape.
+      gate.redraw();
+      wakePumpRef.current();
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(host);
     window.addEventListener('resize', measure);
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, []);
   const [wantsStereo, setWantsStereo] = useState(false);
   const waveRef = useWaveformRef({ stereo: wantsStereo });
@@ -145,19 +162,12 @@ export function SandboxVizSurface({
   // manifest declares "sync": true is mounted and unpaused; reposted to the
   // frame on track change and after every (re-)init.
   const [wantsSync, setWantsSync] = useState(false);
-  const { grid: syncGrid, version: syncVersion } = useVizSync(wantsSync && !paused);
+  const { grid: syncGrid, version: syncVersion } = useVizSync(
+    wantsSync && !paused && (playback === undefined || playback?.playing === true));
   const syncGridRef = useRef(syncGrid);
   syncGridRef.current = syncGrid;
   const wantsSyncRef = useRef(wantsSync);
   wantsSyncRef.current = wantsSync;
-  // Label the perf-debug draw-rate bucket with the concrete bundle (or the
-  // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
-  // installed bundle styles otherwise collapse into a single indistinguishable
-  // bucket in the perf HUD.
-  // The idle stage (state/idlePace.ts) rides the spectrum ref: full rate
-  // while real audio flows, staged down during sustained silence.
-  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef);
-
   const [scriptError, setScriptErrorState] = useState<ScriptError>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
@@ -323,6 +333,10 @@ export function SandboxVizSurface({
     if (wantsSyncRef.current && syncGridRef.current) {
       win.postMessage({ type: 'sync', grid: syncGridRef.current }, '*');
     }
+    // A new frame document is black until its first draw, and with no sound (or
+    // behind a panel) no other draw is coming.
+    gate.intro();
+    wakePumpRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bundleId]);
 
@@ -342,9 +356,14 @@ export function SandboxVizSurface({
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current) return false;
       win.postMessage({ type: 'data', payload }, '*');
+      // First-party payloads change the picture (a MilkDrop preset): show it
+      // even when nothing is playing.
+      gate.intro();
+      wakePumpRef.current();
       return true;
     };
     return () => { dataSenderRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, [dataSenderRef]);
 
   // Sandbox → host messages.
@@ -446,18 +465,18 @@ export function SandboxVizSurface({
   // Frame pump.
   useEffect(() => {
     const reader = makeSpectrumReader(64, spectrumRef, sensitivity, smoothing, autoGain);
-    let raf = 0;
     let last = performance.now();
     const paceState: PaceState = { nextDue: 0 };
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
+    // Returns false to park the loop. Woken by sendInit, a pause change, a
+    // resize, returning audio, a cap change or the window coming back.
+    const tick = (): boolean => {
       const win = iframeRef.current?.contentWindow;
-      if (!win || !readyRef.current || !hostRef.current) return;
-      if (!gate.shouldDraw()) return;
+      if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
+      if (!gate.shouldDraw()) return !gate.parked();
       const now = performance.now();
       // Per-instance reduced budget (e.g. card previews), on top of — not
       // instead of — the global cap `gate.shouldDraw()` already applied.
-      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return;
+      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return true;
       const dtMs = now - last;
       last = now;
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
@@ -478,13 +497,17 @@ export function SandboxVizSurface({
         playback: toVizPlayback(playbackRef.current, now),
       });
       win.postMessage(msg, '*');
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const loop = startFrameLoop(tick);
+    wakePumpRef.current = loop.wake;
+    return () => { loop.stop(); wakePumpRef.current = () => {}; };
     // bundleId is a dep so `gate` (whose perf-debug label is derived from it)
     // is re-captured by this closure on every bundle switch, not just at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
+
+  useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>

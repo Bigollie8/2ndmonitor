@@ -5,7 +5,9 @@ import { type SpectrumState, type Playback, mediaControls } from '../state/tauri
 import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
-import { animateFrame, createAnimatePace } from '../state/animatePace';
+import { animateFrame, createAnimatePace, oweFrames, startIntro } from '../state/animatePace';
+import { wakeFrameLoops } from '../state/frameLoop';
+import { countVizFrame } from '../state/vizFrames';
 import { BrowserPlayer, type Bookmark } from './browser-player';
 import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
@@ -31,9 +33,15 @@ export function getVizDpr(): number {
 /** Frames-per-second cap. 0 means no cap (native rAF). Otherwise, viz tick
  *  bodies skip drawing when `now - lastDraw < 1000/maxFps`. */
 let vizMaxFps = 0;
-export function setVizMaxFps(fps: number) { vizMaxFps = fps; }
+export function setVizMaxFps(fps: number) { vizMaxFps = fps; wakeFrameLoops(); }
 /** 0 = uncapped (rAF native rate). Otherwise the configured cap in fps. */
 export function getVizMaxFps(): number { return vizMaxFps; }
+
+/** Whether a silent visualizer holds its last picture (every mode except
+ *  Uncapped) or keeps its slow idle animation going. */
+let vizHoldWhenQuiet = false;
+export function setVizHoldWhenQuiet(hold: boolean) { vizHoldWhenQuiet = hold; wakeFrameLoops(); }
+export function getVizHoldWhenQuiet(): boolean { return vizHoldWhenQuiet; }
 
 /** Reads N values from spectrumRef.current.bands by resampling, applies
  *  sensitivity, and per-bin smooths. Falls back to a procedural fake
@@ -191,9 +199,12 @@ export interface VizProps {
   smoothing?: number;
   /** Adaptive gain — boost quiet live sources toward a target (0.8.6). */
   autoGain?: boolean;
-  /** When true, viz freezes — skips reader.read() and drawing each frame.
-   *  rAF is still scheduled so resume is instant on unpause. */
+  /** When true, viz freezes — skips reader.read() and drawing each frame. */
   paused?: boolean;
+  /** Follow the performance mode's rule for silence: hold the last picture
+   *  until there is sound again. Set for the dashboard's own visualizer;
+   *  previews leave it out and keep animating. */
+  followSound?: boolean;
   /** Currently playing track. Visualizers that surface album art (e.g. vinyl)
    *  read `track.cover` — a CSS background string that's either a gradient
    *  fallback or `center / cover no-repeat url("...")` when GSMTC has art. */
@@ -216,7 +227,9 @@ export interface VizProps {
 /** Combined visibility + frame-rate gate. Each viz calls `shouldDraw()` once
  *  per rAF; returns true only when (a) not paused, (b) document not hidden,
  *  and (c) enough time has elapsed since the last successful draw to honour
- *  the global FPS cap. The rAF callback should still re-schedule unconditionally.
+ *  the global FPS cap. `parked()` then tells the caller whether the last refusal
+ *  can only be lifted from outside, so its loop may stop until it is woken (see
+ *  state/frameLoop.ts).
  *
  *  `name` (optional): when provided + perfDebug is on, every successful draw is
  *  recorded for per-viz draw-rate attribution and long-task heuristic tagging. */
@@ -227,23 +240,37 @@ export function useAnimateGate(
    *  see state/idlePace.ts for the policy and the measurements behind it.
    *  Surfaces without real-audio semantics (previews) simply omit it. */
   liveRef?: { current: { live: boolean } },
-): { shouldDraw(): boolean } {
+  /** See VizProps.followSound. */
+  followSound?: boolean,
+): {
+  shouldDraw(): boolean;
+  parked(): boolean;
+  /** The picture is missing or the wrong size: draw it even if paused. */
+  redraw(): void;
+  /** New content: draw it and let it play briefly before any hold. */
+  intro(): void;
+} {
   // Frame pumps retain their original closure; read changing inputs via refs.
-  const inputs = useRef({ paused, liveRef });
-  inputs.current = { paused, liveRef };
+  const inputs = useRef({ paused, liveRef, followSound });
+  inputs.current = { paused, liveRef, followSound };
   const pace = useRef(createAnimatePace(performance.now()));
   return {
     shouldDraw(): boolean {
       const current = inputs.current;
       if (!animateFrame(performance.now(), pace.current,
-        !!current.paused || isAppHidden(), current.liveRef?.current.live, vizMaxFps)) return false;
+        !!current.paused, current.liveRef?.current.live, vizMaxFps,
+        !!current.followSound && vizHoldWhenQuiet, isAppHidden())) return false;
       if (name) recordDraw(name);
+      if (current.followSound) countVizFrame(pace);
       return true;
     },
+    parked: () => pace.current.parked,
+    redraw: () => oweFrames(pace.current, 2),
+    intro: () => startIntro(pace.current),
   };
 }
 
-export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, track, playback, preview, catalogRemoved, onOpenLibrary }: { mode: VizMode; catalogRemoved: string[] } & VizProps) {
+export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, track, playback, preview, catalogRemoved, onOpenLibrary }: { mode: VizMode; catalogRemoved: string[] } & VizProps) {
   // `catalogRemoved` is a prop, not read from the tweaks store here — useTweaks
   // is instantiated exactly once (App.tsx) and threaded down as props.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -261,7 +288,7 @@ export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity
   // and silently dropped here before, so MilkDrop's gallery card allocated a
   // real context; with only two built-in cards left that is now MilkDrop's
   // card and Scripted's, and the placeholder is the whole point of the flag.
-  const props = { accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, track, playback, preview, onOpenLibrary };
+  const props = { accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, track, playback, preview, onOpenLibrary };
   // `target` (resolved above) is the whole decision. `resolveVizSurface`
   // (state/contentRegistry.ts) owns it and is node-tested; it never returns a
   // hardcoded id, only something present in `vizStyles` — or 'pending'/'empty'.
@@ -676,7 +703,7 @@ export function VizHero({
             suppress={overlaysOpen}
           />
         ) : (
-          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
+          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
         )}
       </div>
       {!showVideo && (
