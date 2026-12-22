@@ -147,3 +147,21 @@ async fn ratings_are_limited_per_account() {
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
 }
+
+#[tokio::test]
+async fn a_reset_password_works_straight_away_even_after_many_wrong_guesses() {
+    let state = test_state();
+    let app = router(state.clone());
+    account(&app, &state, "victim", "203.0.113.1").await;
+    for _ in 0..10 {
+        from(&app, "203.0.113.5", None, None, "/auth/login", guess()).await;
+    }
+    state.limiter.lock().retain(|(_, route), _| route != "login");
+    let (_, _, b) = from(&app, "203.0.113.5", None, None, "/auth/request-reset", json!({ "email": "victim@x.y" })).await;
+    let (st, ..) = from(&app, "203.0.113.5", None, None, "/auth/reset",
+        json!({ "token": b["reset_token"], "password": "new-password-9" })).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, ..) = from(&app, "203.0.113.5", None, None, "/auth/login",
+        json!({ "email": "victim@x.y", "password": "new-password-9" })).await;
+    assert_eq!(st, StatusCode::OK);
+}

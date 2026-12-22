@@ -121,6 +121,8 @@ fn deliver(state: &AppState, kind: &str, email: &str, token: &str) -> Result<Opt
 fn email_ok(email: &str) -> bool {
     email.len() <= 254
         && email.contains('@')
+        // What an erased account's address is replaced with; see account.rs.
+        && !email.starts_with("deleted:")
         && !email
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '\\'))
@@ -149,6 +151,7 @@ fn mail_request(
     state: &AppState,
     headers: &HeaderMap,
     route: &str,
+    kind: &str,
     raw_email: &str,
 ) -> Result<Option<String>, StatusCode> {
     if !rate_ok(state, &client_ip(headers), route) {
@@ -172,8 +175,9 @@ fn mail_request(
         return Ok(None);
     }
     // Whoever is asking, and from however many places, one inbox only gets so
-    // many of these. Applies to addresses with no account too.
-    if !rate_ok(state, &format!("mail:{email}"), "mail") {
+    // many of these. Applies to addresses with no account too. Counted per
+    // kind, so using up one does not also block the other.
+    if !rate_ok(state, &format!("mail:{email}"), &format!("mail-{kind}")) {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     Ok(Some(email))
@@ -239,12 +243,18 @@ pub async fn register(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .to_string();
 
+    let token = rand_token();
+    let failed = |_| StatusCode::INTERNAL_SERVER_ERROR;
     let user_id: i64 = {
         let db = state.db.lock();
+        // One transaction for the account and its link. An account without a
+        // live link counts as lapsed just below, so nobody may see it in
+        // between.
+        let tx = db.unchecked_transaction().map_err(failed)?;
         // An address nobody ever confirmed, whose link has run out, is not
         // taken. Otherwise signing up with somebody else's address, or losing
         // one email, would lock it for good.
-        let lapsed: Option<i64> = db
+        let lapsed: Option<i64> = tx
             .query_row(
                 "SELECT id FROM users u WHERE email = ?1 AND verified = 0 AND NOT EXISTS
                    (SELECT 1 FROM tokens t WHERE t.user_id = u.id AND t.kind = 'verify' AND t.expires_at > ?2)",
@@ -253,18 +263,25 @@ pub async fn register(
             )
             .ok();
         if let Some(id) = lapsed {
-            db.execute("DELETE FROM tokens WHERE user_id = ?1", [id])
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-            db.execute("DELETE FROM users WHERE id = ?1", [id])
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            tx.execute("DELETE FROM tokens WHERE user_id = ?1", [id]).map_err(failed)?;
+            tx.execute("DELETE FROM users WHERE id = ?1", [id]).map_err(failed)?;
         }
-        match db.execute(
+        let id = match tx.execute(
             "INSERT INTO users (email, pass_hash, created_at, verified) VALUES (?1, ?2, ?3, ?4)",
             rusqlite::params![email, hash, now(), i64::from(invited)],
         ) {
-            Ok(_) => db.last_insert_rowid(),
+            Ok(_) => tx.last_insert_rowid(),
             Err(_) => return Err(StatusCode::CONFLICT),
+        };
+        if !invited {
+            tx.execute(
+                "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, 'verify', ?3)",
+                rusqlite::params![token_key(&token), id, now() + EMAIL_TOKEN_TTL],
+            )
+            .map_err(failed)?;
         }
+        tx.commit().map_err(failed)?;
+        id
     };
 
     // An invited account is already verified: the code IS the proof, and
@@ -273,12 +290,6 @@ pub async fn register(
     if invited {
         return Ok(Json(json!({ "ok": true, "verified": true })));
     }
-
-    let token = rand_token();
-    state.db.lock().execute(
-        "INSERT INTO tokens (token, user_id, kind, expires_at) VALUES (?1, ?2, 'verify', ?3)",
-        rusqlite::params![token_key(&token), user_id, now() + EMAIL_TOKEN_TTL],
-    ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     // The user row is already inserted above, so a delivery failure has to
     // roll it back: leaving an unverifiable account behind would also block
@@ -348,6 +359,10 @@ pub struct LoginBody {
     password: String,
 }
 
+fn guesser_key(headers: &HeaderMap, email: &str) -> String {
+    format!("{}|{email}", client_ip(headers))
+}
+
 pub async fn login(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -363,7 +378,7 @@ pub async fn login(
     // Wrong passwords for one account from one place, on top of the limit
     // above. Per place, not per account alone: that would let anybody lock
     // somebody else out by guessing badly on purpose.
-    let guesser = format!("{}|{email}", client_ip(&headers));
+    let guesser = guesser_key(&headers, &email);
     if !crate::limits::within(&state, &guesser, "login-failed") {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
@@ -429,7 +444,7 @@ fn send_link(
     raw_email: &str,
 ) -> Result<Json<Value>, StatusCode> {
     let nothing = Json(json!({ "ok": true }));
-    let Some(email) = mail_request(state, headers, route, raw_email)? else { return Ok(nothing) };
+    let Some(email) = mail_request(state, headers, route, kind, raw_email)? else { return Ok(nothing) };
     let user: Option<(i64, i64)> = state
         .db
         .lock()
@@ -476,11 +491,12 @@ pub async fn reset(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .to_string();
     let db = state.db.lock();
-    let user_id: i64 = db
+    let (user_id, email): (i64, String) = db
         .query_row(
-            "SELECT user_id FROM tokens WHERE token = ?1 AND kind = 'reset' AND expires_at > ?2",
+            "SELECT t.user_id, u.email FROM tokens t JOIN users u ON u.id = t.user_id
+             WHERE t.token = ?1 AND t.kind = 'reset' AND t.expires_at > ?2",
             rusqlite::params![token_key(&body.token), now()],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
     // Holding this token proves the inbox, which is all verifying ever proved.
@@ -492,6 +508,9 @@ pub async fn reset(
     // Reset consumes the token and every live session for the account.
     db.execute("DELETE FROM tokens WHERE user_id = ?1", [user_id])
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    // Wrong guesses are usually why somebody resets. They must not keep the
+    // new password out.
+    crate::limits::forget(&state, &guesser_key(&headers, &email), "login-failed");
     Ok(Json(json!({ "ok": true })))
 }
 

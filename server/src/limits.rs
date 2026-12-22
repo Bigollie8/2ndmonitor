@@ -31,6 +31,7 @@ fn policy(route: &str) -> (usize, Duration) {
         "avatar" => (20, secs(3600)),
         "handle" => (10, secs(3600)),
         "account" => (10, secs(3600)),
+        "profile" => (60, secs(3600)),
         // A first backup pushes the whole folder: up to 200 files at once.
         "preset" => (600, secs(3600)),
         // Attempts, not publications (see submit.rs for those): somebody
@@ -39,7 +40,7 @@ fn policy(route: &str) -> (usize, Duration) {
         // Failures only; see auth::login.
         "login-failed" => (10, secs(900)),
         // Mail that lands in somebody's inbox, whoever asked for it.
-        "mail" => (5, secs(3600)),
+        "mail-reset" | "mail-verify" => (5, secs(3600)),
         _ => (10, secs(60)),
     }
 }

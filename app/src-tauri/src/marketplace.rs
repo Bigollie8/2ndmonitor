@@ -160,7 +160,7 @@ fn login_status_message(status: u16) -> Option<String> {
         200 => None,
         401 => Some("incorrect email or password".into()),
         403 => Some("account not verified — check your email for the verification link".into()),
-        429 => Some("too many sign-in attempts — wait a minute and try again".into()),
+        429 => Some("too many sign-in attempts — wait a while and try again".into()),
         other => Some(format!("marketplace server returned HTTP {other}")),
     }
 }

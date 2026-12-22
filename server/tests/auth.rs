@@ -351,10 +351,21 @@ async fn one_inbox_is_not_flooded_from_many_addresses() {
     let mut last = StatusCode::OK;
     for _ in 0..6 {
         // As if from somewhere new each time.
-        state.limiter.lock().retain(|(_, route), _| route == "mail");
+        state.limiter.lock().retain(|(_, route), _| route == "mail-reset");
         last = post_json(&app, "/auth/request-reset", serde_json::json!({"email": "ghost@b.c"})).await.0;
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    // Using that up does not also stop the other kind of mail.
+    let (st, _) = post_json(&app, "/auth/resend-verification", serde_json::json!({"email": "ghost@b.c"})).await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_address_cannot_pass_for_an_erased_account() {
+    let app = router(test_state());
+    let (st, _) = post_json(&app, "/auth/register",
+        serde_json::json!({"email": "Deleted:x@y.z", "password": "hunter22"})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

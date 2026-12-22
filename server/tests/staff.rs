@@ -605,3 +605,20 @@ async fn a_moderator_cannot_reset_anybody_password() {
     }))).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 }
+
+/// Only an erased account may be missing from the list staff look people up
+/// in. An address that merely starts the same way belongs to somebody.
+#[tokio::test]
+async fn the_user_list_leaves_out_erased_accounts_and_nobody_else() {
+    let state = test_state();
+    let app = router(state.clone());
+    state.db.lock().execute_batch(
+        "INSERT INTO users (email, pass_hash, handle, created_at) VALUES ('deleted:x@y.z', 'h', 'ghost', 0);
+         INSERT INTO users (email, pass_hash, created_at) VALUES ('deleted:77', '', 0);").unwrap();
+    for uri in ["/admin/users", "/admin/users?q=ghost"] {
+        let (_, body) = call(&app, "GET", uri, Some(ADMIN), None).await;
+        let users = body["users"].as_array().unwrap();
+        assert_eq!(users.len(), 1, "{uri}: {body}");
+        assert_eq!(users[0]["handle"], "ghost");
+    }
+}
