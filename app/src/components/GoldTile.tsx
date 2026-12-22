@@ -1,9 +1,9 @@
 import React from 'react';
 import { HFTile } from './tiles';
-import { fetchStockQuotes } from '../state/stocks';
+import { fetchStockQuotes, mergeQuotes } from '../state/stocks';
 import { goldPricing, GOLD_SYMBOL } from '../state/gold';
 import { usePoll } from '../state/usePoll';
-import { TileEmpty, TileSkeleton } from './tileStates';
+import { TileBody, TileEmpty } from './tileStates';
 import type { Density } from '../types';
 
 const REFRESH_MS = 60 * 1000; // same cadence as the Stocks tile
@@ -19,13 +19,14 @@ export interface GoldTileProps {
  *  from the quote, USD per gram derived (see state/gold.ts). The quote is the
  *  front-month future, which trades close to spot but is not spot. Rides the existing Yahoo proxy. */
 function GoldTileImpl({ density, accent }: GoldTileProps) {
-  const { data, loading } = usePoll(
-    () => fetchStockQuotes([GOLD_SYMBOL]),
+  const poll = usePoll(
+    // One symbol, so a passing failure always throws and keeps the last price.
+    async () => mergeQuotes([], await fetchStockQuotes([GOLD_SYMBOL])),
     REFRESH_MS,
     [],
     'Gold',
   );
-  const quote = data?.find((q) => q.symbol === GOLD_SYMBOL) ?? data?.[0];
+  const quote = poll.data?.find((q) => q.symbol === GOLD_SYMBOL) ?? poll.data?.[0];
   const gold = goldPricing(quote);
 
   const changeColor = gold?.changePct == null ? 'rgba(255,255,255,0.4)'
@@ -43,14 +44,14 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
         position: 'absolute', inset: 0, padding: 12,
         display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 8,
       }}>
-        {loading && !gold && <TileSkeleton rows={2} />}
-        {!loading && !gold && (
-          <TileEmpty
-            icon="◉"
-            line={quote?.error ? `Quote failed: ${quote.error}` : 'No gold quote — check your connection.'}
-          />
-        )}
-        {gold && (
+        <TileBody
+          poll={poll}
+          skeletonRows={2}
+          errorLine="Can't reach the quote service."
+          isEmpty={!gold}
+          empty={<TileEmpty icon="◉" line="No gold price available right now." />}
+        >
+          {gold && (
           <>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
               <span style={{
@@ -71,7 +72,8 @@ function GoldTileImpl({ density, accent }: GoldTileProps) {
               <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)', fontFamily: MONO }}>/ gram</span>
             </div>
           </>
-        )}
+          )}
+        </TileBody>
       </div>
     </HFTile>
   );

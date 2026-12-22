@@ -20,8 +20,42 @@ pub struct StockQuote {
     pub currency: Option<String>,
     /// Short display name from Yahoo (e.g. "Apple Inc.").
     pub short_name: Option<String>,
-    /// Marker so the tile can show "errored" tickers grey instead of blank.
+    /// Raw error text, for the tile's tooltip.
     pub error: Option<String>,
+    /// What kind of failure `error` is, so the frontend can tell a bad ticker
+    /// (say so) from a passing outage (keep the last price).
+    pub error_kind: Option<QuoteErrorKind>,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum QuoteErrorKind {
+    /// Yahoo doesn't know the symbol. Retrying won't help.
+    NotFound,
+    RateLimited,
+    /// No answer at all: DNS, connect, TLS or timeout.
+    Offline,
+    /// Yahoo answered, but with a server error or something unreadable.
+    Unavailable,
+}
+
+fn quote_error(symbol: &str, kind: QuoteErrorKind, message: String) -> StockQuote {
+    StockQuote {
+        symbol: symbol.to_string(),
+        price: None, prev_close: None, currency: None, short_name: None,
+        error: Some(message),
+        error_kind: Some(kind),
+    }
+}
+
+/// ureq reports HTTP error statuses as `Err` too, so an unknown symbol (404)
+/// must be separated from a real network failure here.
+fn quote_status_kind(status: u16) -> QuoteErrorKind {
+    match status {
+        400 | 404 | 422 => QuoteErrorKind::NotFound,
+        429 => QuoteErrorKind::RateLimited,
+        _ => QuoteErrorKind::Unavailable,
+    }
 }
 
 #[tauri::command]
@@ -60,23 +94,14 @@ fn fetch_one_quote(symbol: &str) -> StockQuote {
         .call()
     {
         Ok(r) => r,
-        Err(e) => {
-            return StockQuote {
-                symbol: symbol.to_string(),
-                price: None, prev_close: None, currency: None, short_name: None,
-                error: Some(format!("network: {e}")),
-            };
+        Err(ureq::Error::Status(code, _)) => {
+            return quote_error(symbol, quote_status_kind(code), format!("HTTP {code}"));
         }
+        Err(e) => return quote_error(symbol, QuoteErrorKind::Offline, format!("network: {e}")),
     };
     let json: serde_json::Value = match resp.into_json() {
         Ok(v) => v,
-        Err(e) => {
-            return StockQuote {
-                symbol: symbol.to_string(),
-                price: None, prev_close: None, currency: None, short_name: None,
-                error: Some(format!("parse: {e}")),
-            };
-        }
+        Err(e) => return quote_error(symbol, QuoteErrorKind::Unavailable, format!("parse: {e}")),
     };
     let result = json
         .pointer("/chart/result/0")
@@ -87,11 +112,7 @@ fn fetch_one_quote(symbol: &str) -> StockQuote {
             .pointer("/chart/error/description")
             .and_then(|v| v.as_str())
             .unwrap_or("symbol not found");
-        return StockQuote {
-            symbol: symbol.to_string(),
-            price: None, prev_close: None, currency: None, short_name: None,
-            error: Some(err_msg.to_string()),
-        };
+        return quote_error(symbol, QuoteErrorKind::NotFound, err_msg.to_string());
     }
     let meta = result.get("meta").cloned().unwrap_or(serde_json::Value::Null);
     StockQuote {
@@ -101,6 +122,7 @@ fn fetch_one_quote(symbol: &str) -> StockQuote {
         currency: meta.get("currency").and_then(|v| v.as_str()).map(|s| s.to_string()),
         short_name: meta.get("symbol").and_then(|v| v.as_str()).map(|s| s.to_string()),
         error: None,
+        error_kind: None,
     }
 }
 
@@ -400,5 +422,20 @@ mod aircraft_tests {
         // No position -> unmappable -> dropped, never a 0,0 phantom.
         let no_pos: serde_json::Value = serde_json::json!({ "hex": "abc", "gs": 100 });
         assert!(map_adsb_aircraft(&no_pos).is_none());
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_ticker_and_rate_limit_are_not_network_failures() {
+        assert_eq!(quote_status_kind(404), QuoteErrorKind::NotFound);
+        assert_eq!(quote_status_kind(429), QuoteErrorKind::RateLimited);
+        assert_eq!(quote_status_kind(503), QuoteErrorKind::Unavailable);
+        // The frontend matches on these exact strings (src/state/stocks.ts).
+        let q = quote_error("ZZZZ", QuoteErrorKind::NotFound, "HTTP 404".into());
+        assert_eq!(serde_json::to_value(&q).unwrap()["error_kind"], "not_found");
     }
 }

@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { HFTile } from './tiles';
 import {
   type StockQuote,
   fetchStockQuotes,
+  mergeQuotes,
   parseStocksConfig,
+  quoteErrorLabel,
 } from '../state/stocks';
 import { usePoll } from '../state/usePoll';
-import { TileEmpty, TileSkeleton } from './tileStates';
+import { TileBody, TileEmpty } from './tileStates';
 import type { Density } from '../types';
 
 const REFRESH_MS = 60 * 1000;
@@ -23,16 +25,20 @@ export interface StocksTileProps {
 function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksTileProps) {
   const parsed = useMemo(() => parseStocksConfig(config), [config]);
   const symbolsKey = parsed.symbols.join(',');
-  // fetchStockQuotes returns [] both for "no symbols" and for a failed invoke,
-  // so there is no reliable failure signal to promote to a throw; per-symbol
-  // errors ride along inside each StockQuote.error and render in the rows.
-  const { data, loading } = usePoll(
-    () => fetchStockQuotes(parsed.symbols),
+  // Per-symbol failures keep that symbol's last price (mergeQuotes); a total
+  // failure throws, so usePoll keeps the whole list and backs off.
+  const lastQuotesRef = useRef<StockQuote[]>([]);
+  const poll = usePoll(
+    async () => {
+      const next = mergeQuotes(lastQuotesRef.current, await fetchStockQuotes(parsed.symbols));
+      lastQuotesRef.current = next;
+      return next;
+    },
     REFRESH_MS,
     [symbolsKey],
     'Stocks',
   );
-  const quotes: StockQuote[] = data ?? [];
+  const quotes: StockQuote[] = poll.data ?? [];
 
   const [draft, setDraft] = useState<string>('');
   const [showEdit, setShowEdit] = useState<boolean>(false);
@@ -83,24 +89,25 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
         {parsed.symbols.length === 0 && (
           <TileEmpty icon="▲" line="No tickers. Add some in edit mode." />
         )}
-        {parsed.symbols.length > 0 && loading && quotes.length === 0 && (
-          <TileSkeleton rows={Math.min(parsed.symbols.length, 6)} />
-        )}
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
-          {!(loading && quotes.length === 0) && parsed.symbols.map((sym) => {
-            const q = quotes.find((x) => x.symbol === sym);
-            return (
-              <Row
-                key={sym}
-                symbol={sym}
-                quote={q}
-                loading={loading && !q}
-                accent={accent}
-                showRemove={editing && showEdit}
-                onRemove={() => removeSymbol(sym)}
-              />
-            );
-          })}
+        <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {parsed.symbols.length > 0 && (
+            <TileBody
+              poll={poll}
+              skeletonRows={Math.min(parsed.symbols.length, 6)}
+              errorLine="Can't reach the quote service."
+            >
+              {parsed.symbols.map((sym) => (
+                <Row
+                  key={sym}
+                  symbol={sym}
+                  quote={quotes.find((x) => x.symbol === sym)}
+                  accent={accent}
+                  showRemove={editing && showEdit}
+                  onRemove={() => removeSymbol(sym)}
+                />
+              ))}
+            </TileBody>
+          )}
         </div>
         {editing && showEdit && (
           <div style={{
@@ -139,11 +146,10 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
 }
 
 function Row({
-  symbol, quote, loading, accent, showRemove, onRemove,
+  symbol, quote, showRemove, onRemove,
 }: {
   symbol: string;
   quote: StockQuote | undefined;
-  loading: boolean;
   accent: string;
   showRemove: boolean;
   onRemove: () => void;
@@ -171,12 +177,12 @@ function Row({
       }}>{symbol}</span>
       <span style={{
         flex: 1,
-        color: hasError ? '#fca5a5' : 'rgba(255,255,255,0.85)',
+        color: hasError ? '#fca5a5' : quote?.stale ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.85)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         textAlign: 'right',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>
-        {hasError ? quote!.error : (loading ? '…' : price != null ? formatPrice(price, quote?.currency) : '—')}
+      }} title={hasError ? quote!.error! : quote?.stale ? 'Last known price. The latest refresh failed.' : undefined}>
+        {hasError ? quoteErrorLabel(quote!.error_kind) : price != null ? formatPrice(price, quote?.currency) : '—'}
       </span>
       <span style={{
         color: changeColor, fontWeight: 600, minWidth: 56,
