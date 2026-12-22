@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   fetchComments, postComment, setBlock, report, deleteOwnComment, type CommentEntry,
 } from '../state/social';
+import { SignInPrompt } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const MAX_BODY = 1000; // mirrors server/src/comments.rs
@@ -119,9 +120,7 @@ export function CommentsSection({ bundleId, accent, signedIn, myHandle }: {
           </div>
         </div>
       ) : (
-        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-          Sign in to join the conversation.
-        </div>
+        <SignInPrompt accent={accent} to="to join the conversation." />
       )}
 
       {error && <div style={{ fontSize: 11, color: '#fb7185' }}>{error}</div>}

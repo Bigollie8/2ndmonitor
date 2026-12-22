@@ -217,6 +217,7 @@ const PC_ONLY: &[(&str, &str)] = &[
     ("marketplace_register", ACCOUNTS),
     ("marketplace_verify_account", ACCOUNTS),
     ("marketplace_send_link", ACCOUNTS),
+    ("marketplace_sends_mail", ACCOUNTS),
     ("marketplace_staff_whoami", STAFF),
     ("marketplace_staff_users", STAFF),
     ("marketplace_staff_reports", STAFF),

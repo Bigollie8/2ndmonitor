@@ -162,6 +162,7 @@ export function MarketDetail({
           ratable={item.source !== 'first-party'}
           busy={ratingBusy}
           onRate={onRate}
+          accent={accent}
         />
         {/* Marketplace bundles only: a first-party built-in has no server
             row for a favourite to attach to. */}
