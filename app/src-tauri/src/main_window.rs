@@ -141,6 +141,8 @@ pub struct AppReady {
     visible: bool,
     /// The page or the app was restarted after a WebView2 failure.
     recovered: bool,
+    /// Background workers that have already stopped for good.
+    workers_stopped: Vec<String>,
 }
 
 /// The dashboard is drawn and the window is where it belongs.
@@ -151,6 +153,7 @@ pub async fn app_ready(app: AppHandle) -> Result<AppReady, String> {
     Ok(AppReady {
         visible: crate::WINDOW_VISIBLE.load(Ordering::Relaxed),
         recovered: crate::recovery::take_recovered(),
+        workers_stopped: crate::supervise::stopped(),
     })
 }
 

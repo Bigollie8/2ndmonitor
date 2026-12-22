@@ -4,11 +4,11 @@
 //! panic into a line in a persistent log the user can find from Settings →
 //! Advanced and paste into a report.
 //!
-//! Scope, honestly: a panic hook LOGS; it does not stop the unwind. Tauri
-//! command threads and our own `thread::spawn` workers die the same way they
-//! did — but now with a timestamp, message and file:line on disk first. The
-//! file is capped so it can never grow without bound. Release uses panic=abort:
-//! after this hook runs the packaged process terminates, rather than unwinding.
+//! Scope, honestly: a panic hook LOGS; it does not stop the unwind. What
+//! happens to the thread afterwards is supervise.rs's business: background
+//! workers start again, and a thread nobody watches is reported as stopped. A
+//! panic on the main thread, or across a COM or window callback, still ends the
+//! process. The file is capped so it can never grow without bound.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -80,6 +80,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
         &format!("[{}] start v{}", now_iso(), env!("CARGO_PKG_VERSION")),
     );
     let default_hook = std::panic::take_hook();
+    let handle = app.clone();
     std::panic::set_hook(Box::new(move |info| {
         let msg = info
             .payload()
@@ -104,6 +105,7 @@ pub fn install<R: Runtime>(app: &AppHandle<R>) {
                 std::backtrace::Backtrace::force_capture()
             ),
         );
+        crate::supervise::on_panic(&handle, &thread);
         default_hook(info);
     }));
 }

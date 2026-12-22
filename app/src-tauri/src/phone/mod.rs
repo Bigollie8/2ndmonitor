@@ -265,6 +265,16 @@ fn is_live(conn_id: u64) -> bool {
     STATE.lock().conns.get(&conn_id).is_some_and(|c| !*c.cancel.borrow())
 }
 
+/// Ends a session however its task ends, a panic included. One left behind
+/// would keep every background worker running at full speed for a phone that
+/// is no longer there.
+pub(crate) struct Registered(pub u64);
+impl Drop for Registered {
+    fn drop(&mut self) {
+        unregister(self.0);
+    }
+}
+
 pub(crate) fn unregister(conn_id: u64) {
     let (device, subs) = {
         let mut st = STATE.lock();

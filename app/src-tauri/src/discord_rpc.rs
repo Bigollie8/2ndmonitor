@@ -166,7 +166,14 @@ pub fn end_session<R: Runtime>(app: &AppHandle<R>) {
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "discord-voice", move || {
+        // Left over from a run that panicked: a pipe nobody reads any more.
+        if let Some(pipe) = WRITE_PIPE.lock().take() {
+            pipe.shutdown();
+            *STATE.lock() = RpcState::default();
+            emit_state(&app);
+        }
         let mut failures = 0u32;
         let mut scopes = ScopeCache::default();
         loop {

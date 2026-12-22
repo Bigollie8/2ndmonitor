@@ -148,7 +148,8 @@ pub struct ClaudeSession {
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "claude", move || {
         let mut last_emitted: Option<Vec<ClaudeSession>> = None;
         loop {
             if CLAUDE_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)

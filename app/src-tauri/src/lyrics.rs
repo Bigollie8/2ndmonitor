@@ -214,7 +214,8 @@ fn decide(track: Option<&TrackInfo>, active: bool, online: bool, all_sources: bo
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let (tx, rx) = channel::<Msg>();
     *SENDER.lock() = Some(tx);
-    std::thread::spawn(move || worker(app, rx));
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "lyrics", move || worker(app.clone(), &rx));
 }
 
 fn track_key(t: &TrackInfo) -> String {
@@ -284,11 +285,11 @@ struct Playing {
     rechecked: bool,
 }
 
-fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
+fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<Msg>) {
     let mut cache: VecDeque<LyricsPayload> = VecDeque::with_capacity(CACHE_CAP);
     let mut playing: Option<Playing> = None;
 
-    while let Some(msg) = next_msg(&rx, playing.as_ref().and_then(|p| p.retry_at)) {
+    while let Some(msg) = next_msg(rx, playing.as_ref().and_then(|p| p.retry_at)) {
         match msg {
             Msg::Track(track) => match track.filter(|t| !t.title.is_empty()) {
                 None => playing = None,

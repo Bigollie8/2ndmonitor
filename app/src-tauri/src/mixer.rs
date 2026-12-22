@@ -20,7 +20,6 @@ use parking_lot::{const_mutex, Mutex};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Runtime};
 
@@ -127,15 +126,16 @@ pub fn set_mixer_active(active: bool) {
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let (tx, rx) = mpsc::channel::<MixerCmd>();
     *SENDER.lock() = Some(tx);
-    thread::spawn(move || {
-        if let Err(e) = worker(app, rx) {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "mixer", move || {
+        if let Err(e) = worker(app.clone(), &rx) {
             eprintln!("mixer disabled: {e}");
         }
     });
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn worker<R: Runtime>(_app: AppHandle<R>, _rx: Receiver<MixerCmd>) -> Result<(), String> {
+fn worker<R: Runtime>(_app: AppHandle<R>, _rx: &Receiver<MixerCmd>) -> Result<(), String> {
     Ok(())
 }
 
@@ -147,7 +147,7 @@ fn worker<R: Runtime>(_app: AppHandle<R>, _rx: Receiver<MixerCmd>) -> Result<(),
 /// frontend already renders that combination correctly (master row disabled,
 /// no per-app rows, device rows populated).
 #[cfg(target_os = "macos")]
-fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), String> {
+fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<MixerCmd>) -> Result<(), String> {
     loop {
         // Block up to 1 second for a setter; emit a snapshot either way —
         // mirrors the Windows loop's coalescing behaviour.
@@ -171,7 +171,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
 }
 
 #[cfg(target_os = "windows")]
-fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), String> {
+fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<MixerCmd>) -> Result<(), String> {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)

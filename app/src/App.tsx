@@ -32,6 +32,7 @@ import { shouldPinTopBar } from './state/topBar';
 import { topOverlay, type OverlayKind } from './state/overlays';
 import { canPlace, usePlacement, watchPlacement, windowPlacement } from './state/windowPlacement';
 import { showWindow } from './state/windowBoot';
+import { workerHealth, type WorkerDown } from './state/workerHealth';
 import { redactLocation } from './state/streamer';
 import { isPlaceholderLocation, PLACEHOLDER_LOCATION } from './state/weatherLocation';
 import { CityPrompt } from './components/CityPrompt';
@@ -953,6 +954,16 @@ export default function App() {
     try { await windowPlacement.toggle(); } catch (err) { console.warn('F11 fullscreen failed:', err); }
   }, []);
   useEffect(() => watchPlacement(), []);
+  useEffect(() => {
+    if (!canPlace) return;
+    let cancelled = false;
+    let un: (() => void) | undefined;
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) => listen<WorkerDown>('worker:down', (e) => workerHealth.down(e.payload)))
+      .then((off) => { if (cancelled) off(); else un = off; })
+      .catch((err) => console.warn('worker status unavailable:', err));
+    return () => { cancelled = true; un?.(); };
+  }, []);
   // A decoration change can reset the acrylic even though the window stays
   // composited, so assert it again either way.
   useEffect(() => {
@@ -971,6 +982,7 @@ export default function App() {
       if (!ready) return;
       setWindowHidden(!ready.visible);
       if (ready.recovered) setRecovered(true);
+      for (const name of ready.workers_stopped) workerHealth.down({ name, restarting: false });
     }).catch((err) => console.warn('app_ready failed:', err));
   }, [bootDrawn]);
 

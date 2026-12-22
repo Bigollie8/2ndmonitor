@@ -245,7 +245,8 @@ fn fingerprint(dir: &std::path::Path) -> (usize, SystemTime) {
 }
 
 pub fn spawn_watcher<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "tiles-watcher", move || {
         let Ok(dir) = tiles_dir(&app) else {
             eprintln!("tiles watcher disabled: no app data dir");
             return;

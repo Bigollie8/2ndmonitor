@@ -127,5 +127,6 @@ core-foundation-sys = "0.8"
 opt-level = "s"
 lto = true
 codegen-units = 1
-panic = "abort"
+# Not "abort": supervise.rs restarts a background worker that panics.
+panic = "unwind"
 strip = true

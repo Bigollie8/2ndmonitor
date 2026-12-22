@@ -69,7 +69,8 @@ pub fn start(
     // back to the mix.
     let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
     let handle = std::thread::spawn(move || {
-        let r = unsafe { winimpl::pump(pid, exclude, buffer, ring_cap, stop_thread, &tx) };
+        // A panic ends it like any other failure, so the supervisor rebuilds it.
+        let r = crate::supervise::caught(|| unsafe { winimpl::pump(pid, exclude, buffer, ring_cap, stop_thread, &tx) });
         // Cleared before anything else on the way out, so `is_alive` is false
         // the moment this capture stops feeding the ring — whether that was a
         // requested stop or a mid-stream device invalidation.

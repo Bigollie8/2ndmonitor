@@ -49,6 +49,7 @@ mod session_store;
 mod tiles;
 mod visualizers;
 mod spotify;
+mod supervise;
 mod sysmon;
 mod eq;
 mod temps;

@@ -293,7 +293,8 @@ fn fingerprint(dir: &std::path::Path) -> (usize, SystemTime) {
 }
 
 pub fn spawn_watcher<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "visualizers-watcher", move || {
         let Ok(dir) = visualizers_dir(&app) else {
             eprintln!("visualizers watcher disabled: no app data dir");
             return;

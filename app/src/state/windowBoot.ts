@@ -8,6 +8,8 @@ export interface AppReady {
   visible: boolean;
   /** The page or the app was restarted after WebView2 failed. */
   recovered: boolean;
+  /** Background workers that stopped before this page was listening. */
+  workers_stopped: string[];
 }
 
 /** Moving the window normally takes one 120 ms pass. */
