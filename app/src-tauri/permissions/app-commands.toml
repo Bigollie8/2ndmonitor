@@ -102,6 +102,7 @@ commands.allow = [
   # News tile: category RSS headlines via the BBC/Guardian proxy (0.8.6).
   "fetch_news_headlines",
   "crash_log_path",
+  "log_frontend_error",
   "fetch_tide_predictions",
   "fetch_aircraft_states",
 
@@ -126,6 +127,13 @@ commands.allow = [
   "tweaks_save",
   "tweaks_export",
   "tweaks_import",
+  # Recovery of a damaged settings file, and the rolling backups
+  # (src/state/settingsBackups.ts).
+  "tweaks_set_aside_damaged",
+  "tweaks_open_folder",
+  "tweaks_backup_create",
+  "tweaks_backups_list",
+  "tweaks_backup_read",
 
   # weather / audio engine knobs (src/state/weatherLocation.ts, src/App.tsx,
   # src/state/waveform.ts).

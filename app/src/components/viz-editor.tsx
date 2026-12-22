@@ -21,17 +21,23 @@ export function VizEditor({ id, accent, liveError, onClose }: {
   const [confirmClose, setConfirmClose] = useState(false);
   const [ioError, setIoError] = useState('');
 
-  const save = async () => {
+  /** True only when what is in the editor now is on disk. */
+  const save = async (): Promise<boolean> => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view) return false;
+    const doc = view.state.doc;
     setStatus('saving');
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('visualizers_write', { id, manifest: null, code: view.state.doc.toString() });
-      setDirty(false);
+      await invoke('visualizers_write', { id, manifest: null, code: doc.toString() });
       setIoError('');
+      // Typing continued while the write was in flight: still unsaved.
+      if (!view.state.doc.eq(doc)) return false;
+      setDirty(false);
+      return true;
     } catch (e) {
-      setIoError(String(e));
+      setIoError(`Not saved. ${String(e)}`);
+      return false;
     } finally {
       setStatus('ready');
     }
@@ -123,7 +129,12 @@ export function VizEditor({ id, accent, liveError, onClose }: {
           color: 'rgba(255,220,150,0.95)',
         }}>
           Unsaved changes.
-          <button style={btn} onClick={async () => { await save(); onClose(); }}>Save & close</button>
+          <button style={btn} disabled={status !== 'ready'} onClick={async () => {
+            // A failed save keeps the editor, and the code in it, open. The
+            // bar goes so the reason underneath is what the eye lands on.
+            if (await save()) onClose();
+            else setConfirmClose(false);
+          }}>Save & close</button>
           <button style={btn} onClick={onClose}>Discard</button>
           <button style={btn} onClick={() => setConfirmClose(false)}>Keep editing</button>
         </div>

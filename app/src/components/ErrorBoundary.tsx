@@ -1,4 +1,5 @@
 import React from 'react';
+import { redactDetail, reportError } from '../state/errorReport';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The app had NO error boundary anywhere (0.8.5).
@@ -24,26 +25,54 @@ interface Props {
    *  as a fixed full-window overlay, so one tile's throw reads as one broken
    *  tile while the rest of the dashboard keeps running. */
   inline?: boolean;
-  /** 0.9.14: root-level use — offer a reload of the whole window. */
+  /** 0.9.14: root-level use — nothing is left running behind this panel, so
+   *  the text says so and a reload of the whole window is offered. */
   allowReload?: boolean;
   children: React.ReactNode;
 }
 
 interface State {
   error: Error | null;
+  copied: boolean;
 }
 
+/** Waits before a broken tile is tried again by itself: this app sits on a
+ *  screen nobody may be looking at, and most tile errors are one bad reply.
+ *  After the last one it stays down until somebody presses Try again. */
+export const TILE_RETRY_MS = [30_000, 120_000];
+/** A tile that stays up this long has recovered and gets both retries back. */
+export const TILE_STABLE_MS = 10 * 60_000;
+
 export class ErrorBoundary extends React.Component<Props, State> {
-  state: State = { error: null };
+  state: State = { error: null, copied: false };
+  private retries = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
 
   static getDerivedStateFromError(error: Error): State {
-    return { error };
+    return { error, copied: false };
   }
+
+  componentWillUnmount() {
+    clearTimeout(this.timer);
+  }
+
+  private retry = () => {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.retries = 0; }, TILE_STABLE_MS);
+    this.setState({ error: null });
+  };
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     // Keep the full detail in the console for anyone who can open devtools,
     // while the UI below shows the readable part.
     console.error(`[${this.props.surface}] crashed:`, error, info.componentStack);
+    reportError(this.props.surface, error, info.componentStack ?? '');
+    clearTimeout(this.timer);
+    const delay = this.props.inline ? TILE_RETRY_MS[this.retries] : undefined;
+    if (delay !== undefined) {
+      this.retries++;
+      this.timer = setTimeout(this.retry, delay);
+    }
   }
 
   render() {
@@ -67,7 +96,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             wordBreak: 'break-word', userSelect: 'text', maxHeight: 120, overflow: 'auto',
           }}>{String(error?.message || error)}</pre>
           <button
-            onClick={() => this.setState({ error: null })}
+            onClick={this.retry}
             style={{
               padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
               background: 'rgba(255,255,255,0.08)', color: '#fff',
@@ -87,10 +116,12 @@ export class ErrorBoundary extends React.Component<Props, State> {
         <div style={{ maxWidth: 560, lineHeight: 1.55 }}>
           <div style={{ fontSize: 28, marginBottom: 10 }}>⚠</div>
           <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
-            {this.props.surface} hit an error
+            {this.props.allowReload ? 'The dashboard stopped' : `${this.props.surface} hit an error`}
           </div>
           <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginBottom: 12 }}>
-            The rest of the app is still running. Closing this and reopening it is safe.
+            {this.props.allowReload
+              ? 'An error stopped the whole window. Your saved layout and settings are safe. Reloading usually fixes it.'
+              : 'The rest of the app is still running. Closing this and reopening it is safe.'}
           </div>
           <pre style={{
             fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -116,6 +147,20 @@ export class ErrorBoundary extends React.Component<Props, State> {
                   background: '#fff', color: '#000', border: 'none', cursor: 'pointer',
                 }}
               >Reload app</button>
+            )}
+            {this.props.allowReload && (
+              <button
+                onClick={() => {
+                  void navigator.clipboard?.writeText(redactDetail(String(error?.stack || error?.message || error)))
+                    .then(() => this.setState({ copied: true }))
+                    .catch((err) => console.warn('copy failed:', err));
+                }}
+                style={{
+                  padding: '7px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
+                  background: 'rgba(255,255,255,0.08)', color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.15)', cursor: 'pointer',
+                }}
+              >{this.state.copied ? 'Copied' : 'Copy details'}</button>
             )}
             {this.props.onClose && (
               <button

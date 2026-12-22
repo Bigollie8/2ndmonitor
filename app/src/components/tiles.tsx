@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState, type MutableRefObject } from 'react
 import { getDensity } from '../data';
 import type { Density, Track } from '../types';
 import type { Todo } from '../types';
-import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos } from '../state/todos';
+import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
 import { type Playback, type SpectrumState, mediaControls, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
 import { useLyrics, currentLineIndex } from '../state/lyrics';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
@@ -975,28 +975,37 @@ export function NotesTile({
   /** Drag-to-reorder (0.9.13): id being dragged + id currently hovered. */
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  /** What the last delete or clear took away, while its Undo row is up. */
+  const [undo, setUndo] = useState<{ removed: Todo[]; at: number } | null>(null);
+  const [listFull, setListFull] = useState(false);
+  useEffect(() => {
+    if (!undo) return;
+    const id = setTimeout(() => setUndo(null), 6_000);
+    return () => clearTimeout(id);
+  }, [undo]);
 
   const addTodo = () => {
     const text = draft.trim();
     if (!text) return;
     const id = (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID() : `t_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    let next: Todo[] = [...todos, { id, text, done: false, createdAt: Date.now() }];
-    if (next.length > 50) {
-      // Drop oldest done item, or oldest of any if none are done.
-      const idxDone = next.findIndex((t) => t.done);
-      next.splice(idxDone >= 0 ? idxDone : 0, 1);
-    }
+    const next = appendTodo(todos, { id, text, done: false, createdAt: Date.now() });
+    // Every slot is an open todo: keep the draft and say so, drop nothing.
+    setListFull(!next);
+    if (!next) return;
     setTodos(next);
     setDraft('');
   };
 
   const toggleTodo = (id: string) => {
+    setListFull(false);
     setTodos(todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
   };
 
-  const removeTodo = (id: string) => {
-    setTodos(todos.filter((t) => t.id !== id));
+  const removeTodos = (gone: (t: Todo) => boolean) => {
+    setUndo({ removed: todos.filter(gone), at: Date.now() });
+    setListFull(false);
+    setTodos(todos.filter((t) => !gone(t)));
   };
 
   return (
@@ -1005,6 +1014,16 @@ export function NotesTile({
       density={density}
       headRight={
         <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+          {undoneCount < todos.length && (
+            <button
+              onClick={() => removeTodos((t) => t.done)}
+              title="Remove every completed todo"
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, marginRight: 8,
+                color: 'inherit', font: 'inherit', textDecoration: 'underline',
+              }}
+            >clear completed</button>
+          )}
           {undoneCount} / {todos.length}
         </span>
       }
@@ -1146,7 +1165,7 @@ export function NotesTile({
                     aria-label="Set reminder"
                   >⏰</button>
                   <button
-                    onClick={() => removeTodo(todo.id)}
+                    onClick={() => removeTodos((t) => t.id === todo.id)}
                     style={{
                       background: 'transparent', border: 'none', cursor: 'pointer',
                       color: 'rgba(255,255,255,0.5)', fontSize: 12, padding: '0 2px', lineHeight: 1,
@@ -1203,6 +1222,25 @@ export function NotesTile({
             );
           })()}
         </div>
+        {undo && (
+          <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 4px 0', flexShrink: 0, color: 'rgba(255,255,255,0.6)' }}>
+            <span style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+              {undo.removed.length === 1 ? `Deleted “${undo.removed[0]!.text}”` : `Cleared ${undo.removed.length} completed`}
+            </span>
+            <button
+              onClick={() => { setTodos(restoreTodos(todos, undo.removed)); setUndo(null); }}
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer', padding: 0,
+                color: accent, font: 'inherit', fontWeight: 700,
+              }}
+            >Undo</button>
+          </div>
+        )}
+        {listFull && (
+          <div role="alert" style={{ padding: '4px 4px 0', flexShrink: 0, color: '#fbbf24' }}>
+            List is full: complete or clear some first
+          </div>
+        )}
         <div style={{
           display: 'flex', alignItems: 'center', gap: 6, paddingTop: 6,
           borderTop: '1px solid rgba(255,255,255,0.06)', marginTop: 4, flexShrink: 0,
