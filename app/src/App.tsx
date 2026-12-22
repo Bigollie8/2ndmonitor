@@ -559,6 +559,7 @@ export default function App() {
   const saveProfiles = useCallback((profiles: Profile[]) => setTweak('profiles', profiles), [setTweak]);
   const layoutHistory = useLayoutHistory(t.profiles, saveProfiles, tweaksHydrated);
   const setProfiles = layoutHistory.setProfiles;
+  const endLayoutGroup = layoutHistory.endGroup;
   // Gain for whatever vizAudioSource currently points at — falls back to
   // DEFAULT_SENSITIVITY the first time a given source is picked.
   const vizSensitivity = effectiveSensitivity(t.vizSensitivityBySource, t.vizAudioSource);
@@ -1231,6 +1232,8 @@ export default function App() {
   });
   const openPanelRef = useRef(openPanel);
   openPanelRef.current = openPanel;
+  /** Ends the current nudge run. A ref: every nudge re-binds the listener. */
+  const nudgeIdleRef = useRef<ReturnType<typeof setTimeout>>();
   const closePanel: Record<OverlayKind, () => void> = {
     settings: () => setShowSettings(false),
     onboarding: () => {
@@ -1261,8 +1264,10 @@ export default function App() {
       // Arrow keys nudge the selected tile while editing (0.8.4). Placed
       // before every other binding so a held arrow can't fall through to a
       // profile/overlay shortcut, and gated on `editing` so typing in a tile's
-      // own input still moves the caret.
-      if (editMode && selectedInstanceId && !editing && !cmd
+      // own input still moves the caret. Controls that use the arrows
+      // themselves keep them, and an open panel keeps its scrolling.
+      const usesArrows = editing || !!target?.closest?.('select, [role="slider"], [role="listbox"]');
+      if (editMode && selectedInstanceId && !usesArrows && !cmd && !openPanelRef.current
           && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault();
         // One snap cell by default; Shift gives a fine step for the last
@@ -1280,6 +1285,7 @@ export default function App() {
         const tiles = activeOrientationRef.current.tiles;
         const inst = tiles.find((x) => x.instanceId === selectedInstanceId);
         if (inst) {
+          clearTimeout(nudgeIdleRef.current);
           // From the rect as painted (what a drag starts from), not the raw
           // saved one, which can sit under the chrome on a smaller monitor.
           const shown = renderRectFrac(inst.rect, nudgeCanvas, nudgeInset);
@@ -1290,7 +1296,7 @@ export default function App() {
           );
           updateActiveOrientationRef.current({
             tiles: updateInstance(tiles, selectedInstanceId, { rect: moved }),
-          });
+          }, `nudge:${selectedInstanceId}`);
         }
         return;
       }
@@ -1349,8 +1355,22 @@ export default function App() {
         setTweak('vizMode', ids[(i + 1) % ids.length] ?? ids[0] ?? t.vizMode);
       }
     };
+    // A run of nudges is one undo step; it ends 600ms after the arrow is let go
+    // (timed from keyup, since the OS repeat delay alone can exceed that), or
+    // when another tile is selected or edited (see LayoutHistory.record).
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (!e.key.startsWith('Arrow')) return;
+      clearTimeout(nudgeIdleRef.current);
+      nudgeIdleRef.current = setTimeout(endLayoutGroup, 600);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', endLayoutGroup);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', endLayoutGroup);
+    };
   }, [editMode, t.vizMode, t.profiles, setTweak, vizStyles, vizStylesLoaded,
     // Arrow-key nudge (0.8.4). Everything else it needs (live tiles, canvas,
     // top inset) is read through refs, because those are declared further down
@@ -1421,19 +1441,20 @@ export default function App() {
     if (selectedInstanceId && activeOrientation.tiles.some((t) => t.instanceId === selectedInstanceId)) return;
     setSelectedInstanceId(activeOrientation.tiles[0]?.instanceId ?? '');
   }, [activeOrientation.tiles, selectedInstanceId]);
-  const updateActiveProfile = (patch: Partial<Profile>) => {
+  // `group`: consecutive edits with the same one share an undo step.
+  const updateActiveProfile = (patch: Partial<Profile>, group?: string) => {
     setProfiles(t.profiles.map((p) =>
       p.id === activeProfile.id ? { ...p, ...patch } : p
-    ));
+    ), group);
   };
   // Phone companion: this profile's phone list (derived from portrait until
   // the phone first edits it).
   const phoneTiles: PhoneTile[] = activeProfile.phone?.tiles ?? phoneTilesFrom(activeProfile.portrait.tiles);
   const setPhoneTiles = (next: PhoneTile[]) => updateActiveProfile({ phone: { tiles: next } });
-  const updateActiveOrientation = (patch: Partial<OrientationLayout>) => {
+  const updateActiveOrientation = (patch: Partial<OrientationLayout>, group?: string) => {
     updateActiveProfile({
       [orientation]: { ...activeOrientation, ...patch },
-    } as Partial<Profile>);
+    } as Partial<Profile>, group);
   };
   const removeTileByType = (type: TileType) => {
     const inst = findInstance(activeOrientation.tiles, type);
