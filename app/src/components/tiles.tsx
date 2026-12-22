@@ -19,7 +19,7 @@ import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../s
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
 import { Slider } from './Slider';
-import { busiestMetric, loadColor, numberSteps, sysmonLayout, type SysmonMetric } from '../state/sysmonView';
+import { busiestMetric, countTo, loadColor, sysmonLayout, type SysmonMetric } from '../state/sysmonView';
 import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
@@ -489,7 +489,7 @@ function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrum
   );
   const progress = (
     <div style={{ padding: '10px var(--tile-pad) 6px', flexShrink: 0 }}>
-      <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="stacked" />
+      <PlaybackProgress playback={playback ?? null} trackKey={trackKeyOf(track)} accent={accent} accent2={accent2} variant="stacked" />
     </div>
   );
   const extras = <>
@@ -1465,20 +1465,11 @@ function LiveNumber({ text }: { text: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const shown = useRef(text);
   useLayoutEffect(() => {
-    const steps = numberSteps(shown.current, text);
+    const from = shown.current;
     shown.current = text;
-    if (!steps.length || isAppHidden() || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    let i = 0;
-    const show = () => {
-      if (ref.current) ref.current.textContent = steps[i]!;
-      if (++i >= steps.length) window.clearInterval(id);
-    };
-    const id = window.setInterval(show, 60);
-    show();
-    return () => {
-      window.clearInterval(id);
-      if (ref.current) ref.current.textContent = text;
-    };
+    if (!ref.current) return;
+    const animate = !isAppHidden() && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return countTo(ref.current, from, text, animate);
   }, [text]);
   return <span ref={ref}>{text}</span>;
 }

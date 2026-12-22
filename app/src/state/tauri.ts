@@ -369,12 +369,14 @@ export function useNowPlaying(): NowPlayingState {
         const settled = settleSeek(raw, hold, performance.now());
         hold = settled.hold;
         const p = settled.tick;
+        const { resync } = settled;
         const art = nextArt(held, p);
         held = art.held;
         wantedArt = p.art_id;
         if (art.fetchId) fetchArt(art.fetchId, p);
         const sig = tickSignature(p);
-        if (sig === lastSig) return;
+        // A paused player that refused a seek repeats its tick from before it.
+        if (sig === lastSig && !resync) return;
         lastSig = sig;
         if (p.playing) everSawPlaying = true;
         // Suppression covers the WHOLE tick, not just the track: a stale
@@ -394,7 +396,7 @@ export function useNowPlaying(): NowPlayingState {
         setState((prev) => {
           const trackChanged =
             !prev.track || track?.title !== prev.track.title || track?.artist !== prev.track.artist;
-          const nextPlayback = deriveNextPlayback(prev.playback, p, trackChanged, performance.now());
+          const nextPlayback = deriveNextPlayback(prev.playback, p, trackChanged, performance.now(), resync);
           // Referential stability: returning `prev` when nothing actually
           // changed lets React bail out of the re-render entirely — this
           // hook sits at the App root.

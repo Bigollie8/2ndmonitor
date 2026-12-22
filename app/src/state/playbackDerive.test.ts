@@ -121,6 +121,26 @@ test('after a seek, the old position is ignored until the player catches up', ()
   assert.equal(refused.hold, null);
 });
 
+test('a short seek the player never made is taken back', () => {
+  for (const playing of [true, false]) {
+    // Moved from 100 to 105 at 1000 ms; the player went on from 100.
+    const moved = pb({ positionAtSync: 105, playing });
+    const real = tick({ position: playing ? 106 : 100, playing });
+    const { tick: seen, hold, resync } = settleSeek(real, { position: 105, at: 1000 }, 7000);
+    assert.equal(hold, null);
+    assert.equal(deriveNextPlayback(moved, seen, false, 7000, resync)?.positionAtSync, real.position);
+  }
+});
+
+test('a poll without a timeline does not decide a seek', () => {
+  const hold = { position: 105, at: 1000 };
+  const moved = pb({ positionAtSync: 105 });
+  const gap = settleSeek(tick({ position: 0, duration: 0 }), hold, 7000);
+  assert.equal(gap.hold, hold);
+  assert.equal(deriveNextPlayback(moved, gap.tick, false, 7000, gap.resync), moved);
+  assert.equal(settleSeek(tick({ position: 107 }), gap.hold, 8000).resync, true);
+});
+
 test('a held seek does not advance while paused', () => {
   assert.equal(settleSeek(tick({ position: 180, playing: false }), { position: 50, at: 1000 }, 3000).tick.position, 50);
 });

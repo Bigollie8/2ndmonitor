@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { busiestMetric, loadColor, numberSteps, sysmonLayout } from './sysmonView';
+import { busiestMetric, countTo, loadColor, numberSteps, sysmonLayout } from './sysmonView';
 
 test('the system monitor picks a layout for its box', () => {
   assert.equal(sysmonLayout(190, 98), 'focus');
@@ -36,4 +36,31 @@ test('only a real jump is counted through, and it ends on the exact text', () =>
   assert.ok(steps.every((s) => /^\d+%$/.test(s)));
   assert.deepEqual(numberSteps('—', '60%'), []);
   assert.deepEqual(numberSteps('↓900 KB', '↓1.2 MB'), [], 'a change of unit is not a distance');
+});
+
+test('a reading always ends on the current value, even when a count is cut short', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const el = { textContent: '40%' as string | null };
+  let shown = '40%';
+  let stop: (() => void) | undefined;
+  // React's order for a new `text`: write it, clean up the old effect, run the new one.
+  const render = (text: string) => {
+    el.textContent = text;
+    stop?.();
+    stop = countTo(el, shown, text, true);
+    shown = text;
+  };
+  render('3%');
+  assert.notEqual(el.textContent, '3%', 'counting');
+  t.mock.timers.tick(1000);
+  assert.equal(el.textContent, '3%');
+  render('0%');
+  assert.equal(el.textContent, '0%', 'a small change after a finished count');
+  render('50%');
+  t.mock.timers.tick(60);
+  render('52%');
+  t.mock.timers.tick(1000);
+  assert.equal(el.textContent, '52%', 'a small change during a count');
+  countTo(el, '52%', '90%', false);
+  assert.equal(el.textContent, '90%', 'no counting with reduced motion');
 });

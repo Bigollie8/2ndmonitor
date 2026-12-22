@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useLayoutEffect, useRef, useState } from 'react';
 import { mediaControls, type Playback } from '../state/tauri';
 import { isAppHidden, subscribeVisibility } from '../state/framePace';
 import { isSeek, playbackFraction, playbackPosition, progressStepMs, seekPosition } from '../state/playbackProgress';
@@ -17,8 +17,10 @@ function fmtMMSS(seconds: number): string {
  *  The bars it replaces re-rendered their whole tile four times a second and
  *  ran width/left transitions back to back, which made the page lay itself out
  *  on every display frame for as long as music played. */
-export const PlaybackProgress = memo(function PlaybackProgress({ playback, accent, accent2, variant }: {
+export const PlaybackProgress = memo(function PlaybackProgress({ playback, trackKey, accent, accent2, variant }: {
   playback: Playback | null;
+  /** Which song this is: a drag or key seek is dropped when it changes. */
+  trackKey?: string | null;
   accent: string;
   accent2: string;
   variant: 'inline' | 'stacked';
@@ -39,19 +41,20 @@ export const PlaybackProgress = memo(function PlaybackProgress({ playback, accen
   const duration = playback?.duration ?? 0;
   const havePlayback = !!playback && duration > 0;
   const seekable = variant === 'stacked' && havePlayback && !!playback.canSeek;
-  // Another song: whatever was being aimed at belonged to the last one.
-  useEffect(() => () => {
+  // Another song, or the slider is gone: whatever was being aimed at is over.
+  // A layout effect, so it is cleared before the one below paints.
+  useLayoutEffect(() => () => {
     window.clearTimeout(keyTimerRef.current);
     pendingRef.current = null;
     draggingRef.current = false;
-  }, [duration]);
+  }, [trackKey, seekable]);
 
   useLayoutEffect(() => {
     const paint = () => {
       const now = performance.now();
       const pending = havePlayback ? pendingRef.current : null;
       const seconds = pending ?? playbackPosition(playback, now);
-      const fraction = pending !== null ? pending / duration : playbackFraction(playback, now);
+      const fraction = pending !== null ? Math.min(1, pending / duration) : playbackFraction(playback, now);
       const ease = pending === null && shownRef.current !== null && isSeek(shownRef.current, fraction, duration);
       shownRef.current = fraction;
       const transition = ease ? 'transform 180ms ease' : 'none';

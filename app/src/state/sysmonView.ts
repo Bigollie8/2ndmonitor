@@ -49,3 +49,21 @@ export function numberSteps(from: string, to: string): string[] {
     return `${Math.round(+a + (+b - +a) * t)}%`;
   });
 }
+
+/** Counts `el` from one reading to the next, or swaps it at once when the
+ *  change is small or `animate` is off. Returns how to stop, which leaves the
+ *  text alone: React has already written a newer reading by the time it runs. */
+export function countTo(
+  el: { textContent: string | null }, from: string, to: string, animate: boolean,
+): (() => void) | undefined {
+  const steps = animate ? numberSteps(from, to) : [];
+  // Also when nothing is counted: a stopped count may have left its own text.
+  el.textContent = steps[0] ?? to;
+  if (steps.length < 2) return undefined;
+  let i = 1;
+  const id = setInterval(() => {
+    el.textContent = steps[i]!;
+    if (++i >= steps.length) clearInterval(id);
+  }, 60);
+  return () => clearInterval(id);
+}
