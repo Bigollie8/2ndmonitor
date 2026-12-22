@@ -1,0 +1,126 @@
+# Companion performance: baseline and verification plan
+
+22 December 2026. Branch `perf/companion`, cut from `viz/next-level` at `335db76`.
+
+The rebuilt visualizers are WebGL2 scenes with HDR bloom. The hub runs on a second monitor beside
+a game, so the question is not "does the visualizer hold 60 fps" but "what does it take from the
+game". This file says what is measured today, how each change on this branch will be measured
+before and after, and what cannot be measured yet.
+
+## What is known before any change
+
+| Fact | Kind of evidence |
+|---|---|
+| Each rebuilt visualizer takes 0.7 to 4.1 ms a frame, alone, at 1920x1080, display scale 1, headless Chrome, RTX 5070 Ti (`_integration.md`: median 1.9 ms over 60) | Measured, one condition only |
+| The same code read 2 to 3 times slower when other work shared the card | Measured (builders' handoffs) |
+| Per-visualizer GPU budgets are 5 to 9 ms; the governor lowers resolution to half at most and never lowers frame rate | Read from the code |
+| Most 3D bundles draw into a 4x multisampled 16-bit target: about 56 bytes a pixel | Read from the code; the megabyte figures are arithmetic |
+| No host limit on canvas pixels: a 3840x2160 monitor at 100% scaling gives 8.3 million pixels in Balanced | Read from the code |
+| Game mode's "ease" halves the frame rate and cuts no pixels in Balanced | Read from the code |
+| Five simulations do more work per frame as frames get longer (inkdrop, koipond, smoke, particles, murmuration) | Read from the code |
+| Idle host process 23% of a core with a per-app audio source, 4% with the September fix | Measured in September on 0.9.15; that fix never shipped |
+| Cost on integrated graphics, at 4K, beside a game; video memory in use; frame pacing in the app | **Not measured anywhere** |
+
+## Three ways to measure
+
+**1. The capture lab, no app (`scripts/viz-lab/shoot.mjs`).** One visualizer, fixed test song,
+simulated clock, so runs are repeatable.
+- Cost: `shoot.mjs <id> --perf` runs alone on the card and reports median and 95th-percentile
+  milliseconds per frame at 1920x1080. `--dpr 2` makes the canvas 3840x2160. `--from <folder>`
+  times an older copy of the bundle, which is how "before" is taken: write
+  `git show <base>:bundles/<id>/main.js` and its manifest into a scratch folder.
+- Picture: `shoot.mjs <id> --size 1920x1080 --at <second> --out <file>` for a still, then
+  `node scripts/perf-baseline/diff-stills.mjs before.png after.png`. A change that claims to
+  leave the picture alone must match within the tool's limits at every listed moment.
+- Limits: a fast desktop card, no game, no real music, 60 fps only. It cannot show what the host
+  does (pixel budget, frame-rate caps, pausing).
+
+**2. The running app, from outside (`scripts/perf-baseline/sample-hub.ps1`).** Windows
+performance counters for the hub's whole process tree: CPU as percent of one core, working set,
+GPU "3D" utilisation, dedicated video memory, and the GPU share of one named other program.
+Read-only, no installs.
+- `pwsh scripts/perf-baseline/sample-hub.ps1 -Label <name> -Seconds 120 [-Beside <process>]`
+- Limits: utilisation is a share of time, not frame pacing. It does not see the game's frame rate.
+
+**3. The running app, from inside (perf debug HUD and its session log).** This branch adds, per
+visualizer surface: time in the bundle's frame handler, the bundle's own GPU time and quality
+level when it reports them, canvas pixels and achieved frames per second.
+- Limits: GPU time appears only if WebView2 exposes the timer-query extension inside the
+  sandboxed frame. **Whether it does is unknown; the first native run answers it.**
+
+## Rules for every run
+
+- One GPU job at a time. No lab run while another session is capturing, and none while the
+  sampler shows the card busy. (During preparation on 22 December the card read 70 to 87% busy
+  with other work, so nothing was timed.)
+- Same layout, visualizer, theme, track and volume for a before/after pair. Record the WebView2
+  version, monitor resolution, Windows scaling and performance mode with each run.
+- Three repeats; report the median of medians and the spread. A difference smaller than the
+  spread is reported as "no measurable change".
+- "Before" is always taken on the same day, on the same machine state, as "after".
+
+## The scenarios (native app)
+
+Visualizers: the audit's heaviest (koipond, smoke, musicbox, murmuration, fireplace, circuit,
+meteors, rainstorm, splitmirror, ferrofluid, dna, liquid, shaderlab, bounce, lasers) and three
+controls (hub closed; hub with the visualizer paused; one light visualizer such as spectrogram).
+
+| # | Scenario | Sampler | What it answers |
+|---|---|---|---|
+| 1 | Loud music, Balanced, 1920x1080 at 100%, 2 minutes | alone | the everyday cost |
+| 2 | Same on a 3840x2160 monitor at 150% and at 100% | alone | what the pixel budget buys |
+| 3 | Same beside a GPU-bound benchmark, game mode off / ease / pause | `-Beside` | what the game loses, and what ease returns |
+| 4 | Silence for 3 minutes; paused; minimised; locked | alone | that idle states cost nothing |
+| 5 | Covered by a maximised window; another tile opened large over it | alone | covered-but-drawing waste |
+| 6 | Gallery open on a shelf of heavy visualizers | alone | several live contexts |
+| 7 | 50 visualizer switches, then 2 hours on one | alone | video memory returns and does not creep |
+
+## Provisional pass marks
+
+These are proposals until the first baseline exists; the budgets in
+`app/src/state/vizBudget.ts` are provisional for the same reason.
+
+| Measure | Proposed limit |
+|---|---|
+| Game average frame rate with ease on | within 3% of hub-closed; 1% lows within 5% |
+| Visualizer GPU time per frame | 3 ms ease or Battery. Balanced sends no hint yet: whether to set one (6 ms was the candidate) is decided from the first baseline |
+| Canvas pixels | at most 3.7 million Balanced, 2.1 million ease or Battery |
+| Video memory per visualizer | at most 150 MB at 1080p; back to baseline within 10 s of a switch; no growth over 50 switches |
+| Idle | no frames when minimised, locked or paused; GPU near zero after 10 s of silence |
+| Bundle script time | under 0.5 ms a frame |
+
+## How each change on this branch is verified
+
+| Change | Automated | Before/after measurement | Picture check |
+|---|---|---|---|
+| Host pixel budget | unit tests on `frameResolution` | lab `--perf` at the canvas sizes with and without the budget (`--dpr 2` against `--dpr 1.33` and `--dpr 1`); scenario 2 | stills at the budgeted size beside full size, by eye: softness is expected, artefacts are not |
+| Cost hint and governor change | differential tests: with no hint the patched governor decides exactly as the original | session log: GPU ms and level settle under the hinted budget; scenario 3 | stills at the level the hint forces |
+| Game ease lowers budgets | unit tests | scenario 3 | none needed |
+| Gallery previews at 30 fps; pause under an enlarged tile | unit tests | scenarios 5 and 6 | none needed |
+| Draw-order and wasted-work fixes (per bundle) | bundle tests, `node --check` | lab `--perf` before and after, three repeats, at `--dpr 1` and `--dpr 2` | `diff-stills` at the moments each bundle's note lists; must match |
+| Simulation step clamps (per bundle) | stepping tables at 60 and 30 fps in each bundle's note | lab timing at 60 fps (must not change) and at 30 fps (needs a lab option that does not exist yet) | stills at 60 fps must match; 30 fps judged by eye |
+| Per-bundle cost in the HUD | unit tests | it is the instrument, not a saving | none |
+
+Per-bundle notes with the exact stills to take are in `docs/performance/2026-12-companion/bundles/`.
+
+## Pending for a safe idle window
+
+None of this was done during preparation, because the PC was in use and short of disk (C: about 97% full).
+
+1. A clean full run after every edit is in and the branch is reconciled with the rebuild's final branch: `npx tsc -b`, `npm test`, `node --test scripts/viz-perf/ scripts/perf-baseline/diff-stills.test.mjs`, `npm run build`, `bundles.mjs build` and `bundles:seed`.
+2. `npm run test:sandbox` (it launches Edge): the sandbox runtime changed, though no capability was added.
+3. Rust: nothing native was compiled. `cargo test --offline` from `app/src-tauri` with `CARGO_PROFILE_DEV_DEBUG=0` and `CARGO_INCREMENTAL=0`, first for this branch, then for `perf/companion-audio` (see `native-audio-port.md` there). Expect several GB of build output.
+4. Lab captures and timings, one at a time, only after the rebuild's coordinator hands off.
+5. A native run of scenarios 1 to 7.
+
+## What this plan cannot measure yet
+
+- **The game's own frame rate and frame pacing.** No frame-capture tool is installed and none may
+  be installed in this pass. Use a benchmark that prints its own average and 1% lows, or approve a
+  tool later.
+- **Integrated graphics.** No such Windows machine is identified. The Mac mini must not run a GUI.
+- **Real music.** The lab's song is synthetic; scenarios 1 to 7 use a real track.
+- **Anything in the native app until a build is run.** The branch has never been launched; the
+  owner's installed app shares its identifier, so a test build needs theirs closed first.
+- **Lab timing at 30 fps, and with a cost hint.** Both need small additions to the lab, which
+  belongs to the rebuild's coordinator until its handoff.
