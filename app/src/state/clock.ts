@@ -1,7 +1,7 @@
 /** Shared wall clocks. Tiles stay open for days, so anything that says "5m ago"
  *  or belongs to a date needs a clock that moves; sharing one timer per period
  *  keeps forty tiles from each running their own. */
-import { useSyncExternalStore } from 'react';
+import { useCallback, useSyncExternalStore } from 'react';
 import { subscribeVisibility } from './framePace';
 
 interface Clock {
@@ -32,7 +32,6 @@ export function subscribeClock(intervalMs: number, listener: () => void): () => 
   c.listeners.add(listener);
   if (!c.stop) {
     const tick = () => { c.now = Date.now(); for (const l of c.listeners) l(); };
-    c.now = Date.now();
     const timer = setInterval(tick, intervalMs);
     // Coming back from hidden or sleep, don't wait out the rest of a period.
     const offVisibility = subscribeVisibility(tick);
@@ -46,7 +45,10 @@ export function subscribeClock(intervalMs: number, listener: () => void): () => 
 
 /** The current time, refreshed every `intervalMs`. */
 export function useNow(intervalMs: number): number {
-  return useSyncExternalStore((l) => subscribeClock(intervalMs, l), () => readClock(intervalMs));
+  // Stable, or React would resubscribe after every render, and for a clock's only
+  // listener that stops and restarts it each time.
+  const subscribe = useCallback((l: () => void) => subscribeClock(intervalMs, l), [intervalMs]);
+  return useSyncExternalStore(subscribe, () => readClock(intervalMs));
 }
 
 /** Local calendar date as YYYY-MM-DD. toISOString() is the UTC date, which
@@ -59,11 +61,10 @@ export function localDay(ms: number): string {
 }
 
 const DAY_CHECK_MS = 60_000;
+const subscribeDay = (l: () => void) => subscribeClock(DAY_CHECK_MS, l);
+const readDay = () => localDay(readClock(DAY_CHECK_MS));
 
 /** Today's local date; re-renders only when it changes. */
 export function useLocalDay(): string {
-  return useSyncExternalStore(
-    (l) => subscribeClock(DAY_CHECK_MS, l),
-    () => localDay(readClock(DAY_CHECK_MS)),
-  );
+  return useSyncExternalStore(subscribeDay, readDay);
 }
