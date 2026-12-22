@@ -290,6 +290,7 @@ pub fn run() {
             glass::set_glass,
             main_window::app_ready,
             main_window::prepare_restart,
+            main_window::restore_quietly,
             displays::displays_list,
             sandbox::sandbox_token,
             phone::phone_status,
@@ -345,6 +346,7 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                     set_window_visible(window.app_handle(), false);
+                    let _ = tauri::Emitter::emit_to(window.app_handle(), "main", "hub://closed-to-tray", ());
                     main_window::save_place(window.app_handle());
                 }
                 WindowEvent::Moved(_) => main_window::save_place_soon(window.app_handle()),

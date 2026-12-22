@@ -6,7 +6,8 @@
 
 import type { Rect } from './f11';
 
-/** Mirrors `Display` in src-tauri/src/displays.rs. Physical pixels. */
+/** Mirrors `Display` in src-tauri/src/displays.rs. Every rect here and in
+ *  windowPlacement.ts is in physical pixels on Windows and points on macOS. */
 export interface Display extends Rect {
   id: string;
   scale: number;

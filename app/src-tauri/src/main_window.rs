@@ -123,6 +123,36 @@ fn without_taking_focus(_win: &tauri::WebviewWindow, show: impl FnOnce()) {
     show();
 }
 
+/// Restore the minimized window because its display came back. Nobody asked,
+/// so the keyboard stays where it is: tao's own restore activates the window.
+/// One that was closed to the tray meanwhile stays there.
+#[tauri::command]
+pub async fn restore_quietly(app: AppHandle) -> Result<(), String> {
+    let main = app.clone();
+    on_main(&app, move || {
+        let Some(win) = main.get_webview_window("main") else { return };
+        #[cfg(windows)]
+        {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+            if !win.is_visible().unwrap_or(false) {
+                return;
+            }
+            let Ok(hwnd) = win.hwnd() else { return };
+            // SAFETY: on the thread that owns the window; a stale handle only
+            // makes the call fail.
+            let _ = unsafe { ShowWindow(HWND(hwnd.0), SW_SHOWNOACTIVATE) };
+            if win.is_minimized().unwrap_or(true) {
+                return;
+            }
+        }
+        // On Windows this only tells tao, which otherwise still takes the
+        // window for minimized and withholds style changes from it.
+        let _ = win.unminimize();
+    })
+    .await
+}
+
 /// Bring the window up because the user asked for it.
 pub fn surface(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {

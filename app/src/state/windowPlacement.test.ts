@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createPlacement, type PlacementDriver } from './windowPlacement';
-import { parsePlacement, type Display, type Placement } from './placement';
+import { createPlacement, measured, type NativeWindow, type PlacementDriver } from './windowPlacement';
+import { displayUnder, parsePlacement, type Display, type Placement } from './placement';
 
 const MAIN: Display = { id: 'main', x: 0, y: 0, w: 2560, h: 1440, scale: 1, primary: true };
 const SIDE: Display = { id: 'side', x: 2560, y: 200, w: 1920, h: 1080, scale: 1, primary: false };
@@ -30,14 +30,14 @@ function desk(displays: Display[], saved: unknown = null) {
     maximize: async () => { s.max = true; },
     unmaximize: async () => { s.max = false; },
     minimize: async () => { s.min = true; },
-    unminimize: async () => { s.min = false; },
+    restoreQuietly: async () => { s.min = false; },
     setAlwaysOnTop: async (on) => { s.top = on; },
     setFramed: async (on) => { s.framed = on; },
   };
   const store = { load: () => parsePlacement(s.saved), save: (p: Placement) => { s.saved = p; } };
   const boot = () => createPlacement(win, store);
   const client = () => ({ x: s.x + 8, y: s.y + 1, w: s.w, h: s.h });
-  return { s, boot, client };
+  return { s, win, boot, client };
 }
 const rectOf = (d: Display) => ({ x: d.x, y: d.y, w: d.w, h: d.h });
 const outer = (s: { x: number; y: number; w: number; h: number }) => [s.x, s.y, s.w, s.h];
@@ -135,4 +135,106 @@ test('a maximized window comes back maximized', async () => {
   assert.equal(s.max, false);
   await c.toggle();
   assert.equal(s.max, true);
+});
+
+test('a window that was maximized steps aside and returns without being maximized on the way', async () => {
+  const { s, boot, client } = desk([MAIN, SIDE]);
+  s.max = true;
+  const c = boot();
+  await c.toggle();
+  s.displays = [MAIN];
+  await c.recheck();
+  assert.deepEqual([s.min, s.max], [true, false]);
+  s.displays = [MAIN, SIDE];
+  await c.recheck();
+  assert.deepEqual(client(), rectOf(SIDE));
+  await c.toggle();
+  assert.equal(s.max, true);
+});
+
+test('a hub closed to the tray after stepping aside is left alone when its display returns', async () => {
+  const { s, win, boot } = desk([MAIN, SIDE]);
+  const c = boot();
+  await c.toggle();
+  s.displays = [MAIN];
+  await c.recheck();
+  win.restoreQuietly = async () => {}; // what the native side does for a hidden window
+  s.displays = [MAIN, SIDE];
+  const before = outer(s);
+  await c.recheck();
+  assert.deepEqual([s.min, s.top, outer(s)], [true, false, before]);
+});
+
+test('a display that cannot be covered is tried once, until something changes', async () => {
+  const { s, win, boot } = desk([MAIN, SIDE]);
+  let moves = 0;
+  win.setSize = async (w, h) => { moves++; s.w = w; s.h = Math.min(h, 1000); };
+  const c = boot();
+  await c.toggle();
+  assert.ok(c.getSnapshot().report);
+  c.dismissReport();
+  const after = moves;
+  await c.recheck();
+  assert.equal(moves, after);
+  assert.equal(c.getSnapshot().report, null);
+  s.x += 50; // moved since
+  await c.recheck();
+  assert.ok(moves > after);
+  const again = moves;
+  s.displays = [MAIN, { ...SIDE, w: 1600, h: 900 }];
+  await c.recheck();
+  assert.ok(moves > again);
+  assert.equal(c.getSnapshot().report, null);
+});
+
+test('a check that changes nothing notifies nobody', async () => {
+  const { boot } = desk([MAIN, SIDE]);
+  const c = boot();
+  await c.toggle();
+  let calls = 0;
+  c.subscribe(() => { calls++; });
+  await c.recheck();
+  assert.equal(calls, 0);
+});
+
+/** tao 0.34.8 on macOS: the window lives in points, and every conversion uses
+ *  the scale of the display most of it is on at that moment. */
+function macDesk(displays: Display[]) {
+  const d = desk(displays);
+  Object.assign(d.s, { x: 100, y: 100, w: 900, h: 600 });
+  const scale = () => displayUnder(d.s, displays)?.scale ?? 1;
+  const position = async () => ({ x: Math.round(d.s.x * scale()), y: Math.round(d.s.y * scale()) });
+  const size = async () => ({ width: Math.round(d.s.w * scale()), height: Math.round(d.s.h * scale()) });
+  const native = {
+    scaleFactor: async () => scale(),
+    setPosition: async (p: { type: string; x: number; y: number }) => {
+      const k = p.type === 'Logical' ? 1 : scale();
+      Object.assign(d.s, { x: p.x / k, y: p.y / k });
+    },
+    setSize: async (z: { type: string; width: number; height: number }) => {
+      const k = z.type === 'Logical' ? 1 : scale();
+      Object.assign(d.s, { w: z.width / k, h: z.height / k });
+    },
+    innerPosition: position, outerPosition: position, innerSize: size, outerSize: size,
+  } as unknown as NativeWindow;
+  Object.assign(d.win, measured(async () => native, true));
+  return d;
+}
+
+test('macOS: a 2x laptop beside a 1x monitor, in both directions', async () => {
+  const LAPTOP: Display = { id: 'laptop', x: 0, y: 0, w: 1512, h: 982, scale: 2, primary: true };
+  const EXTERNAL: Display = { id: 'external', x: 1512, y: 0, w: 1920, h: 1080, scale: 1, primary: false };
+  const { s, boot } = macDesk([LAPTOP, EXTERNAL]);
+  const c = boot();
+  await c.moveTo('external');
+  assert.deepEqual(outer(s), [1512 + 510, 240, 900, 600]);
+  await c.toggle();
+  assert.deepEqual(outer(s), [1512, 0, 1920, 1080]);
+  await c.moveTo('laptop');
+  assert.deepEqual(outer(s), [0, 0, 1512, 982]);
+  assert.equal(c.getSnapshot().report, null);
+  await c.moveTo('external');
+  assert.deepEqual(outer(s), [1512, 0, 1920, 1080]);
+  await c.toggle();
+  assert.deepEqual(outer(s), [1512 + 510, 240, 900, 600]);
 });

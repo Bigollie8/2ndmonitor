@@ -10,7 +10,8 @@
  *  always-on-top for the duration. */
 
 import { useSyncExternalStore } from 'react';
-import { convergeOnRect, type ConvergeResult, type Rect, type WindowDriver } from './f11';
+import type { Window } from '@tauri-apps/api/window';
+import { atTarget, convergeOnRect, type ConvergeResult, type Rect, type WindowDriver } from './f11';
 import {
   centredOn, DEFAULT_PLACEMENT, displayUnder, onDisplaysChanged, parsePlacement, windowedRect,
   type Display, type Placement, type Windowed,
@@ -27,7 +28,8 @@ export interface PlacementDriver extends WindowDriver {
   maximize(): Promise<void>;
   unmaximize(): Promise<void>;
   minimize(): Promise<void>;
-  unminimize(): Promise<void>;
+  /** Undo minimize without taking the keyboard from another app. */
+  restoreQuietly(): Promise<void>;
   setAlwaysOnTop(on: boolean): Promise<void>;
   /** On: an ordinary window. Off: borderless, not resizable, any size. */
   setFramed(on: boolean): Promise<void>;
@@ -50,7 +52,11 @@ export function createPlacement(win: PlacementDriver, store: PlacementStore) {
   /** We minimized the window because its display went away. */
   let steppedAside = false;
   const listeners = new Set<() => void>();
+  /** The last attempt to cover a display that did not work out: what was
+   *  wanted and where the window ended up. */
+  let missed: { target: Rect; settled: Rect } | null = null;
   const set = (next: Partial<PlacementState>) => {
+    if ((Object.keys(next) as (keyof PlacementState)[]).every((k) => state[k] === next[k])) return;
     state = { ...state, ...next };
     for (const l of [...listeners]) l();
   };
@@ -92,6 +98,7 @@ export function createPlacement(win: PlacementDriver, store: PlacementStore) {
       set({ on: d.id });
     }
     steppedAside = false;
+    missed = null;
     const target: Rect = { x: d.x, y: d.y, w: d.w, h: d.h };
     const result = await convergeOnRect(win, target, {
       onMiss: (pass, s) => console.warn(
@@ -103,6 +110,8 @@ export function createPlacement(win: PlacementDriver, store: PlacementStore) {
       // the loop just proved it cannot trust.
       await win.setPosition(target.x, target.y);
       await win.setSize(target.w, target.h);
+      await win.wait(120);
+      missed = { target, settled: await client() };
     }
     set({ report: result.converged ? null : describe(result, target, before, d, displays) });
     await win.setAlwaysOnTop(true);
@@ -143,17 +152,25 @@ export function createPlacement(win: PlacementDriver, store: PlacementStore) {
         return;
       }
       if (!steppedAside) return;
-      await win.unminimize();
+      await win.restoreQuietly();
+      if (await win.isMinimized()) return;
     }
-    const act = onDisplaysChanged(placement, state.filling, await client(), displays);
-    if (act.do === 'fill') await fill(act.on, displays);
+    const now = await client();
+    const act = onDisplaysChanged(placement, state.filling, now, displays);
+    // Trying again from where the last attempt left it would only move the
+    // window about and bring back a report the user has dismissed.
+    const hopeless = act.do === 'fill' && state.filling && missed !== null
+      && atTarget(missed.target, act.on) && atTarget(missed.settled, now);
+    if (act.do === 'fill' && !hopeless) await fill(act.on, displays);
     else if (act.do === 'step-aside') {
       const old = placement.windowed;
       const rect = windowedRect(old, displays, null);
-      await unfill(rect);
       // It never had a place on the displays that are left, so do not drop it
       // on top of whatever is being done there, unless it was just asked for.
-      if (rect !== old && !opened && await win.isVisible()) {
+      const hide = rect !== old && !opened && await win.isVisible();
+      // Maximizing takes the keyboard, now and again when it is undone.
+      await unfill(hide && rect ? { ...rect, max: false } : rect);
+      if (hide) {
         steppedAside = true;
         await win.minimize();
       }
@@ -244,14 +261,49 @@ const MIN_H = 480;
 
 const api = () => import('@tauri-apps/api/window');
 const current = async () => (await api()).getCurrentWindow();
+
+/** What `measured` needs of Tauri's window. */
+export type NativeWindow = Pick<Window,
+  'scaleFactor' | 'setPosition' | 'setSize' | 'innerPosition' | 'innerSize' | 'outerPosition' | 'outerSize'>;
+
+/** Measures and moves the window in the coordinates of `Display`. On macOS
+ *  (`points`) tao converts with the scale of the display the window is on NOW,
+ *  which is the wrong one while moving to another, so ask in points and undo
+ *  the conversion when reading. */
+export function measured(
+  win: () => Promise<NativeWindow>, points: boolean,
+): Omit<WindowDriver, 'wait'> {
+  const dpi = () => import('@tauri-apps/api/dpi');
+  const unit = async (w: NativeWindow) => (points ? w.scaleFactor() : 1);
+  const at = async (read: 'innerPosition' | 'outerPosition') => {
+    const w = await win();
+    const [p, k] = [await w[read](), await unit(w)];
+    return { x: p.x / k, y: p.y / k };
+  };
+  const size = async (read: 'innerSize' | 'outerSize') => {
+    const w = await win();
+    const [s, k] = [await w[read](), await unit(w)];
+    return { w: s.width / k, h: s.height / k };
+  };
+  return {
+    setPosition: async (x, y) => {
+      const { LogicalPosition, PhysicalPosition } = await dpi();
+      await (await win()).setPosition(points ? new LogicalPosition(x, y) : new PhysicalPosition(x, y));
+    },
+    setSize: async (w, h) => {
+      const { LogicalSize, PhysicalSize } = await dpi();
+      await (await win()).setSize(points ? new LogicalSize(w, h) : new PhysicalSize(w, h));
+    },
+    innerPosition: () => at('innerPosition'),
+    innerSize: () => size('innerSize'),
+    outerPosition: () => at('outerPosition'),
+    outerSize: () => size('outerSize'),
+  };
+}
+
 const tauriWindow: PlacementDriver = {
+  ...measured(current, IS_MAC),
   displays: async () => (await import('@tauri-apps/api/core')).invoke<Display[]>('displays_list'),
-  setPosition: async (x, y) => { const { PhysicalPosition } = await api(); await (await current()).setPosition(new PhysicalPosition(x, y)); },
-  setSize: async (w, h) => { const { PhysicalSize } = await api(); await (await current()).setSize(new PhysicalSize(w, h)); },
-  innerPosition: async () => { const p = await (await current()).innerPosition(); return { x: p.x, y: p.y }; },
-  innerSize: async () => { const s = await (await current()).innerSize(); return { w: s.width, h: s.height }; },
-  outerPosition: async () => { const p = await (await current()).outerPosition(); return { x: p.x, y: p.y }; },
-  outerSize: async () => { const s = await (await current()).outerSize(); return { w: s.width, h: s.height }; },
   wait: (ms) => new Promise<void>((r) => { setTimeout(r, ms); }),
   isMaximized: async () => (await current()).isMaximized(),
   isMinimized: async () => (await current()).isMinimized(),
@@ -259,7 +311,7 @@ const tauriWindow: PlacementDriver = {
   maximize: async () => (await current()).maximize(),
   unmaximize: async () => (await current()).unmaximize(),
   minimize: async () => (await current()).minimize(),
-  unminimize: async () => (await current()).unminimize(),
+  restoreQuietly: async () => (await import('@tauri-apps/api/core')).invoke<void>('restore_quietly'),
   setAlwaysOnTop: async (on) => (await current()).setAlwaysOnTop(on),
   setFramed: async (on) => {
     const { LogicalSize } = await api();

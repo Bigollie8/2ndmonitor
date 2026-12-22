@@ -9,7 +9,8 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
-/// Physical pixels in the virtual desktop. Mirrored by `Display` in
+/// One coordinate space for the whole desktop: physical pixels on Windows,
+/// points on macOS (see [`on_desktop`]). Mirrored by `Display` in
 /// `src/state/placement.ts`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Display {
@@ -29,6 +30,17 @@ fn in_reading_order(mut displays: Vec<Display>) -> Vec<Display> {
     displays
 }
 
+/// macOS lays its displays out in points, and tao multiplies each display's
+/// rect by that display's own scale. Left like that, a 2x laptop beside a 1x
+/// monitor seems to overlap it, so undo it.
+fn on_desktop(macos: bool, scale: f64, x: i32, y: i32, w: u32, h: u32) -> (i32, i32, u32, u32) {
+    if !macos {
+        return (x, y, w, h);
+    }
+    let points = |v: f64| (v / scale).round();
+    (points(x.into()) as i32, points(y.into()) as i32, points(w.into()) as u32, points(h.into()) as u32)
+}
+
 pub fn list(app: &AppHandle) -> Vec<Display> {
     let primary = app.primary_monitor().ok().flatten().map(|m| *m.position());
     let monitors = app.available_monitors().unwrap_or_default();
@@ -37,12 +49,15 @@ pub fn list(app: &AppHandle) -> Vec<Display> {
             .iter()
             .map(|m| {
                 let name = m.name().cloned().unwrap_or_default();
+                let (at, size) = (m.position(), m.size());
+                let (x, y, w, h) =
+                    on_desktop(cfg!(target_os = "macos"), m.scale_factor(), at.x, at.y, size.width, size.height);
                 Display {
                     id: device_path(&name).unwrap_or(name),
-                    x: m.position().x,
-                    y: m.position().y,
-                    w: m.size().width,
-                    h: m.size().height,
+                    x,
+                    y,
+                    w,
+                    h,
                     scale: m.scale_factor(),
                     primary: primary == Some(*m.position()),
                 }
@@ -130,7 +145,16 @@ pub fn watch(_app: &AppHandle) {}
 
 #[cfg(test)]
 mod tests {
-    use super::{in_reading_order, Display};
+    use super::{in_reading_order, on_desktop, Display};
+
+    #[test]
+    fn mac_displays_of_different_scales_sit_side_by_side() {
+        // A 1512 point 2x laptop, and to its left and right a 1x monitor.
+        assert_eq!(on_desktop(true, 2.0, 0, 0, 3024, 1964), (0, 0, 1512, 982));
+        assert_eq!(on_desktop(true, 1.0, 1512, 0, 1920, 1080), (1512, 0, 1920, 1080));
+        assert_eq!(on_desktop(true, 2.0, -3024, -100, 3024, 1964), (-1512, -50, 1512, 982));
+        assert_eq!(on_desktop(false, 1.5, 2560, 0, 3840, 2160), (2560, 0, 3840, 2160));
+    }
 
     #[test]
     fn displays_are_numbered_left_to_right() {
