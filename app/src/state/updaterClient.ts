@@ -51,6 +51,9 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
         // On Windows install() hands over to the installer and exits this
         // process, so a settings change still in its save delay would be lost.
         await flushTweaks();
+        // Same for the window's place. Never a reason not to update.
+        await import('@tauri-apps/api/core').then(({ invoke }) => invoke('prepare_restart'))
+          .catch((e) => console.warn('window place not saved before the update:', e));
         await update.install();
         const { relaunch } = await import('@tauri-apps/plugin-process');
         await relaunch();

@@ -6,6 +6,8 @@ import type { SpectrumState } from '../state/tauri';
 import type { Profile, WeatherLocation } from '../types';
 import { shortcutLabel } from '../state/platform';
 import { ModalPanel } from './ModalPanel';
+import { DisplayPicker } from './DisplayPicker';
+import { canPlace, usePlacement, windowPlacement } from '../state/windowPlacement';
 
 const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
 
@@ -224,6 +226,25 @@ function OnbWelcome({ accent }: { accent: string }) {
           </div>
         ))}
       </div>
+      {canPlace && <OnbDisplay accent={accent} />}
+    </div>
+  );
+}
+
+/** Which monitor, and whether to fill it. Takes effect at once, so the rest of
+ *  the setup already happens where the hub is going to live. */
+function OnbDisplay({ accent }: { accent: string }) {
+  const { filling } = usePlacement();
+  return (
+    <div style={{ marginTop: 40, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, fontSize: 13, color: 'rgba(255,255,255,0.75)' }}>
+      <DisplayPicker accent={accent} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+        <input
+          type="checkbox" checked={filling} style={{ accentColor: accent }}
+          onChange={() => { windowPlacement.toggle().catch((err) => console.warn('fullscreen failed:', err)); }}
+        />
+        Fill this monitor, taskbar included ({shortcutLabel('F11')} later)
+      </label>
     </div>
   );
 }

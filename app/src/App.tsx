@@ -30,7 +30,8 @@ import {
 import { seedStarterProfiles, withStarterExtras, seedPhoneProfiles, PROFILE_DEFAULT_COLORS } from './state/starterProfiles';
 import { shouldPinTopBar } from './state/topBar';
 import { topOverlay, type OverlayKind } from './state/overlays';
-import { convergeOnRect } from './state/f11';
+import { canPlace, usePlacement, watchPlacement, windowPlacement } from './state/windowPlacement';
+import { showWindow } from './state/windowBoot';
 import { redactLocation } from './state/streamer';
 import { isPlaceholderLocation, PLACEHOLDER_LOCATION } from './state/weatherLocation';
 import { CityPrompt } from './components/CityPrompt';
@@ -72,7 +73,7 @@ import { addTile as addPhoneTile, fromInstances as phoneTilesFrom, setTileConfig
 import { UpdateToast } from './components/UpdateToast';
 import { WhatsNewCard } from './components/WhatsNewCard';
 import { CloseChoiceDialog } from './components/CloseChoiceDialog';
-import { UndoToast, type UndoOffer } from './components/UndoToast';
+import { NoticeToast, UndoToast, type UndoOffer } from './components/UndoToast';
 import { profilesUsing, reinsertProfile, reinsertTiles, stripTileType } from './state/undoRemoval';
 import { withoutRemoval } from './state/removedContent';
 import { useSysmon, useNowPlaying, useSpectrumRef, useDiscordRpcConnected, isTauri } from './state/tauri';
@@ -235,6 +236,9 @@ interface TweakState extends Record<string, unknown> {
   /** When true, the window close button hides to the system tray instead of
    *  quitting the app. Quit is then only available from the tray menu. */
   closeToTray: boolean;
+  /** Start in the tray when Windows or macOS starts the app at sign-in. Read
+   *  by Rust before this page exists (src-tauri/src/main_window.rs). */
+  startInTray: boolean;
   /** True once the user has said what closing the window should do — see
    *  CloseChoiceDialog. */
   closeChoiceMade: boolean;
@@ -317,6 +321,9 @@ interface TweakState extends Record<string, unknown> {
  *  finishes first, short enough that a hung invoke is a blink, not a session. */
 const SEED_SETTLE_WATCHDOG_MS = 8_000;
 
+/** Below the old minimum window height, so nobody's existing window changes. */
+const SHORT_CANVAS_PX = 540;
+
 const TWEAK_DEFAULTS: TweakState = {
   // Bars is a bundle now, not a built-in — this names the seed zip that
   // `seed_sync` installs on first run, so an out-of-the-box install still
@@ -350,6 +357,7 @@ const TWEAK_DEFAULTS: TweakState = {
   perfDebug: false,
   audioDebug: false,
   closeToTray: true,
+  startInTray: false,
   closeChoiceMade: false,
   discordRichPresence: false,
   discordPresenceAsked: false,
@@ -933,191 +941,38 @@ export default function App() {
     return () => window.removeEventListener('focus', onFocus);
   }, [applyGlassNow]);
 
-  /** Remembers the windowed geometry so exiting fullscreen restores it. */
-  const preFullscreenRef = useRef<{ x: number; y: number; w: number; h: number; max: boolean } | null>(null);
-  /** Mirror of preFullscreenRef for render: while F11-fullscreen the top
-   *  bar's drag regions are suppressed so the borderless window can't be
-   *  dragged off the monitor by its header (0.9.8). */
-  const [isFullscreen, setIsFullscreen] = useState(false);
-
-  /** Set when the F11 converge loop gives up: a human-readable diagnostic the
-   *  on-screen card shows with a Copy button. Round 4 (0.9.1) exists because
-   *  no tester ever retrieved the console warn — the evidence now surfaces in
-   *  the UI itself, only when the failure actually happens. */
-  const [f11Report, setF11Report] = useState<string | null>(null);
-
-  /** F11.
-   *
-   *  Deliberately NOT `setFullscreen()` (0.8.3). Windows' fullscreen state
-   *  drops the window's transparency, so the glass build went flat grey the
-   *  moment you pressed F11 — and 0.8.2's "re-apply acrylic afterwards" could
-   *  not fix that, because there was no backdrop to restore: the window itself
-   *  had stopped being transparent.
-   *
-   *  Borderless-maximised instead: strip decorations and size the window to the
-   *  monitor. As far as Windows is concerned it stays an ordinary composited
-   *  window, so transparency and acrylic behave exactly as they do windowed.
-   *
-   *  The trade is the taskbar. A normal window at monitor bounds sits UNDER the
-   *  always-on-top taskbar, so covering it means going always-on-top for the
-   *  duration — the app floats above other windows while fullscreen, and drops
-   *  back on exit. True fullscreen hid the taskbar for free; this buys glass
-   *  with that. */
+  /** While the window fills a display the top bar's drag regions are
+   *  suppressed, so it can't be dragged off the monitor by its header (0.9.8).
+   *  `report` is the diagnostic for the times it could not be made to fill it.
+   *  All of the window handling lives in state/windowPlacement.ts. */
+  const { filling: isFullscreen, report: f11Report } = usePlacement();
   const toggleFullscreen = useCallback(async () => {
-    try {
-      const { getCurrentWindow, currentMonitor, availableMonitors, PhysicalSize, PhysicalPosition } = await import('@tauri-apps/api/window');
-      const win = getCurrentWindow();
-      const prev = preFullscreenRef.current;
+    if (!canPlace) return;
+    // A rejection here is a permission denial and must be visible, not
+    // swallowed: the silent catch is how broken F11 shipped the first time.
+    try { await windowPlacement.toggle(); } catch (err) { console.warn('F11 fullscreen failed:', err); }
+  }, []);
+  useEffect(() => watchPlacement(), []);
+  // A decoration change can reset the acrylic even though the window stays
+  // composited, so assert it again either way.
+  useEffect(() => {
+    if (!glassRef.current.enabled) return;
+    const id = setTimeout(() => { void applyGlassNow(); }, 500);
+    return () => clearTimeout(id);
+  }, [isFullscreen, applyGlassNow]);
 
-      if (prev) {
-        // Restore.
-        preFullscreenRef.current = null;
-        setIsFullscreen(false);
-        setF11Report(null);
-        await win.setAlwaysOnTop(false);
-        await win.setResizable(true);
-        // Integrated titlebar (0.9.6): Windows lives undecorated for life —
-        // re-adding decorations here would bring the double bar back after
-        // one F11 round trip. macOS still round-trips its native chrome.
-        if (IS_MAC) await win.setDecorations(true);
-        await win.setSize(new PhysicalSize(prev.w, prev.h));
-        await win.setPosition(new PhysicalPosition(prev.x, prev.y));
-        // Position first, so a re-maximize happens on the monitor the
-        // window came from rather than wherever fullscreen left it.
-        if (prev.max) await win.maximize();
-      } else {
-        // Read where the window IS before touching anything: the monitor
-        // pick works on the rect the user is looking at, and an aborted
-        // attempt (no monitor below) must leave no state behind — setting
-        // preFullscreenRef or unmaximizing before that bail would corrupt
-        // the next toggle into a bogus "restore".
-        const pos = await win.outerPosition();
-        const size = await win.outerSize();
-        // Pick the monitor under the WINDOW'S CENTER, not `currentMonitor()`
-        // (round 4). When the window straddles two displays — common on the
-        // multi-monitor setups this app targets — currentMonitor() may answer
-        // for the display holding the window's origin corner while the user
-        // sees most of the window (and expects fullscreen) on the other one.
-        // A gap "on the left and top" is exactly what filling monitor A while
-        // sitting mostly on monitor B looks like.
-        const cx = pos.x + Math.floor(size.width / 2);
-        const cy = pos.y + Math.floor(size.height / 2);
-        let monitors: Awaited<ReturnType<typeof availableMonitors>> = [];
-        try { monitors = await availableMonitors(); } catch { /* fall through */ }
-        const monitor = monitors.find((m) =>
-          cx >= m.position.x && cx < m.position.x + m.size.width
-          && cy >= m.position.y && cy < m.position.y + m.size.height,
-        ) ?? await currentMonitor();
-        if (!monitor) { console.warn('F11: no monitor reported; ignoring'); return; }
-        // Windows refuses to move or resize a MAXIMIZED window, so the
-        // converge loop below would spin against a wall (round 5: the 0.9.3
-        // report's pre-F11 outer rect was exactly a maximized frame). Drop
-        // out of maximized first; restore re-maximizes.
-        const wasMax = await win.isMaximized();
-        if (wasMax) await win.unmaximize();
-        // Capture the restore rect AFTER unmaximizing: the un-maximized rect
-        // is the window's true restore-down geometry. Saving the maximized
-        // frame and re-applying it on exit would teach Windows a
-        // monitor-sized restore-down rect — permanently, every F11 from a
-        // maximized window. (Outer-in, outer-out stays symmetric — 0.8.7.)
-        const winPos = wasMax ? await win.outerPosition() : pos;
-        const winSize = wasMax ? await win.outerSize() : size;
-        preFullscreenRef.current = {
-          x: winPos.x, y: winPos.y,
-          w: winSize.width, h: winSize.height,
-          max: wasMax,
-        };
-        setIsFullscreen(true);
-        await win.setDecorations(false);
-        // An undecorated RESIZABLE window keeps invisible resize handles on
-        // its edges — Windows hit-tests the top few pixels as non-client, so
-        // the DOM never sees the pointer there (the 0.8.6 top-bar fix). A
-        // fullscreen window has no business being resizable anyway.
-        await win.setResizable(false);
-        // CONVERGE on the monitor rect instead of fire-and-forget (0.8.7).
-        // Physical units alone (0.8.6) did not close the reported gap: moving
-        // and resizing a window across monitors triggers Windows' own DPI /
-        // frame adjustments, which can land AFTER our set* calls and shift
-        // the window — a race no single apply can win. So: apply, let the
-        // window settle, MEASURE where it actually is (inner == outer once
-        // undecorated), and reapply while it disagrees, up to 3 passes. If
-        // it still refuses, the warn logs the exact rect Windows settled on,
-        // which is the evidence for a round-4 diagnosis rather than a guess.
-        const target = {
-          x: monitor.position.x, y: monitor.position.y,
-          w: monitor.size.width, h: monitor.size.height,
-        };
-        // 5 passes at 120ms (round 4; was 3 at 90ms) — DPI/frame adjustments
-        // on slower machines can land after the third measurement, so the old
-        // loop sometimes exhausted while Windows was still moving the window.
-        //
-        // Ask, measure, CORRECT (round 5). An undecorated window can keep an
-        // invisible frame that shifts the client area (+8,+1 in the 0.9.3
-        // report), so re-requesting the same rect could never converge. Each
-        // miss is fed back into the next request. Round 6 (0.9.18) names
-        // that frame — it is tao's undecorated-shadow inset (8 px sides,
-        // 1 px top on Windows 11; setPosition moves the OUTER rect while
-        // innerPosition reads the CLIENT origin) — and pre-measures it so
-        // pass 1 already lands. The loop itself lives in state/f11.ts, where
-        // it runs under node:test against a model of that geometry.
-        const driver = {
-          setPosition: async (x: number, y: number) => { await win.setPosition(new PhysicalPosition(x, y)); },
-          setSize: async (w: number, h: number) => { await win.setSize(new PhysicalSize(w, h)); },
-          innerPosition: async () => { const p = await win.innerPosition(); return { x: p.x, y: p.y }; },
-          innerSize: async () => { const s = await win.innerSize(); return { w: s.width, h: s.height }; },
-          outerPosition: async () => { const p = await win.outerPosition(); return { x: p.x, y: p.y }; },
-          outerSize: async () => { const s = await win.outerSize(); return { w: s.width, h: s.height }; },
-          wait: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
-        };
-        const result = await convergeOnRect(driver, target, {
-          passes: 5,
-          settleMs: 120,
-          onMiss: (attempt, s) => console.warn(
-            `F11: settled at ${s.x},${s.y} ${s.w}x${s.h}, wanted `
-            + `${target.x},${target.y} ${target.w}x${target.h} (pass ${attempt})`,
-          ),
-        });
-        const { converged, settled, request: req, frame } = result;
-        if (!converged) {
-          // Park on the plain target, best-effort: the last correction was
-          // computed from measurements this loop just proved it can't trust,
-          // and an undecorated, always-on-top window stranded off-screen has
-          // no title bar to drag it back by. The card keeps the evidence.
-          await win.setPosition(new PhysicalPosition(target.x, target.y));
-          await win.setSize(new PhysicalSize(target.w, target.h));
-          // Surface the evidence in the UI — the console warn shipped in
-          // 0.8.7/0.8.8 and no report ever came back with the numbers.
-          const monLine = (m: { name: string | null; position: { x: number; y: number }; size: { width: number; height: number }; scaleFactor: number }) =>
-            `${m.name ?? '?'} at ${m.position.x},${m.position.y} ${m.size.width}x${m.size.height} scale ${m.scaleFactor}`;
-          setF11Report([
-            `target  : ${target.x},${target.y} ${target.w}x${target.h}`,
-            `settled : ${settled.x},${settled.y} ${settled.w}x${settled.h}`,
-            `request : ${req.x},${req.y} ${req.w}x${req.h}`,
-            `frame   : client ${frame.dx >= 0 ? '+' : ''}${frame.dx},${frame.dy >= 0 ? '+' : ''}${frame.dy} inside outer; outer ${frame.dw}x${frame.dh} larger`,
-            `window  : ${pos.x},${pos.y} ${size.width}x${size.height} (center ${cx},${cy})`,
-            `monitor : ${monLine(monitor)}`,
-            ...monitors.map((m, i) => `display${i}: ${monLine(m)}`),
-          ].join('\n'));
-        } else {
-          setF11Report(null);
-        }
-        await win.setAlwaysOnTop(true);
-      }
-
-      // Re-assert acrylic either way: a decoration change can reset the
-      // composition attribute even though the window stays composited.
-      if (glassRef.current.enabled) {
-        setTimeout(() => { void applyGlassNow(); }, 120);
-      }
-    } catch (err) {
-      // Browser dev has no Tauri — but in the real app a rejection here is a
-      // permission denial and must be visible, not swallowed (0.7.1 §1: the
-      // silent catch is how broken F11 shipped the first time). This path now
-      // needs set-decorations / set-size / set-position / set-always-on-top /
-      // current-monitor, all granted in capabilities/default.json.
-      console.warn('F11 fullscreen failed:', err);
-    }
-  }, [applyGlassNow]);
+  // First showing of the window: the saved layout is in, or could not be read
+  // and there is a recovery dialog to see.
+  const [recovered, setRecovered] = useState(false);
+  const bootDrawn = tweaksHydrated || tweaksStorage.problem !== null;
+  useEffect(() => {
+    if (!bootDrawn) return;
+    showWindow().then((ready) => {
+      if (!ready) return;
+      setWindowHidden(!ready.visible);
+      if (ready.recovered) setRecovered(true);
+    }).catch((err) => console.warn('app_ready failed:', err));
+  }, [bootDrawn]);
 
   // Interface scale: webview zoom, applied at boot and on change. Clamped
   // defensively — a corrupted tweak must not zoom the UI into unusability
@@ -1460,11 +1315,8 @@ export default function App() {
         if (p) selectProfileManually(p.id);
       }
       else if (matchesShortcut(e, 'fullscreen')) {
-        // True window fullscreen — the Windows taskbar disappears on this
-        // monitor while active. Deliberately NOT persisted: the app always
-        // starts windowed. Guarded dynamic import, same pattern as the other
-        // invokes — in browser dev getCurrentWindow() throws and this is a
-        // clean no-op.
+        // Covers this monitor, taskbar included, and stays that way across
+        // restarts until pressed again. A no-op in browser dev.
         e.preventDefault();
         void toggleFullscreen();
       }
@@ -1557,11 +1409,14 @@ export default function App() {
     showSwitcher, showOnboarding,
     showShortcuts, menuOpen: topBarMenuOpen,
   });
-  const topBarHidden = t.autoHideTopBar && !topBarPinned && !topBarRevealed;
+  // A display this short (a bar display, 480 px tall) has no room for a
+  // permanent bar, so it hides there whatever the setting says.
+  const autoHideTopBar = t.autoHideTopBar || (!isPhone && canvas.h < SHORT_CANVAS_PX);
+  const topBarHidden = autoHideTopBar && !topBarPinned && !topBarRevealed;
   // 0.7.2 §2: when auto-hide is on, the top-chrome band is free for tiles —
   // clamps/placement use 0 inset. When it's off, the bar is always painted so
   // the reserved band stays CHROME_TOP_PX (unchanged pre-0.7.2 behavior).
-  const topInsetPx = t.autoHideTopBar ? 0 : CHROME_TOP_PX;
+  const topInsetPx = autoHideTopBar ? 0 : CHROME_TOP_PX;
   /** Live canvas + top inset for the arrow-key nudge handler, which is bound
    *  earlier in the component body than either value is declared (0.8.4). */
   const nudgeCtxRef = useRef({ canvas, topInsetPx });
@@ -2231,7 +2086,7 @@ export default function App() {
           // above), so topBarMenuOpen is dead state — skipping the setter
           // here means TopChrome's report-up effect becomes a true no-op and
           // toggling the ⋯ menu no longer re-renders App at all.
-          onMenuOpenChange={t.autoHideTopBar ? setTopBarMenuOpen : undefined}
+          onMenuOpenChange={autoHideTopBar ? setTopBarMenuOpen : undefined}
           profiles={t.profiles}
           activeProfileId={t.activeProfileId}
           setActiveProfileId={selectProfileManually}
@@ -2739,7 +2594,8 @@ export default function App() {
       )}
 
       {t.perfDebug && <PerfDebugHUD />}
-      {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={() => setF11Report(null)} />}
+      {f11Report && <F11DiagnosticCard report={f11Report} onDismiss={windowPlacement.dismissReport} />}
+      {recovered && <NoticeToast message="The dashboard stopped responding and was brought back." onDone={() => setRecovered(false)} />}
 
       {closeChoice && (
         <CloseChoiceDialog
