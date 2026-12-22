@@ -96,13 +96,14 @@
     "icon": "◇"
   },
   "freqgrid": {
-    "summary": "Scrolling 32x16 grid of frequency rows over time",
-    "description": "Sixteen frequency rows scroll across thirty-two columns of history, giving a compact picture of how the spectrum has moved over the last few seconds rather than only where it is now. Migrated from the built-in freqgrid style.",
+    "summary": "Sixteen rows of holes punched in a paper tape by the music, scrolling past a lamp",
+    "description": "A paper tape runs between two rollers while sixteen punches stamp the song into it, bigger holes for louder sound. A lamp shines through, so the last few seconds hang in the air as beams and lie on the desk as moving light.",
     "category": "spectrum",
     "tags": [
       "grid",
       "history",
-      "scrolling"
+      "scrolling",
+      "flashing"
     ],
     "icon": "▩"
   },
@@ -483,14 +484,15 @@
     "featured": true
   },
   "beatgrid": {
-    "summary": "Cells, bars and palettes fire on Spotify's actual beat grid",
-    "description": "Musically-synced rather than amplitude-reactive: with Spotify connected, cells flip on the track's analysed BEATS, the frame flashes on BARS, and the palette rotates per SECTION with brightness following each section's mastered loudness. Without a grid (no Spotify, or the analysis endpoint unavailable) it falls back honestly to live onset envelopes and says so in the corner tag. No permissions, no network of its own - the grid arrives through the host.",
+    "summary": "A mechanical light wall flips in choreographed patterns on the beat",
+    "description": "A real 3D wall of bevelled metal tiles, hinge pins and recessed glowing sockets. With a host-provided beat grid, seven patterns follow the track's beats, illuminated rails follow bars, and section changes roll a new palette across the wall. A ruler counts the actual beats in each bar. Without a grid, kicks and snares drive the same instrument and the status honestly reads live. Album-derived colours, a calm idle state, reduced-motion behaviour and a Canvas fallback keep it useful on a second monitor.",
     "category": "spectrum",
     "tags": [
       "spotify",
       "beats",
       "synced",
       "grid",
+      "3d",
       "flashing"
     ],
     "icon": "▦"
@@ -598,26 +600,28 @@
     "icon": "∿"
   },
   "terrain": {
-    "summary": "Spectrum history as a wireframe range receding into distance",
-    "description": "The spectrum extrudes a wireframe mountain range that recedes into the distance - each frame is a new front ridge, history rolls away behind it. Louder music builds taller terrain.",
+    "summary": "Music builds a glowing topographic valley beneath a low sun",
+    "description": "Glide through a real 3D landscape shaped by spectrum history. Luminous elevation contours trace dark rock, haze fills a winding valley, and kicks send survey-light rings across the ground. Quiet passages become dunes; sustained music grows mountain ranges. Album colours, reduced motion and a layered Canvas fallback are supported.",
     "category": "spectrum",
     "tags": [
-      "wireframe",
       "3d",
+      "terrain",
       "history",
-      "terrain"
+      "contours",
+      "landscape"
     ],
     "icon": "⛰"
   },
   "vectorscope": {
-    "summary": "Mid/side stereo point cloud with correlation and width",
-    "description": "The stereo field as engineers see it: a mid/side point cloud - tall is mono, wide is spacious - with live correlation and width meters. Declares stereo; a mono source correctly collapses to a vertical line at correlation 1.00.",
+    "summary": "Glowing phosphor stereo scope with ten-second image history",
+    "description": "A calibrated mid/side goniometer under etched instrument glass. Stereo samples accumulate as a luminous phosphor cloud beside a ten-second width ribbon, phase warnings, correlation, width and channel-balance meters. Mono input correctly forms a vertical line at correlation 1.00. Album-colour lighting, reduced-motion support and a Canvas fallback are included.",
     "category": "meter",
     "tags": [
       "stereo",
       "goniometer",
       "correlation",
-      "engineer"
+      "phosphor",
+      "history"
     ],
     "icon": "✕"
   },
