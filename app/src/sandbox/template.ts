@@ -20,8 +20,10 @@ export const NEW_VIZ_CODE = `// Second-Monitor Hub scripted visualizer (API v1).
 //   level     overall loudness 0..1
 //   dt        seconds since last frame
 //   size      { width, height } of the canvas in device pixels
-//   theme     { accent, accent2 } current accent colors (hex strings)
-//   track     { title, artist } or null
+//   theme     { accent, accent2, palette } current colors (hex strings); palette
+//             is five: main, contrast, support, highlight, near-black background
+//   track     { title, artist, album, art } or null; art is the album cover as an
+//             ImageBitmap when manifest.json has "art": true, otherwise null
 //   playback  { playing, position, duration } or null (null when nothing is playing)
 //
 // viz.settings.get(key) / viz.settings.set(key, value) — persisted per-visualizer.
@@ -30,12 +32,17 @@ export const NEW_VIZ_CODE = `// Second-Monitor Hub scripted visualizer (API v1).
 //   other than 64 — it's the same formula every built-in style uses, so your
 //   output matches theirs instead of silently drifting.
 
-viz.on('frame', ({ ctx, spectrum, bands, onset, size, theme }) => {
+viz.on('frame', ({ ctx, spectrum, bands, onset, dt, size, theme }) => {
   if (!ctx) return;
   const { width: w, height: h } = size;
 
+  // Frames arrive at 12 to 240 per second depending on the display and the
+  // performance mode, so scale anything that moves or fades. k is 1 at 60 fps:
+  //   position += speed * k;    value *= Math.pow(decay, k);
+  const k = dt * 60;
+
   // Trails: translucent black instead of clearRect.
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.fillStyle = 'rgba(0,0,0,' + (1 - Math.pow(0.78, k)) + ')';
   ctx.fillRect(0, 0, w, h);
 
   // Spectrum bars.

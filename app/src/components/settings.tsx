@@ -290,7 +290,8 @@ export function SettingsWindow({
           hint: 'Boost quiet playback so reactivity doesn’t depend on app volume — loud playback is unchanged',
           control: <Toggle checked={v.vizAutoGain} onChange={(c) => set('vizAutoGain', c)} accent={accent} />,
         },
-        {
+        // MilkDrop presets do their own smoothing, so this would do nothing there.
+        ...(v.vizMode === 'milkdrop' ? [] : [{
           id: 'viz-smoothing', label: 'Smoothing',
           hint: 'Temporal smoothing — higher is calmer, slower to react',
           control: (
@@ -300,7 +301,7 @@ export function SettingsWindow({
               onChange={(x) => set('vizSmoothing', x)}
             />
           ),
-        },
+        }]),
         {
           id: 'viz-color-override', label: 'Color override',
           hint: 'Fixed accent / accent2 for the visualizer only, ignoring the theme',

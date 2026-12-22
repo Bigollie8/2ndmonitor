@@ -38,6 +38,7 @@ for (let i = 0; i < STRINGS; i++) {
     onset: (i < 2 ? 'kick' : i < 5 ? 'snare' : 'hat'),
   });
 }
+let pending = 0; // reference frames owed to the physics
 let lastOnset = { kick: 0, snare: 0, hat: 0 };
 
 viz.on('frame', (f) => {
@@ -78,22 +79,30 @@ viz.on('frame', (f) => {
   }
   lastOnset = { kick, snare, hat };
 
+  // A spring blows up if its step grows with the frame time, so the physics
+  // always runs in whole 1/60 s steps: one per frame at 60 fps, two at 30.
+  // Rounding keeps ordinary timing jitter from skipping or doubling a step.
+  pending += f.dt * 60;
+  const steps = Math.max(0, Math.round(pending));
+  pending -= steps;
+
   // Update + draw strings
   const margin = 60;
   const space = (h - margin * 2) / (STRINGS - 1);
   for (let i = 0; i < STRINGS; i++) {
     const s = strings[i];
-    // Physics
-    s.amp += s.vel * 0.2;
-    s.vel -= s.amp * 0.05;
-    s.amp *= 0.96;
-    s.vel *= 0.97;
-    s.phase += s.freq * 0.4;
     // Continuous excitation from this string's own spectrum bin —
     // subtract the silence floor (~0.04) so quiet passages stay quiet
     // instead of pumping every string with constant low-level energy.
     const spec = Math.max(0, (bins[s.idx] || 0) - 0.05);
-    s.amp += spec * 0.07;
+    for (let n = 0; n < steps; n++) {
+      s.amp += s.vel * 0.2;
+      s.vel -= s.amp * 0.05;
+      s.amp *= 0.96;
+      s.vel *= 0.97;
+      s.phase += s.freq * 0.4;
+      s.amp += spec * 0.07;
+    }
 
     const y = margin + i * space;
     const segments = 80;

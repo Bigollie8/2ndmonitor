@@ -17,6 +17,8 @@ export interface FrameInput {
   bands: { bass: number; mid: number; treble: number };
   onset: { kick: number; snare: number; hat: number };
   level: number;
+  /** See FrameMessage.gain. */
+  gain?: number;
   /** Milliseconds since the previous frame. */
   dtMs: number;
   size: VizSize;
@@ -78,6 +80,7 @@ export function buildFrameMessage(input: FrameInput): FrameMessage {
     bands: input.bands,
     onset: input.onset,
     level: input.level,
+    gain: input.gain ?? 1,
     dt: clampDt(input.dtMs),
     size: input.size,
     dpr: input.dpr ?? 1,

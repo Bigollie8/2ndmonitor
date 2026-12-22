@@ -2,7 +2,8 @@
   "id": "cassette",
   "name": "Cassette",
   "author": "official",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "api": 1,
-  "permissions": []
+  "permissions": [],
+  "art": true
 }

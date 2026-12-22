@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
+import { IDLE_ACCENTS } from '../data';
+import { loadArtPalette, trackColors, type TrackColors } from './artPalette';
 import { deriveNextPlayback, nextArt, tickSignature, type HeldArt } from './playbackDerive';
 import { wakeFrameLoops } from './frameLoop';
 import { UNKNOWN_ARTIST } from './lyrics';
@@ -155,8 +157,8 @@ export interface Playback {
   syncedAt: number;
 }
 
-// Five accent palettes the GSMTC hash maps into. Used as
-// the cover and accents for sources that ship no artwork.
+// Five accent palettes the GSMTC hash maps into. Used as the cover and accents
+// for sources that ship no artwork; everything else is coloured by its cover.
 const NP_PALETTES: { cover: string; accent: string; accent2: string }[] = [
   { cover: 'linear-gradient(135deg, #f97316, #ec4899)', accent: '#fb923c', accent2: '#ec4899' },
   { cover: 'linear-gradient(135deg, #1e3a8a, #06b6d4)', accent: '#06b6d4', accent2: '#3b82f6' },
@@ -173,21 +175,22 @@ function hashTo(s: string, n: number): number {
   return h % n;
 }
 
-function payloadToTrack(p: NowPlayingPayload, artUrl: string | null): Track | null {
+function payloadToTrack(
+  p: NowPlayingPayload, art: HeldArt | null, artComing: boolean, prevColors: TrackColors,
+): Track | null {
   if (!p.has_session || !p.title) return null;
   const palette = NP_PALETTES[hashTo(p.artist + p.album, NP_PALETTES.length)]!;
   // Use real album art when GSMTC gave us thumbnail bytes; fall back to the
   // procedural gradient otherwise (sources without embedded artwork).
-  const cover = artUrl
-    ? `center / cover no-repeat url("${artUrl}")`
+  const cover = art
+    ? `center / cover no-repeat url("${art.url}")`
     : palette.cover;
   return {
     title: p.title,
     artist: p.artist || UNKNOWN_ARTIST,
     album: p.album || '',
     cover,
-    accent: palette.accent,
-    accent2: palette.accent2,
+    ...trackColors(art?.colors ?? null, artComing, prevColors, { accent: palette.accent, accent2: palette.accent2 }),
   };
 }
 
@@ -304,6 +307,11 @@ export function useNowPlaying(): NowPlayingState {
     let held: HeldArt | null = null;
     let wantedArt: string | null = null;
     let fetchingArt: string | null = null;
+    // The colours on screen, kept while the next cover is on its way.
+    let colors: TrackColors = IDLE_ACCENTS;
+    const remember = (track: Track | null) => {
+      colors = track ? { accent: track.accent, accent2: track.accent2, palette: track.palette } : IDLE_ACCENTS;
+    };
     // Stale-session gate (0.9.15): on launch, Windows GSMTC's
     // GetCurrentSession() happily returns whatever app last held media
     // focus — paused Spotify from yesterday included — so the tile showed
@@ -320,15 +328,18 @@ export function useNowPlaying(): NowPlayingState {
       const show = (next: HeldArt | null) => {
         if (cancelled || wantedArt !== id) return;
         held = next;
-        const cover = payloadToTrack(p, next?.url ?? null)?.cover;
-        setState((prev) => (prev.track && cover && prev.track.cover !== cover
-          ? { ...prev, track: { ...prev.track, cover } }
+        const shown = payloadToTrack(p, next, false, colors);
+        if (!shown) return;
+        remember(shown);
+        const { cover, accent, accent2, palette } = shown;
+        setState((prev) => (prev.track && (prev.track.cover !== cover || prev.track.accent !== accent)
+          ? { ...prev, track: { ...prev.track, cover, accent, accent2, palette } }
           : prev));
       };
       import('@tauri-apps/api/core')
         .then(({ invoke }) => invoke<string | null>('nowplaying_art', { id }))
         // null: that cover was just replaced, and the next tick names the new one.
-        .then((url) => { if (url) show({ id, url }); })
+        .then(async (url) => { if (url) show({ id, url, colors: await loadArtPalette(url) }); })
         .catch((err) => { console.warn('nowplaying_art failed', err); show(null); })
         .finally(() => { if (fetchingArt === id) fetchingArt = null; });
     };
@@ -346,7 +357,9 @@ export function useNowPlaying(): NowPlayingState {
         // session's playback anchor and source-app id would otherwise still
         // render transport pills for the phantom session.
         const suppressStale = !everSawPlaying;
-        const track = suppressStale ? null : payloadToTrack(p, held?.url ?? null);
+        const artComing = p.art_pending || art.fetchId !== null;
+        const track = suppressStale ? null : payloadToTrack(p, held, artComing, colors);
+        remember(track);
         const effective: NowPlayingPayload = suppressStale
           ? { ...p, has_session: false, source_app_id: '' }
           : p;
@@ -369,7 +382,9 @@ export function useNowPlaying(): NowPlayingState {
               track.title === prev.track.title &&
               track.artist === prev.track.artist &&
               track.album === prev.track.album &&
-              track.cover === prev.track.cover);
+              track.cover === prev.track.cover &&
+              track.accent === prev.track.accent &&
+              track.accent2 === prev.track.accent2);
           const nextSourceAppId = p.source_app_id ?? '';
           if (sameTrack && nextPlayback === prev.playback && nextSourceAppId === prev.sourceAppId) {
             return prev;

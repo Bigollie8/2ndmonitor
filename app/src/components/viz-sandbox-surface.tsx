@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
 import { useWaveformRef } from '../state/waveform';
 import { useSpectrumDemand } from '../state/spectrumDemand';
@@ -12,6 +12,10 @@ import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
 import { restartDelay } from '../state/contextLoss';
 import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from '../sandbox/frame';
+import { createFrameLedger } from '../sandbox/backPressure';
+import { createThemeFade, FADE_MS } from '../sandbox/themeFade';
+import { paletteFromAccents } from '../state/artPalette';
+import { coverUrl } from './art-backdrop';
 import { makeBrokerHandler, permissionsOf, type RpcRequest } from '../sandbox/broker';
 import { effectivePermissions } from '../state/permissionDelta';
 
@@ -68,6 +72,20 @@ function loadSandboxToken(): Promise<void> {
  *  the frame has not yet stopped pinging when the banner appears. */
 const READY_TOKEN_GRACE_PINGS = 40;
 
+/** The cover as a small square picture a frame can draw. */
+async function coverBitmap(url: string): Promise<ImageBitmap> {
+  const image = new Image();
+  await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = ART_SIZE;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, ART_SIZE, ART_SIZE);
+  return createImageBitmap(canvas);
+}
+const ART_SIZE = 256;
+
 export type ScriptError = { message: string; line: number | null } | null;
 
 /** The no-capability iframe runtime shared by every sandboxed visualizer:
@@ -87,7 +105,7 @@ export type ScriptError = { message: string; line: number | null } | null;
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
   paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
-  localSource, onData, dataSenderRef, onFirstPaint, retired,
+  localSource, onData, dataSenderRef, onDrawn, onFirstPaint, retired,
 }: VizProps & {
   bundleId: string | null;
   // Deliberately no `chrome` flag: this component renders only the iframe
@@ -116,10 +134,12 @@ export function SandboxVizSurface({
    *  (not instead of) the global cap — a single shared module flag would
    *  throttle the main hero surface too, which is not the goal. */
   maxFps?: number;
+  /** Called after every picture the frame has drawn. */
+  onDrawn?: () => void;
   /** First-party code to run instead of an installed bundle. When set, the
    *  surface skips visualizers_read and manifest validation entirely and grants
    *  NO broker permissions. MUST be a module-scope constant (stable identity). */
-  localSource?: { code: string; surface?: 'canvas' | 'dom'; hidpi?: boolean };
+  localSource?: { code: string; surface?: 'canvas' | 'dom'; hidpi?: boolean; stereo?: boolean };
   /** Payloads the frame sends via viz.post. Only honoured after the frame has
    *  proven itself (readyRef) — same gate as every other message. */
   onData?: (payload: unknown) => void;
@@ -194,6 +214,8 @@ export function SandboxVizSurface({
   }, []);
   const onDataRef = useRef(onData);
   onDataRef.current = onData;
+  const onDrawnRef = useRef(onDrawn);
+  onDrawnRef.current = onDrawn;
   // Read via ref inside the [bundleId, reloadKey] effect: localSource is
   // documented as a module-scope constant, so it never *changes* — the ref
   // only dodges an exhaustive-deps entry that would re-init on every render
@@ -202,6 +224,8 @@ export function SandboxVizSurface({
   localSourceRef.current = localSource;
 
   const readyRef = useRef(false);
+  const ledgerRef = useRef<ReturnType<typeof createFrameLedger> | null>(null);
+  const ledger = ledgerRef.current ??= createFrameLedger();
   /** Count of `ready` pings dropped because the frame could not prove itself.
    *  Drives the give-up banner; reset whenever a fresh load starts. */
   const unprovenReadyRef = useRef(0);
@@ -265,8 +289,23 @@ export function SandboxVizSurface({
     setContextDead(false);
     return () => window.clearTimeout(restartTimerRef.current);
   }, [bundleId]);
-  const themeRef = useRef({ accent, accent2 });
-  themeRef.current = { accent, accent2 };
+  // The track's own colours unless a fixed theme or an override is in charge.
+  const trackPalette = track?.accent === accent && track.accent2 === accent2 ? track.palette : undefined;
+  const theme = useMemo(
+    () => ({ accent, accent2, palette: trackPalette ?? paletteFromAccents(accent, accent2) }),
+    [accent, accent2, trackPalette],
+  );
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const fadeRef = useRef<ReturnType<typeof createThemeFade> | null>(null);
+  const fade = fadeRef.current ??= createThemeFade(theme);
+  // Read when the loaded bundle's manifest asks for the cover. A ref beside the
+  // state: sendInit runs before the state has re-rendered, and the cover must
+  // never reach a bundle that did not ask.
+  const [wantsArt, setWantsArt] = useState(false);
+  const wantsArtRef = useRef(false);
+  const allowArt = (on: boolean) => { wantsArtRef.current = on; setWantsArt(on); };
+  const artRef = useRef<ImageBitmap | null>(null);
   const trackRef = useRef(track ?? null);
   trackRef.current = track ?? null;
   const playbackRef = useRef(playback ?? null);
@@ -298,6 +337,7 @@ export function SandboxVizSurface({
     brokerRef.current = null;
     surfaceRef.current = 'canvas';
     hidpiRef.current = false;
+    allowArt(false);
     const local = localSourceRef.current;
     if (local) {
       // First-party code shipped inside the app bundle: nothing to read over
@@ -305,6 +345,7 @@ export function SandboxVizSurface({
       brokerRef.current = null;
       surfaceRef.current = local.surface ?? 'canvas';
       hidpiRef.current = local.hidpi === true;
+      setWantsStereo(local.stereo === true);
       setWantsSync(false);
       codeRef.current = local.code;
       sendInit();
@@ -325,6 +366,7 @@ export function SandboxVizSurface({
           } else {
             surfaceRef.current = v.manifest.surface ?? 'canvas';
             hidpiRef.current = v.manifest.hidpi === true;
+            allowArt(v.manifest.art === true);
             // Stereo waveform is opt-in per manifest (0.8.7): only bundles
             // declaring "stereo": true turn the second emit on, so the ~8 KB
             // per-frame stereo IPC is paid only while a stereo meter is up.
@@ -375,12 +417,14 @@ export function SandboxVizSurface({
       surface: surfaceRef.current,
     };
     win.postMessage(msg, '*');
+    ledger.reset();
     // A re-inited frame starts with no cached grid — replay it (the sync
     // post effect below only fires on VERSION changes, and a hot reload or
     // handshake retry doesn't bump the version).
     if (wantsSyncRef.current && syncGridRef.current) {
       win.postMessage({ type: 'sync', grid: syncGridRef.current }, '*');
     }
+    if (wantsArtRef.current && artRef.current) win.postMessage({ type: 'art', bitmap: artRef.current }, '*');
     // A new frame document is black until its first draw, and with no sound (or
     // behind a panel) no other draw is coming.
     gate.intro();
@@ -396,6 +440,28 @@ export function SandboxVizSurface({
     win.postMessage({ type: 'sync', grid: syncGrid }, '*');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncVersion, wantsSync]);
+
+  // The album cover, once per picture. Keyed on the cover rather than the song:
+  // it can arrive a moment after the title.
+  const artUrl = wantsArt && track ? coverUrl(track.cover) : null;
+  useEffect(() => {
+    if (!wantsArt) { artRef.current?.close(); artRef.current = null; return; }
+    let cancelled = false;
+    const show = (bitmap: ImageBitmap | null) => {
+      if (cancelled) { bitmap?.close(); return; }
+      artRef.current?.close();
+      artRef.current = bitmap;
+      const win = iframeRef.current?.contentWindow;
+      if (!win || !readyRef.current || !wantsArtRef.current) return;
+      win.postMessage({ type: 'art', bitmap }, '*');
+      gate.redraw();
+      wakePumpRef.current();
+    };
+    if (artUrl === null) show(null);
+    else coverBitmap(artUrl).then(show, () => show(null));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
+  }, [artUrl, wantsArt]);
 
   // Host→frame payload channel for first-party surfaces (see localSource).
   useEffect(() => {
@@ -493,6 +559,9 @@ export function SandboxVizSurface({
           win?.postMessage({ type: 'rpc:result', rpcId: msg.rpcId, ...r }, '*');
         if (!handler) { reply({ ok: false, error: 'no permissions granted' }); return; }
         void handler({ rpc: msg.rpc, url: msg.url, command: msg.command, args: msg.args }).then(reply);
+      } else if (msg?.type === 'drawn') {
+        ledger.drawn(msg.seq);
+        onDrawnRef.current?.();
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
       } else if (msg?.type === 'context-lost') {
@@ -529,8 +598,10 @@ export function SandboxVizSurface({
     const tick = (): boolean => {
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
-      if (!gate.shouldDraw()) return !gate.parked();
       const now = performance.now();
+      // Still drawing the last ones: skip before the gate counts this as drawn.
+      if (ledger.full(now)) return true;
+      if (!gate.shouldDraw()) return !gate.parked();
       // Per-instance reduced budget (e.g. card previews), on top of — not
       // instead of — the global cap `gate.shouldDraw()` already applied.
       if (fpsLimit && !paceFrame(now, paceState, 1000 / fpsLimit)) return true;
@@ -551,13 +622,15 @@ export function SandboxVizSurface({
         bands: reader.bands,
         onset: reader.onset,
         level: (spectrumRef?.current.level ?? 0) * waveGain,
+        gain: reader.gain,
         dtMs,
         ...resolutionRef.current(),
-        theme: themeRef.current,
-        track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
+        theme: fade.at(now),
+        track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist, album: trackRef.current.album } : null,
         playback: toVizPlayback(playbackRef.current, now),
         reducedMotion: prefersReducedMotion() || calm,
       });
+      msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');
       return true;
     };
@@ -570,12 +643,20 @@ export function SandboxVizSurface({
   }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, fpsLimit]);
 
   useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
-  // Recolour a held picture when the theme changes under it.
+  // Fade to new colours. A held or paused picture gets no frames of its own, so
+  // it is nudged along until the fade is over.
   useEffect(() => {
-    gate.redraw();
-    wakePumpRef.current();
+    fade.to(theme, performance.now());
+    const nudge = () => { gate.redraw(); wakePumpRef.current(); };
+    nudge();
+    if (!fade.active(performance.now())) return;
+    const step = window.setInterval(() => {
+      if (gate.parked()) nudge();
+    }, 50);
+    const end = window.setTimeout(() => { window.clearInterval(step); nudge(); }, FADE_MS + 20);
+    return () => { window.clearInterval(step); window.clearTimeout(end); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
-  }, [accent, accent2]);
+  }, [theme]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>

@@ -33,6 +33,8 @@ export interface Track {
   cover: string;
   accent: string;
   accent2: string;
+  /** Five colours from the cover (state/artPalette.ts), when it has one. */
+  palette?: string[];
 }
 
 export interface Tweaks {

@@ -9,16 +9,8 @@
 //     playback is unknown (null), it defaults to TRUE so the viz looks
 //     alive on first paint; only a confirmed `playing: false` stops it.
 //     Ported verbatim as `f.playback ? f.playback.playing !== false : true`.
-//   - `labelBg`: the original falls back to a gradient when
-//     `track?.cover` is absent. The frame contract's `VizTrackInfo` (see
-//     manifest.ts) carries only `{ title, artist }` — no `cover` field at
-//     all, and there's no way to add one without image data crossing the
-//     sandbox boundary, which the CSP (`default-src 'none'`, no
-//     `img-src`/`connect-src`) forbids outright. So this port's label
-//     ALWAYS renders the theme-gradient fallback; real album art, which
-//     the built-in component shows when GSMTC reports cover art, is not
-//     reproducible here. `f.track` itself is therefore never read — there
-//     is nothing on it this bundle can use.
+//   - The label shows the album cover, `f.track.art` ("art": true in the
+//     manifest), and falls back to a theme gradient when there is none.
 //
 // Bin count: the original's reader is `makeSpectrumReader(64, ...)`
 // (viz-extra.tsx:305) — but VizVinyl never calls `reader.out[i]` anywhere;
@@ -137,6 +129,17 @@ label.style.overflow = 'hidden';
 disc.appendChild(label);
 
 // Spindle hole.
+var cover = document.createElement('canvas');
+cover.width = 256;
+cover.height = 256;
+cover.style.position = 'absolute';
+cover.style.inset = '0';
+cover.style.width = '100%';
+cover.style.height = '100%';
+cover.style.borderRadius = '50%';
+cover.style.display = 'none';
+label.appendChild(cover);
+
 var spindle = document.createElement('div');
 spindle.style.position = 'absolute';
 spindle.style.top = '50%';
@@ -274,6 +277,7 @@ var stylus = svgEl('circle');
 stylus.setAttribute('cx', '7'); stylus.setAttribute('cy', '12.6'); stylus.setAttribute('r', '0.35');
 arm.appendChild(stylus);
 
+var lastArt = null;
 var lastAccent = null;
 var lastAccent2 = null;
 var rot = 0;
@@ -289,6 +293,13 @@ viz.on('frame', function (f) {
     label.style.boxShadow = 'inset 0 0 0 2px rgba(0,0,0,0.4), 0 0 24px ' + accent + '55';
     lastAccent = accent;
     lastAccent2 = accent2;
+  }
+
+  var art = (f.track && f.track.art) || null;
+  if (art !== lastArt) {
+    lastArt = art;
+    if (art) cover.getContext('2d').drawImage(art, 0, 0, 256, 256);
+    cover.style.display = art ? 'block' : 'none';
   }
 
   var bass = f.bands.bass;

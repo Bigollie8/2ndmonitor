@@ -77,7 +77,10 @@ viz.on('frame', (f) => {
   const bins = viz.bins(32);
   const { bass, mid, treble } = localBands(bins, 32);
 
-  t += 0.04;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.04 * k;
   const cx = w / 2, cy = h / 2;
   ctx.fillStyle = '#02050a';
   ctx.fillRect(0, 0, w, h);

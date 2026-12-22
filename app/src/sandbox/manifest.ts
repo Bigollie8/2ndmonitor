@@ -35,6 +35,10 @@ export interface VizManifest {
    *  for WebGL viewports and image data. Absent = `f.size` is canvas pixels and
    *  the canvas never exceeds 1x, as before. */
   hidpi?: boolean;
+  /** Declares that this bundle draws `f.track.art`, the album cover, so the
+   *  host sends it. Ignored for a bundle with any permission: one that can
+   *  reach the network must not also be handed pictures. */
+  art?: boolean;
   /** Named credentials this tile needs. The host renders an input per entry,
    *  stores the value, and injects it into outgoing requests — the bundle
    *  itself never receives it. Every key here must also appear as a
@@ -243,6 +247,7 @@ export function validateManifest(
       stereo: m.stereo === true,
       sync: m.sync === true,
       hidpi: m.hidpi === true,
+      art: m.art === true && permissions.length === 0,
     },
   };
 }
@@ -250,12 +255,14 @@ export function validateManifest(
 // ── postMessage protocol ─────────────────────────────────────────────────────
 // Host → sandbox:
 //   { type: 'init', code, settings, size, theme, surface }
+//   { type: 'art', bitmap }    (once per cover, only for manifests with "art")
 //   { type: 'frame', spectrum, waveform, bands, onset, level, dt, size, theme, track, playback }
 // Sandbox → host:
 //   { type: 'ready', token }   (repeated until an 'init' arrives)
 //   { type: 'error', message, line }
 //   { type: 'settings:set', key, value }
 //   { type: 'context-lost' }
+//   { type: 'drawn', seq }     (the newest frame drawn; older ones were merged into it)
 //   { type: 'data', payload }   (both directions; first-party surfaces only —
 //                                delivered to viz.on('data') / posted by viz.post)
 
@@ -266,9 +273,15 @@ export const MSG_ERROR = 'error';
 export const MSG_SETTINGS_SET = 'settings:set';
 export const MSG_DATA = 'data';
 
-export interface VizTheme { accent: string; accent2: string }
+export interface VizTheme {
+  accent: string;
+  accent2: string;
+  /** Five hex colours: main, contrasting, supporting, highlight, near-black
+   *  background. From the album cover while the theme follows the music. */
+  palette?: string[];
+}
 export interface VizSize { width: number; height: number }
-export interface VizTrackInfo { title: string; artist: string }
+export interface VizTrackInfo { title: string; artist: string; album: string }
 
 /** Live playback state. Additive to api 1 — bundles that don't read it are
  *  unaffected. Used by tape/record-style visualizers (cassette, vinyl).
@@ -303,6 +316,8 @@ export interface InitMessage {
 
 export interface FrameMessage {
   type: typeof MSG_FRAME;
+  /** Echoed back in `drawn`. See backPressure.ts. */
+  seq?: number;
   /** 64 spectrum bins, [0,1]. */
   spectrum: Float32Array;
   /** 1024 time-domain bytes, 0-255 centered 128. */
@@ -318,6 +333,9 @@ export interface FrameMessage {
   bands: { bass: number; mid: number; treble: number };
   onset: { kick: number; snare: number; hat: number };
   level: number;
+  /** Sensitivity times Adaptive gain. Already in `spectrum` and `bands`, not in
+   *  the raw waveforms. */
+  gain?: number;
   /** Seconds since previous frame. */
   dt: number;
   size: VizSize;
@@ -350,5 +368,6 @@ export interface ContextLostMessage { type: 'context-lost' }
 
 /** The first frame since `init` has been drawn. */
 export interface PaintedMessage { type: 'painted' }
+export interface DrawnMessage { type: 'drawn'; seq: number }
 
-export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage | PaintedMessage;
+export type SandboxToHost = DrawnMessage | PaintedMessage | ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;

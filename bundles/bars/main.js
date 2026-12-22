@@ -24,7 +24,7 @@
 // specific to this style.
 
 const N = 64;
-// Peak-hold markers: each decays 0.008/frame unless the current bar height
+// Peak-hold markers: each decays 0.008 per 1/60 s unless the current bar height
 // exceeds it, exactly like the original's peaksRef.
 const peaks = new Float32Array(N);
 
@@ -38,6 +38,9 @@ viz.on('frame', (f) => {
   const accent2 = f.theme.accent2;
   // Canvas shadows ignore the context's scale; older apps send no dpr.
   const dpr = f.dpr || 1;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
   const bins = viz.bins(N);
 
   ctx.clearRect(0, 0, w, h);
@@ -56,7 +59,7 @@ viz.on('frame', (f) => {
   for (let i = 0; i < N; i++) {
     const v = Math.max(0.04, Math.min(1, bins[i] ?? 0));
     if (v > peaks[i]) peaks[i] = v;
-    else peaks[i] = Math.max(v, peaks[i] - 0.008);
+    else peaks[i] = Math.max(v, peaks[i] - 0.008 * k);
 
     const x = padSide + i * (barW + gap);
     const barH = v * plotH;

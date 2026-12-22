@@ -1,11 +1,15 @@
-import { lazy, Suspense, useEffect, useState, type MutableRefObject } from 'react';
+import React, { lazy, Suspense, useEffect, useState, type MutableRefObject } from 'react';
 import type { SpectrumState } from '../state/tauri';
 import type { VizMode } from '../types';
 import { HiFiVizSurface } from './viz';
 import { useVizStyles } from './useVizStyles';
 import { bundleIdOf, type VizStyleEntry } from '../state/contentRegistry';
+import { cfgUrl } from '../state/marketplaceConfig';
+import { nextInGrid } from '../state/gridNav';
 import { ModalPanel } from './ModalPanel';
 import { FlashingBadge, FlashNotice } from './FlashNotice';
+import { PreviewImage } from './PreviewImage';
+import { posterFor } from './vizPosters';
 
 const SandboxVizSurface = lazy(() =>
   import('./viz-sandbox-surface').then((m) => ({ default: m.SandboxVizSurface })),
@@ -76,10 +80,25 @@ export function VizGallery({
     return () => window.removeEventListener('keydown', onKey, true);
   }, [focused, onClose]);
 
+  // Arrow keys move from card to card; the one in focus plays its preview.
+  const onArrow = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (focused || !e.key.startsWith('Arrow') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const cards = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-gallery-card]')];
+    const from = cards.findIndex((c) => c.contains(document.activeElement));
+    const to = from === -1
+      ? Math.max(0, cards.findIndex((c) => c.dataset.galleryCard === 'active'))
+      : nextInGrid(cards.map((c) => c.getBoundingClientRect()), from, e.key);
+    e.preventDefault();
+    e.stopPropagation(); // the dashboard underneath moves tiles with these
+    const card = to === null ? undefined : cards[to];
+    card?.querySelector<HTMLElement>('[data-gallery-main]')?.focus({ preventScroll: true });
+    card?.scrollIntoView({ block: 'nearest' });
+  };
+
   const focusedStyle = focused ? vizStyles.find((s) => s.id === focused) : null;
 
   return (
-    <ModalPanel page label="Visualizer gallery" onClick={onClose} style={{
+    <ModalPanel page label="Visualizer gallery" onClick={onClose} onKeyDown={onArrow} style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-overlay, rgba(6,7,10,0.92))', backdropFilter: 'blur(20px)',
       overflowY: 'auto',
@@ -103,7 +122,7 @@ export function VizGallery({
             <h1 style={{ fontSize: 22, margin: 0, fontWeight: 700, letterSpacing: '-0.02em' }}>Visualizer Gallery</h1>
           </div>
           <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
-            {vizStyles.length} styles · live preview · click a card to apply
+            {vizStyles.length} styles · hover to preview · click a card to apply
           </span>
           <div style={{ flex: 1 }} />
           {(['compact', 'regular', 'large'] as const).map((s) => (
@@ -251,16 +270,31 @@ function GalleryCard({
   catalogRemoved: string[];
 }) {
   const [hovered, setHovered] = useState(false);
+  const [within, setWithin] = useState(false);
   const [applyFocused, setApplyFocused] = useState(false);
+  // Wait a moment before starting a preview, so sweeping the pointer or an
+  // arrow key across the gallery does not start and stop one per card.
+  const wanted = hovered || within;
+  const [previewing, setPreviewing] = useState(false);
+  useEffect(() => {
+    if (!wanted) { setPreviewing(false); return; }
+    const id = window.setTimeout(() => setPreviewing(true), PREVIEW_DELAY_MS);
+    return () => window.clearTimeout(id);
+  }, [wanted]);
   // Only the active card and the hovered card animate. Previously every card
   // ran at full fps for a 1200ms "warmup" window, which caused a hard freeze
   // when the gallery opened (~27 canvases ticking simultaneously).
-  const paused = !active && !hovered;
+  const paused = !active && !previewing;
   const isBundle = style.source === 'bundle';
+  const live = isBundle && !paused && surfaceMounted;
+  // The picture stays on top until the live one has something to show.
+  const [drawn, setDrawn] = useState(false);
+  useEffect(() => { if (!live) setDrawn(false); }, [live]);
 
   return (
-    <div className="ui-card" style={{
+    <div className="ui-card" data-gallery-card={active ? 'active' : ''} style={{
       position: 'relative',
+      scrollMarginTop: 110, scrollMarginBottom: 20, // clear of the sticky header
       borderRadius: 12, overflow: 'hidden',
       background: '#06070a',
       // Constant 1px border on EVERY card (0.9.18, "isn't properly
@@ -282,26 +316,34 @@ function GalleryCard({
       setHovered(false);
       if (!active) e.currentTarget.style.borderColor = 'rgba(255,255,255,0.06)';
     }}
+    onFocus={() => setWithin(true)}
+    onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setWithin(false); }}
     onClick={onPick}
     title={active ? undefined : `Apply ${style.label}`}>
       <div style={{ position: 'relative', width: '100%', aspectRatio: '16/9', background: '#06070a' }}>
         {isBundle ? (
-          // Bundle entries preview live too, but only while active or hovered.
-          // Mounting a sandbox per installed bundle up front is what we were
-          // avoiding; one or two at a time is the same budget the builtin
-          // cards already run under (see `paused` above). Idle cards keep the
-          // static card, which doubles as the Suspense fallback.
-          (active || hovered) && surfaceMounted ? (
-            <Suspense fallback={<BundleCard style={style} accent={accent} accent2={accent2} />}>
-              <SandboxVizSurface
-                bundleId={bundleIdOf(style.id)}
-                accent={accent} accent2={accent2}
-                spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing}
-                paused={paused} suppressErrorBanner />
-            </Suspense>
-          ) : (
-            <BundleCard style={style} accent={accent} accent2={accent2} />
-          )
+          // Bundle entries preview live too, but only while active, hovered or
+          // focused. Mounting a sandbox per installed bundle up front is what
+          // we were avoiding; one or two at a time is the same budget the
+          // builtin cards already run under (see `paused` above). The still
+          // picture covers the start, then fades out.
+          <>
+            {live && (
+              <Suspense fallback={null}>
+                <SandboxVizSurface
+                  bundleId={bundleIdOf(style.id)}
+                  accent={accent} accent2={accent2}
+                  spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain}
+                  paused={paused} suppressErrorBanner onDrawn={() => setDrawn(true)} />
+              </Suspense>
+            )}
+            <div style={{
+              position: 'absolute', inset: 0, pointerEvents: 'none',
+              opacity: live && drawn ? 0 : 1, transition: live && drawn ? 'opacity var(--dur-slow)' : undefined,
+            }}>
+              <BundlePicture style={style} accent={accent} accent2={accent2} />
+            </div>
+          </>
         ) : surfaceMounted && (
           <HiFiVizSurface mode={style.id} accent={accent} accent2={accent2}
             spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing}
@@ -315,7 +357,7 @@ function GalleryCard({
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           letterSpacing: '.05em',
         }}>{String(index).padStart(2, '0')}</div>
-        <button onClick={(e) => { e.stopPropagation(); onFocus(); }}
+        <button data-gallery-main={active ? '' : undefined} onClick={(e) => { e.stopPropagation(); onFocus(); }}
           title="Open fullscreen preview"
           aria-label={`Preview ${style.label} full screen`}
           style={{
@@ -342,6 +384,7 @@ function GalleryCard({
             or focus. */}
         {!active && (
           <button
+            data-gallery-main=""
             onClick={(e) => { e.stopPropagation(); onPick(); }}
             onFocus={() => setApplyFocused(true)}
             onBlur={() => setApplyFocused(false)}
@@ -381,6 +424,21 @@ function GalleryCard({
       )}
     </div>
   );
+}
+
+const PREVIEW_DELAY_MS = 150;
+
+/** What a bundle looks like while it is not running: the picture shipped with
+ *  the app, else the one its author published, else the text card. */
+function BundlePicture({ style, accent, accent2 }: { style: VizStyleEntry; accent: string; accent2: string }) {
+  const id = bundleIdOf(style.id);
+  const poster = id && posterFor(id);
+  const card = <BundleCard style={style} accent={accent} accent2={accent2} />;
+  if (poster) {
+    return <img src={poster} alt="" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />;
+  }
+  if (!id || !style.version) return card;
+  return <PreviewImage id={id} version={style.version} kind="visualizer" url={cfgUrl()} fallback={card} />;
 }
 
 /** Static stand-in for a bundle entry's preview surface — label, author,

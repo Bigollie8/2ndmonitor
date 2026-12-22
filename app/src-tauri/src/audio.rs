@@ -45,12 +45,10 @@
 #[cfg(not(target_os = "macos"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
-use rustfft::{num_complex::Complex32, FftPlanner};
 use serde::Serialize;
 #[cfg(not(target_os = "macos"))]
 use std::sync::atomic::AtomicBool;
 use std::{
-    f32::consts::PI,
     sync::{atomic::Ordering, mpsc, Arc},
     thread,
     time::Duration,
@@ -58,9 +56,11 @@ use std::{
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::audio_source::{match_sessions, Source};
+use crate::audio_spectrum::{Analyzer, FFT_SIZE};
 
-const FFT_SIZE: usize = 2048;
 const SPECTRUM_BANDS: usize = 64;
+const BAND_MIN_HZ: f32 = 30.0;
+const BAND_MAX_HZ: f32 = 16_000.0;
 
 /// Quietest band level that still maps above zero, in dBFS.
 ///
@@ -201,7 +201,9 @@ fn sample_to_byte(s: f32) -> u8 {
 /// Most we'll ever buffer, in FRAMES — the ring holds two samples per frame
 /// (interleaved L/R, 0.8.4), so every cap and capacity site uses ×2. Caps
 /// memory if the processor stalls.
-const RING_CAP: usize = FFT_SIZE * 8;
+const RING_CAP: usize = FFT_SIZE * 12;
+/// One analysis at the highest supported rate has to fit.
+const _: () = assert!(RING_CAP >= crate::audio_spectrum::MAX_FRAMES);
 
 pub(crate) use crate::audio_ring::{AudioRing, trim_frames};
 
@@ -1457,7 +1459,7 @@ const STALL_AFTER: Duration = Duration::from_millis(120);
 /// WASAPI loopback only delivers packets while something is rendering, so a
 /// player that is killed mid-note leaves the ring full of its last moment and
 /// every tick would analyse that again, forever. This fills the gap with as
-/// much silence as time has passed, until a whole FFT window is silent; after
+/// much silence as time has passed, until a whole analysis window is silent; after
 /// that the ring can stay as it is.
 struct StallGuard {
     packets: u64,
@@ -1480,10 +1482,11 @@ impl StallGuard {
             return 0;
         }
         let gap = now.duration_since(self.filled_to);
-        if self.silent_frames >= FFT_SIZE || (self.silent_frames == 0 && gap < STALL_AFTER) {
+        let window = crate::audio_spectrum::frames_needed(rate);
+        if self.silent_frames >= window || (self.silent_frames == 0 && gap < STALL_AFTER) {
             return 0;
         }
-        let frames = ((gap.as_secs_f32() * rate) as usize).clamp(1, FFT_SIZE);
+        let frames = ((gap.as_secs_f32() * rate) as usize).clamp(1, window);
         self.filled_to = now;
         self.silent_frames += frames;
         frames
@@ -1494,27 +1497,25 @@ fn process_loop<R: Runtime>(
     app: AppHandle<R>,
     buffer: Arc<Mutex<AudioRing>>,
 ) -> Result<(), String> {
-    let mut planner = FftPlanner::<f32>::new();
-    let fft = planner.plan_fft_forward(FFT_SIZE);
-    let hann: Vec<f32> = (0..FFT_SIZE)
-        .map(|i| 0.5 - 0.5 * ((2.0 * PI * i as f32 / FFT_SIZE as f32).cos()))
-        .collect();
-
-    // Both derived from the live capture's sample rate, and both recomputed
-    // below whenever the supervisor swaps a backend with a different one.
-    // 0.0 forces the first iteration to build them.
-    let mut current_rate = 0f32;
-    let mut band_edges: Vec<(usize, usize)> = Vec::new();
-    let mut band_tilt: Vec<f32> = Vec::new();
-    let mut workspace = vec![Complex32::default(); FFT_SIZE];
-    let mut fft_scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
+    // Built for the live capture's sample rate, and rebuilt below whenever the
+    // supervisor swaps in a backend with a different one.
+    let mut current_rate = SAMPLE_RATE.load(Ordering::Relaxed) as f32;
+    let mut analyzer = Analyzer::new(current_rate, SPECTRUM_BANDS, BAND_MIN_HZ, BAND_MAX_HZ);
+    // Per-band perceptual tilt: music has a natural pink-noise spectrum
+    // (~-3 dB/oct roll-off in PSD), so without compensation every
+    // visualizer reads bass-heavy and mids/treble feel inert. We boost
+    // +3 dB/octave above 1 kHz (and cut below) so kick, vocals, and
+    // hi-hats all compete for visual attention. Capped at [-15, +12] so
+    // an idle high-band noise floor (~-90 dB on WASAPI loopback) still
+    // clamps to zero.
+    let band_tilt = band_tilt_db(SPECTRUM_BANDS, BAND_MIN_HZ, BAND_MAX_HZ);
+    let mut band_db = vec![0f32; SPECTRUM_BANDS];
     let mut rings: Vec<Arc<Mutex<AudioRing>>> = Vec::new();
     let mut drained: Vec<Vec<f32>> = Vec::new();
     let mut mixed: Vec<f32> = Vec::with_capacity(RING_CAP * 2);
     let mut frame = AudioFrame { bands: vec![0.0; SPECTRUM_BANDS], level: 0.0 };
     let mut stereo_wave = StereoWaveform { left: Vec::with_capacity(WAVEFORM_LEN), right: Vec::with_capacity(WAVEFORM_LEN) };
     let mut wave = Vec::with_capacity(WAVEFORM_LEN);
-    let mut samples = vec![0f32; FFT_SIZE];
     let mut smoothed = vec![0f32; SPECTRUM_BANDS];
     // Reused per hop so the FFT path stays allocation-free (0.8.4): the mono
     // mixdown the FFT consumes, and the raw interleaved tail the stereo
@@ -1564,15 +1565,7 @@ fn process_loop<R: Runtime>(
         let rate = SAMPLE_RATE.load(Ordering::Relaxed) as f32;
         if rate != current_rate {
             current_rate = rate;
-            band_edges = log_band_edges(SPECTRUM_BANDS, FFT_SIZE / 2, rate, 30.0, 16_000.0);
-            // Per-band perceptual tilt: music has a natural pink-noise spectrum
-            // (~-3 dB/oct roll-off in PSD), so without compensation every
-            // visualizer reads bass-heavy and mids/treble feel inert. We boost
-            // +3 dB/octave above 1 kHz (and cut below) so kick, vocals, and
-            // hi-hats all compete for visual attention. Capped at [-15, +12] so
-            // an idle high-band noise floor (~-90 dB on WASAPI loopback) still
-            // clamps to zero.
-            band_tilt = band_tilt_db(SPECTRUM_BANDS, FFT_SIZE / 2, rate, 30.0, 16_000.0);
+            analyzer = Analyzer::new(rate, SPECTRUM_BANDS, BAND_MIN_HZ, BAND_MAX_HZ);
             smoothed.iter_mut().for_each(|v| *v = 0.0); // stale peaks belong to the old rate
         }
 
@@ -1608,12 +1601,12 @@ fn process_loop<R: Runtime>(
             }
         }
 
-        // Snapshot the most-recent FFT_SIZE samples without holding the lock
-        // across the FFT itself — keeps capture-callback contention minimal.
-        // The ring is interleaved L/R, so an FFT_SIZE window of MONO needs
+        // Snapshot the newest window without holding the lock across the
+        // analysis itself — keeps capture-callback contention minimal.
+        // The ring is interleaved L/R, so a window of MONO needs
         // twice that many ring samples. Both the mono mixdown and the stereo
         // copy are taken under the same single lock (0.8.4).
-        let need = FFT_SIZE * 2;
+        let need = analyzer.frames() * 2;
         let have_window = {
             let buf = buffer.lock();
             if buf.len() < need {
@@ -1623,13 +1616,16 @@ fn process_loop<R: Runtime>(
                 stereo_tail.extend(buf.iter().skip(buf.len() - need).copied());
                 mono_scratch.clear();
                 pairs_to_mono(&stereo_tail, &mut mono_scratch);
-                samples.copy_from_slice(&mono_scratch);
                 true
             }
         };
         if !have_window {
             continue;
         }
+        analyzer.load(&mono_scratch);
+        // Everything below reads this rather than the raw capture, so a window
+        // spans the same time whatever the device's rate.
+        let samples = analyzer.recent();
 
         // One cheap peak over the mono window — used to wake from idle
         // (below, without paying for an FFT) and to detect silence (after
@@ -1643,30 +1639,11 @@ fn process_loop<R: Runtime>(
             quiet_ticks = 0;
         }
 
-        // Apply window + load into complex workspace.
-        for i in 0..FFT_SIZE {
-            workspace[i] = Complex32::new(samples[i] * hann[i], 0.0);
-        }
-        fft.process_with_scratch(&mut workspace, &mut fft_scratch);
-
-        // Magnitudes (positive-frequency half).
+        analyzer.analyze(&mut band_db);
+        let samples = analyzer.recent();
         let bands = &mut frame.bands;
-        bands.fill(0.0);
         for b in 0..SPECTRUM_BANDS {
-            let (start, end) = band_edges[b];
-            if end <= start {
-                continue;
-            }
-            let mut sum_sq = 0f32;
-            for bin in start..end {
-                let c = workspace[bin];
-                sum_sq += c.re * c.re + c.im * c.im;
-            }
-            let avg = (sum_sq / (end - start) as f32).sqrt();
-            // Convert to dB-ish, apply perceptual tilt, then normalize -60 dB → 0, 0 dB → 1.
-            let db = 20.0 * (avg + 1e-10).log10() - 20.0 * (FFT_SIZE as f32).log10();
-            let db_tilted = db + band_tilt[b];
-            let n = normalize_db(db_tilted);
+            let n = normalize_db(band_db[b] + band_tilt[b]);
             // Peak-hold with exponential decay — the look most viz folks expect.
             let prev = smoothed[b];
             let next = if n > prev { n } else { prev * 0.86 + n * 0.14 };
@@ -1695,14 +1672,18 @@ fn process_loop<R: Runtime>(
         // every waveform consumer pay double the event traffic.
         if (desktop && STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
             || phone && PHONE_STEREO_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed))
-            && stereo_tail.len() >= WAVEFORM_LEN * 2
+            && stereo_tail.len() >= WAVEFORM_LEN * analyzer.factor() * 2
         {
-            let tail = &stereo_tail[stereo_tail.len() - WAVEFORM_LEN * 2..];
+            let factor = analyzer.factor();
+            let tail = &stereo_tail[stereo_tail.len() - WAVEFORM_LEN * factor * 2..];
             stereo_wave.left.clear();
             stereo_wave.right.clear();
-            for p in tail.chunks_exact(2) {
-                stereo_wave.left.push(sample_to_byte(p[0]));
-                stereo_wave.right.push(sample_to_byte(p[1]));
+            // Averaged down to the mono waveform's rate, so both show the same
+            // stretch of time on a 96 or 192 kHz device.
+            for group in tail.chunks_exact(factor * 2) {
+                let sum = |side: usize| group.iter().skip(side).step_by(2).sum::<f32>();
+                stereo_wave.left.push(sample_to_byte(sum(0) / factor as f32));
+                stereo_wave.right.push(sample_to_byte(sum(1) / factor as f32));
             }
             let _ = app.emit("audio:waveform_stereo", &stereo_wave);
         }
@@ -1734,7 +1715,7 @@ fn process_loop<R: Runtime>(
 /// so mid-range music sits at the original normalization, with bass attenuated and
 /// treble boosted at +3 dB/octave. Clamped to [-15, +12] dB to keep an idle noise
 /// floor below the displayable range.
-fn band_tilt_db(bands: usize, _max_bin: usize, _sample_rate: f32, fmin: f32, fmax: f32) -> Vec<f32> {
+fn band_tilt_db(bands: usize, fmin: f32, fmax: f32) -> Vec<f32> {
     let log_min = fmin.log10();
     let log_max = fmax.log10();
     (0..bands)
@@ -1743,23 +1724,6 @@ fn band_tilt_db(bands: usize, _max_bin: usize, _sample_rate: f32, fmin: f32, fma
             (3.0 * (center / 1000.0).log2()).clamp(-15.0, 12.0)
         })
         .collect()
-}
-
-fn log_band_edges(bands: usize, max_bin: usize, sample_rate: f32, fmin: f32, fmax: f32) -> Vec<(usize, usize)> {
-    let log_min = fmin.log10();
-    let log_max = fmax.log10();
-    let bin_hz = sample_rate / (2.0 * max_bin as f32);
-    let mut edges = Vec::with_capacity(bands);
-    for b in 0..bands {
-        let f0 = 10f32.powf(log_min + (log_max - log_min) * (b as f32) / bands as f32);
-        let f1 = 10f32.powf(log_min + (log_max - log_min) * (b as f32 + 1.0) / bands as f32);
-        let s = (f0 / bin_hz).floor() as usize;
-        let e = (f1 / bin_hz).ceil() as usize;
-        let s = s.min(max_bin);
-        let e = e.min(max_bin).max(s + 1);
-        edges.push((s, e));
-    }
-    edges
 }
 
 /// Sample-wise sum of the per-app captures for one FFT hop. Each input Vec is
@@ -2019,8 +1983,9 @@ mod tests {
     fn a_stalled_capture_drains_one_window_and_then_stops() {
         for tick in [8, 16, 33, 200] {
             let (_, after) = run_stall(tick, 10, 1_000, 2_000);
-            assert!(after >= super::FFT_SIZE, "tick {tick}: window still holds old audio");
-            assert!(after < super::FFT_SIZE * 2, "tick {tick}: {after} frames, must stop");
+            let window = crate::audio_spectrum::frames_needed(48_000.0);
+            assert!(after >= window, "tick {tick}: window still holds old audio");
+            assert!(after < window + 9_600 + 1, "tick {tick}: {after} frames, must stop");
         }
     }
 

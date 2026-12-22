@@ -42,7 +42,10 @@ viz.on('frame', (f) => {
   const accent = f.theme.accent;
   const accent2 = f.theme.accent2;
 
-  t += 0.04;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.04 * k;
   ctx.fillStyle = '#020308';
   ctx.fillRect(0, 0, w, h);
 
@@ -50,14 +53,15 @@ viz.on('frame', (f) => {
   // so inner particles get knocked harder than edge ones. This is the
   // *only* center-related force; there's no constant attraction, which
   // means the cloud never collapses inward.
-  const kickStrength = kick * 0.012;
-  const springK = 0.012;  // gentle pull-back-to-home
-  const drag = 0.94;
+  const kickStrength = kick * 0.012 * k;
+  const springK = 0.012 * k;  // gentle pull-back-to-home
+  const drag = Math.pow(0.94, k);
+  const jitter = snare * 0.008 * Math.sqrt(k); // random, so it adds up as a square root
 
   for (const p of parts) {
     // Drift the home position so the field keeps moving when silent.
-    p.homeX += p.vhomeX;
-    p.homeY += p.vhomeY;
+    p.homeX += p.vhomeX * k;
+    p.homeY += p.vhomeY * k;
     if (p.homeX < 0.08) { p.homeX = 0.08; p.vhomeX = -p.vhomeX; }
     else if (p.homeX > 0.92) { p.homeX = 0.92; p.vhomeX = -p.vhomeX; }
     if (p.homeY < 0.08) { p.homeY = 0.08; p.vhomeY = -p.vhomeY; }
@@ -78,15 +82,15 @@ viz.on('frame', (f) => {
 
     // Snare jitter — small lateral hits add chaos to the dance
     if (snare > 0.3) {
-      p.vx += (Math.random() - 0.5) * snare * 0.008;
-      p.vy += (Math.random() - 0.5) * snare * 0.008;
+      p.vx += (Math.random() - 0.5) * jitter;
+      p.vy += (Math.random() - 0.5) * jitter;
     }
 
     p.vx *= drag;
     p.vy *= drag;
 
-    p.x += p.vx;
-    p.y += p.vy;
+    p.x += p.vx * k;
+    p.y += p.vy * k;
 
     // Soft bounds — flip velocity at edges
     if (p.x < 0.02) { p.x = 0.02; p.vx = Math.abs(p.vx); }

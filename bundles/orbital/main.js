@@ -25,9 +25,12 @@ viz.on('frame', (f) => {
   const accent2 = f.theme.accent2;
   const bins = viz.bins(64);
 
-  t += 0.04;
+  // Reference frames (1/60 s) this frame covers, so speed does not follow the
+  // frame rate. 1 at 60 fps.
+  const k = f.dt * 60;
+  t += 0.04 * k;
   const baseR = Math.min(w, h) * 0.18;
-  ctx.fillStyle = 'rgba(6,7,10,0.18)';
+  ctx.fillStyle = `rgba(6,7,10,${1 - Math.pow(0.82, k)})`;
   ctx.fillRect(0, 0, w, h);
 
   // Center sun
