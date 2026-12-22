@@ -2,8 +2,11 @@
   "id": "freqgrid",
   "name": "Frequency Grid",
   "author": "official",
-  "version": "1.0.0",
+  "version": "2.0.1",
   "api": 1,
   "permissions": [],
-  "surface": "dom"
+  "hidpi": true,
+  "tags": [
+    "flashing"
+  ]
 }
