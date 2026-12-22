@@ -121,7 +121,7 @@ Every edit on the branch was reviewed by a second agent that had not written it.
 - **Held with it: a GPU-time budget from the host.** Every mode sends 0. Battery and easing still send a best-allowed level of 2 and the pixel limit, neither of which can move by itself.
 - **The best-allowed level reaches no bundle yet.** Bundles read the hint only once the governor block that understands it is installed in them, and the tool that does that has not been applied. On this branch Battery and easing therefore act through the pixel limit, the pixel ratio and the frame cap alone, and the log's `gpuMs`, `level` and `scale` stay empty for every bundle. Sending no budget also does not hold a bundle's governor still: each still moves on its own 5 to 9 ms budget, as it always has, so the oscillation above is neither caused nor prevented by anything on this branch.
 - **Frame pacing: a candidate, on branch `perf/companion-pacing` only.** `perf/companion`, the branch meant for integration, carries the shipped pacing. In a simulation the shipped pacing refuses frames when the cap equals the display rate and tick times wobble (a 60 cap on a 59.94 Hz display lost a mean of 97 frames in 1,200). A first fix (1 ms of slack, `6cb02f0`) cured that and made displays slightly above the cap worse, which a review reproduced. The candidate (`508babc`) keeps the deadline at most one interval behind and never restarts the cadence: 0.4 to 3 frames lost per 1,200 across 59.94 to 60.1 Hz, against 3 to 97. A second review accepted that and reproduced what it costs: with frequent hitches frames are spaced less evenly (at 144 Hz with a 60 cap, 24 to 26 gaps under half an interval in 20 s against 4 to 6), a frame is made up soon after a stall, and a slow bundle runs faster (an 18 ms bundle at 55.6 fps instead of 51 to 52) with 5 to 7 ms more delay, which is more work beside a game. Every difference from the shipped rule is pinned by a test and listed in `docs/performance/2026-12-companion/pacing-candidate.md`. **All of it is simulated ticks, not a display**, and one design question is open there. It is not to be integrated before it has been watched on real monitors.
-- **Reading the cost log (schema 2: facts, no labels).** After four review rounds each found new ways for the row labels to mislead, the labels were removed. A row now states what happened for one surface in one interval: its real length, display ticks and their gaps (the monitor's actual refresh rate as the surface saw it), frames sent and their gaps (the pacing actually applied), frames answered and their gaps, how many answers had a handler run, throw or be missing, the longest wait for an answer in full even across rows, what was still unanswered at the tick, answers per fixed 250 ms slice (minimum and maximum), script time, and whatever the bundle reported about itself. `answeredPerSec` and `sentPerSec` are plain quotients, not judgements. Nothing in a row says partial, stalled or steady: that is for whoever compares two runs. `ms` is still time in the bundle's script, not GPU time, and `gpuMs`, `level` and `scale` stay empty until bundles report them. Percentiles come from 45 fixed buckets and are good to about a quarter. Tested on made-up event streams only, never on a running app; the HUD has never been rendered.
+- **Reading the cost log (schema 3: facts, no labels).** After four review rounds each found new ways for the row labels to mislead, the labels were removed. A row now states what happened for one surface in one interval: its real length, display ticks, the gaps between their frame timestamps (what the display delivered) and how late the surface's callback ran after each (`tickLate`), frames sent and their gaps (the pacing actually applied), frames answered and their gaps, how many answers had a handler run, throw or be missing, the longest wait for an answer in full even across rows, what was still unanswered at the tick, answers per fixed 250 ms slice (minimum and maximum), script time, and whatever the bundle reported about itself. `answeredPerSec` and `sentPerSec` are plain quotients, not judgements. Nothing in a row says partial, stalled or steady: that is for whoever compares two runs. `ms` is still time in the bundle's script, not GPU time, and `gpuMs`, `level` and `scale` stay empty until bundles report them. Each row has a stable `id` per surface. Percentiles come from 360 fixed buckets and are within 3% of exact, with the exact minimum and maximum beside them; p50 equal to p95 means "within that resolution", not "perfectly even". A parked surface (held or silent) has no ticks, which says nothing about the display. A surface's first row is marked `firstRow` and its quotients read high. Tested on made-up event streams only, never on a running app; the HUD has never been rendered.
 - **Whether the GPU timer exists inside the WebView2 sandbox: unknown.** It decides which governor path runs and whether a host budget has any effect.
 - **Balanced's pixel limit also reduces 2560x1600 (about 10%) and 3440x1440 (about 26%) monitors at 100% scaling.** Only 1080p and 1440p are promised unchanged. Confirm this is wanted.
 - **Uncapped mode has no frame-rate ceiling** (the unshipped September work added 120). Left as it is: it changes what the mode means.
@@ -133,19 +133,28 @@ Four independent reviews each found rows those labels got wrong: a broken bundle
 perfect rate, the same stutter labelled differently at 30 and at 60, a freeze across a row
 boundary vanishing, a hidden surface reading stalled, an average of two rates reading clean.
 The labels were guesses from timing, so each fix moved the mistake somewhere else. Schema 2
-drops them. Every one of those cases is now a regression test that checks the facts in the
+dropped them and schema 3 refined the facts after a further review. Every one of those cases is now a regression test that checks the facts in the
 row let a reader see what really happened.
 
 What the facts still cannot say, and what to keep in mind when comparing two runs:
 
 - "Answered" means the bundle's runtime replied; `handled`, `errors` and `noHandler` say
-  whether its code ran. None of them says a picture reached the screen.
+  whether its code ran, for a cooperative bundle: one that draws from its own loop reads
+  `noHandler`, an asynchronous handler that fails later still counts as handled, and a bundle
+  can forge all of them. None of them says a picture reached the screen.
 - An alternation faster than a 250 ms slice can average out inside the slices; the answer gaps
-  show it.
-- With more than sixteen surfaces rows are cut; the cut totals are in the sample.
-- A two-hour log with sixteen surfaces up throughout is about 50 MB in memory.
-- After a freeze of more than about half a minute `oldestWaitingMs` can read short for a
-  moment; `longestWaitMs` stays exact.
+  show it when the two rates differ by more than the 3% resolution.
+- `minAnswered` and `emptyCount` compare only between rows with the same number of slices;
+  the last piece of a row is reported separately (`tailMs`, `tailAnswered`). Below about four
+  answers a second, empty slices mostly reflect the rate.
+- With more than sixteen surfaces rows are cut, idle ones first and then those sent the fewest
+  frames; the cut totals are in the sample.
+- A two-hour log with sixteen surfaces up throughout is about 60 MB in memory.
+- `longestWaitMs` and `oldestWaitingMs` are exact up to 128 waiting frames (about a minute of
+  a frozen bundle); beyond that both can read short. Frames lost when a bundle is reloaded
+  count as one long wait.
+- The HUD that shows these rows no longer blurs what is behind it, because a blur over a
+  moving picture costs compositing; it has still never been rendered.
 - Whether real ticks, hiding and restoring, and a real lost graphics context look in the app
   the way the tests assume is unknown until it has been run.
 
