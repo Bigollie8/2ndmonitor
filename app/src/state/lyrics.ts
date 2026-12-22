@@ -4,17 +4,23 @@ const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 export interface LrcLine { tsMs: number; text: string }
 
+/** `idle`: nothing is playing, or the native side hasn't said anything yet. */
+export type LyricsStatus = 'idle' | 'loading' | 'found' | 'none' | 'unavailable';
+
 export interface LyricsState {
+  /** The track this is about, whatever the status. */
   trackKey: string | null;
+  status: LyricsStatus;
   syncedLines: LrcLine[];
   plainLines: string[];
   instrumental: boolean;
 }
 
-const EMPTY: LyricsState = { trackKey: null, syncedLines: [], plainLines: [], instrumental: false };
+const EMPTY: LyricsState = { trackKey: null, status: 'idle', syncedLines: [], plainLines: [], instrumental: false };
 
 interface LyricsPayload {
   track_key: string;
+  status: Exclude<LyricsStatus, 'idle'>;
   synced_lrc: string | null;
   plain_lyrics: string | null;
   instrumental: boolean;
@@ -54,9 +60,12 @@ export function parseLrc(lrc: string): LrcLine[] {
   return out;
 }
 
+/** Shown when the player names no artist. The native key has nothing there. */
+export const UNKNOWN_ARTIST = 'Unknown artist';
+
 /** Mirrors lyrics.rs `track_key()` — `artist|title|album`, trimmed — so the
  *  frontend can check WHOSE lyrics the store currently holds (0.9.7). The
- *  store only clears on `lyrics:clear` (empty title or 404), so a video
+ *  store holds the last looked-up track, so a video
  *  session (Netflix in a browser via GSMTC) with no LRCLIB match leaves the
  *  previous song's lines cached — and without this check they replayed over
  *  the visualizer against the video's playback position. Null when there is
@@ -66,7 +75,25 @@ export function trackKeyOf(
 ): string | null {
   const title = t?.title?.trim();
   if (!title) return null;
-  return `${(t?.artist ?? '').trim()}|${title}|${(t?.album ?? '').trim()}`;
+  const artist = (t?.artist ?? '').trim();
+  return `${artist === UNKNOWN_ARTIST ? '' : artist}|${title}|${(t?.album ?? '').trim()}`;
+}
+
+/** What the lyrics view shows for the playing track. Lines are shown only when
+ *  they belong to it: until the store has caught up with a track change, it
+ *  still holds the previous song. */
+export function lyricsViewState(lyrics: LyricsState, currentKey: string | null): LyricsStatus {
+  if (!currentKey) return 'idle';
+  if (lyrics.trackKey !== currentKey) return 'loading';
+  return lyrics.status;
+}
+
+/** Ask again now after an `unavailable`. */
+export function retryLyrics(): void {
+  if (!isTauri) return;
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('lyrics_retry'))
+    .catch((err) => console.warn('lyrics_retry failed', err));
 }
 
 /** Returns the current synced-line index, or -1 if before the first line. */
@@ -100,19 +127,24 @@ function attachListenersOnce(): Promise<void> {
   if (!isTauri) return Promise.resolve();
   attachInFlight = (async () => {
     const { listen } = await import('@tauri-apps/api/event');
-    await listen<LyricsPayload>('lyrics:update', (e) => {
-      const p = e.payload;
+    let heard = false;
+    const apply = (p: LyricsPayload) => {
       setStoreState({
         trackKey: p.track_key,
+        status: p.status,
         syncedLines: parseLrc(p.synced_lrc ?? ''),
         plainLines: (p.plain_lyrics ?? '').split(/\r?\n/).filter((l) => l.length > 0),
         instrumental: p.instrumental,
       });
-    });
-    await listen<unknown>('lyrics:clear', () => {
-      setStoreState(EMPTY);
-    });
+    };
+    await listen<LyricsPayload>('lyrics:update', (e) => { heard = true; apply(e.payload); });
+    await listen<unknown>('lyrics:clear', () => { heard = true; setStoreState(EMPTY); });
     listenersAttached = true;
+    // Catch up on whatever was looked up before we were listening. Anything
+    // heard meanwhile is newer.
+    const { invoke } = await import('@tauri-apps/api/core');
+    const last = await invoke<LyricsPayload | null>('lyrics_current');
+    if (last && !heard) apply(last);
   })().catch((err) => {
     console.warn('lyrics listen failed:', err);
     attachInFlight = null;

@@ -60,3 +60,6 @@ button {
 .feature-controls :focus-visible { outline: 2px solid #a78bfa; outline-offset: 2px; }
 .feature-controls p { margin: 10px 0; line-height: 1.5; }
 .feature-controls summary { cursor: pointer; font-weight: 600; }
+
+/* Lyrics tile: a new song's lines ease in (components/tiles.tsx). */
+@keyframes lyrics-in { from { opacity: 0 } to { opacity: 1 } }

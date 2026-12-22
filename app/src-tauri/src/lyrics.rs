@@ -1,25 +1,54 @@
 //! Time-synced lyrics via LRCLIB (free, no auth, no API key).
 //!
 //! Driven by track-change signals from `nowplaying.rs` over a `mpsc::channel`.
-//! On change we hit `https://lrclib.net/api/get` and emit `lyrics:update` (or
-//! `lyrics:clear` on 404). A small LRU cache makes seek-back instant.
+//! Every step of a lookup is emitted as `lyrics:update` with the track it is
+//! for and a status, so the UI can tell "still looking", "there are none" and
+//! "the service didn't answer" apart. `lyrics:clear` means nothing is playing.
+//! A small LRU cache makes seek-back instant.
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
 const CACHE_CAP: usize = 50;
 const HTTP_TIMEOUT_SECS: u64 = 8;
+const USER_AGENT: &str = concat!("SecondMonitorHub/", env!("CARGO_PKG_VERSION"), " (lyrics tile)");
+/// Timed lyrics written for a version of the song this far off drift visibly.
+const DURATION_TOLERANCE_SECS: f64 = 3.0;
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsStatus {
+    Loading,
+    Found,
+    /// The service answered: it has nothing for this track.
+    None,
+    /// The service didn't answer. Being retried.
+    Unavailable,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct LyricsPayload {
     pub track_key: String,
+    pub status: LyricsStatus,
     pub synced_lrc: Option<String>,
     pub plain_lyrics: Option<String>,
     pub instrumental: bool,
+}
+
+impl LyricsPayload {
+    fn empty(track_key: &str, status: LyricsStatus) -> Self {
+        Self {
+            track_key: track_key.to_string(),
+            status,
+            synced_lrc: None,
+            plain_lyrics: None,
+            instrumental: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -30,22 +59,47 @@ pub struct TrackInfo {
     pub duration_secs: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, Clone, Default)]
 struct LrcResp {
     #[serde(rename = "syncedLyrics")] synced_lyrics: Option<String>,
     #[serde(rename = "plainLyrics")]  plain_lyrics: Option<String>,
     #[serde(default)] instrumental: bool,
+    #[serde(default)] duration: Option<f64>,
 }
 
-/// Channel sender exposed to nowplaying.rs. Set once at boot.
-static SENDER: Mutex<Option<Sender<TrackInfo>>> = Mutex::new(None);
+enum Msg {
+    Track(TrackInfo),
+    Retry,
+}
 
-pub fn track_sender() -> Option<Sender<TrackInfo>> {
-    SENDER.lock().clone()
+/// Channel into the worker. Set once at boot.
+static SENDER: Mutex<Option<Sender<Msg>>> = Mutex::new(None);
+/// What was last emitted. Events have no replay, and a webview that attached
+/// late would otherwise wait forever for a lookup that already finished.
+static CURRENT: Mutex<Option<LyricsPayload>> = Mutex::new(None);
+
+/// The playing track changed. An empty title means nothing is playing.
+pub fn track_changed(track: TrackInfo) {
+    if let Some(tx) = SENDER.lock().as_ref() {
+        let _ = tx.send(Msg::Track(track));
+    }
+}
+
+#[tauri::command]
+pub fn lyrics_current() -> Option<LyricsPayload> {
+    CURRENT.lock().clone()
+}
+
+/// Retry button: look again now if the last lookup got no answer.
+#[tauri::command]
+pub fn lyrics_retry() {
+    if let Some(tx) = SENDER.lock().as_ref() {
+        let _ = tx.send(Msg::Retry);
+    }
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    let (tx, rx) = channel::<TrackInfo>();
+    let (tx, rx) = channel::<Msg>();
     *SENDER.lock() = Some(tx);
     std::thread::spawn(move || worker(app, rx));
 }
@@ -54,147 +108,207 @@ fn track_key(t: &TrackInfo) -> String {
     format!("{}|{}|{}", t.artist.trim(), t.title.trim(), t.album.trim())
 }
 
-fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<TrackInfo>) {
-    let cache: Mutex<VecDeque<(String, LyricsPayload)>> = Mutex::new(VecDeque::with_capacity(CACHE_CAP));
-    let mut last_key: Option<String> = None;
+fn publish<R: Runtime>(app: &AppHandle<R>, payload: Option<LyricsPayload>) {
+    // Store first: a webview that asks between the two gets the newer one.
+    *CURRENT.lock() = payload.clone();
+    let _ = match &payload {
+        Some(p) => app.emit("lyrics:update", p),
+        None => app.emit("lyrics:clear", ()),
+    };
+}
 
-    while let Ok(track) = rx.recv() {
-        if track.title.is_empty() {
-            // Empty track => clear lyrics.
-            last_key = None;
-            let _ = app.emit("lyrics:clear", ());
-            continue;
-        }
-        let key = track_key(&track);
-        if last_key.as_deref() == Some(key.as_str()) {
-            continue; // dedup
-        }
+fn retry_delay(failures: u32) -> Duration {
+    Duration::from_secs(30u64 << failures.min(2))
+}
 
-        // Drain any further pending changes that arrived while we were busy —
-        // only keep the latest. Fast track-skipping shouldn't waste fetches.
-        let mut latest = track;
-        while let Ok(next) = rx.try_recv() {
-            latest = next;
+/// Wait for the next thing to do: a new track, a pressed Retry, or the retry
+/// time. None when the app is shutting down.
+fn next_msg(rx: &Receiver<Msg>, retry_at: Option<Instant>) -> Option<Msg> {
+    let mut msg = match retry_at {
+        None => rx.recv().ok()?,
+        Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+            Ok(m) => m,
+            Err(RecvTimeoutError::Timeout) => Msg::Retry,
+            Err(RecvTimeoutError::Disconnected) => return None,
+        },
+    };
+    // Only the latest track matters: fast skipping shouldn't waste fetches.
+    while let Ok(next) = rx.try_recv() {
+        if matches!(next, Msg::Track(_)) {
+            msg = next;
         }
-        let key = track_key(&latest);
-        last_key = Some(key.clone());
+    }
+    Some(msg)
+}
 
-        // Cache hit?
-        if let Some(hit) = cache.lock().iter().find(|(k, _)| *k == key).cloned() {
-            let _ = app.emit("lyrics:update", &hit.1);
-            continue;
-        }
+struct Playing {
+    track: TrackInfo,
+    key: String,
+    /// Failed lookups in a row.
+    failures: u32,
+    retry_at: Option<Instant>,
+    /// Already looked up again because the duration settled.
+    rechecked: bool,
+}
 
-        match fetch(&latest) {
-            Ok(payload) => {
-                {
-                    let mut c = cache.lock();
-                    c.push_back((key.clone(), payload.clone()));
-                    if c.len() > CACHE_CAP { c.pop_front(); }
-                }
-                let _ = app.emit("lyrics:update", &payload);
+fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<Msg>) {
+    let mut cache: VecDeque<LyricsPayload> = VecDeque::with_capacity(CACHE_CAP);
+    let mut playing: Option<Playing> = None;
+
+    while let Some(msg) = next_msg(&rx, playing.as_ref().and_then(|p| p.retry_at)) {
+        match msg {
+            Msg::Track(track) if track.title.is_empty() => {
+                playing = None;
+                publish(&app, None);
+                continue;
             }
-            Err(NotFound) => {
-                let payload = LyricsPayload {
-                    track_key: key.clone(),
-                    synced_lrc: None,
-                    plain_lyrics: None,
-                    instrumental: false,
+            Msg::Track(track) => {
+                let key = track_key(&track);
+                match playing.as_mut().filter(|p| p.key == key) {
+                    // The media session often reports the new title with the old
+                    // or a zero duration for a moment. If that lookup came back
+                    // without timed lyrics, the right duration deserves one more.
+                    Some(p) => {
+                        let settled = (track.duration_secs - p.track.duration_secs).abs() > DURATION_TOLERANCE_SECS;
+                        p.track = track;
+                        let synced = CURRENT.lock().as_ref().is_some_and(|c| c.synced_lrc.is_some());
+                        if !settled || p.rechecked || synced || p.retry_at.is_some() {
+                            continue;
+                        }
+                        p.rechecked = true;
+                        cache.retain(|c| c.track_key != key);
+                    }
+                    None => {
+                        playing = Some(Playing { track, key, failures: 0, retry_at: None, rechecked: false });
+                    }
+                }
+            }
+            Msg::Retry => {
+                if !playing.as_ref().is_some_and(|p| p.retry_at.is_some()) {
+                    continue; // nothing failed
+                }
+            }
+        }
+        let Some(p) = playing.as_mut() else { continue };
+
+        if let Some(hit) = cache.iter().find(|c| c.track_key == p.key) {
+            publish(&app, Some(hit.clone()));
+            continue;
+        }
+        publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Loading)));
+        match fetch(&p.track) {
+            Ok(found) => {
+                let payload = match found {
+                    Some(r) => LyricsPayload {
+                        track_key: p.key.clone(),
+                        status: LyricsStatus::Found,
+                        synced_lrc: r.synced_lyrics,
+                        plain_lyrics: r.plain_lyrics,
+                        instrumental: r.instrumental,
+                    },
+                    None => LyricsPayload::empty(&p.key, LyricsStatus::None),
                 };
-                {
-                    let mut c = cache.lock();
-                    c.push_back((key.clone(), payload.clone()));
-                    if c.len() > CACHE_CAP { c.pop_front(); }
-                }
-                let _ = app.emit("lyrics:clear", &payload);
+                p.failures = 0;
+                p.retry_at = None;
+                if cache.len() >= CACHE_CAP { cache.pop_front(); }
+                cache.push_back(payload.clone());
+                publish(&app, Some(payload));
             }
-            Err(other) => {
-                eprintln!("lyrics: fetch failed: {other:?}");
-                // Don't cache transient failures; user may get a retry on next track change.
+            Err(e) => {
+                // Not cached: this says nothing about the song.
+                eprintln!("lyrics: fetch failed: {e}");
+                p.retry_at = Some(Instant::now() + retry_delay(p.failures));
+                p.failures += 1;
+                publish(&app, Some(LyricsPayload::empty(&p.key, LyricsStatus::Unavailable)));
             }
         }
     }
 }
 
-#[derive(Debug)]
-#[allow(dead_code)] // Http variant payload is read via Debug in eprintln! only.
-enum FetchErr { NotFound, Http(String) }
-use FetchErr::NotFound;
-
-fn fetch(t: &TrackInfo) -> Result<LyricsPayload, FetchErr> {
+/// `Ok(None)` is "LRCLIB has nothing"; `Err` is "couldn't ask". The first error
+/// ends the lookup: with the service down each further strategy would only wait
+/// out another timeout.
+fn fetch(t: &TrackInfo) -> Result<Option<LrcResp>, String> {
     eprintln!("lyrics: fetching '{}' / '{}' (album '{}', dur {:.0}s)",
         t.title, t.artist, t.album, t.duration_secs);
 
     // Strategy 1: strict /api/get with all four fields (requires duration match
     // within ~2 seconds). When LRCLIB has the track and our metadata is clean
     // this is fastest and gives the best-quality match.
-    if t.duration_secs > 0.0 && !t.album.is_empty() {
-        if let Some(payload) = try_get(t, true) {
-            eprintln!("lyrics:   ✓ /api/get hit (synced={})", payload.synced_lrc.is_some());
-            return Ok(payload);
-        }
-    }
     // Strategy 2: drop album (Spotify GSMTC sometimes reports the SINGLE name
     // instead of the ALBUM name, which kills /get).
     if t.duration_secs > 0.0 {
-        if let Some(payload) = try_get(t, false) {
-            eprintln!("lyrics:   ✓ /api/get hit without album");
-            return Ok(payload);
+        for with_album in [true, false] {
+            if with_album && t.album.is_empty() {
+                continue;
+            }
+            if let Some(hit) = get_json::<LrcResp>(&get_url(t, with_album))? {
+                eprintln!("lyrics:   ✓ /api/get hit (album {with_album}, synced={})", hit.synced_lyrics.is_some());
+                return Ok(Some(hit));
+            }
         }
     }
-    // Strategy 3: fuzzy /api/search by track + artist. Pick the first hit.
-    match try_search(t) {
-        Some(payload) => {
-            eprintln!("lyrics:   ✓ /api/search hit (synced={})", payload.synced_lrc.is_some());
-            Ok(payload)
-        }
-        None => {
-            eprintln!("lyrics:   ✗ no match");
-            Err(NotFound)
-        }
-    }
-}
-
-fn try_get(t: &TrackInfo, with_album: bool) -> Option<LyricsPayload> {
-    let url = if with_album {
-        format!(
-            "https://lrclib.net/api/get?track_name={}&artist_name={}&album_name={}&duration={}",
-            urlencode(&t.title), urlencode(&t.artist), urlencode(&t.album),
-            t.duration_secs.round() as i64,
-        )
-    } else {
-        format!(
-            "https://lrclib.net/api/get?track_name={}&artist_name={}&duration={}",
-            urlencode(&t.title), urlencode(&t.artist),
-            t.duration_secs.round() as i64,
-        )
-    };
-    let resp = ureq::get(&url).timeout(Duration::from_secs(HTTP_TIMEOUT_SECS)).call();
-    match resp {
-        Ok(r) => r.into_json::<LrcResp>().ok().map(|p| LyricsPayload {
-            track_key: track_key(t),
-            synced_lrc: p.synced_lyrics,
-            plain_lyrics: p.plain_lyrics,
-            instrumental: p.instrumental,
-        }),
-        Err(_) => None,
-    }
-}
-
-fn try_search(t: &TrackInfo) -> Option<LyricsPayload> {
+    // Strategy 3: fuzzy /api/search by track + artist.
     let url = format!(
         "https://lrclib.net/api/search?track_name={}&artist_name={}",
         urlencode(&t.title), urlencode(&t.artist),
     );
-    let resp = ureq::get(&url).timeout(Duration::from_secs(HTTP_TIMEOUT_SECS)).call().ok()?;
-    let arr: Vec<LrcResp> = resp.into_json().ok()?;
-    let first = arr.into_iter().next()?;
-    Some(LyricsPayload {
-        track_key: track_key(t),
-        synced_lrc: first.synced_lyrics,
-        plain_lyrics: first.plain_lyrics,
-        instrumental: first.instrumental,
-    })
+    let hit = pick(get_json::<Vec<LrcResp>>(&url)?.unwrap_or_default(), t.duration_secs);
+    eprintln!("lyrics:   /api/search: {}", if hit.is_some() { "✓ hit" } else { "✗ no match" });
+    Ok(hit)
+}
+
+fn get_url(t: &TrackInfo, with_album: bool) -> String {
+    let album = if with_album { format!("&album_name={}", urlencode(&t.album)) } else { String::new() };
+    format!(
+        "https://lrclib.net/api/get?track_name={}&artist_name={}{album}&duration={}",
+        urlencode(&t.title), urlencode(&t.artist), t.duration_secs.round() as i64,
+    )
+}
+
+/// The best search result. Timed lyrics count only when they were written for a
+/// version of the same length, or a live take's timings would scroll against
+/// the studio recording; its words are still fine as plain text. A duration of
+/// zero means the player hasn't said yet, so nothing can be ruled out.
+fn pick(results: Vec<LrcResp>, duration_secs: f64) -> Option<LrcResp> {
+    let off = |r: &LrcResp| match r.duration {
+        Some(d) if duration_secs > 0.0 => (d - duration_secs).abs(),
+        _ => 0.0,
+    };
+    results
+        .into_iter()
+        .map(|mut r| {
+            let distance = off(&r);
+            if distance > DURATION_TOLERANCE_SECS {
+                r.synced_lyrics = None;
+            }
+            (distance, r)
+        })
+        .filter(|(_, r)| r.synced_lyrics.is_some() || r.plain_lyrics.is_some() || r.instrumental)
+        .min_by(|(da, a), (db, b)| {
+            (a.synced_lyrics.is_none(), *da)
+                .partial_cmp(&(b.synced_lyrics.is_none(), *db))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|(_, r)| r)
+}
+
+fn get_json<T: serde::de::DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
+    let resp = ureq::get(url)
+        .set("User-Agent", USER_AGENT)
+        .timeout(Duration::from_secs(HTTP_TIMEOUT_SECS))
+        .call();
+    match resp {
+        Ok(r) => r.into_json().map(Some).map_err(|e| format!("parse: {e}")),
+        Err(ureq::Error::Status(code, _)) if is_miss(code) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// LRCLIB answers 404 for an unknown song and 400 for metadata it can't use
+/// (an empty artist, say). Retrying changes neither.
+fn is_miss(status: u16) -> bool {
+    matches!(status, 400 | 404)
 }
 
 /// Minimal URL-encoder for query string values.
@@ -208,4 +322,69 @@ fn urlencode(s: &str) -> String {
         else { out.push_str(&format!("%{:02X}", c)); }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(duration: f64, synced: Option<&str>, plain: Option<&str>) -> LrcResp {
+        LrcResp {
+            synced_lyrics: synced.map(Into::into),
+            plain_lyrics: plain.map(Into::into),
+            instrumental: false,
+            duration: Some(duration),
+        }
+    }
+
+    #[test]
+    fn only_an_answer_counts_as_no_lyrics() {
+        assert!(is_miss(404));
+        for status in [429, 500, 502, 503] {
+            assert!(!is_miss(status), "{status} must be retried, not remembered");
+        }
+    }
+
+    #[test]
+    fn search_prefers_timed_lyrics_of_the_same_length() {
+        let results = vec![
+            entry(320.0, Some("live"), Some("live words")),
+            entry(200.0, None, Some("words")),
+            entry(201.0, Some("studio"), Some("words")),
+        ];
+        assert_eq!(pick(results, 200.0).unwrap().synced_lyrics.as_deref(), Some("studio"));
+    }
+
+    #[test]
+    fn a_different_version_only_lends_its_words() {
+        let hit = pick(vec![entry(320.0, Some("live"), Some("words"))], 200.0).unwrap();
+        assert_eq!(hit.synced_lyrics, None);
+        assert_eq!(hit.plain_lyrics.as_deref(), Some("words"));
+        assert!(pick(vec![entry(320.0, Some("live"), None)], 200.0).is_none());
+    }
+
+    #[test]
+    fn an_unknown_duration_rules_nothing_out() {
+        assert!(pick(vec![entry(320.0, Some("any"), None)], 0.0).unwrap().synced_lyrics.is_some());
+        assert!(pick(vec![], 0.0).is_none());
+    }
+
+    #[test]
+    fn a_newer_track_replaces_what_was_waiting() {
+        let (tx, rx) = channel();
+        let track = |title: &str| TrackInfo {
+            title: title.into(), artist: String::new(), album: String::new(), duration_secs: 0.0,
+        };
+        tx.send(Msg::Track(track("a"))).unwrap();
+        tx.send(Msg::Track(track("b"))).unwrap();
+        tx.send(Msg::Retry).unwrap();
+        assert!(matches!(next_msg(&rx, None), Some(Msg::Track(t)) if t.title == "b"));
+        assert!(matches!(next_msg(&rx, Some(Instant::now())), Some(Msg::Retry)));
+    }
+
+    #[test]
+    fn retries_come_at_30_60_then_every_120_seconds() {
+        let secs: Vec<u64> = (0..5).map(|n| retry_delay(n).as_secs()).collect();
+        assert_eq!(secs, [30, 60, 120, 120, 120]);
+    }
 }

@@ -160,6 +160,8 @@ pub fn run() {
             weather::set_weather_location,
             weather::weather_current,
             weather::weather_refetch,
+            lyrics::lyrics_current,
+            lyrics::lyrics_retry,
             audio::set_audio_emit_hz,
             audio::set_waveform_enabled,
             eq::eq_status,

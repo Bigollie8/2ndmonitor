@@ -1555,13 +1555,13 @@ export default function App() {
       case 'discord':
         return <DiscordTile density={t.density} accent={accent} />;
       case 'spotify':
-        return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} onPick={setTrack} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
+        return <SpotifyTile density={t.density} accent={accent} accent2={accent2} track={track} liveTrack={livePlaying} onPick={setTrack} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicPlayer':
         return <MusicPlayerTile density={t.density} accent={accent} accent2={accent2} track={track} playback={livePlayback} sourceAppId={liveSourceAppId} spectrumRef={spectrumRef} />;
       case 'musicQueue':
         return <MusicQueueTile density={t.density} accent={accent} playback={livePlayback} sourceAppId={liveSourceAppId} />;
       case 'musicLyrics':
-        return <MusicLyricsTile density={t.density} accent={accent} playback={livePlayback} sourceAppId={liveSourceAppId} />;
+        return <MusicLyricsTile density={t.density} accent={accent} liveTrack={livePlaying} playback={livePlayback} sourceAppId={liveSourceAppId} />;
       case 'claude':
         return <ClaudeCodeTile density={t.density} accent={accent} />;
       case 'mixer':

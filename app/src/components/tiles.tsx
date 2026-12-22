@@ -7,12 +7,13 @@ import type { Density, Track } from '../types';
 import type { Todo } from '../types';
 import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos } from '../state/todos';
 import { type Playback, type SpectrumState, mediaControls, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
-import { useLyrics, currentLineIndex } from '../state/lyrics';
+import { useLyrics, currentLineIndex, lyricsViewState, retryLyrics, trackKeyOf } from '../state/lyrics';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
 import { Slider } from './Slider';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { TileEmpty, TileError, TileSkeleton } from './tileStates';
 import { StaleBody, StaleChip, type TileSource } from './Freshness';
 
 export function HFTile({
@@ -138,11 +139,13 @@ function useLivePosition(playback: Playback | null): number {
 
 type SpotifyTab = 'now' | 'lyrics' | 'upnext';
 
-export function SpotifyTile({ density, accent, accent2, track, onPick: _onPick, playback, sourceAppId, spectrumRef }: {
+export function SpotifyTile({ density, accent, accent2, track, liveTrack, onPick: _onPick, playback, sourceAppId, spectrumRef }: {
   density: Density;
   accent: string;
   accent2: string;
   track: Track;
+  /** What is really playing; `track` falls back to a sample one. */
+  liveTrack: Track | null;
   onPick: (t: Track) => void;
   playback?: Playback | null;
   /** GSMTC SourceAppUserModelId — drives the platform pill and gates the
@@ -168,7 +171,7 @@ export function SpotifyTile({ density, accent, accent2, track, onPick: _onPick, 
               playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef}
             />
           )}
-          {tab === 'lyrics' && <SpotifyLyricsView accent={accent} playback={playback} />}
+          {tab === 'lyrics' && <SpotifyLyricsView accent={accent} track={liveTrack} playback={playback} />}
           {tab === 'upnext' && <UpNextRouter accent={accent} source={source} />}
         </div>
         {/* The Now tab already contains the full-size controls between the
@@ -215,9 +218,10 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
   );
 }
 
-export function MusicLyricsTile({ density, accent, playback, sourceAppId }: {
+export function MusicLyricsTile({ density, accent, liveTrack, playback, sourceAppId }: {
   density: Density;
   accent: string;
+  liveTrack: Track | null;
   playback?: Playback | null;
   sourceAppId?: string;
 }) {
@@ -230,7 +234,7 @@ export function MusicLyricsTile({ density, accent, playback, sourceAppId }: {
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <SpotifyLyricsView accent={accent} playback={playback} />
+        <SpotifyLyricsView accent={accent} track={liveTrack} playback={playback} />
         <MediaTransportRow playback={playback} compact />
       </div>
     </HFTile>
@@ -730,9 +734,13 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
 
 // GSMTC lags real audio by ~300-800ms; same forward offset as the viz overlay.
 const LYRICS_FORWARD_OFFSET_SECS = 0.4;
+/** A new song's lyrics ease in over the skeleton (keyframes in styles.css). */
+const LYRICS_FADE = 'lyrics-in 250ms ease-out';
 
-function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Playback | null }) {
+function SpotifyLyricsView({ accent, track, playback }: { accent: string; track: Track | null; playback?: Playback | null }) {
   const lyrics = useLyrics();
+  const key = trackKeyOf(track);
+  const view = lyricsViewState(lyrics, key);
   const pos = useLivePosition(playback ?? null);
   const idx = currentLineIndex(lyrics.syncedLines, pos + LYRICS_FORWARD_OFFSET_SECS);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -745,20 +753,25 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
     if (!c || !a) return;
     const target = a.offsetTop - c.clientHeight / 3;
     c.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-  }, [idx]);
+  }, [idx, key]);
 
-  if (lyrics.instrumental) {
+  if (view !== 'found') {
     return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 14 }}>
-        ♪ Instrumental
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        {view === 'loading' && <TileSkeleton rows={6} />}
+        {view === 'idle' && <TileEmpty icon="❝" line="Play a song to see its lyrics." />}
+        {view === 'none' && <TileEmpty icon="❝" line="No lyrics found for this track." />}
+        {view === 'unavailable' && (
+          <TileError line="The lyrics service isn't answering. Trying again shortly." onRetry={retryLyrics} />
+        )}
       </div>
     );
   }
 
-  if (lyrics.syncedLines.length === 0 && lyrics.plainLines.length === 0) {
+  if (lyrics.instrumental) {
     return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.45)', fontSize: 11, lineHeight: 1.55 }}>
-        No lyrics found for this track.
+      <div key={key} style={{ animation: LYRICS_FADE, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 14 }}>
+        ♪ Instrumental
       </div>
     );
   }
@@ -766,8 +779,8 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
   // Synced view
   if (lyrics.syncedLines.length > 0) {
     return (
-      <div ref={containerRef} style={{
-        flex: 1, overflowY: 'auto', padding: '14px 16px',
+      <div ref={containerRef} key={key} style={{
+        flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
         scrollBehavior: 'smooth',
@@ -798,8 +811,8 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
 
   // Plain-text fallback
   return (
-    <div style={{
-      flex: 1, overflowY: 'auto', padding: '14px 16px',
+    <div key={key} style={{
+      flex: 1, overflowY: 'auto', padding: '14px 16px', animation: LYRICS_FADE,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: 12, lineHeight: 1.7, color: 'rgba(255,255,255,0.7)',
     }}>

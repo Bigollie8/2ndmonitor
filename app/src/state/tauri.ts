@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
 import { deriveNextPlayback, tickSignature } from './playbackDerive';
+import { UNKNOWN_ARTIST } from './lyrics';
 import { pollHealth } from './pollHealth';
 import { subscribeWake } from './wake';
 
@@ -177,7 +178,7 @@ function payloadToTrack(p: NowPlayingPayload): Track | null {
     : palette.cover;
   return {
     title: p.title,
-    artist: p.artist || 'Unknown artist',
+    artist: p.artist || UNKNOWN_ARTIST,
     album: p.album || '',
     cover,
     accent: palette.accent,

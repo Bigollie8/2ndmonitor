@@ -12,7 +12,7 @@ fn window_thread_commands_are_limited_to_reviewed_short_operations() {
         "set_content_editing", "set_claude_active", "set_close_to_tray",
         "mixer_set_master_volume", "mixer_set_master_mute", "mixer_set_session_volume",
         "mixer_set_session_mute", "mixer_set_default_output", "mixer_refresh",
-        "set_mixer_active", "set_weather_location", "weather_current", "weather_refetch", "sandbox_token",
+        "set_mixer_active", "set_weather_location", "weather_current", "weather_refetch", "lyrics_current", "lyrics_retry", "sandbox_token",
     ];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut seen = Vec::new();

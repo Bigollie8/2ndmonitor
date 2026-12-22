@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { trackKeyOf, parseLrc, currentLineIndex } from './lyrics';
+import { trackKeyOf, parseLrc, currentLineIndex, lyricsViewState, type LyricsState } from './lyrics';
 
 // ── 0.9.7: stale-lyrics gate ────────────────────────────────────────────────
 
@@ -10,6 +10,8 @@ test('trackKeyOf mirrors the Rust artist|title|album key, trimmed', () => {
     'Aphex|Weightless|Album',
   );
   assert.equal(trackKeyOf({ title: 'Solo' }), '|Solo|');
+  // The UI fills in a name the native key doesn't have.
+  assert.equal(trackKeyOf({ title: 'Clip', artist: 'Unknown artist' }), '|Clip|');
 });
 
 test('trackKeyOf is null with no meaningful title — no track, no match, no overlay', () => {
@@ -26,6 +28,16 @@ test('a video session key never matches a cached song key', () => {
   const videoKey = trackKeyOf({ title: 'Stranger Things S4E1', artist: '', album: '' });
   assert.ok(cachedSongKey && videoKey);
   assert.notEqual(cachedSongKey, videoKey);
+});
+
+test('the view never shows one song\'s lyrics for another', () => {
+  const held: LyricsState = {
+    trackKey: 'A|Old|LP', status: 'found', syncedLines: parseLrc('[00:01.00]old words'), plainLines: [], instrumental: false,
+  };
+  assert.equal(lyricsViewState(held, 'A|Old|LP'), 'found');
+  assert.equal(lyricsViewState(held, 'A|New|LP'), 'loading');
+  assert.equal(lyricsViewState(held, null), 'idle');
+  assert.equal(lyricsViewState({ ...held, status: 'unavailable' }, 'A|Old|LP'), 'unavailable');
 });
 
 // Sanity coverage for the pure helpers this module already exposed.

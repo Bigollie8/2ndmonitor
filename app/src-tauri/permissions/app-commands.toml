@@ -137,6 +137,9 @@ commands.allow = [
   "weather_current",
   # Retry button and network-back signal of the forecast tile.
   "weather_refetch",
+  # Same replay for lyrics, and the Retry button (src/state/lyrics.ts).
+  "lyrics_current",
+  "lyrics_retry",
   "set_audio_emit_hz",
   "eq_status",
   "eq_apply",
