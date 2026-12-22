@@ -48,3 +48,14 @@ At a clean 30 fps, nothing. At 20 fps a kick throws birds about 6% further than 
 
 ## To confirm later
 GPU time of the pass at 60 fps and with frames paced at 34.7 ms. A kick at 60 and 25 fps: look at how far the hole opens and that no birds leave the top of the picture.
+
+## Tightened after review (22 December)
+
+The change on the branch is smaller than the one described above. The original took two passes
+above 34 ms; the branch now takes two above 50 ms (it was "always one"). So a frame at 30 a
+second is one pass instead of two, and no pass is ever longer than 0.05 s, which is the longest
+the original ever took. The review found that with a single 0.1 s pass a full-strength kick could
+throw a bird past the top of the sky below about 19 frames a second.
+
+Steps per frame, original then branch: 60 fps 1 and 1; a clean 30 fps (33.3 ms) 1 and 1; 34 to
+50 ms 2 and 1; over 50 ms 2 and 2.

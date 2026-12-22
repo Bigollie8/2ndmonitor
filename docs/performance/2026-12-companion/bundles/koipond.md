@@ -58,3 +58,16 @@ The extra program adds one small shader compile when the scene opens (not timed)
 
 ## To confirm later
 **The long shader has not been compiled.** First check that `G.pSimLong` is not null and that a 30 fps run has no GL errors. Then compare a splash at 60 and 30 fps, with and without float targets. Time the wave pass on its own: it is one small texture next to full-screen water and fish, so the saving may be small.
+
+## Withdrawn after review (22 December)
+
+The change described above is **not on the branch**: `bundles/koipond/main.js` is back to the
+original. An independent review showed, by multiplying out the update matrices, that mixing two
+step lengths can make this wave simulation grow without limit even though each length is stable
+on its own. Frame times that alternate do it: 16.7 and 33.3 ms (a 60 Hz screen at about 40 fps)
+or 27.8 and 34.7 ms (a 144 Hz screen capped near 30 fps). The check scripts here only tried
+constant frame times, so they could not see it.
+
+The saving was expected to be small (one small texture), so the original stepping stays. If this
+is taken up again: one fixed long step with carried time debt, shaders switched only after about
+a second on each side, and the port re-run with 16.7/33.3, 27.8/34.7 and 24/26 ms sequences.
