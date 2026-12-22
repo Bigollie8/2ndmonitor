@@ -56,3 +56,13 @@ test('migrate: partial — landscape only — synthesises portrait tiles from de
   assert.equal(out.landscape.tiles[0]?.instanceId, 'fixed-id');
   assert.equal(out.portrait.tiles.length, ALL_TILE_TYPES.length);
 });
+
+test('migration keeps what else a profile carries, such as the phone layout', () => {
+  const phone = { tiles: [{ instanceId: 'p1', type: 'streamDeck', size: 'm', config: { cols: 4 } }] };
+  const already = { id: 'a', name: 'Remote', color: '#fff', landscape: { tiles: [] }, portrait: { tiles: [] }, phone };
+  assert.deepEqual(migrateLegacyProfileToOrientations(already), already);
+  const legacy = { id: 'b', name: 'Old', color: '#fff', layout: {}, hidden: {}, phone };
+  const out = migrateLegacyProfileToOrientations(legacy) as Record<string, unknown>;
+  assert.deepEqual(out.phone, phone);
+  assert.ok(!('layout' in out) && !('hidden' in out));
+});

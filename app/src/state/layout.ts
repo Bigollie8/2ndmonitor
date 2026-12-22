@@ -455,7 +455,8 @@ export function useOrientation(): Orientation {
 
 /** Convert a legacy profile shape (top-level `layout`/`hidden` in 2560x1440 px)
  *  to the new orientation-aware shape using TileInstance arrays. Idempotent —
- *  if both orientations already have `tiles`, returns them unchanged. */
+ *  if both orientations already have `tiles`, returns them unchanged. Any other
+ *  field is kept: a phone's profiles carry their own layout in `phone`. */
 export function migrateLegacyProfileToOrientations<T extends {
   id: string; name: string; color: string;
   layout?: Layout;
@@ -477,9 +478,11 @@ export function migrateLegacyProfileToOrientations<T extends {
     return migrateLayoutHiddenToTiles(layout, hidden, defaults);
   };
 
+  const { layout: _layout, hidden: _hidden, ...kept } = p;
+
   if (p.landscape?.tiles && p.portrait?.tiles) {
     return {
-      id: p.id, name: p.name, color: p.color,
+      ...kept,
       landscape: { tiles: p.landscape.tiles },
       portrait: { tiles: p.portrait.tiles },
     };
@@ -497,7 +500,7 @@ export function migrateLegacyProfileToOrientations<T extends {
   const portraitSrc = p.portrait ?? { layout: {}, hidden: legacyHidden };
 
   return {
-    id: p.id, name: p.name, color: p.color,
+    ...kept,
     landscape: { tiles: slotToTiles(landscapeSrc, DEFAULT_LANDSCAPE_LAYOUT) },
     portrait:  { tiles: slotToTiles(portraitSrc, DEFAULT_PORTRAIT_LAYOUT) },
   };
