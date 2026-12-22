@@ -1,6 +1,6 @@
 # Next-level audit, December 2026
 
-The audit reported 328 findings and 298 stood up to a second agent's attempt to refute them. Of those, 205 are fixed or built and 13 more are built in part, on a branch that passes every automated check on Windows and on a real Mac. The marketplace is running again on the Mac mini, closed to the network until you open it. Nothing has been run in the real desktop app yet, and nothing is released.
+The audit reported 328 findings and 298 stood up to a second agent's attempt to refute them. Of those, 204 are fixed or built and 16 more are built in part, on a branch that passes every automated check on Windows and on a real Mac. The marketplace is running again on the Mac mini, closed to the network until you open it. Nothing has been run in the real desktop app yet, and nothing is released.
 
 Run on 2026-12-22 against 0.9.23 (commit 862cf64). All work is on branch `audit/next-level`. Nothing was pushed, tagged or released.
 
@@ -11,7 +11,7 @@ Run on 2026-12-22 against 0.9.23 (commit 862cf64). All work is on branch `audit/
 | Fixed or built | 204 (reviewed by a second agent, merged, automated checks passing) |
 | Built in part | 16 |
 | Still open | 78 (1 critical, 3 high, 41 medium, 33 low) |
-| Commits | 257, 733 files changed |
+| Commits | 258, 733 files changed |
 
 - [open-findings.md](open-findings.md): every finding not yet done, with evidence and a proposed change.
 - [manual-test-checklist.md](manual-test-checklist.md): what to test by hand in the real app before a release.
@@ -23,7 +23,7 @@ Run on 2026-12-22 against 0.9.23 (commit 862cf64). All work is on branch `audit/
 | Baseline: type check and build | pass | clean on 0.9.23 |
 | Baseline: unit tests | pass | 1395 of 1395 pass on 0.9.23 |
 | Baseline: native compile | pass | cargo check clean on 0.9.23 |
-| Service: marketplace | fail | No answer from the PC via the public IP (bypassing its stale hosts-file pin) or from the Mac mini. Accounts, community, cloud presets and catalogue share this one server. |
+| Service: marketplace | fail | Still down for users: the public address does not answer. The server now runs on the Mac mini, closed to the network, until the router is opened and the app update ships. |
 | Service: updater (GitHub releases mirror) | pass | latest.json returned 200 and serves 0.9.23 for Windows and macOS |
 | Mac: npm ci and TypeScript | pass | npm ci, tsc --noEmit and tsc -b all exit 0 on macOS 26.3, node 25.6.1 |
 | Mac: cargo check | pass | --all-targets clean in 35s, 0 errors, warnings only, macOS 26.3, rustc 1.100 |
@@ -31,10 +31,10 @@ Run on 2026-12-22 against 0.9.23 (commit 862cf64). All work is on branch `audit/
 | Mac: vite build | pass | npm run build clean; bundle holds vizsandbox://localhost and no Windows sandbox origin |
 | Mac: cargo test | pass | 222 passed, 0 failed, 1 ignored (needs live audio permission), 40s including compile |
 | Mac: tauri build (debug) | pass | arm64 binary in 31s, .app bundle in 8s more; not launched |
-| Mac: bundle signature | fail | codesign --verify: code has no resources but signature indicates they must be present; spctl gives the same error |
+| Mac: bundle signature | fail | The published 0.9.23 Mac download fails Apple's check. Fixed on the branch, not yet released: see Wave 2 on the Mac: app bundle signature. |
 | Mac: release .app bundle | pass | Release profile built in 2m17s, 9.5 MB, arm64 only; same signature failure as debug |
 | Service: Glasswing Studios website | fail | glasswingstudio.us resolves to 104.60.40.210 and timed out after 8 s; it was hosted on the lost box |
-| Service: account email (SMTP) | fail | Sent by the marketplace server, which is down; the relay itself was not tested |
+| Service: account email (SMTP) | fail | Not set up on the new server. Until it is, registering needs an invite code. |
 | Service: phone companion | pass | Needs no server the owner runs: the phone pairs directly with the PC over the local network |
 | tests | pass | tsc clean; app, scripts, phone and marketplace server suites pass; workflows not run on GitHub yet |
 | tsc | pass | no type errors |
