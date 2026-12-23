@@ -150,8 +150,10 @@ pub fn build_state(cfg: Config, conn: rusqlite::Connection, seed: [u8; 32]) -> A
 /// expired tokens every hour. A plain thread, because both hold a blocking lock.
 pub fn housekeeping(state: AppState) {
     std::thread::spawn(move || {
-        for minute in 1u64.. {
+        let mut minute = 0u64;
+        loop {
             std::thread::sleep(std::time::Duration::from_secs(60));
+            minute = minute.wrapping_add(1);
             limits::sweep(&mut state.limiter.lock());
             state.index.save_downloads(&state.db.lock());
             if minute % 60 == 0 {
