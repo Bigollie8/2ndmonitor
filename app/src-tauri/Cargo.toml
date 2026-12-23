@@ -93,6 +93,8 @@ windows = { version = "0.58", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_UI_Shell_PropertiesSystem",
     "Win32_System_Threading",
+    # audio.rs: which process started which, to capture an app from its first one.
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_ProcessStatus",
     "Win32_Storage_FileSystem",
     "Win32_UI_Input_KeyboardAndMouse",

@@ -1237,13 +1237,51 @@ impl<R: Runtime> Supervisor<R> {
 /// (exe, pid) pairs for every session that has an executable, lowercased —
 /// the shape `match_sessions` consumes. One COM snapshot per call (a few ms,
 /// paid at most once per watcher tick / apply).
+///
+/// On Windows each pid is the app's first process, not the one holding the
+/// session: see `audio_source::app_root`.
 #[cfg(not(target_os = "macos"))]
 fn session_pairs() -> Vec<(String, u32)> {
-    crate::mixer::sessions_snapshot()
+    let sessions: Vec<(String, u32)> = crate::mixer::sessions_snapshot()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|s| s.exe.map(|e| (e.to_lowercase(), s.pid)))
-        .collect()
+        .collect();
+    #[cfg(windows)]
+    let sessions = if sessions.is_empty() {
+        sessions
+    } else {
+        crate::audio_source::root_sessions(sessions, &process_table())
+    };
+    sessions
+}
+
+/// Every running process: who started it and what it runs. One system
+/// snapshot, taken only while some app holds an audio session.
+#[cfg(windows)]
+fn process_table() -> crate::audio_source::ProcessTable {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut table = crate::audio_source::ProcessTable::new();
+    // SAFETY: the snapshot handle is checked and closed; `entry` carries its own size.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return table };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+            table.insert(entry.th32ProcessID, (entry.th32ParentProcessID, exe));
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    table
 }
 
 /// The macOS inventory `match_sessions` reduces: (lowercased bundle id, pid)
