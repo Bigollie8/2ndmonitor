@@ -5,6 +5,8 @@ All notable changes to 2ndMonitor are documented here. Format follows
 
 ## [Unreleased]
 
+## [0.9.24] - 2026-12-23
+
 ### Visualizers
 - **58 visualizers rebuilt.** Most are now real 3D scenes with light, glass, metal
   and reflections: a turntable in a listening room, a tape deck, a koi pond, a
@@ -265,6 +267,11 @@ All notable changes to 2ndMonitor are documented here. Format follows
   before the app calls it an update.
 
 ### Fixed
+- **The visualizer no longer freezes during some Spotify songs.** With Spotify
+  chosen as the sound source, the app could listen to a helper process while
+  the song played from another, hear silence and hold the picture for minutes.
+  It now listens to the whole app, and the same goes for any app that plays from
+  more than one process.
 - **Unplugging the hub's monitor** no longer leaves it stuck on top of your main
   screen. It steps aside, and returns when the monitor is back.
 - **Fullscreen** fits bar displays and scaled portrait monitors, and the window no
