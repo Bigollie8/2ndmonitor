@@ -87,6 +87,51 @@ Microsoft documents shared GPU failure events and recovery in
 - The local test executable was launched for user testing. The installed app
   was not replaced during the audit.
 
+### Release verification — 0.9.24
+
+Published 2026-12-23 after [PR #17](https://github.com/Bigollie8/2ndmonitor/pull/17)
+(rebuilt visualizers, the December audit work, the companion performance work
+and the Spotify capture fix) merged into `main` as `96e08ec`; tag `v0.9.24`
+points to that commit.
+
+- The PR's checks passed on Windows, macOS and Linux, apart from the advisory
+  dependency audit of the marketplace server (`lettre` 0.11.23 and
+  `curve25519-dalek` 4.1.3 have published advisories; not upgraded here).
+  Locally: 2,013 frontend tests, 404 Rust tests and 100 script tests passed,
+  and all 65 visualizers drew a frame in the capture lab with no shader, WebGL
+  or script errors.
+- The [release workflow](https://github.com/Bigollie8/2ndmonitor/actions/runs/51367542012)
+  finished green on its eighth attempt. The first stopped in preflight because
+  `RELEASES_TOKEN` was absent. For this release only, the maintainer's own
+  GitHub login was set as that secret and deleted again once the run had
+  finished, so the secret is absent again and the next release will stop in
+  preflight until a scoped token is set. Six later attempts were cancelled by
+  GitHub because no macOS runner was acquired within 15 minutes; nothing in
+  the build failed.
+- The Windows installer and a Windows-only manifest were public from 16:36 UTC.
+  The macOS build landed at 17:48 UTC and the manifest was republished with
+  Windows, Apple Silicon, Intel and universal entries.
+- Discord was posted once per channel through the "Announce release" workflow
+  ([run](https://github.com/Bigollie8/2ndmonitor/actions/runs/51393483136))
+  while the macOS build was still waiting for a runner. The release run's own
+  announce jobs then found the markers and skipped.
+- The six assets of the private and the public release have the same names,
+  sizes and SHA-256 digests. Anonymous downloads of the installer, the DMG and
+  the updater archive return HTTP 200, and the anonymous latest updater
+  endpoint returns version `0.9.24`.
+- Not checked: an installed 0.9.23 taking the update, and the Spotify capture
+  fix handling a live two-session Spotify (it has a unit test for the observed
+  case only).
+
+| Artifact | SHA-256 |
+|---|---|
+| Windows setup EXE | `b724c3e62529ae6c2f3ae820460efb6233a152d96063d328f777643ec391a32d` |
+| Universal DMG | `fb83f9ad65703c91123919b034b2376ed5484e6b3b7a169e7933457d021e6b84` |
+| Universal updater archive | `35a58113cffbbeb63119e611d3ff80e3fc56377ad77603b33855915a9eefafec` |
+| Updater manifest | `0e3d68bf3bc107489b8df4b2f633f69cda70d59ebcb6228304fee75a4ed88878` |
+
+[Public release and downloads](https://github.com/Bigollie8/2ndmonitor-releases/releases/tag/v0.9.24).
+
 ### Release verification — 0.9.23
 
 Published 2026-11-30 after [PR #15](https://github.com/Bigollie8/2ndmonitor/pull/15)
