@@ -69,8 +69,8 @@ export function ProfileDashboard({ layout, accent, height = 190 }: {
                   stops the whole thing reading as a layout. */}
               {!tiny && (
                 <span style={{
-                  fontSize: 8.5, fontFamily: MONO, letterSpacing: '0.04em',
-                  color: 'rgba(255,255,255,0.5)', textAlign: 'center',
+                  fontSize: 11, fontFamily: MONO, letterSpacing: '0.04em',
+                  color: 'var(--text-muted)', textAlign: 'center',
                   padding: '0 4px', lineHeight: 1.2,
                   overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                   maxWidth: '100%',

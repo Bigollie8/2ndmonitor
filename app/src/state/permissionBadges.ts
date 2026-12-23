@@ -10,6 +10,8 @@
 // the dialog, from one source.
 // ─────────────────────────────────────────────────────────────────────────────
 import { parsePermission } from '../sandbox/manifest';
+import type { PermissionTrust } from './catalog';
+import { servicesForTile } from './networkServices';
 
 export interface PermBadge {
   text: string;
@@ -27,15 +29,33 @@ export function describePermission(p: string): string {
   return `Run the app command "${parsed.perm.command}"`;
 }
 
-export function permissionBadges(permissions: string[]): PermBadge[] {
+/** What to say in the detail view when there is no permission list to show. */
+export function describeNoPermissions(trust: PermissionTrust | undefined, id: string): string {
+  if (trust === 'declared') {
+    return 'Declares no permissions — the app gives it no internet access, credentials or app commands.';
+  }
+  if (trust === 'built-in') {
+    const services = servicesForTile(id);
+    return services.length > 0
+      ? `Part of the app. It uses the internet: ${services.join('; ')}. Settings → Privacy says what is sent.`
+      : 'Part of the app. It does not contact any online service.';
+  }
+  return 'Its permissions are not known right now. They come from the marketplace, which has no entry for it or could not be reached.';
+}
+
+export function permissionBadges(permissions: string[], trust?: PermissionTrust): PermBadge[] {
+  if (permissions.length === 0 && trust === 'built-in') {
+    return [{ text: 'part of the app', title: 'Built in, so it has no separate permissions', tone: 'neutral' }];
+  }
+  if (permissions.length === 0 && trust !== 'declared') {
+    return [{ text: 'not checked', title: 'Its permissions are not known until the marketplace can be reached', tone: 'neutral' }];
+  }
   if (permissions.length === 0) {
-    // Declaring nothing is a genuine selling point — "this cannot phone home"
-    // — so it gets a badge rather than an empty space.
-    // 'no network', not 'offline' (0.9.13): users read the bare word
-    // 'offline' as "this item is unavailable" — the tester report. The
-    // badge means the OPPOSITE: this bundle declares no permissions and
-    // cannot phone home.
-    return [{ text: 'no network', title: 'Declares no permissions', tone: 'neutral' }];
+    // Declaring nothing is a genuine selling point, so it gets a badge rather
+    // than an empty space. It says what was declared, not 'no network': the
+    // sandbox has one narrow way out left (KNOWN_OPEN in
+    // scripts/sandbox-escape.ts), so that would promise too much.
+    return [{ text: 'no permissions', title: 'Declares no permissions', tone: 'neutral' }];
   }
 
   const hosts: string[] = [];

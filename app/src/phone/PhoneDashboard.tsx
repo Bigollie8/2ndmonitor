@@ -3,14 +3,17 @@
 // scrolling, reflowing list of tiles (see phoneLayout.ts). Folded / narrow:
 // one column. Wide (unfolded Duo, landscape): two halves split at the fold,
 // widened by the hinge on dual-screen devices.
+import { prefersReducedMotion } from '../state/motion';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import type { TileType } from '../state/layout';
 import type { TileEntry } from '../tiles/tileRegistry';
 import {
-  ROW_PX, SIZE_LABELS, SPLIT_MIN_WIDTH, addTile, hingeGapPx, moveTile, removeTile, setTileSize, splitHalves,
+  ROW_PX, SIZE_LABELS, SPLIT_MIN_WIDTH, addTile, hingeGapPx, isConfigurable, moveTile, removeTile, setTileSize, splitHalves,
   type PhoneTile, type PhoneTileSize,
 } from './phoneLayout';
 import { PhoneTileBox } from './tileBox';
+import { Glyph, Icon } from '../components/Icon';
+import { postToShell, routeLabel } from './env';
 
 export interface PhoneDashboardProps {
   accent: string;
@@ -20,7 +23,8 @@ export interface PhoneDashboardProps {
   onManageProfiles: () => void;
   tiles: PhoneTile[];
   setTiles: (next: PhoneTile[]) => void;
-  renderTile: (tile: PhoneTile) => ReactNode;
+  /** `editing` shows the tile's own settings. */
+  renderTile: (tile: PhoneTile, editing: boolean) => ReactNode;
   catalog: TileEntry[];
   newId: () => string;
   editMode: boolean;
@@ -54,9 +58,14 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
   const halves = useMemo(() => (split ? splitHalves(tiles) : [tiles]), [split, tiles]);
   const [sheet, setSheet] = useState<null | 'add' | 'profiles' | 'menu'>(null);
   const [dragId, setDragId] = useState<string | null>(null);
+  const [configId, setConfigId] = useState<string | null>(null);
+  const configuring = editMode ? tiles.find((t) => t.instanceId === configId) : undefined;
   const tilesRef = useRef(tiles);
   tilesRef.current = tiles;
   const active = p.profiles.find((x) => x.id === p.activeProfileId);
+
+  // The shell may load the page again from another address; not mid-edit.
+  useEffect(() => { postToShell({ type: 'editing', on: editMode }); }, [editMode]);
 
   // Reorder by dragging a tile's handle: the tile under the finger becomes the
   // drop target; the list updates live so the page reflows as you move.
@@ -103,17 +112,20 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
       gridRow: t.size === 'l' ? 'span 2' : 'span 1',
       opacity: dragId === t.instanceId ? 0.55 : 1,
       outline: editMode ? `1px solid ${dragId === t.instanceId ? accent : 'rgba(255,255,255,0.14)'}` : 'none',
-      transition: 'opacity .15s',
+      transition: 'opacity var(--dur-fast)',
     };
     return (
       <div key={t.instanceId} data-phone-tile={t.instanceId} style={style}>
         <div style={{ position: 'absolute', inset: 0, pointerEvents: editMode ? 'none' : 'auto' }}>
-          <PhoneTileBox type={t.type}>{p.renderTile(t)}</PhoneTileBox>
+          {/* While its settings are open the tile lives there; it mounts here
+              again afterwards, which picks up what changed. */}
+          {t !== configuring && <PhoneTileBox type={t.type}>{p.renderTile(t, false)}</PhoneTileBox>}
         </div>
         {editMode && <EditOverlay
           tile={t} accent={accent} label={labelFor(p.catalog, t.type)}
           onGrip={startDrag(t.instanceId)}
           onSize={(s) => p.setTiles(setTileSize(tiles, t.instanceId, s))}
+          onConfigure={isConfigurable(t.type) ? () => setConfigId(t.instanceId) : undefined}
           onRemove={() => p.setTiles(removeTile(tiles, t.instanceId))}
         />}
       </div>
@@ -142,13 +154,13 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         <button onClick={() => setSheet('profiles')} style={headerBtn} aria-label="Switch profile">
           <span style={{ width: 9, height: 9, borderRadius: 3, background: active?.color ?? accent }} />
           <span style={{ fontSize: 16, fontWeight: 700, color: '#fff' }}>{active?.name ?? 'Profile'}</span>
-          <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>▾</span>
+          <Icon name="chevron-down" size={14} style={{ color: 'var(--text-muted)' }} />
         </button>
         <div style={{ flex: 1 }} />
         <button onClick={() => p.setEditMode(!editMode)} style={{
           ...pill, background: editMode ? accent : 'rgba(255,255,255,0.06)', color: editMode ? '#000' : 'rgba(255,255,255,0.85)',
-        }}>{editMode ? 'Done' : '✎ Edit'}</button>
-        <button onClick={() => setSheet('menu')} style={{ ...pill, padding: '7px 11px' }} aria-label="More">⋯</button>
+        }}>{editMode ? 'Done' : <><Icon name="pencil" size={13} /> Edit</>}</button>
+        <button onClick={() => setSheet('menu')} style={{ ...pill, padding: '7px 11px' }} aria-label="More"><Icon name="ellipsis" size={16} /></button>
       </header>
 
       <div data-phone-scroll style={{
@@ -169,6 +181,20 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         )}
       </div>
 
+      {configuring && (
+        <div style={{
+          position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column',
+          background: '#0b0c10', padding: 'env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px)',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: `8px ${PAD + 4}px` }}>
+            <span style={{ flex: 1, fontSize: 16, fontWeight: 700, color: '#fff' }}>{labelFor(p.catalog, configuring.type)}</span>
+            <button onClick={() => setConfigId(null)} style={{ ...pill, background: accent, color: '#000' }}>Done</button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, maxHeight: 520, margin: PAD, position: 'relative', isolation: 'isolate', borderRadius: 14, overflow: 'hidden' }}>
+            <PhoneTileBox type={configuring.type}>{p.renderTile(configuring, true)}</PhoneTileBox>
+          </div>
+        </div>
+      )}
       {sheet === 'add' && (
         <Sheet title="Add a tile" onClose={() => setSheet(null)}>
           {p.catalog.map((e) => {
@@ -180,15 +206,15 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
                 setSheet(null);
                 requestAnimationFrame(() => {
                   const sc = document.querySelector('[data-phone-scroll]');
-                  sc?.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+                  sc?.scrollTo({ top: sc.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
                 });
               }} style={{ ...row, opacity: disabled ? 0.4 : 1 }}>
-                <span style={{ width: 28, textAlign: 'center', fontSize: 16, color: accent }}>{e.meta.icon}</span>
+                <span style={{ width: 28, textAlign: 'center', fontSize: 16, color: accent }}><Glyph value={e.meta.icon} size={20} /></span>
                 <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
                   <span style={{ display: 'block', fontSize: 14, fontWeight: 600, color: '#fff' }}>{e.meta.label}</span>
-                  <span style={{ display: 'block', fontSize: 12, color: 'rgba(255,255,255,0.5)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.meta.description}</span>
+                  <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.meta.description}</span>
                 </span>
-                <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.45)' }}>{disabled ? 'Added' : '+'}</span>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{disabled ? 'Added' : '+'}</span>
               </button>
             );
           })}
@@ -207,7 +233,7 @@ export function PhoneDashboard(p: PhoneDashboardProps) {
         </Sheet>
       )}
       {sheet === 'menu' && (
-        <Sheet title="" onClose={() => setSheet(null)}>
+        <Sheet title={routeLabel(location.hostname)} onClose={() => setSheet(null)}>
           {p.menu.map((m) => (
             <button key={m.label} onClick={() => { setSheet(null); m.onClick(); }} style={{ ...row, fontSize: 15, color: '#fff' }}>{m.label}</button>
           ))}
@@ -221,9 +247,9 @@ function labelFor(catalog: TileEntry[], type: TileType): string {
   return catalog.find((e) => e.type === type)?.meta.label ?? type;
 }
 
-function EditOverlay({ tile, accent, label, onGrip, onSize, onRemove }: {
+function EditOverlay({ tile, accent, label, onGrip, onSize, onConfigure, onRemove }: {
   tile: PhoneTile; accent: string; label: string;
-  onGrip: (e: React.PointerEvent) => void; onSize: (s: PhoneTileSize) => void; onRemove: () => void;
+  onGrip: (e: React.PointerEvent) => void; onSize: (s: PhoneTileSize) => void; onConfigure?: () => void; onRemove: () => void;
 }) {
   return (
     <div style={{
@@ -247,10 +273,16 @@ function EditOverlay({ tile, accent, label, onGrip, onSize, onRemove }: {
             border: '1px solid rgba(255,255,255,0.12)',
           }}>{SIZE_LABELS[s]}</button>
         ))}
+        {onConfigure && (
+          <button onClick={onConfigure} aria-label={`Set up ${label}`} style={{
+            minWidth: 38, padding: '7px 0', borderRadius: 8, fontSize: 14, fontWeight: 700,
+            background: 'rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.85)', border: '1px solid rgba(255,255,255,0.12)',
+          }}><Icon name="settings" size={16} /></button>
+        )}
         <button onClick={onRemove} aria-label="Remove tile" style={{
           minWidth: 38, padding: '7px 0', borderRadius: 8, fontSize: 14, fontWeight: 700,
           background: 'rgba(239,68,68,0.16)', color: '#fca5a5', border: '1px solid rgba(239,68,68,0.3)',
-        }}>✕</button>
+        }}><Icon name="x" size={16} /></button>
       </div>
     </div>
   );
@@ -269,7 +301,7 @@ function Sheet({ title, onClose, children }: { title: string; onClose: () => voi
         padding: '8px 8px calc(env(safe-area-inset-bottom, 0px) + 12px)', width: '100%', maxWidth: 560, margin: '0 auto',
       }}>
         <div style={{ width: 36, height: 4, borderRadius: 2, background: 'rgba(255,255,255,0.2)', margin: '4px auto 8px' }} />
-        {title && <div style={{ fontSize: 13, fontWeight: 700, color: 'rgba(255,255,255,0.5)', padding: '4px 12px 8px', letterSpacing: 0.4 }}>{title}</div>}
+        {title && <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-muted)', padding: '4px 12px 8px', letterSpacing: 0.4 }}>{title}</div>}
         {children}
       </div>
     </div>

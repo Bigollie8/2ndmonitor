@@ -1,4 +1,5 @@
 import type { Bookmark } from './browser-player';
+import { Icon } from './Icon';
 
 interface LaunchpadProps {
   bookmarks: Bookmark[];
@@ -16,7 +17,7 @@ export function Launchpad({ bookmarks, onPick }: LaunchpadProps) {
         textAlign: 'center', padding: 24, lineHeight: 1.5,
       }}>
         <div>
-          <div style={{ fontSize: 32, marginBottom: 12 }}>📺</div>
+          <Icon name="tv" size={32} style={{ marginBottom: 12 }} />
           <div style={{ color: 'rgba(255,255,255,0.85)', fontWeight: 600, marginBottom: 4 }}>
             No bookmarks yet
           </div>
@@ -46,7 +47,7 @@ export function Launchpad({ bookmarks, onPick }: LaunchpadProps) {
               display: 'flex', flexDirection: 'column',
               alignItems: 'center', justifyContent: 'center', gap: 6,
               boxShadow: '0 4px 14px rgba(0,0,0,0.35)',
-              transition: 'transform 120ms ease, box-shadow 120ms ease',
+              transition: 'transform var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out)',
             }}
             onMouseEnter={(e) => { e.currentTarget.style.transform = 'translateY(-2px)'; }}
             onMouseLeave={(e) => { e.currentTarget.style.transform = 'translateY(0)'; }}

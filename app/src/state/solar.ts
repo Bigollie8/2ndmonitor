@@ -19,6 +19,9 @@ export interface SolarTimes {
   civilTwilightStart: Date | null;
   /** Sun drops to -6° altitude (end of civil twilight, "dusk"). */
   civilTwilightEnd: Date | null;
+  /** 'day' when the sun never sets on this date, 'night' when it never rises,
+   *  null when it does both. */
+  polar: 'day' | 'night' | null;
 }
 
 export type SunPhase =
@@ -65,27 +68,35 @@ function solarBasics(date: Date, lon: number): { Jtransit: number; delta: number
   return { Jtransit, delta };
 }
 
-/** Hour angle (radians) for the sun at a given altitude (degrees) for the given
- *  latitude and declination. Returns null when the sun never reaches that altitude
+/** Cosine of the hour angle for the sun at a given altitude (degrees) for the
+ *  given latitude and declination. Above 1 the sun stays below that altitude
+ *  all day; below -1 it stays above it. */
+function cosHourAngle(altDeg: number, latRad: number, delta: number): number {
+  const altRad = altDeg * Math.PI / 180;
+  return (Math.sin(altRad) - Math.sin(latRad) * Math.sin(delta)) /
+    (Math.cos(latRad) * Math.cos(delta));
+}
+
+/** Hour angle (radians), or null when the sun never reaches that altitude
  *  (polar day/night). */
 function hourAngleRad(altDeg: number, latRad: number, delta: number): number | null {
-  const altRad = altDeg * Math.PI / 180;
-  const cosH =
-    (Math.sin(altRad) - Math.sin(latRad) * Math.sin(delta)) /
-    (Math.cos(latRad) * Math.cos(delta));
+  const cosH = cosHourAngle(altDeg, latRad, delta);
   if (cosH > 1 || cosH < -1) return null;
   return Math.acos(cosH);
 }
 
-/** Compute solar event times for a given location and date. The date's
- *  noon UTC is used as the reference (so passing any time on the local day
- *  gives the times for that day). */
+/** Calendar date ("YYYY-MM-DD") at a longitude, by mean solar time. Neither the
+ *  UTC date nor the PC's own date will do: after midnight UTC an American
+ *  evening is already "tomorrow", and the chosen city may be in another time
+ *  zone from the PC. */
+export function solarDayKey(lon: number, date: Date): string {
+  return new Date(date.getTime() + (lon / 15) * 3_600_000).toISOString().slice(0, 10);
+}
+
+/** Compute solar event times for the solar day containing `date` at the given
+ *  location. Any time on that day gives the same answer. */
 export function solarTimes(lat: number, lon: number, date: Date): SolarTimes {
-  // Use noon UTC of the given date as the reference, so the answer is consistent
-  // regardless of the specific time-of-day passed in.
-  const ref = new Date(Date.UTC(
-    date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 12, 0, 0
-  ));
+  const ref = new Date(`${solarDayKey(lon, date)}T12:00:00Z`);
   const { Jtransit, delta } = solarBasics(ref, lon);
   const latRad = lat * Math.PI / 180;
   const dayHalf = 1; // for converting hour angle (radians/2π) to a JD delta of one day
@@ -97,7 +108,9 @@ export function solarTimes(lat: number, lon: number, date: Date): SolarTimes {
     return jdToDate(isAfterNoon ? Jtransit + offset : Jtransit - offset);
   };
 
+  const cosHorizon = cosHourAngle(-0.833, latRad, delta);
   return {
+    polar: cosHorizon < -1 ? 'day' : cosHorizon > 1 ? 'night' : null,
     sunrise: eventJD(-0.833, false),
     sunset: eventJD(-0.833, true),
     solarNoon: jdToDate(Jtransit),
@@ -105,6 +118,20 @@ export function solarTimes(lat: number, lon: number, date: Date): SolarTimes {
     eveningGoldenStart: eventJD(6, true),
     civilTwilightStart: eventJD(-6, false),
     civilTwilightEnd: eventJD(-6, true),
+  };
+}
+
+/** The sun's altitude in degrees at any moment of the solar day containing
+ *  `date`, from the same declination and noon solarTimes uses, so it crosses
+ *  -0.833 exactly at that day's sunrise and sunset. */
+export function sunAltitude(lat: number, lon: number, date: Date): { noon: number; altitudeAt: (ms: number) => number } {
+  const { Jtransit, delta } = solarBasics(new Date(`${solarDayKey(lon, date)}T12:00:00Z`), lon);
+  const noon = jdToDate(Jtransit).getTime();
+  const latRad = lat * Math.PI / 180;
+  return {
+    noon,
+    altitudeAt: (ms) => Math.asin(Math.sin(latRad) * Math.sin(delta)
+      + Math.cos(latRad) * Math.cos(delta) * Math.cos(((ms - noon) / 86_400_000) * 2 * Math.PI)) * 180 / Math.PI,
   };
 }
 
@@ -118,10 +145,13 @@ export function currentSunPhase(now: Date, times: SolarTimes): SunPhase {
   const t = now.getTime();
   // Polar fallbacks
   if (!times.sunrise || !times.sunset) {
-    // Sun never reaches sunrise altitude — perpetual day or night.
-    // If solar noon is "above" -0.833° this would be polar day, but without sunrise
-    // we can't easily tell. Use civil twilight as a heuristic.
-    if (times.civilTwilightStart && times.civilTwilightEnd) return 'dusk';
+    if (times.polar === 'day') return 'day';
+    // Polar night still gets a twilight around solar noon at moderate latitudes.
+    const start = times.civilTwilightStart?.getTime();
+    const end = times.civilTwilightEnd?.getTime();
+    if (start != null && end != null && t >= start && t < end) {
+      return t < times.solarNoon.getTime() ? 'dawn' : 'dusk';
+    }
     return 'night';
   }
   const sunrise = times.sunrise.getTime();
@@ -138,4 +168,29 @@ export function currentSunPhase(now: Date, times: SolarTimes): SunPhase {
   if (t < sunset) return 'eveningGolden';
   if (t < civilEnd) return 'dusk';
   return 'night';
+}
+
+export interface SolarEvent { label: string; at: Date }
+
+function firstEventAfter(t: number, times: SolarTimes): SolarEvent | null {
+  const candidates: { label: string; at: Date | null }[] = [
+    { label: 'sunrise',         at: times.sunrise },
+    { label: 'morning golden',  at: times.morningGoldenEnd },
+    { label: 'evening golden',  at: times.eveningGoldenStart },
+    { label: 'sunset',          at: times.sunset },
+  ];
+  let best: SolarEvent | null = null;
+  for (const c of candidates) {
+    if (!c.at || c.at.getTime() <= t) continue;
+    if (!best || c.at.getTime() < best.at.getTime()) best = { label: c.label, at: c.at };
+  }
+  return best;
+}
+
+/** The next sun event after `now`. Once today's are all past (sunset until
+ *  midnight) it looks at tomorrow, so the evening still says when sunrise is. */
+export function nextSolarEvent(lat: number, lon: number, now: Date): SolarEvent | null {
+  const t = now.getTime();
+  return firstEventAfter(t, solarTimes(lat, lon, now))
+    ?? firstEventAfter(t, solarTimes(lat, lon, new Date(t + 86_400_000)));
 }

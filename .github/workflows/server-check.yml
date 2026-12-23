@@ -1,0 +1,49 @@
+# The marketplace server's tests used to run only when somebody remembered.
+# Linux, because that is what the server runs on in a container.
+name: Server check
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/server-check.yml"]
+  pull_request:
+    paths: ["server/**", ".github/workflows/server-check.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: server }
+      - name: Tests
+        run: cargo test --locked
+      # Likely mistakes fail the build; style opinions only show in the log.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D clippy::correctness -D clippy::suspicious
+
+  # Separate and advisory: a vulnerability published overnight in some
+  # dependency should be seen, not block an unrelated fix.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { workspaces: server }
+      - name: Known vulnerabilities in dependencies
+        working-directory: server
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit

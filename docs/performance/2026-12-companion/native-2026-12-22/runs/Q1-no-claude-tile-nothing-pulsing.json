@@ -1,0 +1,40 @@
+{
+  "label": "Q1-no-claude-tile-nothing-pulsing",
+  "takenAt": "2026-12-22T18:11:31",
+  "seconds": 9,
+  "samples": 8,
+  "root": "pid 32500",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 16.2,
+    "p95": 22.5,
+    "max": 22.5
+  },
+  "workingSetMb": {
+    "median": 669.3,
+    "p95": 670.4,
+    "max": 670.4
+  },
+  "hubGpuPct": {
+    "median": 0.4,
+    "p95": 0.7,
+    "max": 0.7
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 9.7,
+    "p95": 14.0,
+    "max": 14.0
+  },
+  "hubVramMb": {
+    "median": 294.6,
+    "p95": 303.0,
+    "max": 303.0
+  },
+  "vramGrowthMb": -7.5,
+  "wsGrowthMb": 5.4
+}

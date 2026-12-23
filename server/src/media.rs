@@ -11,8 +11,8 @@
 
 use crate::state::AppState;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::Json;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -38,6 +38,7 @@ fn sniff(bytes: &[u8]) -> Option<&'static str> {
 
 pub async fn get_media(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path((id, version, idx)): Path<(String, String, i64)>,
 ) -> Result<Response, StatusCode> {
     let db = state.db.lock();
@@ -45,12 +46,14 @@ pub async fn get_media(
         .query_row(
             "SELECT m.mime, m.bytes FROM bundle_media m
              JOIN bundles b ON b.id = m.bundle_id AND b.version = m.version
-             WHERE m.bundle_id = ?1 AND m.version = ?2 AND m.idx = ?3 AND b.status = 'approved'",
+             JOIN users u ON u.id = b.author_id
+             WHERE m.bundle_id = ?1 AND m.version = ?2 AND m.idx = ?3 AND b.status = 'approved' AND u.suspended = 0",
             rusqlite::params![id, version, idx],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(|_| StatusCode::NOT_FOUND)?;
-    Ok(([(header::CONTENT_TYPE, mime)], bytes).into_response())
+    let etag = crate::httpcache::etag_of(&bytes);
+    Ok(crate::httpcache::respond(&headers, &etag, &mime, || bytes))
 }
 
 pub async fn put_media(

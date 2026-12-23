@@ -1,0 +1,40 @@
+{
+  "label": "W1-transparent",
+  "takenAt": "2026-12-22T18:24:01",
+  "seconds": 12,
+  "samples": 11,
+  "root": "pid 37636",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 46.8,
+    "p95": 59.3,
+    "max": 59.3
+  },
+  "workingSetMb": {
+    "median": 660.6,
+    "p95": 663.3,
+    "max": 663.3
+  },
+  "hubGpuPct": {
+    "median": 9.3,
+    "p95": 10.0,
+    "max": 10.0
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 21.8,
+    "p95": 33.2,
+    "max": 33.2
+  },
+  "hubVramMb": {
+    "median": 309.5,
+    "p95": 310.4,
+    "max": 310.4
+  },
+  "vramGrowthMb": -2.1,
+  "wsGrowthMb": 5.7
+}

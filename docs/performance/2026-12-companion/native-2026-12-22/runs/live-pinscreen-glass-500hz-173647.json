@@ -1,0 +1,40 @@
+{
+  "label": "live-pinscreen-glass-500hz-173647",
+  "takenAt": "2026-12-22T17:37:00",
+  "seconds": 12,
+  "samples": 10,
+  "root": "second-monitor-hub",
+  "beside": "Discord",
+  "cpuPctOfCore": {
+    "median": 151.9,
+    "p95": 179.3,
+    "max": 179.3
+  },
+  "workingSetMb": {
+    "median": 1010.1,
+    "p95": 1010.8,
+    "max": 1010.8
+  },
+  "hubGpuPct": {
+    "median": 47.8,
+    "p95": 49.6,
+    "max": 49.6
+  },
+  "besideGpuPct": {
+    "median": 5.1,
+    "p95": 5.5,
+    "max": 5.5
+  },
+  "allGpuPct": {
+    "median": 76.0,
+    "p95": 78.2,
+    "max": 78.2
+  },
+  "hubVramMb": {
+    "median": 319.2,
+    "p95": 320.6,
+    "max": 320.6
+  },
+  "vramGrowthMb": 5.7,
+  "wsGrowthMb": 0.2
+}

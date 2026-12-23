@@ -88,6 +88,13 @@ async fn eval_and_oversize_and_perms_rejected() {
     }))).await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 
+    for code in ["new RTCPeerConnection()", "l.rel = 'preconnect'"] {
+        let (st, _) = call(&app, "POST", "/submissions", Some(&t), Some(serde_json::json!({
+            "kind": "visualizer", "manifest": viz_manifest("leaky", "1.0.0"), "code": code
+        }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "{code}");
+    }
+
     let big = "x".repeat(262_145);
     let (st, _) = call(&app, "POST", "/submissions", Some(&t), Some(serde_json::json!({
         "kind": "visualizer", "manifest": viz_manifest("big", "1.0.0"), "code": big

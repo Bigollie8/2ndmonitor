@@ -17,13 +17,17 @@
  *   - DEFAULT_INTERVAL_MS = 2000, DEFAULT_CAPACITY = 3600 → 2 hours retained.
  *   - A sample is ~14 scalar/short-string fields (~200 B shaped object) plus a
  *     surfaces array (typically 0–6 short names, ~150 B) and a topDrawers list
- *     (≤ MAX_TOP_DRAWERS small objects, ~250 B) → ~600 B typical, well under
- *     1 KB worst case. 3600 × 1 KB ≈ 3.5 MB absolute ceiling; ~2 MB typical.
+ *     (≤ MAX_TOP_DRAWERS small objects, ~250 B) and a list of visualizer rows
+ *     (≤ MAX_VIZ_COSTS, ~1 KB each, typically one).
+ *     That is ~1.7 KB with one surface and ~17 KB with sixteen, so 3600 samples
+ *     are ~6 MB typically and ~60 MB if sixteen surfaces stay up for two hours.
  *   - Once full, the oldest sample is overwritten; nothing is ever appended
  *     beyond capacity. On perfDebug disable the whole buffer is dropped.
  */
 
 // ─── Sample shape ────────────────────────────────────────────────────────────
+
+import { VIZ_SCHEMA, type VizCostSample } from './vizCost';
 
 export interface DrawCount {
   name: string;
@@ -59,12 +63,65 @@ export interface PerfSample {
   topDrawers: DrawCount[];
   /** `performance.memory.usedJSHeapSize` in bytes, or null if unavailable. */
   memory: number | null;
+  /** What the fields below mean. Absent in samples from before there was a
+   *  number for it, whose rows have other fields. */
+  vizSchema?: number;
+  /** One row per visualizer surface, over the time since the previous sample;
+   *  capped, see keepVizRows. */
+  viz?: VizCostSample[];
+  /** How many rows there were (a surface that changed bundle has two), and how
+   *  many of them are not in `viz`. */
+  vizRows?: number;
+  vizCut?: number;
+  /** The rows left out, added up. The wait is the longest among them, over or
+   *  still going on. */
+  vizCutSent?: number;
+  vizCutAnswered?: number;
+  vizCutLongestWaitMs?: number | null;
 }
 
 export const DEFAULT_INTERVAL_MS = 2000;
 export const DEFAULT_CAPACITY = 3600; // 2 h at 2 s
 /** Cap on per-sample topDrawers so a pathological viz set can't inflate a sample. */
 export const MAX_TOP_DRAWERS = 8;
+/** The same for visualizer costs. A gallery page can have many previews. */
+export const MAX_VIZ_COSTS = 16;
+
+const longestWait = (r: VizCostSample) => Math.max(r.longestWaitMs ?? -1, r.oldestWaitingMs ?? -1);
+
+/** As viz-sandbox-surface.tsx names the surface of a preview card. */
+const isPreview = (r: VizCostSample) => r.name.endsWith(' (preview)');
+
+/** The visualizer part of a sample. Rows of surfaces with nothing sent, answered
+ *  or waiting are left out first, then previews, then the others: a slow or
+ *  stuck main visualizer sends little, and is the row to look at. Among equals
+ *  the shortest wait goes first (over or still going on), then the fewest frames
+ *  sent, then the newest surface. Not by ticks: those differ by one from surface
+ *  to surface by chance. What is left out is still added up. */
+export function keepVizRows(rows: readonly VizCostSample[]): Pick<PerfSample,
+  'vizSchema' | 'viz' | 'vizRows' | 'vizCut' | 'vizCutSent' | 'vizCutAnswered' | 'vizCutLongestWaitMs'> {
+  const active = (r: VizCostSample) => Number(r.sent > 0 || r.answered > 0 || r.waitingAtEnd > 0);
+  const cut = new Set([...rows]
+    .sort((a, b) => active(b) - active(a) || Number(isPreview(a)) - Number(isPreview(b))
+      || longestWait(b) - longestWait(a) || b.sent - a.sent || a.id - b.id)
+    .slice(MAX_VIZ_COSTS));
+  let sent = 0, answered = 0, wait = -1;
+  for (const r of cut) {
+    sent += r.sent;
+    answered += r.answered;
+    wait = Math.max(wait, longestWait(r));
+  }
+  return {
+    vizSchema: VIZ_SCHEMA,
+    // The sort is stable: of two rows of one surface the ended one comes first.
+    viz: rows.filter((r) => !cut.has(r)).sort((a, b) => a.id - b.id),
+    vizRows: rows.length,
+    vizCut: cut.size,
+    vizCutSent: sent,
+    vizCutAnswered: answered,
+    vizCutLongestWaitMs: wait < 0 ? null : wait,
+  };
+}
 
 // ─── Ring buffer ─────────────────────────────────────────────────────────────
 
@@ -242,13 +299,47 @@ export interface PerfLogJSON {
   capacity: number;
   /** ISO time the export was produced. */
   exportedAt: string;
+  /** VIZ_SCHEMA and VIZ_NOTES at the time. Absent in older exports. */
+  vizSchema?: number;
+  notes?: readonly string[];
   samples: PerfSample[];
 }
+
+/** How to read the visualizer figures: `notes` in the JSON export. Not in the
+ *  CSV, whose first line has to be the column names. */
+export const VIZ_NOTES: readonly string[] = [
+  'viz has one row for each visualizer surface, for the time since the previous sample. The fps of the sample itself is the app window, not a visualizer. The rows hold counts and times only: whether a run was good or bad is for the reader to say.',
+  'id is the number of the surface, given out in the order surfaces first did something and never given to another one while perf debug stays on. Follow a surface by its id: two surfaces can have the same name, and one surface can change to another visualizer. The rows of a sample are in id order. A surface that changed since the previous sample has a row for each, with the same id, the ended one first.',
+  'All times are in ms, to a hundredth. name is the bundle, with (preview) for a small card. width and height are the canvas pixels the app asked for: 0 for a visualizer without a canvas, and until a frame has been sent to it.',
+  'elapsedMs is the length of the row. It runs from the previous sample (or from when the log was cleared), or from the first thing that happened on this surface if that was later, to this sample. removed is true if the surface went away or changed to another visualizer; its row then ends at that moment.',
+  'firstRow is true if the row began with the first thing that happened on the surface under this name. A tick or frame at the very start of a row makes its quotients read high (12 a second can read 12.5), and a visualizer may still be loading, so do not compare the quotients of such a row with those of others.',
+  'ticks counts the animation callbacks that reached this surface. When nothing is to be drawn (a held or silent picture, or a paused one) or the window is hidden, the surface stops asking for them and there are few or none. That says nothing about the display.',
+  'sent counts the frames the app sent to the visualizer. answered counts the answers that came back. The runtime merges frames that arrive together and answers once, so answered can be lower than sent. An answer means the runtime took the frame, not that a picture was drawn: see handled.',
+  'tickGap, sentGap and answerGap are the times between one tick, frame or answer and the next. A gap counts in the row it ends in, in full, even if it began many rows earlier or before the log was cleared. The first tick, frame or answer of a surface has no gap. They are null when no gap ended in the row.',
+  'tickGap is taken between the timestamps the browser gave the animation frames, so it shows the display\'s pace, the frames this window missed and any time the surface was not asking for them, and not how late a callback ran. sentGap and answerGap are taken when the app sent the frame or heard the answer, so they include that lateness. tickLate is how long after its frame\'s timestamp the callback of this surface ran: time the app\'s own thread was busy, with other surfaces\' callbacks too. tickGap and tickLate are null in a row with ticks if the browser gave no timestamps.',
+  'In a gap, min and max are exact; in tickLate, max is. p50 and p95 are the nearest-rank median and 95th percentile, found in buckets a 24th of a doubling wide from 0.25 ms to 8.2 s. Each is the mean of the times in its bucket, or the shortest or longest of them if the rank is that one\'s, so it is within 3% of the exact value, apart from the rounding, but may be a time that never occurred. A difference between two runs\' p50 or p95 smaller than the resolution (3%) is not evidence of a difference, and where many times lie close to the edge of a bucket the buckets alone can make one of nearly twice that. p50 equal to p95 means the same within that 3%, not that the pace was even: look at min and max too (the CSV has no min for tickGap). Below 0.25 ms they are within 0.25 ms, and above 8.2 s only min and max can be relied on.',
+  'answeredPerSec is answered divided by elapsedMs in seconds, and sentPerSec is the same for sent. They are averages over the whole row and may be rates it never ran at: compare slices and answerGap. They are null in a row under 250 ms, which is one where the n of slices is 0: elapsedMs is rounded and can then read 250.',
+  'handled counts the answers in which at least one frame handler of the visualizer returned without throwing. errors counts those in which at least one threw. An answer can be in both. A handler that returns a promise has returned: if it fails later it still counts as handled, and the failure is not in the log. noHandler counts the answers in which there was no frame handler to run. That is so when the code did not load, and also for a visualizer that draws from an animation loop of its own. An answer that did not say is in none of the three.',
+  'Everything that comes with an answer is the visualizer\'s own word: answered, answerGap, longestWaitMs, waitingAtEnd, oldestWaitingMs, slices, tailAnswered, handled, errors, noHandler, contextLost, ms, maxMs, gpuMs, level and scale. Its code can send false answers or hold true ones back, so these describe a visualizer that does not try to mislead. elapsedMs, ticks, tickGap, tickLate, sent and sentGap are the app\'s own, though what a visualizer answers decides when the next frame is sent.',
+  'contextLost counts the answers given while the canvas had lost its WebGL context, so that nothing drawn on it can be seen. It covers only the canvas the app provides.',
+  'longestWaitMs is the longest time from sending a frame to the answer that covered it, among the answers that came in this row. It is measured in full even if the frame was sent rows earlier, so it includes time the window was hidden (ticks is then 0 in the rows between), time the app itself was busy (tickGap max or tickLate max is then long too), and a reload of the visualizer, whose lost frames count as answered by the first answer after it. It is null if no frame was answered.',
+  'waitingAtEnd is how many frames had no answer yet when the row ended, and oldestWaitingMs how long the oldest of them had waited, in full; null if there are none. One or two are usually just on their way.',
+  'longestWaitMs and oldestWaitingMs are exact as long as no more than 128 frames wait at once, which takes about a minute without an answer. With more, the send times of the 64 oldest and the 64 newest are known. If an answer then covers more than those oldest but not up to those newest, the frames left are timed from the next one that is known, and both read short.',
+  'slices cuts the row into pieces of ms length from its start. n is how many whole ones there are, minAnswered and maxAnswered are the fewest and most answers in one of them (null if n is 0), and emptyCount is how many had none. tailMs is what is left after the last whole one and tailAnswered the answers in it. A row is about 2 s but not exactly, so one run has 7 slices and a long tail where the next has 8 and a short one: minAnswered, maxAnswered and emptyCount can be compared only between rows with the same n, together with the tail.',
+  'A slice at an even 60 a second holds 15 answers, and 14 to 16 with a millisecond of wobble. Below about 4 answers a second there is less than one for each slice, so empty ones mostly show the rate. A rate that alternates faster than a slice shows in answerGap instead.',
+  'firstAnswerAtMs and lastAnswerAtMs are when the first and last answer came, from the start of the row. They are null if there was none.',
+  'ms and maxMs are the mean and longest time spent in the visualizer\'s own frame handlers, over the answers counted in handled. This is script time, not graphics card time. They are null if there was no such answer.',
+  'gpuMs, level and scale are the last values the visualizer itself reported in this row. They are null if it reported none, which says nothing about its cost.',
+  'vizSchema is the version of these rules; a sample without it, or with another number, was made under other ones. vizRows is how many rows there were, and vizCut how many of those were left out because a sample keeps 16. Rows with nothing sent, nothing answered and nothing waiting are left out first, then those of previews, then the others. Within each of these three the row with the shortest wait goes first (the longer of longestWaitMs and oldestWaitingMs, none being the shortest), then the one with the fewest frames sent, then the one with the highest id. vizCutSent and vizCutAnswered are the sums over the rows left out, and vizCutLongestWaitMs is the longest wait among them, over or still going on.',
+  'The CSV has these in its viz cell, except the min of tickGap, firstAnswerAtMs, lastAnswerAtMs and the ms of slices: one [name] and key=value list for each row, with characters that would break the cell written as _ in the name. Null values are left out, px if the size is 0, and firstRow and removed unless they are true. This JSON has all of them.',
+  'The perf debug HUD shows the newest sample, so it is up to one interval old. Its draw rates, long tasks and resizes cover the last 5 seconds.',
+];
 
 export const CSV_COLUMNS = [
   't', 'iso', 'gpu', 'gpuMax', 'fps', 'perfMode', 'vizMode',
   'surfaceCount', 'surfaces', 'longTasks', 'longTaskMs',
-  'resizeFires', 'roFires', 'topDrawers', 'memoryBytes', 'cpu', 'ramMb',
+  'resizeFires', 'roFires', 'topDrawers', 'memoryBytes', 'cpu', 'ramMb', 'viz', 'vizCut',
+  'vizSchema', 'vizRows', 'vizCutSent', 'vizCutAnswered', 'vizCutLongestWaitMs',
 ] as const;
 
 /** RFC 4180-style quoting: wrap when the value holds a comma, quote, CR or
@@ -265,6 +356,28 @@ export function encodeDrawers(list: readonly DrawCount[]): string {
   return list
     .map((d) => `${d.name.replace(/[:;]/g, '_')}:${d.count}`)
     .join(';');
+}
+
+/** `[name] id=1 elapsed=2000 ticks=288 sent=120 answered=120 ...`, one per surface,
+ *  joined with `;`. A figure that is null, or that a row from an older export
+ *  does not have, is left out, and so are a size of 0 and a flag that is not set.
+ *  The bracket keeps a bundle name from starting the cell: a spreadsheet would
+ *  run one that begins with `=`, `+`, `-` or `@`. */
+export function encodeVizCosts(list: readonly Partial<VizCostSample>[] | undefined): string {
+  const part = (key: string, v: number | null | undefined) => (v == null ? '' : ` ${key}=${round(v, 2)}`);
+  return (list ?? []).map((c) => `[${(c.name ?? '').replace(/[[\];=",\p{C}\p{Zl}\p{Zp}]/gu, '_')}]`
+    + part('id', c.id) + part('elapsed', c.elapsedMs) + (c.width ? ` px=${c.width}x${c.height}` : '')
+    + part('ticks', c.ticks) + part('tick50', c.tickGap?.p50) + part('tick95', c.tickGap?.p95) + part('tickMax', c.tickGap?.max)
+    + part('late50', c.tickLate?.p50) + part('late95', c.tickLate?.p95) + part('lateMax', c.tickLate?.max)
+    + part('sent', c.sent) + part('sentGapMin', c.sentGap?.min) + part('sentGap50', c.sentGap?.p50) + part('sentGap95', c.sentGap?.p95) + part('sentGapMax', c.sentGap?.max)
+    + part('answered', c.answered) + part('gapMin', c.answerGap?.min) + part('gap50', c.answerGap?.p50) + part('gap95', c.answerGap?.p95) + part('gapMax', c.answerGap?.max)
+    + part('perSec', c.answeredPerSec) + part('sentPerSec', c.sentPerSec)
+    + part('wait', c.longestWaitMs) + part('waiting', c.waitingAtEnd) + part('oldest', c.oldestWaitingMs)
+    + part('slices', c.slices?.n) + part('sliceMin', c.slices?.minAnswered) + part('sliceMax', c.slices?.maxAnswered) + part('empty', c.slices?.emptyCount)
+    + part('tail', c.tailMs) + part('tailAnswered', c.tailAnswered)
+    + part('handled', c.handled) + part('errors', c.errors) + part('noHandler', c.noHandler) + part('contextLost', c.contextLost)
+    + part('ms', c.ms) + part('max', c.maxMs) + part('gpu', c.gpuMs) + part('level', c.level) + part('scale', c.scale)
+    + (c.firstRow ? ' firstRow=1' : '') + (c.removed ? ' removed=1' : '')).join(';');
 }
 
 export function toCSV(samples: readonly PerfSample[]): string {
@@ -288,6 +401,13 @@ export function toCSV(samples: readonly PerfSample[]): string {
       s.memory == null ? '' : s.memory,
       s.cpu == null ? '' : round(s.cpu, 2),
       s.ramMb == null ? '' : round(s.ramMb, 2),
+      encodeVizCosts(s.viz),
+      s.vizCut,
+      s.vizSchema,
+      s.vizRows,
+      s.vizCutSent,
+      s.vizCutAnswered,
+      s.vizCutLongestWaitMs,
     ].map(csvEscape).join(','));
   }
   return lines.join('\n') + '\n';
@@ -314,6 +434,11 @@ export class SessionLog {
   readonly intervalMs: number;
   private readonly ring: RingBuffer<PerfSample>;
   private readonly collect: () => PerfSample;
+  /** Of the samples as they are now. The HUD asks far more often than they change. */
+  private summed: SessionSummary | null = null;
+  /** What explains the rows. A log loaded from an export keeps the export's
+   *  own, or none: today's notes are not true of rows made under other rules. */
+  private about: Pick<PerfLogJSON, 'vizSchema' | 'notes'> = { vizSchema: VIZ_SCHEMA, notes: VIZ_NOTES };
 
   constructor(opts: SessionLogOptions) {
     this.capacity = opts.capacity ?? DEFAULT_CAPACITY;
@@ -337,6 +462,7 @@ export class SessionLog {
       return;
     }
     this.ring.push(s);
+    this.summed = null;
   }
 
   samples(): PerfSample[] {
@@ -349,10 +475,11 @@ export class SessionLog {
 
   clear(): void {
     this.ring.clear();
+    this.summed = null;
   }
 
   summary(): SessionSummary {
-    return summarize(this.samples());
+    return this.summed ??= summarize(this.samples());
   }
 
   toJSON(): PerfLogJSON {
@@ -361,6 +488,7 @@ export class SessionLog {
       intervalMs: this.intervalMs,
       capacity: this.capacity,
       exportedAt: new Date().toISOString(),
+      ...this.about,
       samples: this.samples(),
     };
   }
@@ -378,6 +506,10 @@ export class SessionLog {
   static fromJSON(json: PerfLogJSON, collect: () => PerfSample = () => { throw new Error('no collector'); }): SessionLog {
     if (json.version !== 1) throw new Error(`unsupported perf log version ${String((json as { version: unknown }).version)}`);
     const log = new SessionLog({ collect, capacity: json.capacity, intervalMs: json.intervalMs });
+    log.about = {
+      ...(json.vizSchema !== undefined && { vizSchema: json.vizSchema }),
+      ...(json.notes !== undefined && { notes: json.notes }),
+    };
     for (const s of json.samples) log.ring.push(s);
     return log;
   }

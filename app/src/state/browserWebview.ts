@@ -1,19 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Webview } from '@tauri-apps/api/webview';
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { Webview, getCurrentWebview } from '@tauri-apps/api/webview';
+import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from './tauri';
 import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
+import { setNativeView, setNativeViewVisible, type ViewRect } from './nativeView';
 
 interface UseBrowserWebviewArgs {
   /** True iff a webview should currently exist (videoEnabled && currentUrl !== null). */
   enabled: boolean;
-  /** URL to load. URL changes destroy + recreate the webview (no JS eval available
-   *  in Tauri 2.1 — see plan Task 3 amendment). */
+  /** URL to load. URL changes destroy + recreate the webview. */
   url: string | null;
   /** Viewport-pixel rect from the placeholder div. The hook reads it at create time
    *  via a ref so changes in rect VALUE don't thrash the create effect. The Task 4
    *  reposition effect handles value changes. */
-  bounds: DOMRect | null;
+  bounds: ViewRect | null;
   /** Overlay open: make the native surface invisible via Webview.hide()
    *  (0.8.6). This replaces BOTH earlier suppression mechanisms and their
    *  failure modes. Destroying the webview (pre-0.8.3, and again for
@@ -25,13 +25,25 @@ interface UseBrowserWebviewArgs {
    *  cannot cover anything, the page keeps its session, and audio keeps
    *  playing behind the panel. */
   hidden: boolean;
+  /** Reads the placeholder's rect right now. Used when an overlay closes: a tile
+   *  moved in edit mode keeps its size, so nothing else reports the new place. */
+  measure?: () => ViewRect | null;
+}
+
+/** Where the tile is now, wherever the page's own links have led. */
+export interface BrowserPage {
+  host: string;
+  secure: boolean;
 }
 
 export interface UseBrowserWebviewResult {
+  /** Null until the first page starts loading. */
+  page: BrowserPage | null;
   /** Last create error, if any. UI uses this to show "Browser unavailable". */
   error: string | null;
 }
 
+/** `LABEL` in webtiles.rs. */
 const WEBVIEW_LABEL = 'browser-tile';
 // Serialize across effect cleanup, URL changes and component remounts.
 let lifecycle: Promise<unknown> = Promise.resolve();
@@ -49,6 +61,13 @@ function enqueue(operation: () => Promise<void>): Promise<void> {
 // changes here alongside the main-webview call.
 let currentZoom = 1;
 let liveWebview: Webview | null = null;
+/** Whether liveWebview is showing, as last confirmed by hide() and show(). */
+let shown = true;
+function reportShown(wv: Webview, visible: boolean): void {
+  if (liveWebview !== wv) return;
+  shown = visible;
+  setNativeViewVisible(visible);
+}
 /** Hooks subscribe so a LIVE zoom change re-runs their reposition (0.9.7):
  *  the placeholder rect is measured in zoomed-CSS pixels but the native
  *  child webview is placed in window-logical pixels, so every position/size
@@ -72,6 +91,25 @@ function toLogical(cssPx: number): number {
   return Math.round(cssPx * currentZoom);
 }
 
+let lastPlace = 0;
+function placeWebview(wv: Webview, rect: ViewRect): Promise<unknown> {
+  const place = ++lastPlace;
+  return Promise.all([
+    wv.setPosition(new LogicalPosition(toLogical(rect.left), toLogical(rect.top))),
+    wv.setSize(new LogicalSize(toLogical(rect.width), toLogical(rect.height))),
+  ]).then(() => {
+    // Only what really happened is reported: a move that failed or was
+    // overtaken must not make a covered alert count as visible.
+    if (place === lastPlace && liveWebview === wv) setNativeView(rect, shown);
+  }).catch((e: unknown) => {
+    // A failed reposition is recoverable on the next bounds change, and
+    // "not found" only means the webview closed meanwhile. Unlike close(),
+    // where a failure can leave a zombie webview.
+    const msg = String(e);
+    if (!msg.includes('not found')) console.warn('[browserWebview] reposition failed:', msg);
+  });
+}
+
 /** Logs `close()` failures unless they're the benign "already closed" path. */
 function logCloseError(e: unknown) {
   const msg = String(e);
@@ -89,15 +127,16 @@ function logCloseError(e: unknown) {
  *    any existing webview. The next render will recreate if conditions are met.
  *  - Bounds VALUE changes do NOT trigger this effect — only null↔non-null
  *    transitions do (via `boundsAvailable`). Reposition is handled in Task 4.
- *
- *  The destroy + recreate strategy substitutes for the eval-based navigate that
- *  Tauri 2.1's JS Webview does not support. */
+ */
 export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebviewResult {
-  const { enabled, url, bounds, hidden } = args;
+  const { enabled, url, bounds, hidden, measure } = args;
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
   const webviewRef = useRef<Webview | null>(null);
-  const boundsRef = useRef<DOMRect | null>(bounds);
+  const boundsRef = useRef<ViewRect | null>(bounds);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState<BrowserPage | null>(null);
 
   // Keep boundsRef pointing at the latest measurement. The create effect reads
   // it but doesn't take `bounds` as a dep (which would thrash on every
@@ -111,13 +150,14 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
   const boundsAvailable = bounds !== null;
 
   useEffect(() => {
-    // Browser-dev mode (vite without Tauri host) — getCurrentWebviewWindow()
-    // throws. Bail before that to keep dev iteration clean.
+    // Browser-dev mode (vite without Tauri host) has no webviews.
     if (!isTauri) return;
 
     let cancelled = false;
 
     let owned: Webview | null = null;
+    let unlisten: (() => void) | null = null;
+    setPage(null);
     if (!enabled || !url || !boundsAvailable) return;
 
     void enqueue(async () => {
@@ -126,33 +166,30 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
         const initial = boundsRef.current;
         if (!initial) return;  // race: bounds went null between dep eval and async tick
 
-        const win = getCurrentWebviewWindow();
-        const wv = new Webview(win, WEBVIEW_LABEL, {
+        // Before the page can load, or its first address would be missed. Sent
+        // to this webview only.
+        unlisten = await getCurrentWebview().listen<BrowserPage>('browser-tile:page', (e) => {
+          if (!cancelled) setPage(e.payload);
+        });
+        // Created in Rust, which watches its navigation and keeps its sign-ins
+        // apart from the app's own storage (webtiles.rs).
+        await invoke('browser_tile_open', {
           url,
           x: toLogical(initial.left),
           y: toLogical(initial.top),
           width: toLogical(initial.width),
           height: toLogical(initial.height),
         });
-
+        const wv = await Webview.getByLabel(WEBVIEW_LABEL);
+        if (!wv) throw new Error('The browser did not start');
         owned = wv;
-
-        // wv.once() returns Promise<UnlistenFn> that resolves on REGISTRATION,
-        // not on event fire. Wrap in an explicit Promise so the outer await
-        // actually waits for the native handle to be ready before declaring
-        // setReady — Task 4's reposition effect needs this guarantee.
-        const unlisten: (() => void)[] = [];
-        try {
-          await new Promise<void>((resolve, reject) => {
-            void wv.once('tauri://created', () => resolve()).then(fn => unlisten.push(fn), reject);
-            void wv.once('tauri://error', event => reject(event.payload)).then(fn => unlisten.push(fn), reject);
-          });
-        } finally { unlisten.forEach(fn => fn()); }
 
         // Cleanup is queued behind this operation, and closes even a late create.
         if (cancelled) return;
         webviewRef.current = wv;
         liveWebview = wv;
+        shown = true;
+        setNativeView(initial);
         if (currentZoom !== 1) {
           wv.setZoom(currentZoom).catch((e) => console.warn('browser-player zoom failed', e));
         }
@@ -167,9 +204,10 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
       cancelled = true;
       const wv = webviewRef.current;
       webviewRef.current = null;
-      if (liveWebview === wv) liveWebview = null;
+      if (wv && liveWebview === wv) { liveWebview = null; setNativeView(null); }
       setReady(false);
       void enqueue(async () => {
+        unlisten?.();
         if (owned) await owned.close().catch(logCloseError);
         owned = null;
       });
@@ -188,12 +226,26 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
     if (!ready) return;
     const wv = webviewRef.current;
     if (!wv) return;
-    (hidden ? wv.hide() : wv.show()).catch((e: unknown) => {
+    let cancelled = false;
+    // Move first, then show, so the page never flashes at the tile's old spot.
+    const reveal = async () => {
+      const rect = measureRef.current?.();
+      if (rect) await placeWebview(wv, rect);
+      if (cancelled) return;
+      reportShown(wv, true);
+      await wv.show();
+    };
+    const conceal = async () => {
+      await wv.hide();
+      if (!cancelled) reportShown(wv, false);
+    };
+    (hidden ? conceal() : reveal()).catch((e: unknown) => {
       const msg = String(e);
       if (!msg.includes('not found')) {
         console.error(`[browserWebview] ${hidden ? 'hide' : 'show'} failed (missing capability?):`, msg);
       }
     });
+    return () => { cancelled = true; };
   }, [hidden, ready]);
 
   // A live interface-scale change must re-run the reposition below even when
@@ -215,29 +267,12 @@ export function useBrowserWebview(args: UseBrowserWebviewArgs): UseBrowserWebvie
     const wv = webviewRef.current;
     if (!wv) return;
     const raf = requestAnimationFrame(() => {
-      const x = toLogical(bounds.left);
-      const y = toLogical(bounds.top);
-      const w = toLogical(bounds.width);
-      const h = toLogical(bounds.height);
       // wv was captured at effect-run time and may have been closed before
-      // this rAF fires (e.g., enabled flipped to false). setPosition/setSize
-      // will reject with "not found" in that case — handled below.
-      // Fire-and-forget: a failed reposition is recoverable on the next bounds
-      // change. setPosition / setSize errors during teardown are expected
-      // (webview may have just closed) so silent swallow is appropriate here —
-      // unlike close() where a failure can leave a zombie webview.
-      Promise.all([
-        wv.setPosition(new LogicalPosition(x, y)),
-        wv.setSize(new LogicalSize(w, h)),
-      ]).catch((e: unknown) => {
-        const msg = String(e);
-        if (!msg.includes('not found')) {
-          console.warn('[browserWebview] reposition failed:', msg);
-        }
-      });
+      // this rAF fires (e.g., enabled flipped to false); placeWebview expects it.
+      void placeWebview(wv, bounds);
     });
     return () => cancelAnimationFrame(raf);
   }, [bounds, ready, zoomVersion]);
 
-  return { error };
+  return { error, page };
 }

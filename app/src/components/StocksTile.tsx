@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { HFTile } from './tiles';
+import { YAHOO_CREDIT } from '../state/dataSources';
 import {
   type StockQuote,
   fetchStockQuotes,
+  mergeQuotes,
   parseStocksConfig,
+  quoteErrorLabel,
 } from '../state/stocks';
 import { usePoll } from '../state/usePoll';
-import { TileEmpty, TileSkeleton } from './tileStates';
+import { TileBody, TileNeedsSetup } from './tileStates';
 import type { Density } from '../types';
 
 const REFRESH_MS = 60 * 1000;
@@ -23,19 +26,24 @@ export interface StocksTileProps {
 function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksTileProps) {
   const parsed = useMemo(() => parseStocksConfig(config), [config]);
   const symbolsKey = parsed.symbols.join(',');
-  // fetchStockQuotes returns [] both for "no symbols" and for a failed invoke,
-  // so there is no reliable failure signal to promote to a throw; per-symbol
-  // errors ride along inside each StockQuote.error and render in the rows.
-  const { data, loading } = usePoll(
-    () => fetchStockQuotes(parsed.symbols),
+  // Per-symbol failures keep that symbol's last price (mergeQuotes); a total
+  // failure throws, so usePoll keeps the whole list and backs off.
+  const lastQuotesRef = useRef<StockQuote[]>([]);
+  const poll = usePoll(
+    async () => {
+      const next = mergeQuotes(lastQuotesRef.current, await fetchStockQuotes(parsed.symbols));
+      lastQuotesRef.current = next;
+      return next;
+    },
     REFRESH_MS,
     [symbolsKey],
     'Stocks',
   );
-  const quotes: StockQuote[] = data ?? [];
+  const quotes: StockQuote[] = poll.data ?? [];
 
   const [draft, setDraft] = useState<string>('');
   const [showEdit, setShowEdit] = useState<boolean>(false);
+  useEffect(() => { if (!editing) setShowEdit(false); }, [editing]);
 
   const addSymbol = () => {
     const s = draft.trim().toUpperCase();
@@ -54,14 +62,14 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   const headRight = (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.45)',
+        fontSize: 11, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{parsed.symbols.length} {parsed.symbols.length === 1 ? 'ticker' : 'tickers'}</span>
-      {editing && (
+      {(editing || showEdit) && (
         <button
           onClick={() => setShowEdit((v) => !v)}
           style={{
-            padding: '3px 8px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+            padding: '3px 8px', fontSize: 11, fontWeight: 600, borderRadius: 4,
             background: showEdit ? `${accent}22` : 'rgba(255,255,255,0.05)',
             color: showEdit ? accent : 'rgba(255,255,255,0.7)',
             border: showEdit ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.08)',
@@ -74,35 +82,36 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
   );
 
   return (
-    <HFTile title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile credit={YAHOO_CREDIT} title="Stocks" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 4,
-        overflow: 'hidden',
       }}>
         {parsed.symbols.length === 0 && (
-          <TileEmpty icon="▲" line="No tickers. Add some in edit mode." />
+          !showEdit && <TileNeedsSetup accent={accent} line="Follow the prices of the stocks you pick."
+            buttonLabel="Add a ticker →" onSetup={() => setShowEdit(true)} />
         )}
-        {parsed.symbols.length > 0 && loading && quotes.length === 0 && (
-          <TileSkeleton rows={Math.min(parsed.symbols.length, 6)} />
-        )}
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
-          {!(loading && quotes.length === 0) && parsed.symbols.map((sym) => {
-            const q = quotes.find((x) => x.symbol === sym);
-            return (
-              <Row
-                key={sym}
-                symbol={sym}
-                quote={q}
-                loading={loading && !q}
-                accent={accent}
-                showRemove={editing && showEdit}
-                onRemove={() => removeSymbol(sym)}
-              />
-            );
-          })}
+        <div style={{ flex: 1, minHeight: 0, position: 'relative', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 1 }}>
+          {parsed.symbols.length > 0 && (
+            <TileBody
+              poll={poll}
+              skeletonRows={Math.min(parsed.symbols.length, 6)}
+              errorLine="Can't reach the quote service."
+            >
+              {parsed.symbols.map((sym) => (
+                <Row
+                  key={sym}
+                  symbol={sym}
+                  quote={quotes.find((x) => x.symbol === sym)}
+                  accent={accent}
+                  showRemove={showEdit}
+                  onRemove={() => removeSymbol(sym)}
+                />
+              ))}
+            </TileBody>
+          )}
         </div>
-        {editing && showEdit && (
+        {showEdit && (
           <div style={{
             display: 'flex', gap: 6, paddingTop: 6,
             borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0,
@@ -118,7 +127,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
                 flex: 1, fontSize: 11, padding: '5px 8px', borderRadius: 4,
                 background: 'rgba(255,255,255,0.04)', color: '#fff',
                 border: '1px solid rgba(255,255,255,0.1)',
-                fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+                fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}
             />
             <button
@@ -127,7 +136,7 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
               style={{
                 padding: '5px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
                 background: draft.trim() ? accent : 'rgba(255,255,255,0.06)',
-                color: draft.trim() ? '#000' : 'rgba(255,255,255,0.4)',
+                color: draft.trim() ? '#000' : 'var(--text-disabled)',
                 border: 'none', cursor: draft.trim() ? 'pointer' : 'not-allowed',
               }}
             >Add</button>
@@ -139,11 +148,10 @@ function StocksTileImpl({ density, accent, editing, config, setConfig }: StocksT
 }
 
 function Row({
-  symbol, quote, loading, accent, showRemove, onRemove,
+  symbol, quote, showRemove, onRemove,
 }: {
   symbol: string;
   quote: StockQuote | undefined;
-  loading: boolean;
   accent: string;
   showRemove: boolean;
   onRemove: () => void;
@@ -154,7 +162,7 @@ function Row({
   const change = (price != null && prev != null && prev !== 0)
     ? ((price - prev) / prev) * 100
     : null;
-  const changeColor = change == null ? 'rgba(255,255,255,0.4)'
+  const changeColor = change == null ? 'var(--text-muted)'
     : change > 0 ? '#22c55e' : (change < 0 ? '#ef4444' : 'rgba(255,255,255,0.7)');
 
   return (
@@ -171,12 +179,12 @@ function Row({
       }}>{symbol}</span>
       <span style={{
         flex: 1,
-        color: hasError ? '#fca5a5' : 'rgba(255,255,255,0.85)',
+        color: hasError ? '#fca5a5' : quote?.stale ? 'var(--text-muted)' : 'rgba(255,255,255,0.85)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         textAlign: 'right',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>
-        {hasError ? quote!.error : (loading ? '…' : price != null ? formatPrice(price, quote?.currency) : '—')}
+      }} title={hasError ? quote!.error! : quote?.stale ? 'Last known price. The latest refresh failed.' : undefined}>
+        {hasError ? quoteErrorLabel(quote!.error_kind) : price != null ? formatPrice(price, quote?.currency) : '—'}
       </span>
       <span style={{
         color: changeColor, fontWeight: 600, minWidth: 56,
@@ -189,9 +197,10 @@ function Row({
         <button
           onClick={onRemove}
           title={`Remove ${symbol}`}
+          aria-label={`Remove ${symbol}`}
           style={{
             background: 'transparent', border: 'none', cursor: 'pointer',
-            color: 'rgba(255,255,255,0.5)', fontSize: 13, padding: '0 2px', lineHeight: 1,
+            color: 'var(--text-muted)', fontSize: 13, padding: '0 2px', lineHeight: 1,
           }}
         >×</button>
       )}

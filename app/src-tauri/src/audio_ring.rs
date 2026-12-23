@@ -2,6 +2,17 @@
 /// instead of moving the retained audio on every capture callback.
 pub(crate) type AudioRing = std::collections::VecDeque<f32>;
 
+/// Packets the direct writers of the FFT ring (cpal, the macOS tap) have
+/// delivered. A capture that stops calling back leaves its last samples in the
+/// ring, and only this tells `process_loop` that they are old. Beside the ring
+/// rather than in it: the realtime callback pays one relaxed add.
+pub(crate) static CAPTURE_PACKETS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn note_packet() {
+    CAPTURE_PACKETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Make room for an entire packet once, then append without per-sample cap
 /// checks. Return the number of oldest incoming frames to skip for an
 /// oversized packet. All evictions preserve L/R alignment.

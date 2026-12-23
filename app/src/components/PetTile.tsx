@@ -15,6 +15,7 @@ import {
   tickPet,
 } from '../state/pet';
 import type { Density } from '../types';
+import { ambientSteps } from '../state/ambientMotion';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -91,7 +92,7 @@ export function PetTile({ density, accent, editing, state, setState }: PetTilePr
   };
 
   const headRight = (
-    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', fontFamily: MONO }}>
+    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
       {ageDays === 0 ? 'new' : `${ageDays}d`}
     </span>
   );
@@ -102,8 +103,7 @@ export function PetTile({ density, accent, editing, state, setState }: PetTilePr
       <div style={{
         display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center',
-        width: '100%', height: '100%', gap: 6, padding: '0 10px 8px',
-        boxSizing: 'border-box',
+        width: '100%', height: '100%', gap: 6,
       }}>
         <Creature mood={mood} reaction={reaction} accent={accent} />
 
@@ -195,7 +195,7 @@ function NameLine({ name, mood, editing, onRename }: {
         />
       )}
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.5)',
+        fontSize: 11, color: 'var(--text-muted)',
         textTransform: 'uppercase', letterSpacing: '0.08em', fontWeight: 600,
       }}>{MOOD_LABELS[mood]}</span>
     </div>
@@ -207,8 +207,8 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
   return (
     <div style={{ flex: 1, minWidth: 0 }} title={`${label} ${pct}%`}>
       <div style={{
-        display: 'flex', justifyContent: 'space-between', fontSize: 9, marginBottom: 2,
-        color: 'rgba(255,255,255,0.5)', fontFamily: MONO, letterSpacing: '0.06em',
+        display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 2,
+        color: 'var(--text-muted)', fontFamily: MONO, letterSpacing: '0.06em',
       }}>
         <span>{label.toUpperCase()}</span><span>{pct}</span>
       </div>
@@ -216,7 +216,7 @@ function Meter({ label, value, color }: { label: string; value: number; color: s
         <div style={{
           width: `${pct}%`, height: '100%', borderRadius: 2,
           background: pct < 30 ? 'rgba(255,255,255,0.45)' : color,
-          transition: 'width .4s ease',
+          transition: 'width var(--dur-slow) var(--ease-standard)',
         }} />
       </div>
     </div>
@@ -230,7 +230,7 @@ function ActionButton({ onClick, accent, primary, children }: {
     <button
       onClick={onClick}
       style={{
-        padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 5,
+        padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
         background: primary ? `${accent}22` : 'rgba(255,255,255,0.05)',
         color: primary ? accent : 'rgba(255,255,255,0.75)',
         border: primary ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.08)',
@@ -242,7 +242,9 @@ function ActionButton({ onClick, accent, primary, children }: {
 
 // ---------------------------------------------------------------- CSS
 // All idle motion is transform/opacity keyframes (compositor-only, no layout
-// or paint on the main thread) and stops under prefers-reduced-motion.
+// or paint on the main thread) and stops when motion is reduced (styles.css).
+// The endless ones move in steps: a smooth endless animation redraws the whole
+// dashboard on every display refresh (state/ambientMotion.ts).
 
 const PET_CSS = `
 .pet-stage { position: relative; width: 72px; height: 66px; flex-shrink: 0; }
@@ -250,16 +252,16 @@ const PET_CSS = `
   position: absolute; left: 6px; top: 4px; width: 60px; height: 52px;
   border-radius: 48% 52% 50% 50% / 60% 60% 40% 40%;
   transform-origin: 50% 100%;
-  animation: pet-breathe 3.6s ease-in-out infinite;
+  animation: pet-breathe 3.6s ${ambientSteps(1.8)} infinite;
 }
 .pet-sleepy { animation-duration: 5.5s; }
-.pet-sad { transform: translateY(3px) scale(0.96, 0.92); animation: pet-breathe-slow 4.8s ease-in-out infinite; }
+.pet-sad { transform: translateY(3px) scale(0.96, 0.92); animation: pet-breathe-slow 4.8s ${ambientSteps(2.4)} infinite; }
 .pet-hungry { animation-duration: 2.6s; }
 .pet-face { position: absolute; left: 0; right: 0; top: 40%; display: flex; justify-content: center; gap: 14px; }
 .pet-eye {
   width: 7px; height: 9px; border-radius: 50%; background: rgba(12,14,20,0.9);
   transform-origin: 50% 50%;
-  animation: pet-blink 4.2s ease-in-out infinite;
+  animation: pet-blink 4.2s ${ambientSteps(0.13)} infinite;
 }
 .pet-eye:nth-child(2) { animation-delay: 0.08s; }
 .pet-eye-closed { height: 2px; border-radius: 2px; animation: none; }
@@ -277,13 +279,13 @@ const PET_CSS = `
 .pet-shadow {
   position: absolute; left: 14px; right: 14px; bottom: 0; height: 6px; border-radius: 50%;
   background: rgba(0,0,0,0.35); filter: blur(2px);
-  animation: pet-shadow 3.6s ease-in-out infinite;
+  animation: pet-shadow 3.6s ${ambientSteps(1.8)} infinite;
 }
 .pet-zz {
-  position: absolute; right: -2px; top: -4px; font: 700 11px ${MONO}; opacity: 0.8;
-  animation: pet-zz 2.4s ease-in-out infinite;
+  position: absolute; right: -2px; top: -4px; font: 700 14px ${MONO}; opacity: 0.8;
+  animation: pet-zz 2.4s ${ambientSteps(0.72)} infinite;
 }
-.pet-zz span { font-size: 8px; margin-left: 1px; }
+.pet-zz span { font-size: 11px; margin-left: 1px; }
 .pet-crumb { position: absolute; left: 50%; bottom: 10px; width: 5px; height: 5px; border-radius: 50%; margin-left: -2px; animation: pet-crumb ${REACT_MS}ms ease-out forwards; }
 .pet-react-bounce { animation: pet-bounce ${REACT_MS}ms cubic-bezier(.3,1.4,.5,1) 1; }
 .pet-react-eat { animation: pet-chomp ${REACT_MS}ms ease-in-out 1; }
@@ -299,8 +301,4 @@ const PET_CSS = `
 @keyframes pet-wiggle { 0%,100% { transform: rotate(0) } 25% { transform: rotate(-5deg) } 75% { transform: rotate(5deg) } }
 @keyframes pet-crumb { 0% { transform: translateY(-26px) scale(1); opacity: 1 } 70% { transform: translateY(-6px) scale(0.8); opacity: 1 } 100% { transform: translateY(-2px) scale(0); opacity: 0 } }
 
-@media (prefers-reduced-motion: reduce) {
-  .pet-body, .pet-eye, .pet-shadow, .pet-zz, .pet-crumb,
-  .pet-react-bounce, .pet-react-eat, .pet-react-purr { animation: none !important; }
-}
 `;

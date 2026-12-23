@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type MutableRefObject } from 'react';
 import type { SysmonHistory, SysmonSample, Track } from '../types';
-import { deriveNextPlayback, tickSignature } from './playbackDerive';
+import { IDLE_ACCENTS } from '../data';
+import { loadArtPalette, trackColors, type TrackColors } from './artPalette';
+import { deriveNextPlayback, nextArt, settleSeek, tickSignature, type HeldArt, type SeekHold } from './playbackDerive';
+import { wakeFrameLoops } from './frameLoop';
+import { UNKNOWN_ARTIST } from './lyrics';
+import { pollHealth } from './pollHealth';
+import { subscribeWake } from './wake';
+import { WEATHER_POLL_MS } from './weatherView';
 
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
-const HISTORY_LEN = 40;
+/** One sample a second: the charts show the last minute. */
+const HISTORY_LEN = 60;
 
 function emptyHistory(): SysmonHistory {
   const zeros = (n: number) => Array.from({ length: HISTORY_LEN }, () => n);
@@ -45,9 +53,9 @@ function startMockSysmon(onSample: (s: SysmonSample) => void): () => void {
       net_sub: '↑0.4 MB/s · Wi-Fi',
       top: [
         { name: 'chrome.exe', cpu: 12.4 },
-        { name: 'Hub.exe', cpu: 1.2 },
-        { name: 'Discord.exe', cpu: 3.1 },
         { name: 'Code.exe', cpu: 4.7 },
+        { name: 'Discord.exe', cpu: 3.1 },
+        { name: 'Hub.exe', cpu: 1.2 },
       ],
       app: { cpu: 1.5 + Math.random() * 2, ram_mb: 130 + Math.random() * 30, gpu: 2 + Math.random() * 4 },
       temps: [
@@ -131,7 +139,12 @@ interface NowPlayingPayload {
   playing: boolean;
   position: number;
   duration: number;
-  art_data_url: string | null;
+  /** Absent from an older PC side. */
+  can_seek?: boolean;
+  /** Pass to `nowplaying_art` for the image. Null when there is no cover, or
+   *  not yet (`art_pending`). */
+  art_id: string | null;
+  art_pending: boolean;
   /** GSMTC SourceAppUserModelId — empty string when no session. */
   source_app_id: string;
 }
@@ -145,10 +158,12 @@ export interface Playback {
   playing: boolean;
   /** performance.now() timestamp when positionAtSync was set, for local tick interpolation. */
   syncedAt: number;
+  /** The player takes a new position (mediaControls.seek). */
+  canSeek?: boolean;
 }
 
-// Five accent palettes the GSMTC hash maps into. Mirrors the demo TRACKS list
-// so the visual rhythm of the tile design carries over to real tracks.
+// Five accent palettes the GSMTC hash maps into. Used as the cover and accents
+// for sources that ship no artwork; everything else is coloured by its cover.
 const NP_PALETTES: { cover: string; accent: string; accent2: string }[] = [
   { cover: 'linear-gradient(135deg, #f97316, #ec4899)', accent: '#fb923c', accent2: '#ec4899' },
   { cover: 'linear-gradient(135deg, #1e3a8a, #06b6d4)', accent: '#06b6d4', accent2: '#3b82f6' },
@@ -165,21 +180,22 @@ function hashTo(s: string, n: number): number {
   return h % n;
 }
 
-function payloadToTrack(p: NowPlayingPayload): Track | null {
+function payloadToTrack(
+  p: NowPlayingPayload, art: HeldArt | null, artComing: boolean, prevColors: TrackColors,
+): Track | null {
   if (!p.has_session || !p.title) return null;
   const palette = NP_PALETTES[hashTo(p.artist + p.album, NP_PALETTES.length)]!;
   // Use real album art when GSMTC gave us thumbnail bytes; fall back to the
   // procedural gradient otherwise (sources without embedded artwork).
-  const cover = p.art_data_url
-    ? `center / cover no-repeat url("${p.art_data_url}")`
+  const cover = art
+    ? `center / cover no-repeat url("${art.url}")`
     : palette.cover;
   return {
     title: p.title,
-    artist: p.artist || 'Unknown artist',
+    artist: p.artist || UNKNOWN_ARTIST,
     album: p.album || '',
     cover,
-    accent: palette.accent,
-    accent2: palette.accent2,
+    ...trackColors(art?.colors ?? null, artComing, prevColors, { accent: palette.accent, accent2: palette.accent2 }),
   };
 }
 
@@ -237,7 +253,10 @@ export function useSpectrumRef(): MutableRefObject<SpectrumState> {
           const n = Math.min(arr.length, src.length);
           for (let i = 0; i < n; i++) arr[i] = src[i]!;
           ref.current.level = e.payload.level;
-          ref.current.live = true;
+          if (!ref.current.live) {
+            ref.current.live = true;
+            wakeFrameLoops(); // the visualizer and meters stop in silence
+          }
           ref.current.frameId = (ref.current.frameId ?? 0) + 1;
           lastFrameAt = performance.now();
         })
@@ -267,6 +286,9 @@ export interface NowPlayingState {
   sourceAppId: string;
 }
 
+/** Told about a seek before the player is; each returns how to undo it. */
+const seekListeners = new Set<(position: number) => () => void>();
+
 /**
  * Returns the currently-playing track AND timeline data from Windows GSMTC.
  * Both fields are null when nothing is playing / not in Tauri.
@@ -278,8 +300,8 @@ export function useNowPlaying(): NowPlayingState {
     if (!isTauri) return;
     let cleanup: (() => void) | null = null;
     let cancelled = false;
-    // Last tick's change-signature (0.9.5). The Rust side emits every 2s
-    // whether or not anything changed; an unchanged tick used to still
+    // Last tick's change-signature (0.9.5). The Rust side repeats itself every
+    // 10s as a resync; an unchanged tick used to still
     // enqueue a setState whose updater closure captured that tick's fresh
     // track object — cover string included, ~240KB with art — and those
     // closures ACCUMULATE while the state never changes. That was the
@@ -287,6 +309,17 @@ export function useNowPlaying(): NowPlayingState {
     // setState outright when the signature matches means no closure, no
     // retention, and no render machinery at 0.5Hz.
     let lastSig: string | null = null;
+    // The cover on screen, fetched once per track instead of riding on every
+    // tick. `wantedArt` is what the latest tick asks for, so a slow answer for
+    // a skipped track is dropped.
+    let held: HeldArt | null = null;
+    let wantedArt: string | null = null;
+    let fetchingArt: string | null = null;
+    // The colours on screen, kept while the next cover is on its way.
+    let colors: TrackColors = IDLE_ACCENTS;
+    const remember = (track: Track | null) => {
+      colors = track ? { accent: track.accent, accent2: track.accent2, palette: track.palette } : IDLE_ACCENTS;
+    };
     // Stale-session gate (0.9.15): on launch, Windows GSMTC's
     // GetCurrentSession() happily returns whatever app last held media
     // focus — paused Spotify from yesterday included — so the tile showed
@@ -297,19 +330,73 @@ export function useNowPlaying(): NowPlayingState {
     // at launch passes immediately.
     let everSawPlaying = false;
 
-    import('@tauri-apps/api/event')
-      .then(({ listen }) => listen<NowPlayingPayload>('nowplaying:tick', (e) => {
-        if (cancelled) return;
-        const p = e.payload;
+    const fetchArt = (id: string, p: NowPlayingPayload) => {
+      if (fetchingArt === id) return;
+      fetchingArt = id;
+      const show = (next: HeldArt | null) => {
+        if (cancelled || wantedArt !== id) return;
+        held = next;
+        const shown = payloadToTrack(p, next, false, colors);
+        if (!shown) return;
+        remember(shown);
+        const { cover, accent, accent2, palette } = shown;
+        setState((prev) => (prev.track && (prev.track.cover !== cover || prev.track.accent !== accent)
+          ? { ...prev, track: { ...prev.track, cover, accent, accent2, palette } }
+          : prev));
+      };
+      import('@tauri-apps/api/core')
+        .then(({ invoke }) => invoke<string | null>('nowplaying_art', { id }))
+        // null: that cover was just replaced, and the next tick names the new one.
+        .then(async (url) => { if (url) show({ id, url, colors: await loadArtPalette(url) }); })
+        .catch((err) => { console.warn('nowplaying_art failed', err); show(null); })
+        .finally(() => { if (fetchingArt === id) fetchingArt = null; });
+    };
+
+    let hold: SeekHold | null = null;
+    let heldTrack = '';
+    let currentTrack = '';
+    // Move the bar at once; the returned function puts it back if the player refuses.
+    const onSeek = (position: number) => {
+      const at = performance.now();
+      hold = { position, at };
+      heldTrack = currentTrack;
+      let before: Playback | null = null;
+      setState((prev) => {
+        if (!prev.playback) return prev;
+        before = prev.playback;
+        return { ...prev, playback: { ...prev.playback, positionAtSync: position, syncedAt: at } };
+      });
+      return () => {
+        hold = null;
+        // Unless a tick has re-anchored it since.
+        setState((prev) => (before && prev.playback?.syncedAt === at ? { ...prev, playback: before } : prev));
+      };
+    };
+    seekListeners.add(onSeek);
+
+    const onTick = (raw: NowPlayingPayload) => {
+        currentTrack = `${raw.title}\n${raw.artist}`;
+        if (currentTrack !== heldTrack) hold = null;
+        const settled = settleSeek(raw, hold, performance.now());
+        hold = settled.hold;
+        const p = settled.tick;
+        const { resync } = settled;
+        const art = nextArt(held, p);
+        held = art.held;
+        wantedArt = p.art_id;
+        if (art.fetchId) fetchArt(art.fetchId, p);
         const sig = tickSignature(p);
-        if (sig === lastSig) return;
+        // A paused player that refused a seek repeats its tick from before it.
+        if (sig === lastSig && !resync) return;
         lastSig = sig;
         if (p.playing) everSawPlaying = true;
         // Suppression covers the WHOLE tick, not just the track: a stale
         // session's playback anchor and source-app id would otherwise still
         // render transport pills for the phantom session.
         const suppressStale = !everSawPlaying;
-        const track = suppressStale ? null : payloadToTrack(p);
+        const artComing = p.art_pending || art.fetchId !== null;
+        const track = suppressStale ? null : payloadToTrack(p, held, artComing, colors);
+        remember(track);
         const effective: NowPlayingPayload = suppressStale
           ? { ...p, has_session: false, source_app_id: '' }
           : p;
@@ -322,7 +409,7 @@ export function useNowPlaying(): NowPlayingState {
         setState((prev) => {
           const trackChanged =
             !prev.track || track?.title !== prev.track.title || track?.artist !== prev.track.artist;
-          const nextPlayback = deriveNextPlayback(prev.playback, p, trackChanged, performance.now());
+          const nextPlayback = deriveNextPlayback(prev.playback, p, trackChanged, performance.now(), resync);
           // Referential stability: returning `prev` when nothing actually
           // changed lets React bail out of the re-render entirely — this
           // hook sits at the App root.
@@ -332,7 +419,9 @@ export function useNowPlaying(): NowPlayingState {
               track.title === prev.track.title &&
               track.artist === prev.track.artist &&
               track.album === prev.track.album &&
-              track.cover === prev.track.cover);
+              track.cover === prev.track.cover &&
+              track.accent === prev.track.accent &&
+              track.accent2 === prev.track.accent2);
           const nextSourceAppId = p.source_app_id ?? '';
           if (sameTrack && nextPlayback === prev.playback && nextSourceAppId === prev.sourceAppId) {
             return prev;
@@ -343,20 +432,53 @@ export function useNowPlaying(): NowPlayingState {
             sourceAppId: nextSourceAppId,
           };
         });
+    };
+
+    import('@tauri-apps/api/event')
+      .then(({ listen }) => listen<NowPlayingPayload>('nowplaying:tick', (e) => {
+        if (!cancelled) onTick(e.payload);
       }))
       .then((unlisten) => {
         if (cancelled) { unlisten(); return; }
         cleanup = unlisten;
+        // Ticks are only sent when something changes, so ask for the current
+        // state rather than wait for the next one.
+        return import('@tauri-apps/api/core')
+          .then(({ invoke }) => invoke<NowPlayingPayload | null>('nowplaying_current'))
+          .then((p) => { if (p && !cancelled && lastSig === null) onTick(p); })
+          .catch((err) => console.warn('nowplaying_current failed', err));
       })
       .catch((err) => console.error('nowplaying listen failed', err));
 
     return () => {
       cancelled = true;
+      seekListeners.delete(onSeek);
       cleanup?.();
     };
   }, []);
 
   return state;
+}
+
+/** What to do when macOS refuses to say what is playing; null otherwise. */
+export function useNowPlayingBlocked(): string | null {
+  const [blocked, setBlocked] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    const take = (p: { blocked?: string | null } | null) => { if (!cancelled) setBlocked(p?.blocked ?? null); };
+    void (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const { invoke } = await import('@tauri-apps/api/core');
+      const unlisten = await listen<{ blocked?: string | null }>('nowplaying:tick', (e) => take(e.payload));
+      if (cancelled) { unlisten(); return; }
+      cleanup = unlisten;
+      take(await invoke<{ blocked?: string | null } | null>('nowplaying_current'));
+    })().catch((err) => console.warn('nowplaying status failed', err));
+    return () => { cancelled = true; cleanup?.(); };
+  }, []);
+  return blocked;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -394,6 +516,8 @@ export interface HourForecast {
   /** Raw 0-23 hour (0.7.2 additive). Absent on payloads from an older backend
    *  — consumers fall back to the preformatted `time`. */
   hour?: number;
+  /** City-local "2026-04-29T20:00". Absent from an older backend. */
+  iso?: string;
   temp_f: number;
   code: number;
   icon: string;
@@ -413,10 +537,59 @@ export interface Weather {
   hourly: HourForecast[];
   forecast: DayForecast[];
   location: string;
+  /** When this was fetched, and the city's UTC offset. Absent from an older backend. */
+  fetched_at_ms?: number;
+  utc_offset_seconds?: number;
 }
 
-export function useWeather(): Weather | null {
+function refetchWeather(): void {
+  if (!isTauri) return;
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('weather_refetch'))
+    .catch((err) => console.warn('weather_refetch failed', err));
+}
+
+/** The forecast, shaped like a usePoll result. The native side does the
+ *  polling and retrying; this reports into the same health list, so the header
+ *  chip and Settings treat it like every other source. `needsCity`: nothing is
+ *  fetched until the user picks one, which is not a failure. */
+export function useWeather(needsCity = false) {
   const [weather, setWeather] = useState<Weather | null>(null);
+  /** Consecutive failed fetches — a count, so a repeat failure is still a change. */
+  const [failures, setFailures] = useState(0);
+  const failed = failures > 0;
+  const healthId = useId();
+  const refresh = useCallback(() => {
+    pollHealth.patch(healthId, { pending: true });
+    refetchWeather();
+  }, [healthId]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    pollHealth.put({
+      id: healthId, label: 'Weather forecast', intervalMs: WEATHER_POLL_MS,
+      updatedAt: null, failed: false, pending: true, retry: refresh,
+    });
+    return () => pollHealth.remove(healthId);
+  }, [healthId, refresh]);
+
+  const needsSetup = needsCity && !weather;
+  useEffect(() => { pollHealth.patch(healthId, { needsSetup }); }, [needsSetup, healthId]);
+
+  useEffect(() => {
+    if (!isTauri || !weather) return;
+    pollHealth.patch(healthId, { updatedAt: weather.fetched_at_ms ?? Date.now(), pending: false });
+  }, [weather, healthId]);
+
+  useEffect(() => {
+    if (!isTauri) return;
+    if (failures > 0) pollHealth.patch(healthId, { failed: true, pending: false });
+    else pollHealth.patch(healthId, { failed: false });
+  }, [failures, healthId]);
+
+  // The network is back or the PC woke up: don't wait out the retry delay.
+  useEffect(() => (failed ? subscribeWake(refetchWeather) : undefined), [failed]);
+
   useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
@@ -431,6 +604,10 @@ export function useWeather(): Weather | null {
       .then(({ listen }) => listen<Weather>('weather:tick', (e) => {
         if (cancelled) return;
         setWeather(e.payload);
+        setFailures(0);
+      }).then(async (offTick) => {
+        const offError = await listen('weather:error', () => { if (!cancelled) setFailures((n) => n + 1); });
+        return () => { offTick(); offError(); };
       }))
       .then((unlisten) => {
         if (cancelled) { unlisten(); return; }
@@ -446,27 +623,47 @@ export function useWeather(): Weather | null {
       .catch((err) => console.error('weather listen failed', err));
     return () => { cancelled = true; cleanup?.(); };
   }, []);
-  return weather;
+  return { data: weather, error: failed ? 'The forecast could not be fetched.' : null, refresh, healthId };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Media controls — wraps the Rust `media_*` commands which drive GSMTC.
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function invokeMedia(cmd: 'media_toggle' | 'media_next' | 'media_previous'): Promise<void> {
-  if (!isTauri) return;
+/** Resolves to what went wrong, or null. */
+async function invokeMedia(cmd: 'media_toggle' | 'media_next' | 'media_previous'): Promise<string | null> {
+  if (!isTauri) return null;
   try {
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke(cmd);
+    return null;
   } catch (err) {
     console.error(`${cmd} failed`, err);
+    return String(err);
   }
 }
 
+let previousPressedAt = -Infinity;
+/** The last skip pressed here, within the time a new song takes to show up, was
+ *  Previous. Only for which way the change should slide. */
+export const skippedBack = (): boolean => performance.now() - previousPressedAt < 5000;
+
 export const mediaControls = {
   togglePlayPause: () => invokeMedia('media_toggle'),
-  next: () => invokeMedia('media_next'),
-  previous: () => invokeMedia('media_previous'),
+  next: () => { previousPressedAt = -Infinity; return invokeMedia('media_next'); },
+  previous: () => { previousPressedAt = performance.now(); return invokeMedia('media_previous'); },
+  /** Jump to `position` seconds in the current track. */
+  seek: async (position: number): Promise<void> => {
+    const undo = [...seekListeners].map((moveBar) => moveBar(position));
+    if (!isTauri) return;
+    try {
+      const { invoke } = await import('@tauri-apps/api/core');
+      await invoke('media_seek', { position });
+    } catch (err) {
+      console.error('media_seek failed', err);
+      for (const putBack of undo) putBack();
+    }
+  },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -614,6 +811,30 @@ export function useDiscordRpc(): DiscordRpcState {
   return state;
 }
 
+/** Just whether the local Discord connection is up. For callers near the App
+ *  root: the full state changes with every speaking indicator in a call. */
+export function useDiscordRpcConnected(): boolean {
+  const [connected, setConnected] = useState(false);
+  useEffect(() => {
+    if (!isTauri) return;
+    let cancelled = false;
+    let cleanup: (() => void) | null = null;
+    (async () => {
+      const { listen } = await import('@tauri-apps/api/event');
+      const { invoke } = await import('@tauri-apps/api/core');
+      const unlisten = await listen<DiscordRpcState>('discord_rpc:state', (e) => {
+        if (!cancelled) setConnected(e.payload.connected);
+      });
+      if (cancelled) { unlisten(); return; }
+      cleanup = unlisten;
+      const initial = await invoke<DiscordRpcState>('discord_rpc_status');
+      if (!cancelled) setConnected(initial.connected);
+    })().catch((err) => console.error('discord_rpc listen failed', err));
+    return () => { cancelled = true; cleanup?.(); };
+  }, []);
+  return connected;
+}
+
 export function useDiscord(): {
   state: DiscordState;
   connect: (clientId: string) => Promise<void>;
@@ -703,9 +924,29 @@ const EMPTY_SPOTIFY: SpotifyState = {
   volume_supported: false, needs_reauth: false,
 };
 
-export function useSpotify(): {
+// Spotify is asked for news only while a tile shows it. Rust hears about the
+// first such tile and the last; the chain keeps a quick unmount and remount in order.
+let spotifyViews = 0;
+let sentSpotifyActive: boolean | null = null;
+let spotifyActiveChain: Promise<void> = Promise.resolve();
+
+function syncSpotifyActive(): void {
+  if (!isTauri) return;
+  spotifyActiveChain = spotifyActiveChain.then(async () => {
+    const active = spotifyViews > 0;
+    if (active === sentSpotifyActive) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('set_spotify_active', { active });
+    sentSpotifyActive = active;
+  }).catch((err) => console.warn('set_spotify_active failed', err));
+}
+
+/** `live` false reads the connection without asking for fresh playback data. */
+export function useSpotify(live = true): {
   state: SpotifyState;
   connect: (clientId: string) => Promise<void>;
+  /** Aborts a pending connect, like Discord's. */
+  cancelConnect: () => Promise<void>;
   disconnect: () => Promise<void>;
   getStoredClientId: () => Promise<string | null>;
   setVolume: (percent: number) => Promise<void>;
@@ -725,22 +966,33 @@ export function useSpotify(): {
   const [state, setState] = useState<SpotifyState>(EMPTY_SPOTIFY);
 
   useEffect(() => {
+    if (!live) return;
+    spotifyViews += 1;
+    syncSpotifyActive();
+    return () => { spotifyViews -= 1; syncSpotifyActive(); };
+  }, [live]);
+
+  useEffect(() => {
     if (!isTauri) return;
     let cancelled = false;
+    let heard = false;
     let cleanup: (() => void) | null = null;
     (async () => {
       const { listen } = await import('@tauri-apps/api/event');
       const { invoke } = await import('@tauri-apps/api/core');
-      try {
-        const initial = await invoke<SpotifyState>('spotify_status');
-        if (!cancelled) setState(initial);
-      } catch { /* ignore */ }
+      // Only changes are sent, so listen first: one that slipped in between
+      // would not be repeated.
       const unlisten = await listen<SpotifyState>('spotify:state', (e) => {
         if (cancelled) return;
+        heard = true;
         setState(e.payload);
       });
       if (cancelled) { unlisten(); return; }
       cleanup = unlisten;
+      try {
+        const initial = await invoke<SpotifyState>('spotify_status');
+        if (!cancelled && !heard) setState(initial);
+      } catch { /* ignore */ }
     })().catch((err) => console.error('spotify listen failed', err));
     return () => { cancelled = true; cleanup?.(); };
   }, []);
@@ -749,6 +1001,11 @@ export function useSpotify(): {
     if (!isTauri) return;
     const { invoke } = await import('@tauri-apps/api/core');
     await invoke('spotify_connect', { clientId });
+  };
+  const cancelConnect = async () => {
+    if (!isTauri) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('spotify_cancel_connect');
   };
   const disconnect = async () => {
     if (!isTauri) return;
@@ -788,7 +1045,7 @@ export function useSpotify(): {
     await invoke('spotify_skip_to_queued', { uri, index });
   };
 
-  return { state, connect, disconnect, getStoredClientId, setVolume, play, queueAdd, search, skipToQueued };
+  return { state, connect, cancelConnect, disconnect, getStoredClientId, setVolume, play, queueAdd, search, skipToQueued };
 }
 
 export function useClaudeSessions(): ClaudeSession[] {

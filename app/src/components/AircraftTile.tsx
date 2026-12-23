@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo } from 'react';
 import { HFTile } from './tiles';
+import { ADSB_CREDIT } from '../state/dataSources';
 import { MapView, RecenterButton, type ProjectFn } from './map/MapView';
 import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
@@ -28,7 +29,7 @@ export interface AircraftTileProps {
 }
 
 function AircraftTileImpl({ density, accent, location, config, setConfig, redacted = false }: AircraftTileProps) {
-  const { data, error, loading } = usePoll(
+  const { data, error, loading, healthId } = usePoll(
     async () => {
       const result = await fetchAircraftInBox(location.lat, location.lon, RADIUS_KM);
       // usePoll drives backoff off thrown errors; OpenSky rate-limit responses
@@ -40,6 +41,8 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
     AIRCRAFT_REFRESH_MS,
     [location.lat, location.lon],
     'Aircraft',
+    false,
+    { quota: true }, // OpenSky's daily allowance, see AIRCRAFT_REFRESH_MS
   );
   const planes = data ?? [];
   const errInfo = describeAircraftError(error);
@@ -80,7 +83,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
       ctx.fill();
       ctx.restore();
       if (view.zoom >= CALLSIGN_MIN_ZOOM) {
-        ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
+        ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         ctx.fillText((p.callsign || p.icao24).trim().slice(0, 8), pt.x + 7, pt.y + 3);
       }
@@ -89,7 +92,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
 
   const headRight = (
     <span style={{
-      fontSize: 10,
+      fontSize: 11,
       color: error ? '#fca5a5' : 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }} title={redacted ? undefined : (error ?? undefined)}>
@@ -98,7 +101,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
   );
 
   return (
-    <HFTile title="Aircraft overhead" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile credit={ADSB_CREDIT} title="Aircraft overhead" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
@@ -126,7 +129,7 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
             {sorted.slice(0, 5).map((p) => (
               <div key={p.icao24} style={{
                 display: 'flex', alignItems: 'baseline', gap: 8,
-                fontSize: 10.5, padding: '2px 0',
+                fontSize: 11, padding: '2px 0',
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>
                 <span style={{ color: accent, fontWeight: 700, minWidth: 56 }}>
@@ -138,20 +141,20 @@ function AircraftTileImpl({ density, accent, location, config, setConfig, redact
                 <span style={{ color: 'rgba(255,255,255,0.7)' }}>
                   {Math.round(p.dist)} km
                 </span>
-                <span style={{ color: 'rgba(255,255,255,0.5)', minWidth: 50, textAlign: 'right' }}>
+                <span style={{ color: 'var(--text-muted)', minWidth: 50, textAlign: 'right' }}>
                   {Math.round(p.altitude)} m
                 </span>
               </div>
             ))}
             {sorted.length === 0 && !loading && !error && (
-              <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 10.5, padding: 4 }}>
+              <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>
                 No aircraft within {RADIUS_KM} km.
               </div>
             )}
             {error && !loading && errInfo && (
-              <div style={{ color: '#fca5a5', fontSize: 10.5, padding: 4, lineHeight: 1.4 }}>
+              <div style={{ color: '#fca5a5', fontSize: 11, padding: 4, lineHeight: 1.4 }}>
                 {errInfo.label}
-                <div style={{ color: 'rgba(255,255,255,0.45)', marginTop: 2 }}>
+                <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
                   {errInfo.hint}
                 </div>
               </div>

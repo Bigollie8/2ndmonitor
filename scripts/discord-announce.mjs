@@ -12,6 +12,7 @@ import {
   buildProgressEmbed,
   buildFeatureEmbed,
   buildInfoEmbed,
+  downloadUrl,
 } from './changelog.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,6 +21,8 @@ const BASELINE_DELAY_MS = 2000;
 const { values: args } = parseArgs({
   options: {
     version: { type: 'string' },
+    // With --version: post to only this channel ('releases' or 'features').
+    channel: { type: 'string' },
     all: { type: 'boolean', default: false },
     dev: { type: 'boolean', default: false },
     progress: { type: 'boolean', default: false },
@@ -79,6 +82,10 @@ const adHocModes = Object.keys(TITLE_BODY_MODES).filter((m) => args[m]);
 const modes = [args.version, args.all].filter(Boolean).length + adHocModes.length;
 if (modes !== 1) fail('use exactly one of --version X.Y.Z, --all, --dev, --progress, --feature, or --info');
 
+if (args.channel !== undefined && (!args.version || !['releases', 'features'].includes(args.channel))) {
+  fail('--channel takes releases or features, and only works with --version');
+}
+
 const webhooks = loadEnv();
 const { releases, features } = webhooks;
 
@@ -98,8 +105,11 @@ if (adHocModes.length === 1) {
   } else {
     const entry = entries.find((e) => e.version === args.version);
     if (!entry) fail(`CHANGELOG.md has no section for version ${args.version}`);
-    await post(releases, buildReleaseEmbed(entry), `release v${entry.version}`);
-    const spotlight = buildSpotlightEmbed(entry);
+    const download = downloadUrl(entry.version);
+    if (args.channel !== 'features') {
+      await post(releases, buildReleaseEmbed(entry, download), `release v${entry.version}`);
+    }
+    const spotlight = args.channel === 'releases' ? null : buildSpotlightEmbed(entry, download);
     if (spotlight) await post(features, spotlight, `spotlight v${entry.version}`);
   }
 }

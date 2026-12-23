@@ -3,19 +3,17 @@ import { HFTile } from './tiles';
 import { TileEmpty, TileError, TileNeedsSetup, TileSkeleton } from './tileStates';
 import { TileCredentialPanel } from './TileCredentialPanel';
 import { usePoll } from '../state/usePoll';
+import { useTileData } from '../state/tileData';
+import { flushTweaks, isPlainObject } from '../state/useTweaks';
 import { bundleSecretKey, deleteSecret, getSecret } from '../state/secrets';
-import { appActions } from '../state/tauri';
-import {
-  validateManifest,
-  type ConfigDecl,
-  type Permission,
-  type SecretDecl,
-  type VizManifest,
-} from '../sandbox/manifest';
-import { brokerDecide, permissionsOf } from '../sandbox/broker';
-import { validateViewSpec, type ListRow, type TileView, type TileViewSpec } from '../tiles/viewSpec';
+import type { ConfigDecl, SecretDecl } from '../sandbox/manifest';
+import { brokerDecide } from '../sandbox/broker';
+import type { ListRow, TileView, TileViewSpec } from '../tiles/viewSpec';
 import { resolvePath, substitute, type TemplateScope } from '../tiles/template';
-import { buildRequest } from '../tiles/request';
+import { fetchTileHttp, loadTileBundle, redactSecrets, type LoadedBundle } from '../tiles/tileSource';
+import { isPhone } from '../phone/env';
+import { openLink } from '../phone/openLink';
+import { fetchTileViaPc } from '../phone/pcApi';
 import type { Density } from '../types';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -44,12 +42,6 @@ export interface DeclarativeTileProps {
   editing: boolean;
 }
 
-interface LoadedBundle {
-  manifest: VizManifest;
-  spec: TileViewSpec;
-  perms: Permission[];
-}
-
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
@@ -59,27 +51,7 @@ type LoadState =
  *  known); replaced the moment `spec.source.intervalMs` is available. */
 const FALLBACK_INTERVAL_MS = 60_000;
 
-const configStorageKey = (bundleId: string, instanceId: string) =>
-  `tile.config.${bundleId}.${instanceId}`;
-
-function readStoredConfig(bundleId: string, instanceId: string): Record<string, unknown> {
-  try {
-    const raw = localStorage.getItem(configStorageKey(bundleId, instanceId));
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeStoredConfig(bundleId: string, instanceId: string, config: Record<string, unknown>): void {
-  try {
-    localStorage.setItem(configStorageKey(bundleId, instanceId), JSON.stringify(config));
-  } catch { /* storage full/unavailable — config just won't survive reload */ }
-}
+const NO_CONFIG: Record<string, unknown> = {};
 
 /** Reads every declared secret by key. Deliberately NOT one `useSecret(key)`
  *  call per declaration: the set of keys is only known once the manifest has
@@ -126,55 +98,21 @@ function useSecretValues(
 /** A list row's `openUrl` comes from the substituted REMOTE HTTP RESPONSE,
  *  not from the bundle — the manifest/view.json only supplies the template,
  *  and the response's own field values fill it in. It must therefore be
- *  treated as fully untrusted input before it ever reaches `appActions.
- *  openUrl` (which shells out via `cmd /C start`, see actions.rs). `new
- *  URL(...)` is the parse; only `http:`/`https:` survive. A parse failure or
- *  any other scheme returns undefined — deliberately not "cleaned" or
- *  re-encoded, just refused (C3). */
+ *  treated as fully untrusted input before it ever reaches `openLink` and
+ *  `app_open_url` (external_url.rs re-checks it natively). `new URL(...)` is
+ *  the parse; only `http:`/`https:` survive, and the parsed form is what gets
+ *  opened. A parse failure or any other scheme returns undefined (C3). */
 function safeExternalUrl(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? raw : undefined;
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.href : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** Parses a `broker_fetch` response body. An empty 200 body is not malformed
- *  JSON — it's the absence of data (e.g. an ntfy topic with no new messages,
- *  the majority state for `tile-phonenotifs`) — so it is treated as `null`
- *  rather than a parse failure. `data == null` already renders `TileEmpty`
- *  for free (see `ViewRenderer` below); before this fix an empty body threw
- *  "response body was not valid JSON" and surfaced as a raw `TileError`
- *  instead. Whitespace-only bodies (e.g. a lone newline some servers emit
- *  for an empty 200) are treated the same way. */
-export function parseResponseBody(body: string): unknown {
-  if (body.trim() === '') return null;
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new Error('response body was not valid JSON');
-  }
-}
-
-/** Redacts every known secret VALUE from an error message before it's ever
- *  rendered — `TileError` shows `error` verbatim. `broker_fetch` (marketplace.
- *  rs) surfaces `format!("request failed: {e}")` on any HTTP failure, and
- *  ureq's error `Display` includes the full request URL; the view-spec
- *  grammar explicitly blesses secrets in `source.url` (e.g.
- *  `?key={{secret.api_key}}`). Without this, a 401/DNS/TLS/timeout would put
- *  a live credential in plain text on screen (I1). Applied at the one place
- *  this component produces an error string, since that's where the secret
- *  values are in scope. */
-function redactSecrets(message: string, secretValues: Record<string, string>): string {
-  let out = message;
-  for (const value of Object.values(secretValues)) {
-    if (!value) continue;
-    out = out.split(value).join('***');
-  }
-  return out;
-}
+export { parseResponseBody } from '../tiles/tileSource';
 
 /** `brokerDecide`'s reason strings are precise on purpose (host names,
  *  command names) but the "command not broker-exposable" case is a policy
@@ -190,9 +128,8 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
   const [loadState, setLoadState] = useState<LoadState>({ kind: 'loading' });
   const [setupOpen, setSetupOpen] = useState(false);
   const [secretsVersion, setSecretsVersion] = useState(0);
-  const [configValues, setConfigValues] = useState<Record<string, unknown>>(
-    () => readStoredConfig(bundleId, instanceId),
-  );
+  const [storedConfig, setStoredConfig] = useTileData(instanceId, `bundle:${bundleId}`);
+  const configValues = isPlainObject(storedConfig) ? storedConfig : NO_CONFIG;
 
   // Load + validate manifest.json and view.json. Every failure — unreadable
   // folder, bad JSON, a validator rejection — becomes loadState.error so the
@@ -203,31 +140,9 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        const raw = await invoke<{ manifest: string; view: string }>('tiles_read', { id: bundleId });
-
-        let manifestJson: unknown;
-        try {
-          manifestJson = JSON.parse(raw.manifest);
-        } catch {
-          throw new Error('manifest.json is not valid JSON');
-        }
-        const mv = validateManifest(manifestJson, { allowPermissions: true });
-        if (!mv.ok) throw new Error(`manifest.json: ${mv.error}`);
-
-        let viewJson: unknown;
-        try {
-          viewJson = JSON.parse(raw.view);
-        } catch {
-          throw new Error('view.json is not valid JSON');
-        }
-        const vv = validateViewSpec(viewJson);
-        if (!vv.ok) throw new Error(`view.json: ${vv.error}`);
-
+        const bundle = await loadTileBundle(invoke, bundleId);
         if (cancelled) return;
-        setLoadState({
-          kind: 'ready',
-          bundle: { manifest: mv.manifest, spec: vv.spec, perms: permissionsOf(mv.manifest.permissions) },
-        });
+        setLoadState({ kind: 'ready', bundle });
       } catch (e) {
         if (cancelled) return;
         setLoadState({ kind: 'error', message: e instanceof Error ? e.message : String(e) });
@@ -235,10 +150,6 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     })();
     return () => { cancelled = true; };
   }, [bundleId]);
-
-  useEffect(() => {
-    setConfigValues(readStoredConfig(bundleId, instanceId));
-  }, [bundleId, instanceId]);
 
   const bundle = loadState.kind === 'ready' ? loadState.bundle : null;
   const secretDecls: SecretDecl[] = bundle?.manifest.secrets ?? [];
@@ -260,14 +171,19 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
     })
   );
 
+  // Credentials are entered on the PC only, so a phone says so instead of asking.
+  const missingOnPc = isPhone && secretsLoaded
+    ? secretDecls.filter((d) => !secretValues[d.key]).map((d) => d.label)
+    : [];
+
   const saveConfig = (next: Record<string, unknown>) => {
-    writeStoredConfig(bundleId, instanceId, next);
-    setConfigValues(next);
+    setStoredConfig(next);
+    void flushTweaks();
   };
 
   const intervalMs = bundle?.spec.source.intervalMs ?? FALLBACK_INTERVAL_MS;
 
-  const { data, error, loading, refresh } = usePoll<unknown>(async () => {
+  const { data, error, loading, refresh, healthId } = usePoll<unknown>(async () => {
     if (!bundle) throw new Error('tile is not loaded yet');
     if (needsSetup) return null;
 
@@ -290,24 +206,13 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
         return await invoke(spec.source.command, spec.source.args);
       }
 
-      // http source. Secrets are injected right here, host-side, and only
-      // into the outgoing request — buildRequest's returned url/headers are
-      // the only place a credential value ever exists in this component.
-      const req = buildRequest(spec.source, { config: configValues, secret: secretValues });
-      const decision = brokerDecide(perms, { rpc: 'net.fetch', url: req.url });
-      if (!decision.allow) throw new Error(decision.reason);
+      // A phone never holds the credential: the PC makes the request for it.
+      if (isPhone && secretKeys.length > 0) return await fetchTileViaPc(bundleId, configValues);
 
+      // http source. Secrets are only ever injected into the outgoing request
+      // (fetchTileHttp), never into anything this component renders.
       const { invoke } = await import('@tauri-apps/api/core');
-      // Send `undefined` rather than `{}` when there are no headers, so the
-      // common no-header case is unchanged on the wire (and the Rust side's
-      // `Option<HashMap<...>>` sees `None`, skipping header validation
-      // entirely instead of validating an empty map).
-      const headers = Object.keys(req.headers).length > 0 ? req.headers : undefined;
-      const res = await invoke<{ status: number; body: string }>('broker_fetch', { url: req.url, headers });
-      if (res.status < 200 || res.status >= 300) {
-        throw new Error(`request failed: HTTP ${res.status}`);
-      }
-      return parseResponseBody(res.body);
+      return await fetchTileHttp(invoke, { perms, source: spec.source }, configValues, secretValues);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       throw new Error(redactSecrets(message, secretValues));
@@ -317,18 +222,20 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
   const title = bundle?.manifest.name ?? 'Tile';
 
   return (
-    <HFTile title={title} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title={title} accent={accent} density={density} style={{ height: '100%' }} source={{ id: healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {loadState.kind === 'loading' && <TileSkeleton rows={3} />}
         {loadState.kind === 'error' && <TileError line={loadState.message} />}
 
         {loadState.kind === 'ready' && !secretsLoaded && <TileSkeleton rows={3} />}
 
-        {loadState.kind === 'ready' && secretsLoaded && needsSetup && !editing && !setupOpen && (
+        {loadState.kind === 'ready' && secretsLoaded && needsSetup && missingOnPc.length > 0 && (
+          <TileNeedsSetup line={`Connect ${missingOnPc.join(', ')} in this tile on the PC. It stays saved there.`} />
+        )}
+        {loadState.kind === 'ready' && secretsLoaded && needsSetup && missingOnPc.length === 0 && !editing && !setupOpen && (
           <TileNeedsSetup
             accent={accent}
             line={setupHintLine(secretDecls, configDecls)}
@@ -346,15 +253,18 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
             treat an already-configured secret as optional to retype, so
             reopening this panel to tweak one config field doesn't also force
             re-entering every working credential. */}
-        {loadState.kind === 'ready' && secretsLoaded && (editing || (needsSetup && setupOpen)) && (
+        {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && editing && isPhone && configDecls.length === 0 && (
+          <TileEmpty icon="puzzle" line="Nothing to set here. Accounts for this tile are managed on the PC." />
+        )}
+        {loadState.kind === 'ready' && secretsLoaded && missingOnPc.length === 0 && !(isPhone && configDecls.length === 0) && (editing || (needsSetup && setupOpen)) && (
           <TileCredentialPanel
             bundleId={bundleId}
             accent={accent}
-            secrets={secretDecls}
+            secrets={isPhone ? [] : secretDecls}
             config={configDecls}
             storedSecretKeys={Object.keys(secretValues)}
             initialConfig={configValues}
-            introLine={setupHintLine(secretDecls, configDecls)}
+            introLine={setupHintLine(isPhone ? [] : secretDecls, configDecls)}
             onSaveConfig={saveConfig}
             onSecretsSaved={() => { setSecretsVersion((v) => v + 1); setSetupOpen(false); refresh(); }}
           />
@@ -370,14 +280,14 @@ export function DeclarativeTile({ bundleId, instanceId, density, accent, editing
           <ViewRenderer spec={bundle!.spec} data={data} configValues={configValues} accent={accent} />
         )}
 
-        {loadState.kind === 'ready' && secretsLoaded && !needsSetup && editing && secretDecls.length > 0 && (
+        {loadState.kind === 'ready' && secretsLoaded && !needsSetup && editing && !isPhone && secretDecls.length > 0 && (
           <button
             onClick={() => {
               void Promise.all(secretDecls.map((d) => deleteSecret(bundleSecretKey(bundleId, d.key))))
                 .then(() => setSecretsVersion((v) => v + 1));
             }}
             style={{
-              padding: '4px 10px', fontSize: 10, fontWeight: 600, borderRadius: 4,
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 4,
               background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
               border: '1px solid rgba(255,255,255,0.08)', cursor: 'pointer',
               alignSelf: 'flex-start', flexShrink: 0,
@@ -415,7 +325,7 @@ export function ViewRenderer({
   const selected: unknown = spec.select ? resolvePath(data, spec.select) : data;
 
   if (data == null) {
-    return <TileEmpty icon="◻" line="No data yet." />;
+    return <TileEmpty icon="puzzle" line="No data yet." />;
   }
 
   switch (spec.view.type) {
@@ -428,7 +338,7 @@ export function ViewRenderer({
         );
       }
       if (selected.length === 0) {
-        return <TileEmpty icon="◻" line={spec.view.emptyText ?? 'Nothing to show.'} />;
+        return <TileEmpty icon="puzzle" line={spec.view.emptyText ?? 'Nothing to show.'} />;
       }
       return (
         <ListPrimitive
@@ -474,7 +384,7 @@ function ListPrimitive({
         return (
           <div
             key={i}
-            onClick={openUrl ? () => { void appActions.openUrl(openUrl); } : undefined}
+            onClick={openUrl ? () => { openLink(openUrl); } : undefined}
             title={title}
             style={{
               display: 'flex', alignItems: 'center', gap: 8,
@@ -493,7 +403,7 @@ function ListPrimitive({
             }}>{title}</span>
             {right && (
               <span style={{
-                fontSize: 9.5, color: 'rgba(255,255,255,0.4)', flexShrink: 0,
+                fontSize: 11, color: 'var(--text-muted)', flexShrink: 0,
                 fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               }}>{right}</span>
             )}
@@ -517,7 +427,7 @@ function StatPrimitive({
     }}>
       {label && (
         <span style={{
-          fontSize: 9, color: 'rgba(255,255,255,0.45)', letterSpacing: '0.08em',
+          fontSize: 11, color: 'var(--text-muted)', letterSpacing: '0.08em',
           textTransform: 'uppercase', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>{label}</span>
       )}
@@ -584,7 +494,7 @@ function BadgePrimitive({
         padding: '4px 10px', borderRadius: 999, background: `${accent}22`, color: accent,
         fontSize: 12, fontWeight: 700, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{value}</span>
-      {label && <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)' }}>{label}</span>}
+      {label && <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{label}</span>}
     </div>
   );
 }

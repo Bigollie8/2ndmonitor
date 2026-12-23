@@ -61,14 +61,25 @@ fn inverse(action: &str, args: &Value, prior: &Value) -> Option<(String, Value)>
         "unhide-reply" => Some(("hide-reply".into(), json!({ "id": id }))),
         "hide-shout" => Some(("unhide-shout".into(), json!({ "id": id }))),
         "unhide-shout" => Some(("hide-shout".into(), json!({ "id": id }))),
-        "hide-review" => Some((
-            "unhide-review".into(),
-            json!({ "bundleId": args.get("bundleId"), "handle": handle }),
-        )),
-        "unhide-review" => Some((
-            "hide-review".into(),
-            json!({ "bundleId": args.get("bundleId"), "handle": handle }),
-        )),
+        "hide-review" | "unhide-review" => {
+            let other = if action == "hide-review" { "unhide-review" } else { "hide-review" };
+            // Named whichever way the original named it.
+            let which = if id.is_string() {
+                json!({ "id": id })
+            } else {
+                json!({ "bundleId": args.get("bundleId"), "handle": handle })
+            };
+            Some((other.into(), which))
+        }
+        // Exactly the versions this action moved, which only the audit row
+        // knows: undoing a takedown must not also restore a version that was
+        // already down for its own reasons.
+        "hide-bundle" => prior.get("versions").filter(|v| v.is_array()).map(|v| {
+            ("unhide-bundle".into(), json!({ "id": id, "versions": v }))
+        }),
+        "unhide-bundle" => prior.get("versions").filter(|v| v.is_array()).map(|v| {
+            ("hide-bundle".into(), json!({ "id": id, "versions": v }))
+        }),
         "suspend" => Some(("unsuspend".into(), json!({ "handle": handle }))),
         "unsuspend" => Some(("suspend".into(), json!({ "handle": handle }))),
         "grant-badge" => Some((
@@ -103,6 +114,32 @@ fn inverse(action: &str, args: &Value, prior: &Value) -> Option<(String, Value)>
     }
 }
 
+/// The versions a bundle action would move, in either direction.
+///
+/// `version` or `versions` narrows it; neither means every version of the id
+/// that is currently in the state being left. Rejected and pending versions
+/// are never touched — they are not on the shelf to begin with.
+fn bundle_versions(
+    db: &rusqlite::Connection,
+    action: &str,
+    body: &Value,
+) -> rusqlite::Result<Vec<String>> {
+    let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+    let from = if action == "hide-bundle" { "approved" } else { "removed" };
+    let mut wanted: Vec<&str> = body.get("version").and_then(Value::as_str).into_iter().collect();
+    if let Some(list) = body.get("versions").and_then(Value::as_array) {
+        wanted.extend(list.iter().filter_map(Value::as_str));
+    }
+    let mut stmt = db.prepare("SELECT version FROM bundles WHERE id = ?1 AND status = ?2")?;
+    let found = stmt
+        .query_map([id, from], |r| r.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(found
+        .into_iter()
+        .filter(|v| wanted.is_empty() || wanted.contains(&v.as_str()))
+        .collect())
+}
+
 /// Prior state worth keeping, read BEFORE the change. Only the actions whose
 /// inverse cannot be derived from the arguments alone need one.
 fn capture_prior(db: &rusqlite::Connection, action: &str, args: &Value) -> Value {
@@ -119,13 +156,25 @@ fn capture_prior(db: &rusqlite::Connection, action: &str, args: &Value) -> Value
             json!({ "role": role })
         }
         "rename-handle" => json!({ "handle": handle }),
+        "hide-bundle" | "unhide-bundle" => {
+            json!({ "versions": bundle_versions(db, action, args).ok() })
+        }
         _ => Value::Null,
     }
 }
 
 /// Apply one action. Permission is the caller's job — both `act` and `undo`
 /// check before calling in.
-fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) -> Result<(), Err> {
+///
+/// `new_hash` is for "set-password" alone: hashing takes a while, so it is
+/// done before the database is locked for this.
+fn apply(
+    db: &rusqlite::Connection,
+    actor: Actor,
+    action: &str,
+    body: &Value,
+    new_hash: Option<&str>,
+) -> Result<(), Err> {
     let want_id = || -> Result<i64, Err> {
         body.get("id")
             .and_then(Value::as_i64)
@@ -155,14 +204,26 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             touched(n, "comment")?;
         }
         "hide-review" | "unhide-review" => {
-            let bundle = body.get("bundleId").and_then(Value::as_str).unwrap_or("");
             let hidden = i64::from(action == "hide-review");
-            let n = db
-                .execute(
+            // By the review's own id, which is what a report carries and the
+            // only way to reach one whose author never claimed a handle. Or
+            // by bundle and handle, as before.
+            let by_id = body.get("id").and_then(Value::as_str).and_then(crate::reviews::parse_review_id);
+            let n = match by_id {
+                Some((bundle, user)) => db.execute(
+                    "UPDATE reviews SET hidden = ?1 WHERE bundle_id = ?2 AND user_id = ?3",
+                    rusqlite::params![hidden, bundle, user],
+                ),
+                None => db.execute(
                     "UPDATE reviews SET hidden = ?1
                      WHERE bundle_id = ?2 AND user_id = (SELECT id FROM users WHERE handle = ?3)",
-                    rusqlite::params![hidden, bundle, want_handle()],
-                )
+                    rusqlite::params![
+                        hidden,
+                        body.get("bundleId").and_then(Value::as_str).unwrap_or(""),
+                        want_handle()
+                    ],
+                ),
+            }
                 .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
             touched(n, "review")?;
         }
@@ -198,15 +259,52 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             // answer rather than a bug: the thing may simply be gone.
             touched(n, "shout in the window")?;
         }
+        // Takes published work off the shelf: out of the index, no longer
+        // downloadable, and the id loses auto-approval (submit.rs). The row
+        // and its zip stay, so it can be put back and so the evidence does.
+        // Copies people already installed keep working.
+        "hide-bundle" | "unhide-bundle" => {
+            let id = body.get("id").and_then(Value::as_str).unwrap_or("");
+            if id.is_empty() {
+                return Err((StatusCode::BAD_REQUEST, "bundle id required".into()));
+            }
+            let (to, what) = if action == "hide-bundle" {
+                ("removed", "published bundle")
+            } else {
+                ("approved", "removed bundle")
+            };
+            let versions = bundle_versions(db, action, body)
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+            touched(versions.len(), what)?;
+            // Putting work back can overfill the index just as publishing can.
+            crate::index::within_budget(db, None, |db| {
+                for v in &versions {
+                    db.execute(
+                        "UPDATE bundles SET status = ?1 WHERE id = ?2 AND version = ?3",
+                        rusqlite::params![to, id, v],
+                    )
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                }
+                Ok(())
+            })?;
+        }
         "suspend" | "unsuspend" => {
             let suspended = i64::from(action == "suspend");
-            let n = db
-                .execute(
-                    "UPDATE users SET suspended = ?1 WHERE handle = ?2",
-                    rusqlite::params![suspended, want_handle()],
-                )
-                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-            touched(n, "creator")?;
+            let change = |db: &rusqlite::Connection| {
+                let n = db
+                    .execute(
+                        "UPDATE users SET suspended = ?1 WHERE handle = ?2",
+                        rusqlite::params![suspended, want_handle()],
+                    )
+                    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+                touched(n, "creator")
+            };
+            if suspended != 0 {
+                change(db)?;
+            } else {
+                // Everything they published comes back at once.
+                crate::index::within_budget(db, None, change)?;
+            }
         }
         "rename-handle" => {
             // The one path that can change a handle. Self-service renaming
@@ -337,12 +435,7 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
             // storing a way back into somebody's account long after the reset,
             // which is a worse thing to own than a lost password.
             let handle = want_handle();
-            let password = body.get("password").and_then(Value::as_str).unwrap_or("");
-            if password.len() < 8 {
-                return Err((StatusCode::BAD_REQUEST, "password must be at least 8 characters".into()));
-            }
-            let hash = crate::auth::hash_password(password)
-                .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "could not hash".to_string()))?;
+            let hash = new_hash.ok_or((StatusCode::BAD_REQUEST, "password required".to_string()))?;
             let n = db
                 .execute(
                     "UPDATE users SET pass_hash = ?1 WHERE handle = ?2",
@@ -373,6 +466,25 @@ fn apply(db: &rusqlite::Connection, actor: Actor, action: &str, body: &Value) ->
         _ => return Err((StatusCode::BAD_REQUEST, "unknown action".into())),
     }
     Ok(())
+}
+
+/// What of a request is worth keeping in the log.
+///
+/// An allowlist, not a list of secrets to strip: the log is readable by every
+/// moderator, so a field nobody thought about has to be absent by default.
+/// These are the keys `inverse` and the log view read, plus the reason.
+fn loggable(body: &Value) -> Value {
+    const KEYS: &[&str] = &[
+        "id", "version", "versions", "bundleId", "handle", "newHandle", "badge", "role", "code",
+        "reason",
+    ];
+    let mut out = serde_json::Map::new();
+    for key in KEYS {
+        if let Some(v) = body.get(*key) {
+            out.insert((*key).to_string(), v.clone());
+        }
+    }
+    Value::Object(out)
 }
 
 /// Write the action down. Best-effort by design: a successful moderation
@@ -425,12 +537,24 @@ pub async fn act(
     let actor = require(&state, &headers, needed_for(&action))
         .map_err(|s| (s, "you do not have permission for that".to_string()))?;
 
+    let new_hash = if action == "set-password" {
+        let password = body.get("password").and_then(Value::as_str).unwrap_or("");
+        if password.len() < 8 {
+            return Err((StatusCode::BAD_REQUEST, "password must be at least 8 characters".into()));
+        }
+        let hash = crate::auth::hash_password(password.to_string()).await;
+        Some(hash.map_err(|s| (s, "could not hash".to_string()))?)
+    } else {
+        None
+    };
+
     let db = state.db.lock();
     let prior = capture_prior(&db, &action, &body);
-    apply(&db, actor, &action, &body)?;
+    apply(&db, actor, &action, &body, new_hash.as_deref())?;
 
-    let undoable = inverse(&action, &body, &prior).is_some();
-    record(&db, actor, &action, &body, &prior, undoable);
+    let args = loggable(&body);
+    let undoable = inverse(&action, &args, &prior).is_some();
+    record(&db, actor, &action, &args, &prior, undoable);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -518,7 +642,7 @@ pub async fn undo(
         .map_err(|s| (s, "you do not have permission to undo that".to_string()))?;
 
     let db = state.db.lock();
-    apply(&db, actor, &inv_action, &inv_args)?;
+    apply(&db, actor, &inv_action, &inv_args, None)?;
 
     let undone_by: Option<String> = match actor.user_id() {
         Some(uid) => db

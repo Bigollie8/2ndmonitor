@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deriveNextPlayback, tickSignature } from './playbackDerive';
+import { deriveNextPlayback, nextArt, settleSeek, tickSignature } from './playbackDerive';
 import type { Playback } from './tauri';
 
 const pb = (over: Partial<Playback> = {}): Playback => ({
@@ -73,15 +73,74 @@ test('small backward drift is ignored; >15s backward seek re-anchors', () => {
 
 // ── the leak guard: unchanged ticks produce identical signatures ─────────────
 
-test('tickSignature is stable across identical ticks and cheap about art', () => {
+test('tickSignature is stable across identical ticks and sees art arrive', () => {
   const p = {
     has_session: true, title: 'A', artist: 'B', album: 'C',
     playing: false, position: 42, duration: 300,
-    source_app_id: 'msedge', art_data_url: 'x'.repeat(250_000),
+    source_app_id: 'msedge', art_id: null, art_pending: true,
   };
-  const sig1 = tickSignature(p);
-  const sig2 = tickSignature({ ...p, art_data_url: 'x'.repeat(250_000) });
-  assert.equal(sig1, sig2, 'identical paused ticks match — setState is skipped');
-  assert.ok(sig1.length < 200, 'signature stays tiny regardless of art size');
-  assert.notEqual(sig1, tickSignature({ ...p, position: 43 }), 'progress still gets through');
+  const sig = tickSignature(p);
+  assert.equal(sig, tickSignature({ ...p }), 'identical paused ticks match — setState is skipped');
+  assert.notEqual(sig, tickSignature({ ...p, position: 43 }), 'progress still gets through');
+  assert.notEqual(sig, tickSignature({ ...p, art_pending: false }), 'settled without a cover');
+  assert.notEqual(sig, tickSignature({ ...p, art_pending: false, art_id: 'a1' }), 'cover arrived');
+});
+
+test('nextArt holds the old cover only while the new one is on its way', () => {
+  const held = { id: 'a1', url: 'data:a' };
+  const s = { has_session: true };
+  assert.deepEqual(nextArt(held, { ...s, art_id: 'a1' }), { held, fetchId: null }, 'same cover: no fetch');
+  assert.deepEqual(nextArt(held, { ...s, art_id: null, art_pending: true }), { held, fetchId: null });
+  assert.deepEqual(nextArt(held, { ...s, art_id: 'b2' }), { held, fetchId: 'b2' });
+  assert.deepEqual(nextArt(held, { ...s, art_id: null, art_pending: false }), { held: null, fetchId: null },
+    'a track without a cover does not keep the previous one');
+  assert.deepEqual(nextArt(held, { has_session: false }), { held: null, fetchId: null });
+});
+
+// ── seeking ──────────────────────────────────────────────────────────────────
+
+test('whether the player can seek follows the tick without moving the anchor', () => {
+  const prev = pb();
+  const on = deriveNextPlayback(prev, { ...tick({ position: 104 }), can_seek: true }, false, 5000);
+  assert.deepEqual(on, { ...prev, canSeek: true });
+  assert.equal(deriveNextPlayback(on, { ...tick({ position: 106 }), can_seek: true }, false, 7000), on, 'nothing new: same object');
+  assert.equal(deriveNextPlayback(on, tick({ position: 106 }), false, 7000)?.canSeek, false, 'an older PC side never says so');
+  assert.notEqual(tickSignature({ ...tick(), can_seek: true }), tickSignature(tick()));
+});
+
+test('after a seek, the old position is ignored until the player catches up', () => {
+  const hold = { position: 50, at: 1000 };
+  const stale = settleSeek(tick({ position: 180 }), hold, 3000);
+  assert.equal(stale.tick.position, 52, 'the bar runs on from where it was dropped');
+  assert.equal(stale.hold, hold);
+  const caughtUp = settleSeek(tick({ position: 52.5 }), hold, 3500);
+  assert.equal(caughtUp.tick.position, 52.5);
+  assert.equal(caughtUp.hold, null);
+  const refused = settleSeek(tick({ position: 186 }), hold, 9000);
+  assert.equal(refused.tick.position, 186, 'the player never moved: believe it');
+  assert.equal(refused.hold, null);
+});
+
+test('a short seek the player never made is taken back', () => {
+  for (const playing of [true, false]) {
+    // Moved from 100 to 105 at 1000 ms; the player went on from 100.
+    const moved = pb({ positionAtSync: 105, playing });
+    const real = tick({ position: playing ? 106 : 100, playing });
+    const { tick: seen, hold, resync } = settleSeek(real, { position: 105, at: 1000 }, 7000);
+    assert.equal(hold, null);
+    assert.equal(deriveNextPlayback(moved, seen, false, 7000, resync)?.positionAtSync, real.position);
+  }
+});
+
+test('a poll without a timeline does not decide a seek', () => {
+  const hold = { position: 105, at: 1000 };
+  const moved = pb({ positionAtSync: 105 });
+  const gap = settleSeek(tick({ position: 0, duration: 0 }), hold, 7000);
+  assert.equal(gap.hold, hold);
+  assert.equal(deriveNextPlayback(moved, gap.tick, false, 7000, gap.resync), moved);
+  assert.equal(settleSeek(tick({ position: 107 }), gap.hold, 8000).resync, true);
+});
+
+test('a held seek does not advance while paused', () => {
+  assert.equal(settleSeek(tick({ position: 180, playing: false }), { position: 50, at: 1000 }, 3000).tick.position, 50);
 });

@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '../state/motion';
 import { useRef, useState, useEffect, type ReactNode } from 'react';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -47,7 +48,7 @@ export function CardCarousel({ title, count, accent, children }: {
     if (!el) return;
     // Most of a screenful, not all of it: leaving one card visible keeps
     // your place instead of teleporting.
-    el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' });
+    el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   };
 
   const arrow = (dir: 1 | -1, hidden: boolean) => (
@@ -74,7 +75,7 @@ export function CardCarousel({ title, count, accent, children }: {
         <span style={{ fontSize: 12.5, fontWeight: 700, color: 'rgba(255,255,255,0.85)' }}>
           {title}
         </span>
-        <span style={{ fontSize: 10, fontFamily: MONO, color: accent }}>{count}</span>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>{count}</span>
       </div>
 
       <div style={{ position: 'relative' }}>
@@ -85,6 +86,7 @@ export function CardCarousel({ title, count, accent, children }: {
           style={{
             display: 'flex', gap: 12, overflowX: 'auto', overflowY: 'hidden',
             scrollbarWidth: 'none', paddingBottom: 4,
+            paddingTop: 3, marginTop: -3, // room for a card's hover lift
             // Each card lands flush at the left edge after an arrow press.
             scrollSnapType: 'x proximity',
           }}

@@ -1,9 +1,15 @@
+import { localDay } from './clock';
 import { isTauri } from './tauri';
 
 export interface ForegroundInfo {
+  /** Executable name on Windows ("Code.exe"), display name on macOS ("Code"). */
   process_name: string;
+  /** macOS only, e.g. "com.microsoft.VSCode"; empty or absent elsewhere. */
+  bundle_id?: string;
   window_title: string;
   pid: number;
+  /** Seconds since the last keyboard or mouse input; 0 when unknown. */
+  idle_secs?: number;
 }
 
 export async function fetchForeground(): Promise<ForegroundInfo | null> {
@@ -19,15 +25,15 @@ export async function fetchForeground(): Promise<ForegroundInfo | null> {
 
 const STORAGE_KEY = '2mh.foreground.usage';
 
-interface DailyUsage {
-  /** YYYY-MM-DD — when the date rolls over we reset the bucket. */
+export interface DailyUsage {
+  /** Local YYYY-MM-DD the totals belong to. */
   date: string;
   /** process_name → seconds. */
   perApp: Record<string, number>;
 }
 
 export function loadUsage(): DailyUsage {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDay(Date.now());
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { date: today, perApp: {} };
@@ -44,14 +50,28 @@ export function saveUsage(usage: DailyUsage): void {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(usage)); } catch { /* ignore */ }
 }
 
+/** Longer than this between ticks means the PC slept or the window was hidden,
+ *  so nobody knows what was in front. */
+const MAX_TICK_SECS = 30;
+/** No input for this long counts as away from the PC. */
+export const AWAY_SECS = 5 * 60;
+
+/** Credit the time since the last tick to `app`. The date travels with the
+ *  totals, so the first tick of a new day starts from zero and yesterday's
+ *  numbers can never be saved as today's. */
+export function accumulateUsage(
+  usage: DailyUsage,
+  tick: { nowMs: number; elapsedSecs: number; app: string; idleSecs: number },
+): DailyUsage {
+  const today = localDay(tick.nowMs);
+  const base = usage.date === today ? usage : { date: today, perApp: {} };
+  const { app, elapsedSecs } = tick;
+  if (!app || elapsedSecs <= 0 || elapsedSecs >= MAX_TICK_SECS || tick.idleSecs >= AWAY_SECS) return base;
+  return { ...base, perApp: { ...base.perApp, [app]: (base.perApp[app] ?? 0) + elapsedSecs } };
+}
+
 /** Best-guess display name from an executable name. Strips `.exe`, capitalizes.
- *  On macOS `foreground_get`'s `process_name` is a bundle identifier (e.g.
- *  "com.spotify.client"), not a Windows executable name — the `.exe` strip
- *  and the KNOWN map below are both harmless no-ops there (neither matches),
- *  so this falls through to the generic capitalize-the-string case. That's a
- *  known, accepted rough edge (shows "Com.spotify.client" rather than
- *  "Spotify") rather than something this function tries to fix: it has no
- *  general way to turn an arbitrary bundle id into its marketing name. */
+ *  On macOS `process_name` already is the display name. */
 export function appDisplayName(processName: string): string {
   if (!processName) return 'unknown';
   const stripped = processName.replace(/\.exe$/i, '');

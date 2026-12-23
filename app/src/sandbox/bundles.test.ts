@@ -133,8 +133,8 @@ function frame(opts: {
  *  `dom`-surface bundles.
  *
  *  A `dom`-surface bundle may reach for the real `document` global too (see
- *  neonbars's main.js, which calls `document.createElement` to build its
- *  bars) — sandbox-html.ts runs bundle code inside the sandbox iframe's own
+ *  freqgrid's main.js, which calls `document.createElement` to build its
+ *  cells) — sandbox-html.ts runs bundle code inside the sandbox iframe's own
  *  document, so `document` is genuinely reachable there, not something this
  *  harness needs to fake away. This plain Node process has no such global,
  *  so one is installed on `globalThis` for the duration of this call only
@@ -142,8 +142,7 @@ function frame(opts: {
  *  this same process to trip over.
  *
  *  `createElementNS` is included alongside `createElement` for the same
- *  reason: circular/tunnel/ribbon (Task 3) build inline SVG the way their
- *  source components (viz-extra.tsx) do, and a real SVG element requires the
+ *  reason: a bundle may build inline SVG, and a real SVG element requires the
  *  namespaced constructor — `document.createElement('svg')` produces an
  *  HTMLUnknownElement that never renders as SVG in an actual browser, so
  *  faking that call away instead of supporting it would validate a shape of
@@ -152,7 +151,7 @@ function frame(opts: {
  *  `tagName`), so the SVG namespace argument is simply discarded, matching
  *  how little this harness asserts about tag correctness for `createElement`
  *  either. */
-function loadBundle(id: string) {
+function loadBundle(id: string, spectrum = frame().spectrum) {
   const code = readFileSync(join(BUNDLES, id, 'main.js'), 'utf8');
   const cbs: ((f: unknown) => void)[] = [];
   const { ctx: canvasCtx } = fakeCtx();
@@ -162,7 +161,6 @@ function loadBundle(id: string) {
   // which a bundle can read from its module body (before the first frame)
   // when it's still null; resampleBins' null-source guard covers that case,
   // not this harness (this harness always has a spectrum available).
-  const spectrum = frame().spectrum;
   const viz = Object.freeze({
     canvas: { width: 800, height: 600, getContext: () => canvasCtx },
     root,
@@ -295,7 +293,7 @@ for (const id of ids) {
     assert.equal(cbs.length >= 1, true, 'bundle registered no frame callback');
     if (surface === 'dom') {
       // dom bundles build their elements once (at init, before the first
-      // frame) rather than per frame — see neonbars's main.js — so the
+      // frame) rather than per frame — see freqgrid's main.js — so the
       // build already happened inside loadBundle(); this only proves it
       // actually populated the root it was given.
       assert.ok(root.children.length > 0, 'dom bundle built no elements under viz.root');
@@ -314,6 +312,23 @@ for (const id of ids) {
     }
   });
 
+  if (manifestRaw.art === true) {
+    test(`bundle ${id}: draws the album cover it asks for`, () => {
+      const { cbs, root } = loadBundle(id);
+      const { ctx, calls } = fakeCtx();
+      const drawn: unknown[] = [];
+      const visit = (el: ReturnType<typeof fakeElement> & { getContext?: unknown }) => {
+        if (el.tagName === 'canvas') el.getContext = () => ({ drawImage: (img: unknown) => drawn.push(img) });
+        for (const c of el.children) visit(c as ReturnType<typeof fakeElement>);
+      };
+      visit(root);
+      const art = { width: 256, height: 256 };
+      const track = { title: 'Test', artist: 'Tester', art } as { title: string; artist: string };
+      for (const cb of cbs) cb({ ...frame({ track }), ctx });
+      assert.ok(drawn.includes(art) || calls.some((c) => c.startsWith('drawImage(')), 'the cover never reached a canvas');
+    });
+  }
+
   test(`bundle ${id}: survives a degenerate 0x0 surface`, () => {
     const { cbs } = loadBundle(id);
     const { ctx } = fakeCtx();
@@ -328,6 +343,107 @@ for (const id of ids) {
     }
   });
 }
+
+// ── Same speed at every frame rate ──────────────────────────────────────────
+// A bundle that steps by a constant per frame runs at half speed in Battery and
+// at double speed on a 120 Hz screen. Play the same two seconds at both rates
+// and compare every number in the last picture.
+
+/** Numbers passed to draw calls (all, or one kind) in the last frame of
+ *  `seconds` at `fps`. */
+function playAt(id: string, fps: number, seconds: number, only?: string): number[] {
+  const random = Math.random;
+  let seed = 1;
+  Math.random = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  try {
+    const spectrum = new Float32Array(64).fill(0.9);
+    const { cbs } = loadBundle(id, spectrum);
+    let numbers: number[] = [];
+    const grad = { addColorStop() {} };
+    const target: Record<string, unknown> = { measureText: () => ({ width: 10 }), getImageData: () => ({}) };
+    const ctx = new Proxy(target, {
+      get(t, prop: string) {
+        if (prop in t) return t[prop];
+        return (...args: unknown[]) => {
+          if (!only || only === prop) numbers.push(...args.filter((a): a is number => typeof a === 'number'));
+          return prop.startsWith('create') ? grad : undefined;
+        };
+      },
+      set(t, prop: string, value) {
+        // A twinkle is only visible in the alpha of a white.
+        const alpha = typeof value === 'string' ? /^rgba\(255,.*,\s*([\d.]+)\)$/.exec(value) : null;
+        if (alpha) numbers.push(Number(alpha[1]));
+        t[prop] = value;
+        return true;
+      },
+    });
+    const total = Math.round(fps * seconds);
+    for (let i = 0; i < total; i++) {
+      numbers = [];
+      const f = { ...frame(), onset: i === 0 ? { kick: 0.5, snare: 0.5, hat: 0.5 } : { kick: 0.1, snare: 0.1, hat: 0.1 }, dt: 1 / fps, ctx };
+      for (const cb of cbs) cb(f);
+      spectrum.fill(0.3); // loud first frame, so a peak marker has somewhere to fall from
+    }
+    return numbers;
+  } finally {
+    Math.random = random;
+  }
+}
+
+/** Share of the numbers that must agree: less where the picture is partly random
+ *  (a respawned particle is somewhere else by definition). `only` picks the one
+ *  call that draws the particles where the number of other calls varies. */
+const SAME_SPEED: Record<string, [share: number, only?: string]> = {
+  bars: [1], aurora: [1], scope: [1], waveform: [1], radial: [1], cassette: [1], city: [1],
+  hud: [1], orbital: [1], strings: [0.95], liquid: [0.9],
+  constellation: [0.95, 'arc'], starfield: [0.6, 'fillRect'], perlin: [0.85, 'arc'],
+  polyhedra: [0.9], ridgeline: [0.9],
+};
+for (const [id, [share, only]] of Object.entries(SAME_SPEED)) {
+  test(`bundle ${id}: moves at the same speed at 30 and 120 fps`, () => {
+    const seconds = share < 0.9 ? 0.2 : 2; // before most particles respawn
+    const slow = playAt(id, 30, seconds, only);
+    const fast = playAt(id, 120, seconds, only);
+    assert.equal(slow.length > 0, true);
+    const n = Math.min(slow.length, fast.length);
+    let agree = 0;
+    for (let i = 0; i < n; i++) {
+      // Pixels may be a few off; angles, sizes and alphas may not.
+      if (Math.abs(slow[i]! - fast[i]!) < (Math.abs(slow[i]!) > 20 ? 6 : 0.08)) agree++;
+    }
+    assert.ok(agree / Math.max(slow.length, fast.length) >= share, `only ${Math.round((agree / n) * 100)}% of the picture agrees`);
+  });
+}
+
+// Each ridge hides the ones behind it with a fill of the paper colour. A stroke's
+// fading globalAlpha once leaked into the next fill and the lines showed through.
+test('bundle ridgeline: every ridge hides the ones behind it completely', () => {
+  const { cbs } = loadBundle('ridgeline');
+  const alphas: number[] = [];
+  const target: Record<string, unknown> = { globalAlpha: 0.2 };
+  const ctx = new Proxy(target, {
+    get(t, prop: string) {
+      if (prop === 'fill') return () => { alphas.push(t.globalAlpha as number); };
+      if (prop === 'measureText') return () => ({ width: 10 });
+      if (prop.startsWith('create')) return () => ({ addColorStop() {} });
+      return prop in t ? t[prop] : () => {};
+    },
+    set(t, prop: string, value) { t[prop] = value; return true; },
+  });
+  for (let i = 0; i < 90; i++) for (const cb of cbs) cb({ ...frame(), ctx });
+  assert.ok(alphas.length > 90, 'no ridges were filled');
+  assert.deepEqual(alphas.filter((a) => a !== 1), []);
+});
+
+test('bundle spectrogram: scrolls the same distance at 30, 60 and 144 fps', () => {
+  for (const fps of [30, 60, 144]) {
+    const { cbs } = loadBundle('spectrogram');
+    let moved = 0;
+    const ctx = { getImageData: (x: number) => { moved += x; }, putImageData() {}, fillRect() {}, fillStyle: '' };
+    for (let i = 0; i < fps * 2; i++) for (const cb of cbs) cb({ ...frame(), dt: 1 / fps, ctx });
+    assert.ok(Math.abs(moved - 240) <= 2, `${fps} fps scrolled ${moved}px in two seconds`);
+  }
+});
 
 // ── Catalog taxonomy (0.9.11) ───────────────────────────────────────────────
 // The gallery groups by category via bundles/metadata.json compiled into the

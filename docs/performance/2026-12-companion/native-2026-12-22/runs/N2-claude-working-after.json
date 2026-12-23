@@ -1,0 +1,40 @@
+{
+  "label": "N2-claude-working-after",
+  "takenAt": "2026-12-22T18:16:52",
+  "seconds": 14,
+  "samples": 13,
+  "root": "pid 39448",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 15.1,
+    "p95": 30.1,
+    "max": 30.1
+  },
+  "workingSetMb": {
+    "median": 668.7,
+    "p95": 673.6,
+    "max": 673.6
+  },
+  "hubGpuPct": {
+    "median": 0.5,
+    "p95": 12.0,
+    "max": 12.0
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 8.8,
+    "p95": 16.7,
+    "max": 16.7
+  },
+  "hubVramMb": {
+    "median": 299.3,
+    "p95": 308.5,
+    "max": 308.5
+  },
+  "vramGrowthMb": 7.6,
+  "wsGrowthMb": -3.6
+}

@@ -10,7 +10,9 @@ import type { VizMode } from '../types';
  *  the gallery can group them as what they are. */
 export type VizCategory = 'spectrum' | 'wave' | 'ambient' | 'scene' | 'engine' | 'meter';
 
-export interface VizStyle { id: VizMode; label: string; desc: string; category: VizCategory }
+export interface VizStyle { id: VizMode; label: string; desc: string; category: VizCategory;
+  /** Known to flash; see VizStyleEntry.flashing. */
+  flashing?: true }
 
 /** The styles compiled into the binary. Only the two engines remain: every
  *  other style now ships as a marketplace bundle in `bundles/<id>/`, seeded
@@ -25,6 +27,6 @@ export interface VizStyle { id: VizMode; label: string; desc: string; category: 
  *  the type — installed bundles and index entries are still filed under them
  *  in the content library's category rail. */
 export const BUILTIN_VIZ_STYLES: VizStyle[] = [
-  { id: 'milkdrop',     label: 'MilkDrop',       desc: 'Butterchurn · MilkDrop 2 presets', category: 'engine' },
+  { id: 'milkdrop',     label: 'MilkDrop',       desc: 'Butterchurn · MilkDrop 2 presets', category: 'engine', flashing: true },
   { id: 'scripted',     label: 'Scripted',       desc: 'Your JS visualizers · sandboxed', category: 'engine' },
 ];

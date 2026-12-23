@@ -45,12 +45,10 @@
 #[cfg(not(target_os = "macos"))]
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use parking_lot::Mutex;
-use rustfft::{num_complex::Complex32, FftPlanner};
 use serde::Serialize;
 #[cfg(not(target_os = "macos"))]
 use std::sync::atomic::AtomicBool;
 use std::{
-    f32::consts::PI,
     sync::{atomic::Ordering, mpsc, Arc},
     thread,
     time::Duration,
@@ -58,9 +56,11 @@ use std::{
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::audio_source::{match_sessions, Source};
+use crate::audio_spectrum::{Analyzer, FFT_SIZE};
 
-const FFT_SIZE: usize = 2048;
 const SPECTRUM_BANDS: usize = 64;
+const BAND_MIN_HZ: f32 = 30.0;
+const BAND_MAX_HZ: f32 = 16_000.0;
 
 /// Quietest band level that still maps above zero, in dBFS.
 ///
@@ -126,12 +126,14 @@ static EMIT_HZ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// Merged demands of connected phones (phone/demand.rs). The desktop's own
 /// flags above are untouched; the analysis loop reads desktop OR phone (max
 /// for the rate), so neither side can switch off what the other is showing.
+static PHONE_SPECTRUM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHONE_WAVEFORM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHONE_STEREO_WAVEFORM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PHONE_EMIT_HZ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub fn set_phone_demands(waveform: bool, stereo: bool, emit_hz: u64) {
+pub fn set_phone_demands(spectrum: bool, waveform: bool, stereo: bool, emit_hz: u64) {
     use std::sync::atomic::Ordering::Relaxed;
+    PHONE_SPECTRUM.store(spectrum, Relaxed);
     PHONE_WAVEFORM.store(waveform, Relaxed);
     PHONE_STEREO_WAVEFORM.store(stereo, Relaxed);
     PHONE_EMIT_HZ.store(emit_hz, Relaxed);
@@ -141,6 +143,26 @@ pub fn set_phone_demands(waveform: bool, stereo: bool, emit_hz: u64) {
 pub fn set_audio_emit_hz(hz: u64) {
     let clamped = hz.clamp(5, 120);
     EMIT_HZ.store(clamped, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether anything on the desktop is showing the spectrum (a visualizer that is
+/// not paused, a meter, the sound check in setup). Without it the page would
+/// still get an FFT and a JSON event per tick just to throw them away.
+/// Refcounted in `src/state/spectrumDemand.ts`.
+static SPECTRUM_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub fn set_spectrum_enabled(enabled: bool) {
+    SPECTRUM_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The rate to analyse at, or `None` when neither side is looking. Each side is
+/// its rate if it wants the spectrum, so a desktop that is minimized does not
+/// hold a phone at the desktop's rate. A phone that reconnected has not repeated
+/// its rate yet and gets the normal one.
+fn analysis_hz(desktop: Option<u64>, phone: Option<u64>) -> Option<u64> {
+    let phone = phone.map(|hz| if hz == 0 { 30 } else { hz });
+    desktop.max(phone).map(|hz| hz.max(1))
 }
 
 /// Butterchurn consumes 1024 time-domain samples per frame (its AudioProcessor
@@ -179,7 +201,9 @@ fn sample_to_byte(s: f32) -> u8 {
 /// Most we'll ever buffer, in FRAMES — the ring holds two samples per frame
 /// (interleaved L/R, 0.8.4), so every cap and capacity site uses ×2. Caps
 /// memory if the processor stalls.
-const RING_CAP: usize = FFT_SIZE * 8;
+const RING_CAP: usize = FFT_SIZE * 12;
+/// One analysis at the highest supported rate has to fit.
+const _: () = assert!(RING_CAP >= crate::audio_spectrum::MAX_FRAMES);
 
 pub(crate) use crate::audio_ring::{AudioRing, trim_frames};
 
@@ -200,8 +224,18 @@ pub struct AudioFrame {
     pub level: f32,
 }
 
+/// The frame as a phone gets it: level, then the bands, each 0-255.
+fn spectrum_bytes(frame: &AudioFrame) -> Vec<u8> {
+    std::iter::once(&frame.level)
+        .chain(&frame.bands)
+        .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+        .collect()
+}
+
+/// Not restarted after a panic, unlike the other workers: the two threads share
+/// live capture handles. The panic hook reports either one stopping.
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    thread::spawn(move || {
+    let _ = thread::Builder::new().name("audio".into()).spawn(move || {
         if let Err(e) = run(app) {
             eprintln!("audio capture disabled: {e}");
         }
@@ -223,7 +257,7 @@ fn run<R: Runtime>(app: AppHandle<R>) -> Result<(), String> {
     *CMD_TX.lock() = Some(tx);
     let sup_app = app.clone();
     let sup_buffer = buffer.clone();
-    thread::spawn(move || supervisor(sup_app, sup_buffer, rx));
+    let _ = thread::Builder::new().name("audio-capture".into()).spawn(move || supervisor(sup_app, sup_buffer, rx));
 
     process_loop(app, buffer)
 }
@@ -246,6 +280,13 @@ enum CaptureCmd {
 /// process-lifetime static, so it never goes back to `None`).
 static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 
+/// Set by the first `audio_set_source`, which App.tsx holds back until setup has
+/// explained the permission prompts. Now playing waits for it too, so its own
+/// prompt does not land on the welcome screen.
+#[cfg(target_os = "macos")]
+pub static PERMISSIONS_EXPLAINED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Point the visualizer at the system mix or a strict include list of apps.
 /// Returns as soon as the request is queued — the swap itself happens on the
 /// supervisor thread and its outcome (which selected apps actually have live
@@ -253,6 +294,8 @@ static CMD_TX: Mutex<Option<mpsc::Sender<CaptureCmd>>> = Mutex::new(None);
 /// new/changed commands: never block the main thread from a command.
 #[tauri::command]
 pub async fn audio_set_source(source: Source) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    PERMISSIONS_EXPLAINED.store(true, Ordering::Relaxed);
     let guard = CMD_TX.lock();
     let tx = guard.as_ref().ok_or("audio capture not running")?;
     tx.send(CaptureCmd::SetSource(source))
@@ -272,6 +315,10 @@ pub struct AudioSourceState {
     /// missing from this list is contributing silence — it has no audio
     /// session ("not running" in the UI). Always empty in mix mode.
     pub live_exes: Vec<String>,
+    /// False when the capture could not be opened, so nothing can be heard
+    /// until that changes. Silence, and a selected app that simply isn't
+    /// running, both still count as capturing.
+    pub capturing: bool,
     /// False once a process activation has failed — usually a Windows build
     /// without process loopback. Not a permanent verdict: an explicit
     /// `audio_set_source`, or a watcher rebuild triggered by real change (a
@@ -307,16 +354,36 @@ static LAST_STATE: Mutex<Option<AudioSourceState>> = Mutex::new(None);
 ///   spectrum decaying to zero rather than freezing) when nothing is playing.
 static APP_RINGS: Mutex<Vec<Arc<Mutex<AudioRing>>>> = Mutex::new(Vec::new());
 
+/// Show the pane where audio access is switched back on.
+#[tauri::command]
+pub async fn audio_open_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        // Fixed address: app_open_url only takes web and mail links.
+        std::process::Command::new("/usr/bin/open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("could not open System Settings: {e}"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("only macOS has an audio capture permission".into())
+    }
+}
+
 /// Current capture state. Pure read — never touches the capture.
 ///
-/// Before the supervisor's first swap (a window of a few ms at startup) this
-/// reports the state it is about to establish: the system mix, nothing wrong.
+/// Before the supervisor's first swap (a window of a few ms at startup, or on
+/// macOS until setup has asked for audio access) this reports the state it is
+/// about to establish: the system mix, nothing wrong.
 #[tauri::command]
 pub async fn audio_get_source() -> AudioSourceState {
     LAST_STATE.lock().clone().unwrap_or(AudioSourceState {
         requested: Source::Mix,
         active: "mix",
         live_exes: Vec::new(),
+        capturing: true,
         supported: true,
         reason: None,
     })
@@ -390,7 +457,7 @@ enum Live {
     #[cfg(not(target_os = "macos"))]
     Mix(cpal::Stream, Arc<AtomicBool>),
     /// The macOS mix: a global tap that excludes nothing. `TapCapture` carries
-    /// its own liveness (callback progress), so there is no separate flag.
+    /// its own liveness, so there is no separate flag.
     #[cfg(target_os = "macos")]
     Mix(crate::audio_tap::TapCapture),
     /// One entry per selected exe, in request order, capped at
@@ -414,6 +481,14 @@ struct Supervisor<R: Runtime> {
     /// mix capture is bound to. `None` when it could not be read (no audio
     /// device, COM unavailable), which the watcher compares like any value.
     endpoint_id: Option<String>,
+    /// Consecutive failed opens of the system mix, and when the last one
+    /// happened. Drives the backoff in `mix_retry_due`; zero while the mix is
+    /// open. Not on macOS, where nothing retries by itself: every tap creation
+    /// can show the permission prompt again.
+    #[cfg(not(target_os = "macos"))]
+    mix_failures: u32,
+    #[cfg(not(target_os = "macos"))]
+    mix_failed_at: std::time::Instant,
     /// macOS backstop (0.9.13): minimum gap between STALENESS-driven tap
     /// rebuilds. Every `AudioHardwareCreateProcessTap` is a fresh chance for
     /// the TCC permission prompt, so even if some future liveness signal
@@ -422,7 +497,126 @@ struct Supervisor<R: Runtime> {
     /// source changes are NOT gated by this.
     #[cfg(target_os = "macos")]
     last_stale_rebuild: Option<std::time::Instant>,
+    #[cfg(target_os = "macos")]
+    watch: TapWatch,
 }
+
+/// What the supervisor sees of the live tap on each tick.
+#[cfg(any(test, target_os = "macos"))]
+struct TapSigns {
+    /// The IO cycle has turned since the last tick.
+    progressed: bool,
+    /// Any sound has arrived since the tap was built.
+    heard: bool,
+    /// Another app the tap covers is producing output.
+    playing: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Debug, PartialEq)]
+enum TapAction {
+    None,
+    /// Stop and start the existing tap.
+    Restart,
+    /// Restarting did not help; build a new one.
+    Rebuild,
+    /// Something is playing and only silence arrives: access is probably off.
+    SuspectDenied,
+    /// Sound arrived after all.
+    ClearSuspicion,
+}
+
+/// Tells a tap that has stalled, or that macOS feeds only silence, from one
+/// that is simply quiet. Both need another app to be playing at the time: the
+/// IO cycle stops by itself in quiet periods. Rebuilding is the last resort and
+/// happens once per stall, because creating a tap can show the permission
+/// prompt again. Silence is only suspicious until sound has been heard once
+/// since the app started: after that access is on, and an app that holds an
+/// output open without playing is the likelier reason.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default)]
+struct TapWatch {
+    stalled: u32,
+    restarts: u32,
+    rebuilt: bool,
+    /// Ticks in a row with a callback.
+    flowing: u32,
+    silent: u32,
+    suspect: bool,
+    ever_heard: bool,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl TapWatch {
+    /// Ticks (2 s each) without a callback before acting.
+    const STALL_TICKS: u32 = 3;
+    const MAX_RESTARTS: u32 = 2;
+    /// Ticks of nothing but zeros before access is suspected.
+    const SILENT_TICKS: u32 = 5;
+    /// Ticks of steady callbacks that end a stall. A short burst must not
+    /// allow another rebuild.
+    const RECOVERED_TICKS: u32 = 5;
+
+    fn observe(&mut self, signs: TapSigns) -> TapAction {
+        if signs.heard {
+            self.ever_heard = true;
+            self.silent = 0;
+            if std::mem::take(&mut self.suspect) {
+                return TapAction::ClearSuspicion;
+            }
+        }
+        if signs.progressed {
+            (self.stalled, self.restarts) = (0, 0);
+            self.flowing += 1;
+            if self.flowing >= Self::RECOVERED_TICKS {
+                self.rebuilt = false;
+            }
+            if !self.ever_heard {
+                self.silent = if signs.playing { self.silent + 1 } else { 0 };
+                if self.silent == Self::SILENT_TICKS && !self.suspect {
+                    self.suspect = true;
+                    return TapAction::SuspectDenied;
+                }
+            }
+            return TapAction::None;
+        }
+        self.flowing = 0;
+        if !signs.playing {
+            self.stalled = 0;
+            return TapAction::None;
+        }
+        self.stalled += 1;
+        if self.stalled < Self::STALL_TICKS {
+            return TapAction::None;
+        }
+        self.stalled = 0;
+        if self.restarts < Self::MAX_RESTARTS {
+            self.restarts += 1;
+            TapAction::Restart
+        } else if !self.rebuilt {
+            self.rebuilt = true;
+            TapAction::Rebuild
+        } else {
+            TapAction::None
+        }
+    }
+
+    /// The tap could not be restarted. True when a rebuild is still allowed,
+    /// which this uses up.
+    fn restart_failed(&mut self) -> bool {
+        !std::mem::replace(&mut self.rebuilt, true)
+    }
+
+    /// Carry on with a new tap: only the once-per-stall limit and having heard
+    /// sound survive.
+    fn for_new_tap(&self) -> Self {
+        Self { rebuilt: self.rebuilt, ever_heard: self.ever_heard, ..Default::default() }
+    }
+}
+
+/// Matched by `describeCaptureProblem` in state/audioSource.ts.
+#[cfg(target_os = "macos")]
+const ONLY_SILENCE: &str = "only silence arrives while an app is playing: audio capture permission may be off";
 
 /// How often the watcher looks for an app to (re)attach to, a dead backend to
 /// rebuild, or a new default endpoint. Also the supervisor's `recv` timeout, so
@@ -430,6 +624,20 @@ struct Supervisor<R: Runtime> {
 /// slowest the reattach can feel without seeming broken, and the cheapest tick
 /// (mix requested, mix healthy) is one endpoint query.
 const WATCH_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Should the watcher try the system mix again after `failures` failed opens in
+/// a row, the last one `since_last` ago? A device that is present but refusing
+/// (held in exclusive mode, driver resetting) usually comes back, so retry at
+/// 2, 4, 8, 16 and then every 30 seconds. With no endpoint at all there is
+/// nothing to retry; the endpoint-change check picks up its arrival.
+#[cfg(any(test, not(target_os = "macos")))]
+fn mix_retry_due(endpoint_present: bool, failures: u32, since_last: Duration) -> bool {
+    if !endpoint_present || failures == 0 {
+        return false;
+    }
+    let wait = 2u64.saturating_pow(failures.min(5)).min(30);
+    since_last >= Duration::from_secs(wait)
+}
 
 fn supervisor<R: Runtime>(
     app: AppHandle<R>,
@@ -444,12 +652,23 @@ fn supervisor<R: Runtime>(
         supported: true,
         reason: None,
         endpoint_id: None,
+        #[cfg(not(target_os = "macos"))]
+        mix_failures: 0,
+        #[cfg(not(target_os = "macos"))]
+        mix_failed_at: std::time::Instant::now(),
         #[cfg(target_os = "macos")]
         last_stale_rebuild: None,
+        #[cfg(target_os = "macos")]
+        watch: TapWatch::default(),
     };
     // Startup goes through the same path as any later change, so the frontend
-    // has a state event before it asks for anything.
+    // has a state event before it asks for anything. Not on macOS: opening the
+    // mix is what makes it ask for audio access, so that waits for the first
+    // `audio_set_source`, which App.tsx holds back until setup has explained it.
+    #[cfg(not(target_os = "macos"))]
     sup.apply(Source::Mix);
+    #[cfg(target_os = "macos")]
+    let mut asked_for = false;
 
     loop {
         match rx.recv_timeout(WATCH_INTERVAL) {
@@ -465,8 +684,15 @@ fn supervisor<R: Runtime>(
                 // here would re-arm the flag every two seconds and retry
                 // activation forever on a machine that cannot do it.
                 sup.supported = true;
+                #[cfg(target_os = "macos")]
+                {
+                    asked_for = true;
+                    sup.watch.rebuilt = false;
+                }
                 sup.apply(s);
             }
+            #[cfg(target_os = "macos")]
+            Err(mpsc::RecvTimeoutError::Timeout) if !asked_for => {}
             Err(mpsc::RecvTimeoutError::Timeout) => sup.tick(),
             // Every sender lives in a process-lifetime static, so this only
             // happens at shutdown. Stop rather than spin.
@@ -485,6 +711,14 @@ impl<R: Runtime> Supervisor<R> {
     fn apply(&mut self, requested: Source) {
         self.requested = requested;
         self.reason = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.watch = self.watch.for_new_tap();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.mix_failures = 0;
+        }
 
         // Teardown ordering matters:
         // 1. Unpublish the rings so the hop mix stops draining them.
@@ -505,6 +739,14 @@ impl<R: Runtime> Supervisor<R> {
                 let (live, rate) = open_mix_or_none(&self.buffer, &mut self.reason);
                 SAMPLE_RATE.store(rate, Ordering::Relaxed);
                 self.live = live;
+                if let (Live::None, Some(why)) = (&self.live, &self.reason) {
+                    eprintln!("audio: {why}");
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        self.mix_failures = 1;
+                        self.mix_failed_at = std::time::Instant::now();
+                    }
+                }
             }
             Source::Apps { exes } => {
                 let sessions = session_pairs();
@@ -529,6 +771,33 @@ impl<R: Runtime> Supervisor<R> {
         // being baked in as "what we're bound to".
         self.endpoint_id = crate::mixer::default_endpoint_id().ok();
         self.emit();
+    }
+
+    /// One more attempt at a system mix that would not open. Narrower than
+    /// `apply` so a device that keeps refusing stays quiet: the log line and
+    /// the `audio:source` event only go out when the outcome changes.
+    #[cfg(not(target_os = "macos"))]
+    fn retry_mix(&mut self) {
+        self.buffer.lock().clear();
+        let mut reason = None;
+        let (live, rate) = open_mix_or_none(&self.buffer, &mut reason);
+        SAMPLE_RATE.store(rate, Ordering::Relaxed);
+        self.live = live;
+        if matches!(self.live, Live::None) {
+            self.mix_failures = self.mix_failures.saturating_add(1);
+            self.mix_failed_at = std::time::Instant::now();
+        } else {
+            self.mix_failures = 0;
+        }
+        self.endpoint_id = crate::mixer::default_endpoint_id().ok();
+        if reason != self.reason {
+            match &reason {
+                Some(why) => eprintln!("audio: {why}"),
+                None => eprintln!("audio: mix capture recovered"),
+            }
+            self.reason = reason;
+            self.emit();
+        }
     }
 
     /// Build the apps-mode backend for `exes` / their currently-resolved
@@ -706,13 +975,15 @@ impl<R: Runtime> Supervisor<R> {
     /// happens only on real evidence of change (a dead capture, a session
     /// appearing or moving) — see the `stale` handling below.
     fn tick(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.check_tap();
         let stale = if matches!(self.live, Live::Apps(_)) {
             self.apps_stale()
         } else {
             // Mix mode (or nothing open): follow the default endpoint and
-            // rebuild a dead stream — unchanged 0.6.4 behavior. The
-            // `Live::None` guard means a machine with no audio device
-            // stays quiet instead of failing to open the mix every 2 s.
+            // rebuild a dead stream. `Live::None` never counts as died, so a
+            // machine with no audio device stays quiet; a device that is there
+            // but would not open is retried with backoff just below.
             let now_id = crate::mixer::default_endpoint_id().ok();
             let endpoint_moved = now_id != self.endpoint_id;
             let mix_died = self.mix_died();
@@ -721,6 +992,14 @@ impl<R: Runtime> Supervisor<R> {
             }
             if mix_died {
                 eprintln!("audio: mix capture stopped, rebuilding");
+            }
+            #[cfg(not(target_os = "macos"))]
+            if !endpoint_moved
+                && matches!(self.live, Live::None)
+                && mix_retry_due(now_id.is_some(), self.mix_failures, self.mix_failed_at.elapsed())
+            {
+                self.retry_mix();
+                return;
             }
             endpoint_moved || mix_died
         };
@@ -753,9 +1032,55 @@ impl<R: Runtime> Supervisor<R> {
         }
     }
 
+    /// Look after the live tap without replacing it: follow a rate change,
+    /// restart a stalled IO cycle, and notice when only silence comes through.
+    #[cfg(target_os = "macos")]
+    fn check_tap(&mut self) {
+        let (tap, only) = match &self.live {
+            Live::Mix(tap) => (tap, None),
+            Live::Apps(TapApps { tap: Some(tap), .. }) => (tap, Some(tap.included_pids())),
+            _ => return,
+        };
+        if let Some(rate) = tap.rate_change() {
+            eprintln!("audio: the output now runs at {rate} Hz");
+            SAMPLE_RATE.store(rate, Ordering::Relaxed);
+        }
+        let (progressed, heard) = (tap.progressed(), tap.heard());
+        // The app list is only worth reading when something looks wrong. Our
+        // own capture holds an output stream open, so this process never counts.
+        let playing = !(progressed && heard)
+            && crate::mixer::audio_process_apps().unwrap_or_default().iter().any(|a| {
+                a.playing
+                    && a.pid != std::process::id()
+                    && only.map_or(true, |pids| pids.contains(&(a.pid as i32)))
+            });
+        match self.watch.observe(TapSigns { progressed, heard, playing }) {
+            TapAction::None => {}
+            TapAction::Restart => {
+                eprintln!("audio: the tap stalled while an app is playing, restarting it");
+                if let Err(e) = tap.restart() {
+                    eprintln!("audio: {e}");
+                    if self.watch.restart_failed() {
+                        tap.mark_dead();
+                    }
+                }
+            }
+            TapAction::Rebuild => tap.mark_dead(),
+            TapAction::SuspectDenied => {
+                eprintln!("audio: {ONLY_SILENCE}");
+                self.reason = Some(ONLY_SILENCE.into());
+                self.emit();
+            }
+            TapAction::ClearSuspicion => {
+                self.reason = None;
+                self.emit();
+            }
+        }
+    }
+
     /// Is a live mix backend dead? cpal keeps handing back a `Stream` object
     /// that feeds nothing, so on Windows the answer is the `err_fn` flag; on
-    /// macOS it is the tap's own callback-progress liveness. `Live::None`
+    /// macOS it is the tap's own `is_alive`. `Live::None`
     /// (nothing opened at all) answers `false` on both — see the guard's
     /// rationale in `tick`.
     #[cfg(not(target_os = "macos"))]
@@ -887,10 +1212,18 @@ impl<R: Runtime> Supervisor<R> {
             Live::Apps(_) => ("apps", self.live_exes()),
             _ => ("mix", Vec::new()),
         };
+        let capturing = match &self.live {
+            Live::None => false,
+            Live::Mix(..) => true,
+            Live::Apps(_) => self.supported || !live_exes.is_empty(),
+        };
+        #[cfg(target_os = "macos")]
+        let capturing = capturing && !self.watch.suspect;
         let state = AudioSourceState {
             requested: self.requested.clone(),
             active,
             live_exes,
+            capturing,
             supported: self.supported,
             reason: self.reason.clone(),
         };
@@ -904,13 +1237,51 @@ impl<R: Runtime> Supervisor<R> {
 /// (exe, pid) pairs for every session that has an executable, lowercased —
 /// the shape `match_sessions` consumes. One COM snapshot per call (a few ms,
 /// paid at most once per watcher tick / apply).
+///
+/// On Windows each pid is the app's first process, not the one holding the
+/// session: see `audio_source::app_root`.
 #[cfg(not(target_os = "macos"))]
 fn session_pairs() -> Vec<(String, u32)> {
-    crate::mixer::sessions_snapshot()
+    let sessions: Vec<(String, u32)> = crate::mixer::sessions_snapshot()
         .unwrap_or_default()
         .into_iter()
         .filter_map(|s| s.exe.map(|e| (e.to_lowercase(), s.pid)))
-        .collect()
+        .collect();
+    #[cfg(windows)]
+    let sessions = if sessions.is_empty() {
+        sessions
+    } else {
+        crate::audio_source::root_sessions(sessions, &process_table())
+    };
+    sessions
+}
+
+/// Every running process: who started it and what it runs. One system
+/// snapshot, taken only while some app holds an audio session.
+#[cfg(windows)]
+fn process_table() -> crate::audio_source::ProcessTable {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+    let mut table = crate::audio_source::ProcessTable::new();
+    // SAFETY: the snapshot handle is checked and closed; `entry` carries its own size.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return table };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
+        while more {
+            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            let exe = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+            table.insert(entry.th32ProcessID, (entry.th32ParentProcessID, exe));
+            more = Process32NextW(snapshot, &mut entry).is_ok();
+        }
+        let _ = CloseHandle(snapshot);
+    }
+    table
 }
 
 /// The macOS inventory `match_sessions` reduces: (lowercased bundle id, pid)
@@ -928,9 +1299,11 @@ fn session_pairs() -> Vec<(String, u32)> {
 }
 
 /// Open the system-mix capture, or give up and leave the ring unfed. Failing
-/// to open the mix is not fatal — the endpoint may come back, and a later
-/// source change re-tries from scratch — so it degrades to `Live::None` with
-/// an explanation rather than killing the audio threads.
+/// to open the mix is not fatal — the endpoint may come back, the watcher
+/// retries with backoff, and a later source change starts from scratch — so it
+/// degrades to `Live::None` with an explanation rather than killing the audio
+/// threads. The caller logs the reason, so a repeated failure is not repeated
+/// in the log.
 #[cfg(not(target_os = "macos"))]
 fn open_mix_or_none(
     buffer: &Arc<Mutex<AudioRing>>,
@@ -939,7 +1312,6 @@ fn open_mix_or_none(
     match open_mix(buffer.clone()) {
         Ok((stream, rate, alive)) => (Live::Mix(stream, alive), rate),
         Err(e) => {
-            eprintln!("audio: mix capture unavailable: {e}");
             *reason = Some(match reason.take() {
                 Some(prev) => format!("{prev}; mix capture unavailable: {e}"),
                 None => format!("mix capture unavailable: {e}"),
@@ -973,7 +1345,6 @@ fn open_mix_or_none(
             (Live::Mix(cap), rate)
         }
         Err(e) => {
-            eprintln!("audio: mix capture unavailable: {e}");
             *reason = Some(match reason.take() {
                 Some(prev) => format!("{prev}; mix capture unavailable: {e}"),
                 None => format!("mix capture unavailable: {e}"),
@@ -1002,11 +1373,6 @@ fn open_mix(buffer: Arc<Mutex<AudioRing>>) -> Result<(cpal::Stream, u32, Arc<Ato
     let sample_rate = config.sample_rate.0;
     let sample_format = supported.sample_format();
 
-    eprintln!(
-        "audio: WASAPI loopback @ {} Hz, {} ch, {:?}",
-        sample_rate, channels, sample_format
-    );
-
     // cpal recognizes "input on the default output device" as a request for
     // WASAPI loopback on Windows.
     let alive = Arc::new(AtomicBool::new(true));
@@ -1019,6 +1385,10 @@ fn open_mix(buffer: Arc<Mutex<AudioRing>>) -> Result<(cpal::Stream, u32, Arc<Ato
         alive.clone(),
     )?;
     stream.play().map_err(|e| format!("stream.play: {e}"))?;
+    eprintln!(
+        "audio: WASAPI loopback @ {} Hz, {} ch, {:?}",
+        sample_rate, channels, sample_format
+    );
     Ok((stream, sample_rate, alive))
 }
 
@@ -1089,6 +1459,7 @@ fn build_stream(
                     } else {
                         push_frames(data.iter().copied(), channels, &buffer, |s| s);
                     }
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1101,6 +1472,7 @@ fn build_stream(
                     push_frames(data.iter().copied(), channels, &buffer, |s| {
                         s as f32 / i16::MAX as f32
                     });
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1113,6 +1485,7 @@ fn build_stream(
                     push_frames(data.iter().copied(), channels, &buffer, |s| {
                         (s as f32 - u16::MAX as f32 / 2.0) / (u16::MAX as f32 / 2.0)
                     });
+                    crate::audio_ring::note_packet();
                 },
                 err_fn,
                 None,
@@ -1122,31 +1495,73 @@ fn build_stream(
     }
 }
 
+/// How long the mix may deliver nothing before the gap counts as silence. Well
+/// above the packet interval of any normal device (10 ms on WASAPI, up to
+/// ~93 ms for a 4096-frame Core Audio buffer), so continuous audio is never cut.
+const STALL_AFTER: Duration = Duration::from_millis(120);
+
+/// Decides how much silence stands in for a mix capture that went quiet.
+///
+/// WASAPI loopback only delivers packets while something is rendering, so a
+/// player that is killed mid-note leaves the ring full of its last moment and
+/// every tick would analyse that again, forever. This fills the gap with as
+/// much silence as time has passed, until a whole analysis window is silent; after
+/// that the ring can stay as it is.
+struct StallGuard {
+    packets: u64,
+    /// When the ring last grew, by a packet or by our own silence.
+    filled_to: std::time::Instant,
+    silent_frames: usize,
+}
+
+impl StallGuard {
+    fn new(now: std::time::Instant) -> Self {
+        StallGuard { packets: 0, filled_to: now, silent_frames: 0 }
+    }
+
+    /// Frames of silence to append on this tick.
+    fn frames_due(&mut self, packets: u64, now: std::time::Instant, rate: f32) -> usize {
+        if packets != self.packets {
+            self.packets = packets;
+            self.filled_to = now;
+            self.silent_frames = 0;
+            return 0;
+        }
+        let gap = now.duration_since(self.filled_to);
+        let window = crate::audio_spectrum::frames_needed(rate);
+        if self.silent_frames >= window || (self.silent_frames == 0 && gap < STALL_AFTER) {
+            return 0;
+        }
+        let frames = ((gap.as_secs_f32() * rate) as usize).clamp(1, window);
+        self.filled_to = now;
+        self.silent_frames += frames;
+        frames
+    }
+}
+
 fn process_loop<R: Runtime>(
     app: AppHandle<R>,
     buffer: Arc<Mutex<AudioRing>>,
 ) -> Result<(), String> {
-    let mut planner = FftPlanner::<f32>::new();
-    let fft = planner.plan_fft_forward(FFT_SIZE);
-    let hann: Vec<f32> = (0..FFT_SIZE)
-        .map(|i| 0.5 - 0.5 * ((2.0 * PI * i as f32 / FFT_SIZE as f32).cos()))
-        .collect();
-
-    // Both derived from the live capture's sample rate, and both recomputed
-    // below whenever the supervisor swaps a backend with a different one.
-    // 0.0 forces the first iteration to build them.
-    let mut current_rate = 0f32;
-    let mut band_edges: Vec<(usize, usize)> = Vec::new();
-    let mut band_tilt: Vec<f32> = Vec::new();
-    let mut workspace = vec![Complex32::default(); FFT_SIZE];
-    let mut fft_scratch = vec![Complex32::default(); fft.get_inplace_scratch_len()];
+    // Built for the live capture's sample rate, and rebuilt below whenever the
+    // supervisor swaps in a backend with a different one.
+    let mut current_rate = SAMPLE_RATE.load(Ordering::Relaxed) as f32;
+    let mut analyzer = Analyzer::new(current_rate, SPECTRUM_BANDS, BAND_MIN_HZ, BAND_MAX_HZ);
+    // Per-band perceptual tilt: music has a natural pink-noise spectrum
+    // (~-3 dB/oct roll-off in PSD), so without compensation every
+    // visualizer reads bass-heavy and mids/treble feel inert. We boost
+    // +3 dB/octave above 1 kHz (and cut below) so kick, vocals, and
+    // hi-hats all compete for visual attention. Capped at [-15, +12] so
+    // an idle high-band noise floor (~-90 dB on WASAPI loopback) still
+    // clamps to zero.
+    let band_tilt = band_tilt_db(SPECTRUM_BANDS, BAND_MIN_HZ, BAND_MAX_HZ);
+    let mut band_db = vec![0f32; SPECTRUM_BANDS];
     let mut rings: Vec<Arc<Mutex<AudioRing>>> = Vec::new();
     let mut drained: Vec<Vec<f32>> = Vec::new();
     let mut mixed: Vec<f32> = Vec::with_capacity(RING_CAP * 2);
     let mut frame = AudioFrame { bands: vec![0.0; SPECTRUM_BANDS], level: 0.0 };
     let mut stereo_wave = StereoWaveform { left: Vec::with_capacity(WAVEFORM_LEN), right: Vec::with_capacity(WAVEFORM_LEN) };
     let mut wave = Vec::with_capacity(WAVEFORM_LEN);
-    let mut samples = vec![0f32; FFT_SIZE];
     let mut smoothed = vec![0f32; SPECTRUM_BANDS];
     // Reused per hop so the FFT path stays allocation-free (0.8.4): the mono
     // mixdown the FFT consumes, and the raw interleaved tail the stereo
@@ -1167,11 +1582,16 @@ fn process_loop<R: Runtime>(
     // sound (or a hidden→visible flip) resumes within ~100ms.
     let mut idle = false;
     let mut quiet_ticks: u32 = 0;
+    let mut stall = StallGuard::new(std::time::Instant::now());
 
     loop {
-        let hz = EMIT_HZ
-            .load(std::sync::atomic::Ordering::Relaxed)
-            .max(PHONE_EMIT_HZ.load(std::sync::atomic::Ordering::Relaxed));
+        let desktop = crate::desktop_visible() && SPECTRUM_ENABLED.load(Ordering::Relaxed);
+        let phone = PHONE_SPECTRUM.load(Ordering::Relaxed);
+        let wanted = analysis_hz(
+            desktop.then(|| EMIT_HZ.load(Ordering::Relaxed)),
+            phone.then(|| PHONE_EMIT_HZ.load(Ordering::Relaxed)),
+        );
+        let hz = wanted.unwrap_or(30);
         let frame_interval = if idle {
             Duration::from_millis(100)
         } else {
@@ -1179,9 +1599,10 @@ fn process_loop<R: Runtime>(
         };
         thread::sleep(frame_interval);
 
-        // Window hidden (tray): nothing can display a spectrum — skip all
-        // analysis and emits until it comes back.
-        if !crate::window_visible() {
+        // Nothing is displaying a spectrum (window hidden, visualizer paused or
+        // no such tile, and no phone) — skip all analysis and emits until
+        // something does. The 100ms tick above bounds the resume.
+        if wanted.is_none() {
             idle = true;
             quiet_ticks = 0;
             continue;
@@ -1190,15 +1611,7 @@ fn process_loop<R: Runtime>(
         let rate = SAMPLE_RATE.load(Ordering::Relaxed) as f32;
         if rate != current_rate {
             current_rate = rate;
-            band_edges = log_band_edges(SPECTRUM_BANDS, FFT_SIZE / 2, rate, 30.0, 16_000.0);
-            // Per-band perceptual tilt: music has a natural pink-noise spectrum
-            // (~-3 dB/oct roll-off in PSD), so without compensation every
-            // visualizer reads bass-heavy and mids/treble feel inert. We boost
-            // +3 dB/octave above 1 kHz (and cut below) so kick, vocals, and
-            // hi-hats all compete for visual attention. Capped at [-15, +12] so
-            // an idle high-band noise floor (~-90 dB on WASAPI loopback) still
-            // clamps to zero.
-            band_tilt = band_tilt_db(SPECTRUM_BANDS, FFT_SIZE / 2, rate, 30.0, 16_000.0);
+            analyzer = Analyzer::new(rate, SPECTRUM_BANDS, BAND_MIN_HZ, BAND_MAX_HZ);
             smoothed.iter_mut().for_each(|v| *v = 0.0); // stale peaks belong to the old rate
         }
 
@@ -1208,8 +1621,8 @@ fn process_loop<R: Runtime>(
         // paused, or not running — append one hop of synthesized silence
         // instead, so the window keeps sliding and the spectrum decays to
         // zero; a frozen ring would replay the last real window forever.
-        // Empty list = mix mode (cpal writes the ring directly): this whole
-        // block then costs one uncontended lock.
+        // Empty list = mix mode (cpal writes the ring directly): only a stalled
+        // capture needs anything appended, see `StallGuard`.
         rings.clone_from(&APP_RINGS.lock());
         if !rings.is_empty() {
             drained.resize_with(rings.len(), || Vec::with_capacity(RING_CAP * 2));
@@ -1226,14 +1639,20 @@ fn process_loop<R: Runtime>(
             // the mixed hop appends to the FFT ring as-is.
             let hop = ((rate / hz.max(1) as f32) as usize).max(1);
             append_hop(&mut buffer.lock(), &mixed, hop);
+        } else {
+            let packets = crate::audio_ring::CAPTURE_PACKETS.load(Ordering::Relaxed);
+            let due = stall.frames_due(packets, std::time::Instant::now(), rate);
+            if due > 0 {
+                crate::audio_ring::push_silence(&mut buffer.lock(), due, RING_CAP);
+            }
         }
 
-        // Snapshot the most-recent FFT_SIZE samples without holding the lock
-        // across the FFT itself — keeps capture-callback contention minimal.
-        // The ring is interleaved L/R, so an FFT_SIZE window of MONO needs
+        // Snapshot the newest window without holding the lock across the
+        // analysis itself — keeps capture-callback contention minimal.
+        // The ring is interleaved L/R, so a window of MONO needs
         // twice that many ring samples. Both the mono mixdown and the stereo
         // copy are taken under the same single lock (0.8.4).
-        let need = FFT_SIZE * 2;
+        let need = analyzer.frames() * 2;
         let have_window = {
             let buf = buffer.lock();
             if buf.len() < need {
@@ -1243,13 +1662,16 @@ fn process_loop<R: Runtime>(
                 stereo_tail.extend(buf.iter().skip(buf.len() - need).copied());
                 mono_scratch.clear();
                 pairs_to_mono(&stereo_tail, &mut mono_scratch);
-                samples.copy_from_slice(&mono_scratch);
                 true
             }
         };
         if !have_window {
             continue;
         }
+        analyzer.load(&mono_scratch);
+        // Everything below reads this rather than the raw capture, so a window
+        // spans the same time whatever the device's rate.
+        let samples = analyzer.recent();
 
         // One cheap peak over the mono window — used to wake from idle
         // (below, without paying for an FFT) and to detect silence (after
@@ -1263,30 +1685,11 @@ fn process_loop<R: Runtime>(
             quiet_ticks = 0;
         }
 
-        // Apply window + load into complex workspace.
-        for i in 0..FFT_SIZE {
-            workspace[i] = Complex32::new(samples[i] * hann[i], 0.0);
-        }
-        fft.process_with_scratch(&mut workspace, &mut fft_scratch);
-
-        // Magnitudes (positive-frequency half).
+        analyzer.analyze(&mut band_db);
+        let samples = analyzer.recent();
         let bands = &mut frame.bands;
-        bands.fill(0.0);
         for b in 0..SPECTRUM_BANDS {
-            let (start, end) = band_edges[b];
-            if end <= start {
-                continue;
-            }
-            let mut sum_sq = 0f32;
-            for bin in start..end {
-                let c = workspace[bin];
-                sum_sq += c.re * c.re + c.im * c.im;
-            }
-            let avg = (sum_sq / (end - start) as f32).sqrt();
-            // Convert to dB-ish, apply perceptual tilt, then normalize -60 dB → 0, 0 dB → 1.
-            let db = 20.0 * (avg + 1e-10).log10() - 20.0 * (FFT_SIZE as f32).log10();
-            let db_tilted = db + band_tilt[b];
-            let n = normalize_db(db_tilted);
+            let n = normalize_db(band_db[b] + band_tilt[b]);
             // Peak-hold with exponential decay — the look most viz folks expect.
             let prev = smoothed[b];
             let next = if n > prev { n } else { prev * 0.86 + n * 0.14 };
@@ -1307,32 +1710,41 @@ fn process_loop<R: Runtime>(
         let display_settled = bands.iter().all(|b| *b < 0.004);
         frame.level = level;
         let _ = app.emit("audio:spectrum", &frame);
+        crate::phone::push_audio("audio:spectrum", || spectrum_bytes(&frame));
 
         // Stereo waveform (0.8.4) — the vectorscope and the correlation/width
         // meters need both channels, de-interleaved so the frontend does no
         // unpacking. Since 0.8.7 it rides its OWN opt-in flag: only bundles
         // declaring "stereo": true consume it, and riding the mono flag made
         // every waveform consumer pay double the event traffic.
-        if (STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
-            || PHONE_STEREO_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed))
-            && stereo_tail.len() >= WAVEFORM_LEN * 2
+        if (desktop && STEREO_WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || phone && PHONE_STEREO_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed))
+            && stereo_tail.len() >= WAVEFORM_LEN * analyzer.factor() * 2
         {
-            let tail = &stereo_tail[stereo_tail.len() - WAVEFORM_LEN * 2..];
+            let factor = analyzer.factor();
+            let tail = &stereo_tail[stereo_tail.len() - WAVEFORM_LEN * factor * 2..];
             stereo_wave.left.clear();
             stereo_wave.right.clear();
-            for p in tail.chunks_exact(2) {
-                stereo_wave.left.push(sample_to_byte(p[0]));
-                stereo_wave.right.push(sample_to_byte(p[1]));
+            // Averaged down to the mono waveform's rate, so both show the same
+            // stretch of time on a 96 or 192 kHz device.
+            for group in tail.chunks_exact(factor * 2) {
+                let sum = |side: usize| group.iter().skip(side).step_by(2).sum::<f32>();
+                stereo_wave.left.push(sample_to_byte(sum(0) / factor as f32));
+                stereo_wave.right.push(sample_to_byte(sum(1) / factor as f32));
             }
             let _ = app.emit("audio:waveform_stereo", &stereo_wave);
+            crate::phone::push_audio("audio:waveform_stereo", || {
+                [stereo_wave.left.as_slice(), stereo_wave.right.as_slice()].concat()
+            });
         }
 
-        if WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
-            || PHONE_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed)
+        if desktop && WAVEFORM_ENABLED.load(std::sync::atomic::Ordering::Relaxed)
+            || phone && PHONE_WAVEFORM.load(std::sync::atomic::Ordering::Relaxed)
         {
             wave.clear();
             wave.extend(samples[FFT_SIZE - WAVEFORM_LEN..].iter().map(|s| sample_to_byte(*s)));
             let _ = app.emit("audio:waveform", &wave);
+            crate::phone::push_audio("audio:waveform", || wave.clone());
         }
 
         // Silence bookkeeping (0.9.6) — AFTER the emits, so the decaying
@@ -1354,7 +1766,7 @@ fn process_loop<R: Runtime>(
 /// so mid-range music sits at the original normalization, with bass attenuated and
 /// treble boosted at +3 dB/octave. Clamped to [-15, +12] dB to keep an idle noise
 /// floor below the displayable range.
-fn band_tilt_db(bands: usize, _max_bin: usize, _sample_rate: f32, fmin: f32, fmax: f32) -> Vec<f32> {
+fn band_tilt_db(bands: usize, fmin: f32, fmax: f32) -> Vec<f32> {
     let log_min = fmin.log10();
     let log_max = fmax.log10();
     (0..bands)
@@ -1363,23 +1775,6 @@ fn band_tilt_db(bands: usize, _max_bin: usize, _sample_rate: f32, fmin: f32, fma
             (3.0 * (center / 1000.0).log2()).clamp(-15.0, 12.0)
         })
         .collect()
-}
-
-fn log_band_edges(bands: usize, max_bin: usize, sample_rate: f32, fmin: f32, fmax: f32) -> Vec<(usize, usize)> {
-    let log_min = fmin.log10();
-    let log_max = fmax.log10();
-    let bin_hz = sample_rate / (2.0 * max_bin as f32);
-    let mut edges = Vec::with_capacity(bands);
-    for b in 0..bands {
-        let f0 = 10f32.powf(log_min + (log_max - log_min) * (b as f32) / bands as f32);
-        let f1 = 10f32.powf(log_min + (log_max - log_min) * (b as f32 + 1.0) / bands as f32);
-        let s = (f0 / bin_hz).floor() as usize;
-        let e = (f1 / bin_hz).ceil() as usize;
-        let s = s.min(max_bin);
-        let e = e.min(max_bin).max(s + 1);
-        edges.push((s, e));
-    }
-    edges
 }
 
 /// Sample-wise sum of the per-app captures for one FFT hop. Each input Vec is
@@ -1443,7 +1838,16 @@ fn append_hop(buf: &mut AudioRing, mixed: &[f32], silence_frames: usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::{mix_rings, sample_to_byte, AudioRing};
+    use super::{analysis_hz, mix_rings, sample_to_byte, AudioRing, TapAction, TapSigns, TapWatch};
+
+    #[test]
+    fn analysis_runs_only_for_whoever_is_looking() {
+        assert_eq!(analysis_hz(None, None), None);
+        assert_eq!(analysis_hz(Some(15), None), Some(15));
+        assert_eq!(analysis_hz(Some(15), Some(60)), Some(60), "easing off on the PC leaves the phone alone");
+        assert_eq!(analysis_hz(None, Some(20)), Some(20), "a hidden desktop does not raise it");
+        assert_eq!(analysis_hz(Some(15), Some(0)), Some(30), "a phone that has not said how fast");
+    }
 
     #[test]
     fn circular_ring_wraps_without_growing_and_keeps_channel_order() {
@@ -1504,6 +1908,136 @@ mod tests {
         assert_eq!(sample_to_byte(-1.5), 1);
         assert_eq!(sample_to_byte(1.0), 255);
         assert_eq!(sample_to_byte(-1.0), 1);
+    }
+
+    fn signs(progressed: bool, heard: bool, playing: bool) -> TapSigns {
+        TapSigns { progressed, heard, playing }
+    }
+
+    #[test]
+    fn a_quiet_tap_is_left_alone() {
+        let mut w = TapWatch::default();
+        for i in 0..200 {
+            // Nothing playing, callbacks coming and going.
+            assert_eq!(w.observe(signs(i % 7 == 0, i > 50, false)), TapAction::None);
+        }
+    }
+
+    #[test]
+    fn a_stalled_tap_is_restarted_and_rebuilt_only_once() {
+        let mut w = TapWatch::default();
+        let mut actions = Vec::new();
+        for _ in 0..100 {
+            match w.observe(signs(false, true, true)) {
+                TapAction::None => {}
+                TapAction::Rebuild => {
+                    actions.push(TapAction::Rebuild);
+                    w = w.for_new_tap();
+                }
+                other => actions.push(other),
+            }
+        }
+        use TapAction::{Rebuild, Restart};
+        assert_eq!(actions, [Restart, Restart, Rebuild, Restart, Restart]);
+        // A burst of callbacks earns new restarts, but not another rebuild.
+        let stall = |w: &mut TapWatch| -> Vec<_> {
+            (0..20).map(|_| w.observe(signs(false, true, true))).filter(|a| *a != TapAction::None).collect()
+        };
+        for _ in 0..4 {
+            w.observe(signs(true, true, true));
+        }
+        assert_eq!(stall(&mut w), [Restart, Restart]);
+        // Working steadily again re-arms it for the next stall.
+        for _ in 0..5 {
+            w.observe(signs(true, true, true));
+        }
+        assert_eq!(stall(&mut w), [Restart, Restart, Rebuild]);
+    }
+
+    #[test]
+    fn a_failed_restart_uses_up_the_rebuild() {
+        let mut w = TapWatch::default();
+        assert!(w.restart_failed());
+        w = w.for_new_tap();
+        assert!(!w.restart_failed());
+        for _ in 0..50 {
+            assert_ne!(w.observe(signs(false, true, true)), TapAction::Rebuild);
+        }
+    }
+
+    #[test]
+    fn silence_is_not_suspicious_once_sound_has_been_heard() {
+        let mut w = TapWatch::default();
+        w.observe(signs(true, true, true));
+        // The output device changes while an app holds a silent stream open.
+        w = w.for_new_tap();
+        for _ in 0..100 {
+            assert_eq!(w.observe(signs(true, false, true)), TapAction::None);
+        }
+    }
+
+    #[test]
+    fn silence_while_an_app_plays_is_reported_once_and_cleared_by_sound() {
+        let mut w = TapWatch::default();
+        for _ in 0..4 {
+            assert_eq!(w.observe(signs(true, false, true)), TapAction::None);
+        }
+        // A pause in between starts the count over.
+        w.observe(signs(true, false, false));
+        let seen: Vec<_> = (0..10).map(|_| w.observe(signs(true, false, true))).collect();
+        assert_eq!(seen.iter().filter(|a| **a == TapAction::SuspectDenied).count(), 1);
+        assert_eq!(seen[4], TapAction::SuspectDenied);
+        assert_eq!(w.observe(signs(true, true, true)), TapAction::ClearSuspicion);
+        assert_eq!(w.observe(signs(true, true, true)), TapAction::None);
+    }
+
+    #[test]
+    fn mix_retry_backs_off_and_needs_an_endpoint() {
+        use super::mix_retry_due;
+        use std::time::Duration;
+        for (failures, wait) in [(1, 2), (2, 4), (3, 8), (4, 16), (5, 30), (500, 30)] {
+            let wait = Duration::from_secs(wait);
+            assert!(mix_retry_due(true, failures, wait), "{failures} failures");
+            assert!(!mix_retry_due(true, failures, wait - Duration::from_millis(1)));
+        }
+        assert!(!mix_retry_due(false, 1, Duration::from_secs(600)), "no device, stay quiet");
+        assert!(!mix_retry_due(true, 0, Duration::from_secs(600)), "nothing has failed");
+    }
+
+    /// Runs the guard for `ticks` ticks of `tick_ms`, a packet landing every
+    /// `packet_ms` until `stops_at_ms`. Returns silence frames added before and
+    /// after the stop.
+    fn run_stall(tick_ms: u64, packet_ms: u64, stops_at_ms: u64, ticks: u64) -> (usize, usize) {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut guard = super::StallGuard::new(start);
+        let (mut before, mut after) = (0, 0);
+        for i in 1..=ticks {
+            let t = i * tick_ms;
+            let packets = t.min(stops_at_ms) / packet_ms;
+            let due = guard.frames_due(packets, start + Duration::from_millis(t), 48_000.0);
+            if t <= stops_at_ms { before += due } else { after += due }
+        }
+        (before, after)
+    }
+
+    #[test]
+    fn a_flowing_capture_never_gets_silence_injected() {
+        // Usual packets at a high emit rate, usual packets at the lowest emit
+        // rate, and the largest Core Audio buffer.
+        assert_eq!(run_stall(8, 10, 5_000, 600).0, 0);
+        assert_eq!(run_stall(200, 10, 5_000, 25).0, 0);
+        assert_eq!(run_stall(16, 93, 5_000, 300).0, 0);
+    }
+
+    #[test]
+    fn a_stalled_capture_drains_one_window_and_then_stops() {
+        for tick in [8, 16, 33, 200] {
+            let (_, after) = run_stall(tick, 10, 1_000, 2_000);
+            let window = crate::audio_spectrum::frames_needed(48_000.0);
+            assert!(after >= window, "tick {tick}: window still holds old audio");
+            assert!(after < window + 9_600 + 1, "tick {tick}: {after} frames, must stop");
+        }
     }
 
     // -- mix_rings: the per-hop sample-wise sum of the per-app captures ----

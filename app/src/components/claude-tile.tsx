@@ -1,6 +1,9 @@
 import { HFTile } from './tiles';
+import { TileEmpty } from './tileStates';
+import { Redacted, useStreamerHides } from './Redacted';
 import type { Density } from '../types';
 import { type ClaudeSession, type ClaudeStatus, useClaudeSessions } from '../state/tauri';
+import { ambientSteps } from '../state/ambientMotion';
 
 export function ClaudeCodeTile({ density, accent }: { density: Density; accent: string }) {
   const sessions = useClaudeSessions();
@@ -14,7 +17,7 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
       badge={
         needsAttention > 0 ? (
           <span style={{
-            fontSize: 9, color: '#fb7185', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: '#fb7185', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(251,113,133,0.15)', border: '1px solid rgba(251,113,133,0.4)',
             letterSpacing: '.05em', fontWeight: 700,
           }}>
@@ -22,7 +25,7 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
           </span>
         ) : (
           <span style={{
-            fontSize: 9, color: 'rgba(255,255,255,0.5)', padding: '2px 6px', borderRadius: 4,
+            fontSize: 11, color: 'var(--text-muted)', padding: '2px 6px', borderRadius: 4,
             background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
             letterSpacing: '.05em',
           }}>
@@ -30,14 +33,12 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
           </span>
         )
       }
-      headRight={<span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
+      headRight={<span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>~/.claude</span>}
       style={{ height: '100%' }}
     >
-      <div style={{ position: 'absolute', inset: 0, padding: 8, display: 'flex', flexDirection: 'column', gap: 4, overflow: 'hidden' }}>
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
         {sessions.length === 0 ? (
-          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.4)', fontSize: 11, textAlign: 'center', padding: 16 }}>
-            No active Claude Code sessions in the last 24 h.
-          </div>
+          <TileEmpty icon="terminal" line="No active Claude Code sessions in the last 24 h." />
         ) : (
           sessions.slice(0, 6).map((s) => (
             <SessionRow key={`${s.project_path}/${s.session_id}`} session={s} accent={accent} />
@@ -48,7 +49,13 @@ export function ClaudeCodeTile({ density, accent }: { density: Density; accent: 
   );
 }
 
+/** Said instead of the detail line in streamer mode. */
+const PLAIN_STATUS: Record<ClaudeStatus, string> = {
+  awaiting_user: 'Waiting for you', permission: 'Permission needed', running_tool: 'Running a tool', working: 'Working', idle: 'Idle',
+};
+
 function SessionRow({ session, accent }: { session: ClaudeSession; accent: string }) {
+  const hideText = useStreamerHides('claude');
   const sty = statusStyle(session.status, accent);
   return (
     <div style={{
@@ -63,23 +70,23 @@ function SessionRow({ session, accent }: { session: ClaudeSession; accent: strin
         background: sty.dot,
         boxShadow: sty.glow ? `0 0 8px ${sty.dot}` : 'none',
         flexShrink: 0,
-        animation: sty.pulse ? 'cc-pulse 1.4s ease-in-out infinite' : undefined,
+        // Stepped, not eased: this dot alone used to cost 46% of the GPU (state/ambientMotion.ts).
+        animation: sty.pulse ? `pulse-deep var(--dur-ambient) ${ambientSteps(0.6)} infinite` : undefined,
       }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', gap: 6, alignItems: 'baseline' }}>
-          <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{session.project}</span>
-          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hideText ? <Redacted width={90} /> : session.project}</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{fmtAge(session.last_activity_secs)}</span>
         </div>
-        <div style={{ fontSize: 10.5, color: sty.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {session.status_detail}
+        <div style={{ fontSize: 11, color: sty.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {hideText ? PLAIN_STATUS[session.status] : session.status_detail}
         </div>
         {session.last_user_msg && (
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            "{session.last_user_msg}"
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {hideText ? <Redacted width={160} /> : <>"{session.last_user_msg}"</>}
           </div>
         )}
       </div>
-      <style>{`@keyframes cc-pulse { 0%,100% { opacity: 1 } 50% { opacity: 0.35 } }`}</style>
     </div>
   );
 }
@@ -130,7 +137,7 @@ function statusStyle(status: ClaudeStatus, accent: string): {
         dot: 'rgba(255,255,255,0.25)',
         bg: 'rgba(255,255,255,0.02)',
         border: 'rgba(255,255,255,0.05)',
-        text: 'rgba(255,255,255,0.4)',
+        text: 'var(--text-muted)',
         glow: false,
         pulse: false,
       };

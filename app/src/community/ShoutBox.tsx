@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchShouts, postShout, type Shout } from '../state/community';
 import { avatarSrc } from '../state/avatarUrl';
 import { report, setBlock } from '../state/social';
+import { Offline } from './Offline';
+import { SignInPrompt } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const MAX = 240;
@@ -24,6 +26,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
+  const [failed, setFailed] = useState(false);
   const [cooldownLeft, setCooldownLeft] = useState(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -31,9 +34,10 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
     try {
       const { shouts: list } = await fetchShouts();
       setShouts(list);
+      setFailed(false);
     } catch {
       // A dead fetch leaves the last window on screen rather than blanking it.
-      setShouts((prev) => prev ?? []);
+      setFailed(true);
     }
   };
 
@@ -61,7 +65,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
   }, [cooldownLeft]);
 
   const send = async () => {
-    if (busy || !draft.trim() || cooldownLeft > 0) return;
+    if (busy || failed || !draft.trim() || cooldownLeft > 0) return;
     setBusy(true); setError('');
     try {
       await postShout(draft);
@@ -98,14 +102,16 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
       <div style={{
         padding: '10px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)',
         fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase',
-        fontFamily: MONO, color: 'rgba(255,255,255,0.4)',
+        fontFamily: MONO, color: 'var(--text-muted)',
       }}>Shoutbox</div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '10px 14px', minHeight: 0 }}>
-        {shouts == null ? (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)' }}>Loading…</div>
+        {shouts == null && failed ? (
+          <Offline what="The shoutbox" onRetry={() => void load()} />
+        ) : shouts == null ? (
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Loading…</div>
         ) : shouts.length === 0 ? (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>
+          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
             Nothing shouted yet.
           </div>
         ) : (
@@ -121,7 +127,7 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
                   />
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                      <span style={{ fontSize: 10, fontFamily: MONO, color: tint }}>
+                      <span style={{ fontSize: 11, fontFamily: MONO, color: tint }}>
                         {s.handle ? `@${s.handle}` : s.displayName ?? 'someone'}
                       </span>
                       <div style={{ flex: 1 }} />
@@ -146,8 +152,13 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
         )}
       </div>
 
-      {error && <div style={{ fontSize: 10.5, color: '#fb7185', padding: '0 14px 6px' }}>{error}</div>}
-      {note && <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.5)', padding: '0 14px 6px' }}>{note}</div>}
+      {failed && shouts != null && (
+        <div role="status" style={{ fontSize: 11, color: 'var(--text-muted)', padding: '0 14px 6px' }}>
+          Offline. These are the last shouts that arrived.
+        </div>
+      )}
+      {error && <div style={{ fontSize: 11, color: '#fb7185', padding: '0 14px 6px' }}>{error}</div>}
+      {note && <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '0 14px 6px' }}>{note}</div>}
 
       <div style={{ padding: '10px 14px', borderTop: '1px solid rgba(255,255,255,0.06)' }}>
         {signedIn ? (
@@ -160,26 +171,24 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
               maxLength={MAX + 40}
               style={{
                 flex: 1, minWidth: 0, padding: '6px 9px', fontSize: 11, borderRadius: 6,
-                background: 'rgba(255,255,255,0.05)', color: '#fff', outline: 'none',
+                background: 'rgba(255,255,255,0.05)', color: '#fff',
                 border: `1px solid ${over ? '#fb718544' : 'rgba(255,255,255,0.1)'}`,
               }}
             />
             <button
               onClick={() => void send()}
-              disabled={busy || !draft.trim() || over || cooldownLeft > 0}
+              disabled={busy || !draft.trim() || over || failed || cooldownLeft > 0}
               style={{
-                padding: '5px 11px', fontSize: 10.5, fontWeight: 700, borderRadius: 6,
+                padding: '5px 11px', fontSize: 11, fontWeight: 700, borderRadius: 6,
                 background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
-                cursor: busy || !draft.trim() || over || cooldownLeft > 0 ? 'not-allowed' : 'pointer',
-                opacity: busy || !draft.trim() || over || cooldownLeft > 0 ? 0.5 : 1,
+                cursor: busy || !draft.trim() || over || failed || cooldownLeft > 0 ? 'not-allowed' : 'pointer',
+                opacity: busy || !draft.trim() || over || failed || cooldownLeft > 0 ? 0.5 : 1,
                 whiteSpace: 'nowrap',
               }}
             >Shout</button>
           </div>
         ) : (
-          <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
-            Sign in to shout.
-          </div>
+          <SignInPrompt accent={accent} to="to shout." style={{ fontSize: 11 }} />
         )}
       </div>
     </div>
@@ -188,5 +197,5 @@ export function ShoutBox({ accent, signedIn }: { accent: string; signedIn: boole
 
 const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-  fontSize: 9, fontFamily: MONO, color: 'rgba(255,255,255,0.28)',
+  fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
 };

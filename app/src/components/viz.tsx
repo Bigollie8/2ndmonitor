@@ -2,14 +2,30 @@ import React, { lazy, Suspense, useEffect, useRef, useState, type MutableRefObje
 import { createAutoGain } from '../state/autoGain';
 import type { VizMode, Track } from '../types';
 import { type SpectrumState, type Playback, mediaControls } from '../state/tauri';
+import { useAudioSourceStatus } from '../state/useAudioSource';
 import { useLyrics, currentLineIndex, trackKeyOf } from '../state/lyrics';
+import { useLyricTiming } from '../state/lyricsTiming';
 import { recordDraw, useRegisterSurface } from '../perf/debug';
 import { isAppHidden } from '../state/framePace';
-import { animateFrame, createAnimatePace } from '../state/animatePace';
+import { animateFrame, createAnimatePace, lowerFpsCap, oweFrames, startIntro } from '../state/animatePace';
+import { wakeFrameLoops } from '../state/frameLoop';
+import { DUR, useReducedMotion } from '../state/motion';
+import { stageFaded, stageFor, stagePainted, steadyStage } from '../state/vizStage';
+import { EASE, easeFps, easeVizBudget } from '../state/powerMode';
+import { getVizBudget, setVizBudget } from '../state/vizBudget';
+import { visualsResting } from '../state/visualRest';
+import { countVizFrame } from '../state/vizFrames';
+import { ArtBackdrop } from './art-backdrop';
+import { CoverArt, TrackText } from './CoverArt';
+import { usePlayToggle } from '../state/expectedPlay';
+import { PlaybackProgress } from './playback-progress';
+import { PlayButton } from './PlayButton';
+import { FlashNotice } from './FlashNotice';
 import { BrowserPlayer, type Bookmark } from './browser-player';
-import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel } from '../state/contentRegistry';
+import { bundleIdOf, isBundleMode, resolveVizSurface, resolvedVizModeLabel, takesArtBackdrop } from '../state/contentRegistry';
 import { useVizStyles } from './useVizStyles';
 import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { Icon } from './Icon';
 
 // Every style except the two engines is now a marketplace bundle rendered by
 // SandboxVizSurface — there is no per-style React component left to import.
@@ -31,9 +47,25 @@ export function getVizDpr(): number {
 /** Frames-per-second cap. 0 means no cap (native rAF). Otherwise, viz tick
  *  bodies skip drawing when `now - lastDraw < 1000/maxFps`. */
 let vizMaxFps = 0;
-export function setVizMaxFps(fps: number) { vizMaxFps = fps; }
+export function setVizMaxFps(fps: number) { vizMaxFps = fps; wakeFrameLoops(); }
 /** 0 = uncapped (rAF native rate). Otherwise the configured cap in fps. */
 export function getVizMaxFps(): number { return vizMaxFps; }
+
+/** Whether a silent visualizer holds its last picture (every mode except
+ *  Uncapped) or keeps its slow idle animation going. */
+let vizHoldWhenQuiet = false;
+export function setVizHoldWhenQuiet(hold: boolean) { vizHoldWhenQuiet = hold; wakeFrameLoops(); }
+export function getVizHoldWhenQuiet(): boolean { return vizHoldWhenQuiet; }
+
+/** Step back for a game or the battery. Call after the setters above and
+ *  setVizBudget: it only lowers what the performance mode allows. */
+export function easeViz() {
+  vizDprCap = Math.min(vizDprCap, EASE.dpr);
+  vizMaxFps = easeFps(vizMaxFps);
+  setVizBudget(easeVizBudget(getVizBudget()));
+  vizHoldWhenQuiet = true;
+  wakeFrameLoops();
+}
 
 /** Reads N values from spectrumRef.current.bands by resampling, applies
  *  sensitivity, and per-bin smooths. Falls back to a procedural fake
@@ -67,10 +99,12 @@ export function makeSpectrumReader(
   const sm = Math.max(0, Math.min(0.95, smoothing));
   const bands = { bass: 0, mid: 0, treble: 0 };
   const onset = { kick: 0, snare: 0, hat: 0 };
-  return {
+  const reader = {
     out,
     bands,
     onset,
+    /** Total gain of the last read: sensitivity times the adaptive part. */
+    gain: sensitivity,
     /** Call once per frame; mutates `out`, `bands`, `onset` in place.
      *  Returns the bass scalar (mean of low ~12.5% of bins).
      *
@@ -102,6 +136,7 @@ export function makeSpectrumReader(
         }
         gain = agc.step(peak, dtSec);
       }
+      reader.gain = sensitivity * gain;
       const smDt = Math.pow(sm, dtScale);
       let bassSum = 0, midSum = 0, trebleSum = 0;
       // Musical thirds in log-frequency space (Rust emits 30Hz–16kHz log-spaced).
@@ -178,6 +213,7 @@ export function makeSpectrumReader(
       return bass;
     },
   };
+  return reader;
 }
 
 export interface VizProps {
@@ -191,13 +227,19 @@ export interface VizProps {
   smoothing?: number;
   /** Adaptive gain — boost quiet live sources toward a target (0.8.6). */
   autoGain?: boolean;
-  /** When true, viz freezes — skips reader.read() and drawing each frame.
-   *  rAF is still scheduled so resume is instant on unpause. */
+  /** When true, viz freezes — skips reader.read() and drawing each frame. */
   paused?: boolean;
+  /** Follow the performance mode's rule for silence: hold the last picture
+   *  until there is sound again. Set for the dashboard's own visualizer;
+   *  previews leave it out and keep animating. */
+  followSound?: boolean;
+  /** Frame-rate ceiling for this surface alone, on top of the performance
+   *  mode's cap. Set for previews; the dashboard's own visualizer omits it. */
+  maxFps?: number;
   /** Currently playing track. Visualizers that surface album art (e.g. vinyl)
    *  read `track.cover` — a CSS background string that's either a gradient
    *  fallback or `center / cover no-repeat url("...")` when GSMTC has art. */
-  track?: Track;
+  track?: Track | null;
   /** Live playback state. Used by playback-aware viz (vinyl stops spinning
    *  when not playing; cassette shows the track length on the label). */
   playback?: Playback | null;
@@ -211,12 +253,20 @@ export interface VizProps {
    *  currently only MilkDrop's "Get more presets →" — call this instead of
    *  owning any content-library UI themselves. */
   onOpenLibrary?: (rail?: string) => void;
+  /** The surface has something to show: its first picture, or an error. */
+  onFirstPaint?: () => void;
+  /** Being replaced by another style. Keeps moving until the fade is over, but
+   *  at a low rate, and must not save settings or change presets any more. */
+  retired?: boolean;
 }
 
 /** Combined visibility + frame-rate gate. Each viz calls `shouldDraw()` once
  *  per rAF; returns true only when (a) not paused, (b) document not hidden,
  *  and (c) enough time has elapsed since the last successful draw to honour
- *  the global FPS cap. The rAF callback should still re-schedule unconditionally.
+ *  the global FPS cap and the surface's own. A true answer has been counted as a
+ *  draw, so the caller must draw. `parked()` then tells the caller whether the last refusal
+ *  can only be lifted from outside, so its loop may stop until it is woken (see
+ *  state/frameLoop.ts).
  *
  *  `name` (optional): when provided + perfDebug is on, every successful draw is
  *  recorded for per-viz draw-rate attribution and long-task heuristic tagging. */
@@ -227,23 +277,40 @@ export function useAnimateGate(
    *  see state/idlePace.ts for the policy and the measurements behind it.
    *  Surfaces without real-audio semantics (previews) simply omit it. */
   liveRef?: { current: { live: boolean } },
-): { shouldDraw(): boolean } {
+  /** See VizProps.followSound. */
+  followSound?: boolean,
+  /** See VizProps.maxFps. The lower of this and the global cap applies. */
+  maxFps?: number,
+): {
+  shouldDraw(): boolean;
+  parked(): boolean;
+  /** The picture is missing or the wrong size: draw it even if paused. */
+  redraw(): void;
+  /** New content: draw it and let it play briefly before any hold. */
+  intro(): void;
+} {
   // Frame pumps retain their original closure; read changing inputs via refs.
-  const inputs = useRef({ paused, liveRef });
-  inputs.current = { paused, liveRef };
+  const inputs = useRef({ paused, liveRef, followSound, maxFps });
+  inputs.current = { paused, liveRef, followSound, maxFps };
   const pace = useRef(createAnimatePace(performance.now()));
   return {
     shouldDraw(): boolean {
       const current = inputs.current;
       if (!animateFrame(performance.now(), pace.current,
-        !!current.paused || isAppHidden(), current.liveRef?.current.live, vizMaxFps)) return false;
+        !!current.paused || (!!current.followSound && visualsResting()), current.liveRef?.current.live,
+        lowerFpsCap(vizMaxFps, current.maxFps),
+        !!current.followSound && vizHoldWhenQuiet, isAppHidden())) return false;
       if (name) recordDraw(name);
+      if (current.followSound) countVizFrame(pace);
       return true;
     },
+    parked: () => pace.current.parked,
+    redraw: () => oweFrames(pace.current, 2),
+    intro: () => startIntro(pace.current),
   };
 }
 
-export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, track, playback, preview, catalogRemoved, onOpenLibrary }: { mode: VizMode; catalogRemoved: string[] } & VizProps) {
+export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, maxFps, track, playback, preview, catalogRemoved, onOpenLibrary }: { mode: VizMode; catalogRemoved: string[] } & VizProps) {
   // `catalogRemoved` is a prop, not read from the tweaks store here — useTweaks
   // is instantiated exactly once (App.tsx) and threaded down as props.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -261,7 +328,7 @@ export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity
   // and silently dropped here before, so MilkDrop's gallery card allocated a
   // real context; with only two built-in cards left that is now MilkDrop's
   // card and Scripted's, and the placeholder is the whole point of the flag.
-  const props = { accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, track, playback, preview, onOpenLibrary };
+  const props = { accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, maxFps, track, playback, preview, onOpenLibrary };
   // `target` (resolved above) is the whole decision. `resolveVizSurface`
   // (state/contentRegistry.ts) owns it and is node-tested; it never returns a
   // hardcoded id, only something present in `vizStyles` — or 'pending'/'empty'.
@@ -281,24 +348,73 @@ export function HiFiVizSurface({ mode, accent, accent2, spectrumRef, sensitivity
   // `fallback={null}` renders a blank frame while a lazy chunk fetches rather
   // than unmounting anything outside this component (the VizOverlay chrome in
   // VizHero is a sibling, not a Suspense descendant, so it stays mounted).
-  const surface = (() => {
-    if (target.kind === 'pending') return null; // not yet known — render nothing, not a guess
-    if (target.kind === 'empty') return <VizEmptyState accent={accent} />;
-    switch (target.mode) {
-      case 'milkdrop': return <VizMilkdrop {...props} />;
-      case 'scripted': return <VizScripted {...props} />;
+  const surface = (id: string, extra: Pick<VizProps, 'onFirstPaint' | 'retired'>) => {
+    if (id === 'pending') return null; // not yet known — render nothing, not a guess
+    if (id === 'empty') return <VizEmptyState accent={accent} />;
+    switch (id) {
+      case 'milkdrop': return <VizMilkdrop {...props} {...extra} />;
+      case 'scripted': return <VizScripted {...props} {...extra} />;
       default: {
         // Every remaining style is a marketplace bundle: same sandbox runtime
         // as Scripted, without the authoring chrome. `resolveVizSurface` only
         // ever names an entry it found in `vizStyles`, so the folder is
         // installed and SandboxVizSurface will not hit its "visualizers_read"
         // error banner.
-        const bundleId = bundleIdOf(target.mode);
-        return bundleId === null ? null : <SandboxVizSurface {...props} bundleId={bundleId} />;
+        const bundleId = bundleIdOf(id);
+        return bundleId === null ? null : <SandboxVizSurface {...props} {...extra} bundleId={bundleId} />;
       }
     }
-  })();
-  return <Suspense fallback={null}>{surface}</Suspense>;
+  };
+  // Only the dashboard's own visualizer fades between styles, and only while it
+  // is seen: a pick from the gallery changes behind it. Battery mode (and any
+  // cap that low) is not asked to run two at once.
+  const reduced = useReducedMotion();
+  const canFade = !!followSound && !paused && !reduced && !(vizMaxFps > 0 && vizMaxFps <= 30);
+  return <VizStage id={target.kind === 'style' ? target.mode : target.kind} canFade={canFade} surface={surface} />;
+}
+
+/** How long the old style waits for the new one's first picture. */
+const STAGE_WAIT_MS = 1500;
+
+/** Mounts the wanted style, keeping the previous one underneath until the new
+ *  one has drawn and faded in, so a change never passes through black. */
+function VizStage({ id, canFade, surface }: {
+  /** A style's mode, or 'pending' / 'empty'. */
+  id: string;
+  canFade: boolean;
+  surface: (id: string, extra: Pick<VizProps, 'onFirstPaint' | 'retired'>) => React.ReactNode;
+}) {
+  const [stored, setStage] = useState(() => steadyStage(id));
+  const isStyle = (s: string) => s !== 'pending' && s !== 'empty';
+  const stage = stageFor(stored, id, canFade && isStyle(id) && isStyle(stored.current));
+  if (stage !== stored) setStage(stage);
+  const { current, incoming, fading } = stage;
+  useEffect(() => {
+    if (!incoming) return;
+    const timer = fading
+      ? window.setTimeout(() => setStage(stageFaded), DUR.slow * 1.25 + 50) // the slowest theme's fade
+      : window.setTimeout(() => setStage((s) => stagePainted(s, incoming)), STAGE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [incoming, fading]);
+  return (
+    <>
+      {[current, incoming].map((layer) => layer !== null && (
+        <div key={layer} style={{
+          position: 'absolute', inset: 0,
+          opacity: layer === incoming && !fading ? 0 : 1,
+          transition: layer === incoming ? 'opacity var(--dur-slow) linear' : undefined,
+          pointerEvents: incoming && layer === current ? 'none' : undefined,
+        }}>
+          <Suspense fallback={null}>
+            {surface(layer, {
+              retired: incoming !== null && layer === current,
+              onFirstPaint: () => setStage((s) => stagePainted(s, layer)),
+            })}
+          </Suspense>
+        </div>
+      ))}
+    </>
+  );
 }
 
 /** Shown when the merged catalog is genuinely empty — every built-in engine
@@ -314,18 +430,18 @@ function VizEmptyState({ accent }: { accent: string }) {
       alignItems: 'center', justifyContent: 'center', gap: 10, padding: 24,
       textAlign: 'center', background: '#06070a',
     }}>
-      <div style={{ fontSize: 26, opacity: 0.5 }}>◢</div>
+      <Icon name="audio-lines" size={28} style={{ opacity: 0.5 }} />
       <div style={{ fontSize: 15, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>
         No visualizers installed
       </div>
-      <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.5)', maxWidth: 420, lineHeight: 1.5 }}>
-        Every visualizer has been removed. Open the content library and install
+      <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 420, lineHeight: 1.5 }}>
+        Every visualizer has been removed. Open the Library and install
         one — or use Restore defaults to bring the originals back.
       </div>
       <div style={{
-        marginTop: 4, fontSize: 10, letterSpacing: '.06em', color: accent,
+        marginTop: 4, fontSize: 11, letterSpacing: '.06em', color: accent,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      }}>⚙ CONFIGURE → CONTENT LIBRARY</div>
+      }}>OPEN THE LIBRARY</div>
     </div>
   );
 }
@@ -341,33 +457,12 @@ const overlayBtn: React.CSSProperties = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
 };
 
-function fmtMMSS(seconds: number): string {
-  if (!isFinite(seconds) || seconds < 0) return '0:00';
-  const total = Math.floor(seconds);
-  return `${Math.floor(total / 60)}:${(total % 60).toString().padStart(2, '0')}`;
-}
-
-/** Same 1Hz interpolation logic as the Spotify tile, hoisted so the overlay
- *  shows a smoothly ticking elapsed time between 2-second GSMTC syncs. */
-function useLivePos(playback: Playback | null): number {
-  const [now, setNow] = useState(() => performance.now());
-  useEffect(() => {
-    if (!playback?.playing) return;
-    const id = setInterval(() => setNow(performance.now()), 250);
-    return () => clearInterval(id);
-  }, [playback?.playing, playback?.syncedAt]);
-  if (!playback) return 0;
-  if (!playback.playing) return playback.positionAtSync;
-  const elapsed = (now - playback.syncedAt) / 1000;
-  const projected = playback.positionAtSync + elapsed;
-  return playback.duration > 0 ? Math.min(playback.duration, projected) : projected;
-}
-
 export function VizOverlay({
   track, mode, accent, accent2, playback, onConfigure, onToggleImmersive, immersive = false,
   videoEnabled = false, videoAvailable = false, onToggleVideo, catalogRemoved,
 }: {
-  track: Track;
+  /** null while nothing is playing. */
+  track: Track | null;
   mode: VizMode;
   accent: string;
   accent2: string;
@@ -384,17 +479,11 @@ export function VizOverlay({
   /** The catalog removal list — see state/removedContent.ts. */
   catalogRemoved: string[];
 }) {
-  const position = useLivePos(playback ?? null);
   // Phone card (src/phone/tileBox.tsx): stack the now-playing bar instead of
   // squeezing title and transport side by side. Null on the desktop.
   const box = useTileBox();
   const narrow = !!box && box.w < NARROW_W;
-  const duration = playback?.duration ?? 0;
-  const havePlayback = !!playback && duration > 0;
-  const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
-  const positionLabel = havePlayback ? fmtMMSS(position) : '—';
-  const durationLabel = havePlayback ? fmtMMSS(duration) : '—';
-  const playIcon = playback?.playing ? '⏸' : '⏵';
+  const [playing] = usePlayToggle(playback); // as the button beside it says
   // The merged catalog (not just BUILTIN_VIZ_STYLES) so an installed
   // `bundle:` style's label still shows in the "● Label" badge.
   const { styles: vizStyles, loaded: vizStylesLoaded } = useVizStyles(catalogRemoved);
@@ -427,13 +516,15 @@ export function VizOverlay({
             cursor: 'pointer',
           }}
         >
-          <span style={{ color: accent }}>◈</span>
+          <Icon name="audio-lines" size={14} style={{ color: accent }} />
           {styleEntry?.label ?? 'Visualizer'}
         </button>
         <div style={{ display: 'flex', gap: 6 }}>
           <button
             onClick={videoAvailable ? onToggleVideo : undefined}
             disabled={!videoAvailable}
+            aria-label="Play video instead of visualizer"
+            aria-pressed={videoEnabled}
             title={
               videoAvailable
                 ? (videoEnabled ? 'Switch back to visualizer' : 'Play video instead of visualizer')
@@ -443,11 +534,11 @@ export function VizOverlay({
               ...overlayBtn,
               background: videoEnabled ? `${accent}33` : overlayBtn.background,
               borderColor: videoEnabled ? `${accent}99` : (overlayBtn.borderColor as string | undefined),
-              color: videoEnabled ? accent : (videoAvailable ? overlayBtn.color : 'rgba(255,255,255,0.3)'),
+              color: videoEnabled ? accent : (videoAvailable ? overlayBtn.color : 'var(--text-disabled)'),
               cursor: videoAvailable ? 'pointer' : 'not-allowed',
             }}
-          >📺</button>
-          <button onClick={onToggleImmersive} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}>{immersive ? '⛶' : '⛶'}</button>
+          ><Icon name="tv" size={14} /></button>
+          <button onClick={onToggleImmersive} aria-label={immersive ? 'Show overlay' : 'Immersive mode'} style={overlayBtn} title={immersive ? 'Show overlay (Esc)' : 'Immersive mode'}><Icon name="maximize" size={14} /></button>
         </div>
       </div>
       <div style={{
@@ -456,38 +547,34 @@ export function VizOverlay({
           ? { flexDirection: 'column', alignItems: 'stretch', gap: 12 }
           : { alignItems: 'flex-end', justifyContent: 'space-between', gap: 20 }),
       }}>
-        <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
-          <div style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, background: track.cover, position: 'relative', overflow: 'hidden', flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
+        {track ? <div style={{ display: 'flex', gap: 14, alignItems: 'center', minWidth: 0 }}>
+          <CoverArt cover={track.cover} style={{ width: narrow ? 56 : 78, height: narrow ? 56 : 78, borderRadius: 10, flexShrink: 0, boxShadow: '0 12px 40px rgba(0,0,0,0.55)' }}>
             <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.3), transparent 60%)' }} />
-          </div>
+          </CoverArt>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 10, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{narrow ? '● Now playing' : '● Now playing — accent linked'}</div>
+            <div style={{ fontSize: 11, color: accent, textTransform: 'uppercase', letterSpacing: '.1em', fontWeight: 700, marginBottom: 4, transition: 'color var(--dur-track)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{playing ? '● Now playing' : 'Paused'}</div>
+            <TrackText song={`${track.title}|${track.artist}`}>
             <div style={{ fontSize: narrow ? 18 : 22, fontWeight: 700, color: '#fff', letterSpacing: '-0.01em', fontFamily: 'var(--font-display, inherit)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist} — {track.album}</div>
+            <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.65)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[track.artist, track.album].filter(Boolean).join(' — ')}</div>
+            </TrackText>
           </div>
-        </div>
+        </div> : (
+          <div style={{ minWidth: 0, fontSize: 13, lineHeight: 1.5, color: 'rgba(255,255,255,0.65)' }}>
+            <div style={{ fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
+            Start a song in any app and it shows up here.
+          </div>
+        )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: narrow ? 'stretch' : 'flex-end' }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', justifyContent: narrow ? 'center' : undefined }}>
-            <button title="Previous" onClick={() => mediaControls.previous()} style={overlayBtn}>⏮</button>
-            <button
-              title={playback?.playing ? 'Pause' : 'Play'}
-              onClick={() => mediaControls.togglePlayPause()}
-              style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999, fontSize: 16 }}
-            >{playIcon}</button>
-            <button title="Next" onClick={() => mediaControls.next()} style={overlayBtn}>⏭</button>
+            <button title="Previous" aria-label="Previous track" onClick={() => mediaControls.previous()} style={overlayBtn}><Icon name="skip-back" size={13} solid /></button>
+            <PlayButton
+              playback={playback} size={16}
+              style={{ ...overlayBtn, width: 44, height: 44, background: '#fff', color: '#000', borderRadius: 999 }}
+            />
+            <button title="Next" aria-label="Next track" onClick={() => mediaControls.next()} style={overlayBtn}><Icon name="skip-forward" size={13} solid /></button>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: narrow ? 0 : 280 }}>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{positionLabel}</span>
-            <div style={{ flex: 1, height: 3, background: 'rgba(255,255,255,0.15)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
-              <div style={{
-                position: 'absolute', left: 0, top: 0, bottom: 0,
-                width: `${progressPct}%`,
-                background: `linear-gradient(90deg, ${accent2}, ${accent})`,
-                borderRadius: 2,
-                transition: havePlayback ? 'width 0.25s linear' : 'none',
-              }} />
-            </div>
-            <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{durationLabel}</span>
+            <PlaybackProgress playback={playback ?? null} accent={accent} accent2={accent2} variant="inline" />
           </div>
         </div>
       </div>
@@ -582,20 +669,51 @@ function AudioDebugHud({ spectrumRef, paused }: {
   );
 }
 
+/** Says so when the visualizer has nothing to listen to. Without live audio it
+ *  plays an idle animation, which is right for silence but reads as "broken"
+ *  when the capture itself failed. Waits 5 s so a device switch doesn't flash
+ *  it; once dismissed it stays away until capture recovers and fails again. */
+function NoAudioChip({ accent, onOpenSettings }: { accent: string; onOpenSettings: () => void }) {
+  const failed = useAudioSourceStatus()?.capturing === false;
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    setShown(false);
+    if (!failed) return;
+    const id = window.setTimeout(() => setShown(true), 5000);
+    return () => window.clearTimeout(id);
+  }, [failed]);
+  if (!shown) return null;
+  const btn: React.CSSProperties = { background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontSize: 11 };
+  return (
+    <div role="status" style={{
+      position: 'absolute', top: 60, left: 18, zIndex: 4,
+      display: 'flex', alignItems: 'center', gap: 10, padding: '7px 12px',
+      background: 'rgba(0,0,0,0.8)', border: '1px solid rgba(255,255,255,0.12)',
+      borderRadius: 'var(--control-radius, 10px)', fontSize: 11, color: 'rgba(255,255,255,0.85)',
+    }}>
+      <span>Not hearing your audio</span>
+      <button onClick={onOpenSettings} style={{ ...btn, color: accent, fontWeight: 600 }}>See why</button>
+      <button onClick={() => setShown(false)} aria-label="Dismiss" title="Dismiss" style={{ ...btn, color: 'var(--text-muted)' }}><Icon name="x" size={14} /></button>
+    </div>
+  );
+}
+
 export function VizHero({
   mode, accent, accent2, track, spectrumRef, playback,
   showArtBg = false, sensitivity = 1, smoothing = 0, autoGain = false, lyricsOverlayEnabled = true,
   videoEnabled = false, videoCurrentUrl = null, videoBookmarks = [],
   videoAvailable = false, onToggleVideo, onNavigate, onExit, overlaysOpen = false,
-  paused = false, onConfigure, audioDebug = false, catalogRemoved, onOpenLibrary,
+  paused = false, onConfigure, audioDebug = false, catalogRemoved, onOpenLibrary, onOpenAudioSettings,
+  notice = null, onNoticeAnswer,
 }: {
   mode: VizMode;
   accent: string;
   accent2: string;
-  track: Track;
+  /** null while nothing is playing. */
+  track: Track | null;
   spectrumRef?: MutableRefObject<SpectrumState>;
   playback?: Playback | null;
-  /** When true, render a heavily blurred album-art backdrop behind the viz. */
+  /** When true, wash the heavily blurred album art over the viz. */
   showArtBg?: boolean;
   sensitivity?: number;
   smoothing?: number;
@@ -629,6 +747,13 @@ export function VizHero({
   /** Opens the content library, optionally deep-linked to a rail id. Threaded
    *  through to the mounted surface (see VizProps.onOpenLibrary). */
   onOpenLibrary?: (rail?: string) => void;
+  /** Opens Settings on the audio source. Omit to never show the "Not hearing
+   *  your audio" chip (the phone, which can't fix the PC's capture). */
+  onOpenAudioSettings?: () => void;
+  /** A question about flashing to ask over the picture. 'flashing' also keeps
+   *  it still until answered. */
+  notice?: 'flashing' | 'motion' | null;
+  onNoticeAnswer?: (reduce: boolean) => void;
 }) {
   const [immersive, setImmersive] = useState(false);
   useEffect(() => {
@@ -653,18 +778,6 @@ export function VizHero({
       border: '1px solid var(--hairline, rgba(255,255,255,0.05))',
       boxShadow: 'var(--tile-shadow, 0 8px 24px -8px rgba(0,0,0,0.4))',
     }}>
-      {showArtBg && !showVideo && (
-        <div style={{
-          position: 'absolute', inset: '-8%',  // overscan so the blur edges don't show
-          background: track.cover,
-          backgroundSize: 'cover',
-          backgroundPosition: 'center',
-          filter: 'blur(24px) saturate(1.4) brightness(0.45)',
-          transform: 'scale(1.12)',
-          pointerEvents: 'none',
-          zIndex: 0,
-        }} />
-      )}
       <div style={{ position: 'absolute', inset: 0, zIndex: 1 }}>
         {showVideo ? (
           <BrowserPlayer
@@ -676,9 +789,10 @@ export function VizHero({
             suppress={overlaysOpen}
           />
         ) : (
-          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
+          <HiFiVizSurface mode={mode} accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused || notice === 'flashing'} followSound track={track} playback={playback} catalogRemoved={catalogRemoved} onOpenLibrary={onOpenLibrary} />
         )}
       </div>
+      {showArtBg && takesArtBackdrop(mode) && !showVideo && track && <ArtBackdrop cover={track.cover} />}
       {!showVideo && (
         <div style={{
           position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2,
@@ -686,6 +800,8 @@ export function VizHero({
         }} />
       )}
       {!showVideo && <LyricsOverlay accent={accent} playback={playback} enabled={lyricsOverlayEnabled} track={track} />}
+      {!showVideo && onOpenAudioSettings && <NoAudioChip accent={accent} onOpenSettings={onOpenAudioSettings} />}
+      {!showVideo && notice && onNoticeAnswer && <FlashNotice kind={notice} accent={accent} onAnswer={onNoticeAnswer} />}
       {!showVideo && audioDebug && <AudioDebugHud spectrumRef={spectrumRef} paused={paused} />}
       {/* VizOverlay (mode buttons + track info + immersive/📺 toggles) hides
        *  entirely when video mode is active. Otherwise its top button row
@@ -713,6 +829,7 @@ export function VizHero({
         <button
           onClick={() => setImmersive(false)}
           title="Show controls (Esc)"
+          aria-label="Show controls"
           style={{
             position: 'absolute', top: 12, right: 12, zIndex: 4,
             width: 32, height: 32, borderRadius: 6,
@@ -720,33 +837,28 @@ export function VizHero({
             border: '1px solid rgba(255,255,255,0.08)',
             color: 'rgba(255,255,255,0.7)', cursor: 'pointer', fontSize: 13,
           }}
-        >✕</button>
+        ><Icon name="x" size={14} /></button>
       )}
     </div>
   );
 }
 
-/** GSMTC's reported position lags real audio by ~300-800ms because Spotify
- *  only pushes position to GSMTC at ~1Hz. Bumping the lyric position forward
- *  by a fixed amount compensates so lines hit on time instead of late. */
-const LYRICS_FORWARD_OFFSET_SECS = 0.4;
-
 /** Returns the active synced-line index, recomputed on a 200ms interval against
  *  interpolated playback position. Only setState when the index actually changes. */
-function useCurrentLyricIndex(lines: import('../state/lyrics').LrcLine[], playback?: Playback | null): number {
+function useCurrentLyricIndex(lines: import('../state/lyrics').LrcLine[], playback: Playback | null | undefined, offsetSecs: number): number {
   const [idx, setIdx] = useState(-1);
   useEffect(() => {
     if (!playback || lines.length === 0) { setIdx(-1); return; }
     const tick = () => {
       const elapsed = playback.playing ? (performance.now() - playback.syncedAt) / 1000 : 0;
-      const pos = playback.positionAtSync + elapsed + LYRICS_FORWARD_OFFSET_SECS;
+      const pos = playback.positionAtSync + elapsed + offsetSecs;
       const next = currentLineIndex(lines, pos);
       setIdx((prev) => (prev === next ? prev : next));
     };
     tick();
     const id = setInterval(tick, 200);
     return () => clearInterval(id);
-  }, [playback, lines]);
+  }, [playback, lines, offsetSecs]);
   return idx;
 }
 
@@ -759,8 +871,9 @@ export function LyricsOverlay({
   /** The currently-playing track — the lyrics must belong to IT (0.9.7). */
   track?: Track | null;
 }) {
-  const lyrics = useLyrics();
-  const idx = useCurrentLyricIndex(lyrics.syncedLines, playback);
+  const lyrics = useLyrics(enabled);
+  const { offsetSecs } = useLyricTiming(trackKeyOf(track), enabled && lyrics.syncedLines.length > 0);
+  const idx = useCurrentLyricIndex(lyrics.syncedLines, playback, offsetSecs);
   const line = idx >= 0 ? lyrics.syncedLines[idx]?.text ?? '' : '';
 
   // Hide unless we have synced lyrics, the user enabled the overlay, and a
@@ -783,7 +896,7 @@ export function LyricsOverlay({
         position: 'absolute', top: 32, left: 0, right: 0,
         textAlign: 'center', pointerEvents: 'none',
         zIndex: 2,
-        animation: 'lyricsFade 400ms ease-out',
+        animation: 'lyrics-line-in var(--dur-slow) var(--ease-out)',
       }}
     >
       <div style={{
@@ -795,12 +908,6 @@ export function LyricsOverlay({
         letterSpacing: '-0.01em',
         maxWidth: '80%',
       }}>{line}</div>
-      <style>{`
-        @keyframes lyricsFade {
-          from { opacity: 0; transform: translateY(-6px); }
-          to   { opacity: 1; transform: translateY(0);    }
-        }
-      `}</style>
     </div>
   );
 }

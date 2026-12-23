@@ -9,11 +9,13 @@ import { useKeepAwake } from 'expo-keep-awake';
 import * as Linking from 'expo-linking';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Alert, BackHandler, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, Alert, AppState, BackHandler, FlatList, Platform, Pressable, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { injectedConfig, pair, parsePairLink, pickHost, type Hub, type PairPayload } from './src/pairing';
+import { injectedConfig, mergeHosts, openingHost, pair, pairedBefore, parsePairLink, pickHost, probe, provesItself, replacedBy, type Hub, type PairPayload } from './src/pairing';
+import { isTailscale, LinkFollower } from './src/follow';
+import { isExternalLink, isHubUrl, onOpenedLink } from './src/links';
 import { addHub, hubKey, loadHubs, removeHub, updateHub } from './src/store';
 
 const ACCENT = '#f59e0b';
@@ -27,12 +29,21 @@ export default function App() {
 
   useEffect(() => { void loadHubs().then(setHubs); }, []);
 
-  // A pairing link opened from the system camera or a pasted URL.
-  const url = Linking.useURL();
-  useEffect(() => {
-    const p = url ? parsePairLink(url) : null;
-    if (p) setScreen({ name: 'pair', payload: p });
-  }, [url]);
+  // A pairing link opened from the system camera, or from any web page or
+  // message, so it asks first. Scanning or pasting inside the app does not:
+  // there the person already chose to pair.
+  useEffect(() => onOpenedLink(Linking, (url) => {
+    const p = parsePairLink(url);
+    if (!p) return;
+    Alert.alert(
+      `Pair with ${p.n.slice(0, 40)}?`,
+      `At ${p.h.slice(0, 4).join(', ') || 'an unknown address'}. Only continue if you just opened this pairing code on your own PC.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Pair', onPress: () => setScreen({ name: 'pair', payload: p }) },
+      ],
+    );
+  }), []);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -44,7 +55,17 @@ export default function App() {
   }, [screen.name]);
 
   const onPaired = useCallback(async (hub: Hub, key: string) => {
-    setHubs(await addHub(hub, key));
+    const { same, maybe } = replacedBy(await loadHubs(), hub);
+    const replaceMaybe = maybe.length > 0 && await new Promise<boolean>((resolve) => Alert.alert(
+      `Is this the same ${hub.hubName}?`,
+      `This phone already has a PC called ${hub.hubName}. Replace it if this is the same PC. If you are not sure, keep both.`,
+      [
+        { text: 'Keep both', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
+      ],
+      { cancelable: false },
+    ));
+    setHubs(await addHub(hub, key, replaceMaybe ? [...same, ...maybe] : same));
     setScreen({ name: 'hub', hub });
   }, []);
 
@@ -54,6 +75,8 @@ export default function App() {
       {screen.name === 'hub' ? (
         <HubScreen
           hub={screen.hub}
+          onSaved={setHubs}
+          onPair={() => setScreen({ name: 'pair' })}
           onExit={() => setScreen({ name: 'list' })}
           onUnpaired={async () => {
             setHubs(await removeHub(screen.hub.deviceId));
@@ -108,7 +131,7 @@ function ListScreen({ hubs, onOpen, onPair, onRemove }: {
               <View style={[styles.dot, { backgroundColor: ACCENT }]} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.cardTitle}>{item.hubName}</Text>
-                <Text style={styles.cardSub}>{item.lastHost ?? item.hosts[0]} · hold to forget</Text>
+                <Text style={styles.cardSub}>{routeOf(item)} · hold to forget</Text>
               </View>
               <Text style={styles.chev}>›</Text>
             </Pressable>
@@ -138,7 +161,12 @@ function PairScreen({ initial, onPaired, onCancel }: {
     setBusy(true);
     setError(null);
     try {
-      const { hub, key } = await pair(fetch, p, name.trim() || 'Phone');
+      const before: { deviceId: string; key: string }[] = [];
+      for (const h of pairedBefore(await loadHubs(), p)) {
+        const k = await hubKey(h.deviceId);
+        if (k) before.push({ deviceId: h.deviceId, key: k });
+      }
+      const { hub, key } = await pair(fetch, p, name.trim() || 'Phone', before);
       onPaired(hub, key);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -189,15 +217,31 @@ function PairScreen({ initial, onPaired, onCancel }: {
   );
 }
 
-type HubState = { s: 'finding' } | { s: 'offline' } | { s: 'open'; host: string; key: string };
+/** How this phone last reached the PC. */
+function routeOf(hub: Hub): string {
+  const host = hub.lastHost ?? hub.hosts[0];
+  return host ? `${isTailscale(host) ? 'Tailscale' : 'Home network'} ${host}` : 'No address';
+}
 
-function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; onUnpaired: () => void }) {
+type HubState = { s: 'finding' } | { s: 'offline' } | { s: 'stranger' } | { s: 'open'; host: string; key: string };
+
+function HubScreen({ hub, onSaved, onPair, onExit, onUnpaired }: {
+  hub: Hub; onSaved: (hubs: Hub[]) => void; onPair: () => void; onExit: () => void; onUnpaired: () => void;
+}) {
   useKeepAwake();
   const [state, setState] = useState<HubState>({ s: 'finding' });
   const [attempt, setAttempt] = useState(0);
   // Parent passes a fresh callback each render; don't let that re-run the probe.
   const unpairedRef = useRef(onUnpaired);
   unpairedRef.current = onUnpaired;
+  // `hub` as saved now: its last address changes while the page is open.
+  const saved = useRef(hub);
+  const web = useRef<WebView<object>>(null);
+  const follower = useRef<LinkFollower | null>(null);
+  const save = useCallback((patch: Partial<Hub>) => {
+    saved.current = { ...saved.current, ...patch };
+    void updateHub(saved.current).then(onSaved);
+  }, [onSaved]);
 
   useEffect(() => {
     let cancelled = false;
@@ -205,19 +249,52 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
     void (async () => {
       const key = await hubKey(hub.deviceId);
       if (!key) { unpairedRef.current(); return; }
-      const host = await pickHost(fetch, hub.hosts, hub.port, hub.lastHost);
+      const genuine = provesItself(hub.deviceId, key);
+      const host = await openingHost(fetch, saved.current, genuine);
+      if (!host) {
+        const other = await openingHost(fetch, saved.current, probe);
+        if (!cancelled) setState({ s: other ? 'stranger' : 'offline' });
+        return;
+      }
       if (cancelled) return;
-      if (!host) { setState({ s: 'offline' }); return; }
-      if (host !== hub.lastHost) void updateHub({ ...hub, lastHost: host });
-      setState({ s: 'open', host, key });
+      const open = (h: string) => {
+        if (h !== saved.current.lastHost) save({ lastHost: h });
+        setState({ s: 'open', host: h, key });
+      };
+      follower.current = new LinkFollower(host, {
+        hosts: () => saved.current.hosts,
+        find: (list) => pickHost(fetch, list, hub.port, undefined, genuine),
+        move: (h) => web.current?.injectJavaScript(`window.__HUB_MOVE__ && window.__HUB_MOVE__(${JSON.stringify(h)}); true;`),
+        load: open,
+        active: () => AppState.currentState === 'active',
+      });
+      open(host);
     })();
-    return () => { cancelled = true; };
-  }, [hub, attempt]);
+    return () => { cancelled = true; follower.current?.stop(); follower.current = null; };
+  }, [hub, attempt, save]);
+
+  const shown = state.s;
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (now) => {
+      if (now !== 'active') return;
+      if (shown === 'offline') setAttempt((a) => a + 1);
+      else void follower.current?.foreground();
+    });
+    return () => sub.remove();
+  }, [shown]);
 
   const onMessage = (e: WebViewMessageEvent) => {
-    let msg: { type?: string; state?: string };
+    let msg: { type?: string; state?: string; on?: boolean; hosts?: unknown };
     try { msg = JSON.parse(e.nativeEvent.data); } catch { return; }
     if (msg.type === 'hubs') onExit();
+    if (msg.type === 'hosts') {
+      const hosts = mergeHosts(saved.current.hosts, msg.hosts);
+      if (hosts.join() !== saved.current.hosts.join()) save({ hosts });
+    }
+    if (msg.type === 'editing') follower.current?.setEditing(msg.on === true);
+    if (msg.type === 'unsaved') follower.current?.setUnsaved(msg.on === true);
+    if (msg.type === 'replaced') follower.current?.layoutReplaced();
+    if (msg.type === 'link' && msg.state) follower.current?.link(msg.state);
     if (msg.type === 'link' && msg.state === 'unpaired') {
       Alert.alert(`${hub.hubName} removed this phone`, 'Pair again from the PC to reconnect.', [
         { text: 'OK', onPress: () => unpairedRef.current() },
@@ -233,6 +310,18 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
             <ActivityIndicator color={ACCENT} size="large" />
             <Text style={styles.body}>Finding {hub.hubName}…</Text>
           </>
+        ) : state.s === 'stranger' ? (
+          <View style={[styles.page, { justifyContent: 'center' }]}>
+            <Text style={styles.h2}>This may not be {hub.hubName}</Text>
+            <Text style={styles.body}>
+              A PC answered at the saved address, but it could not prove it is the one this phone is paired with, so
+              nothing was opened. If you are at home, update Hub on the PC and try again. If this phone was removed
+              on the PC, pair again. On another network, leave it.
+            </Text>
+            <Pressable style={styles.primary} onPress={() => setAttempt((a) => a + 1)}><Text style={styles.primaryText}>Try again</Text></Pressable>
+            <Pressable style={styles.secondary} onPress={onPair}><Text style={styles.secondaryText}>Pair again</Text></Pressable>
+            <Pressable style={styles.secondary} onPress={onExit}><Text style={styles.secondaryText}>Back</Text></Pressable>
+          </View>
         ) : (
           <View style={[styles.page, { justifyContent: 'center' }]}>
             <Text style={styles.h2}>Can't reach {hub.hubName}</Text>
@@ -251,12 +340,15 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
   return (
     <View style={styles.root}>
       <WebView
+        ref={web}
         source={{ uri: `http://${state.host}:${hub.port}/` }}
         injectedJavaScriptBeforeContentLoaded={injectedConfig(hub, state.key)}
         onMessage={onMessage}
         style={{ flex: 1, backgroundColor: BG }}
         containerStyle={{ backgroundColor: BG }}
-        originWhitelist={[`http://${state.host}:${hub.port}`]}
+        // Everything reaches the check below. A narrower list would make the
+        // library open the rest itself, whatever the scheme.
+        originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
         allowsInlineMediaPlayback
@@ -265,12 +357,12 @@ function HubScreen({ hub, onExit, onUnpaired }: { hub: Hub; onExit: () => void; 
         setSupportMultipleWindows={false}
         bounces={false}
         overScrollMode="never"
-        onError={() => setState({ s: 'offline' })}
+        onError={() => { follower.current?.stop(); setState({ s: 'offline' }); }}
         // Links out of the hub (news, marketplace pages) open in the system browser.
         onShouldStartLoadWithRequest={(req) => {
-          if (req.url.startsWith(`http://${state.host}:${hub.port}`) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
-          if (req.isTopFrame === false) return true;
-          void Linking.openURL(req.url);
+          if (isHubUrl(req.url, state.host, hub.port) || req.url === 'about:blank' || req.url.startsWith('about:srcdoc')) return true;
+          // A frame inside the hub never opens the browser (iOS; Android reports every load as top level).
+          if (req.isTopFrame !== false && isExternalLink(req.url)) void Linking.openURL(req.url).catch(() => {});
           return false;
         }}
       />

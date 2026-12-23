@@ -24,6 +24,19 @@ const visibilityListeners = new Set<() => void>();
 export function setWindowHidden(hidden: boolean): void {
   if (windowHidden === hidden) return;
   windowHidden = hidden;
+  // Pauses CSS loops (styles.css); the page is not told about a tray hide.
+  if (typeof document !== 'undefined') document.documentElement.toggleAttribute('data-app-hidden', hidden);
+  for (const listener of visibilityListeners) listener();
+}
+
+/** Nobody can see the screen: the PC is locked or its displays are off
+ *  (hub://power). Kept apart from windowHidden, which the window's own events
+ *  write, so restoring a window on a locked PC does not wake it. */
+let away = false;
+
+export function setAppAway(next: boolean): void {
+  if (away === next) return;
+  away = next;
   for (const listener of visibilityListeners) listener();
 }
 
@@ -33,7 +46,7 @@ export function isWindowHidden(): boolean {
 
 /** WebView document visibility alone misses native hide-to-tray. */
 export function isAppHidden(): boolean {
-  return windowHidden || (typeof document !== 'undefined' && document.hidden);
+  return windowHidden || away || (typeof document !== 'undefined' && document.hidden);
 }
 
 export function subscribeVisibility(listener: () => void): () => void {

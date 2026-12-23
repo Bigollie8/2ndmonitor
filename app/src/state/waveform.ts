@@ -60,7 +60,8 @@ function acquireMono(): void {
       shared.live = true;
     }))
     .then((un) => {
-      if (monoCount === 0) un();
+      // Released meanwhile, or released and taken again: one listener is enough.
+      if (monoCount === 0 || monoUnlisten) un();
       else monoUnlisten = un;
     })
     .catch(() => {});
@@ -90,7 +91,7 @@ function acquireStereo(): void {
       shared.stereoLive = true;
     }))
     .then((un) => {
-      if (stereoCount === 0) un();
+      if (stereoCount === 0 || stereoUnlisten) un();
       else stereoUnlisten = un;
     })
     .catch(() => {});
@@ -105,15 +106,22 @@ function releaseStereo(): void {
   shared.stereoLive = false;
 }
 
-export function useWaveformRef(opts?: { stereo?: boolean }): MutableRefObject<WaveformState> {
-  const stereo = opts?.stereo === true;
+export function useWaveformRef(opts?: {
+  stereo?: boolean;
+  /** False while the surface is paused: each frame is ~4 KB of JSON that would
+   *  be parsed and thrown away. The last frame stays readable. */
+  active?: boolean;
+}): MutableRefObject<WaveformState> {
+  const active = opts?.active !== false;
+  const stereo = opts?.stereo === true && active;
   // Track what THIS instance holds so a stereo flag flip mid-mount releases
   // exactly what it acquired, never a neighbour's count.
   const holdsStereo = useRef(false);
   useEffect(() => {
+    if (!active) return;
     acquireMono();
     return () => releaseMono();
-  }, []);
+  }, [active]);
   useEffect(() => {
     if (stereo && !holdsStereo.current) {
       holdsStereo.current = true;

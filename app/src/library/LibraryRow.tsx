@@ -4,11 +4,12 @@ import { previewSourceFor } from '../components/previewSource';
 import { PreviewImage } from '../components/PreviewImage';
 import { catalogCardTags } from '../state/catalogTags';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { Glyph } from '../components/Icon';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const ACTION_LABEL: Record<RowAction, string> = {
-  add: '+ Add', setup: 'Set up', update: 'Update',
+  add: '+ Add', use: 'Use', setup: 'Set up', update: 'Update',
   remove: 'Remove', hide: 'Hide', restore: 'Restore',
 };
 
@@ -21,7 +22,7 @@ const ACTION_LABEL: Record<RowAction, string> = {
  *  Hide, is `rowPlanFor`'s decision (state/libraryRows.ts) — a pure function
  *  with a real test, because "Remove" on a compiled-in tile was a lie. */
 export function LibraryRow({
-  item, plan, accent, glyph: tileGlyph, busy, disabled, onAction,
+  item, plan, accent, glyph: tileGlyph, placedIn, placement, needsAccount = false, busy, disabled, onAction,
 }: {
   item: CatalogItem;
   /** From `rowPlanFor`. Passed in rather than computed here so this component
@@ -29,6 +30,13 @@ export function LibraryRow({
   plan: ReturnType<typeof rowPlanFor>;
   accent: string;
   glyph: string | null;
+  /** Profiles this tile is placed in — removing it empties those spots too. */
+  placedIn: number;
+  /** Tiles only: how many are on the layout in view, and whether another fits
+   *  the rules. When it does not, "add" shows the one that is there. */
+  placement?: { count: number; canAdd: boolean };
+  /** Shows nothing until an account is connected. */
+  needsAccount?: boolean;
   /** This row's own mutation is in flight — drives the '…' label. */
   busy: boolean;
   /** Any mutation anywhere is in flight. See useContentMutations' anyBusy:
@@ -48,10 +56,10 @@ export function LibraryRow({
       version={item.availableVersion}
       kind={item.kind}
       url={cfgUrl()}
-      fallback={<span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>}
+      fallback={<span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={18} /></span>}
     />
   ) : (
-    <span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>
+    <span style={{ fontSize: 13, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={18} /></span>
   );
 
   return (
@@ -76,17 +84,30 @@ export function LibraryRow({
             }}>{item.name}</span>
             {tags.map((t) => (
               <span key={t.text} style={{
-                fontSize: 8.5, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
+                fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.05em',
                 padding: '2px 5px', borderRadius: 4, flexShrink: 0,
                 color: t.color, background: t.bg, textTransform: 'uppercase',
               }}>{t.text}</span>
             ))}
+            {placement && placement.count > 0 && (
+              <span style={{ fontSize: 11, fontWeight: 600, color: accent, flexShrink: 0 }}>
+                On screen{placement.count > 1 ? ` (${placement.count})` : ''}
+              </span>
+            )}
           </div>
-          <div style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.38)' }}>
-            {item.kind} · v{version ?? '—'}
-            {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
-            {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
-          </div>
+          {item.kind === 'tile' && (item.summary || item.description) && (
+            <div style={{ fontSize: 11.5, lineHeight: 1.4, color: 'rgba(255,255,255,0.7)', margin: '1px 0' }}>
+              {item.summary || item.description}{needsAccount ? ' · account needed' : ''}
+            </div>
+          )}
+          {/* A built-in tile has no version, and its description says what it is. */}
+          {(item.kind !== 'tile' || version || plan.incompatibleNote) && (
+            <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
+              {item.kind}{version ? ` · v${version}` : ''}
+              {item.updateAvailable && item.availableVersion ? ` → v${item.availableVersion}` : ''}
+              {plan.incompatibleNote ? ` · ${plan.incompatibleNote}` : ''}
+            </div>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
@@ -96,7 +117,7 @@ export function LibraryRow({
               onClick={() => onAction(a)}
               disabled={disabled}
               style={{
-                padding: '3px 10px', fontSize: 10, fontWeight: 600, borderRadius: 5,
+                padding: '3px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
                 background: a === 'remove' || a === 'hide' ? 'rgba(255,255,255,0.04)' : `${accent}22`,
                 color: a === 'remove' || a === 'hide' ? 'rgba(255,255,255,0.65)' : accent,
                 border: a === 'remove' || a === 'hide'
@@ -104,7 +125,9 @@ export function LibraryRow({
                 cursor: disabled ? 'not-allowed' : 'pointer',
                 opacity: disabled ? 0.55 : 1,
               }}
-            >{busy ? '…' : a === 'remove' || a === 'hide' ? plan.removeLabel : ACTION_LABEL[a]}</button>
+            >{busy ? '…' : a === 'remove' || a === 'hide'
+              ? `${plan.removeLabel}${placedIn > 0 ? ` (removes it from ${placedIn} profile${placedIn === 1 ? '' : 's'})` : ''}`
+              : a === 'add' && placement && !placement.canAdd ? 'Show' : ACTION_LABEL[a]}</button>
           ))}
         </div>
       </div>
@@ -114,7 +137,7 @@ export function LibraryRow({
           update rather than hiding behind a click. */}
       {item.updateAvailable && item.changelog && (
         <div style={{
-          fontSize: 11, color: 'rgba(255,255,255,0.5)', lineHeight: 1.4,
+          fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4,
           paddingLeft: 40, whiteSpace: 'pre-wrap',
         }}>{item.changelog}</div>
       )}

@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import React, { useId, useState } from 'react';
 import type { ConfigDecl, SecretDecl } from '../sandbox/manifest';
 import { bundleSecretKey, setSecret } from '../state/secrets';
 
 /** Host-owned credential + config entry for an installed declarative tile.
  *  The bundle never sees these values — this panel writes secrets straight
  *  into the encrypted secret store and hands config back to the caller to
- *  persist (per-instance, in localStorage). Visually mirrors the built-in
+ *  persist (per-instance, in state/tileData.ts). Visually mirrors the built-in
  *  credentialed tiles' connect panels: one column of labelled inputs and a
  *  single primary action. */
 export interface TileCredentialPanelProps {
@@ -26,7 +26,7 @@ export interface TileCredentialPanelProps {
   initialConfig: Record<string, unknown>;
   introLine?: React.ReactNode;
   /** Called with the next config object once Save is pressed. The caller
-   *  persists it (localStorage key `tile.config.<bundleId>.<instanceId>`). */
+   *  persists it (state/tileData.ts). */
   onSaveConfig: (next: Record<string, unknown>) => void;
   /** Called after every declared secret with a non-empty draft has been
    *  written to the secret store, so the caller can re-read secrets and
@@ -37,6 +37,7 @@ export interface TileCredentialPanelProps {
 export function TileCredentialPanel({
   bundleId, accent, secrets, config, storedSecretKeys, initialConfig, introLine, onSaveConfig, onSecretsSaved,
 }: TileCredentialPanelProps) {
+  const fieldId = useId();
   const [secretDrafts, setSecretDrafts] = useState<Record<string, string>>({});
   const [configDrafts, setConfigDrafts] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
@@ -97,7 +98,7 @@ export function TileCredentialPanel({
       )}
       {secrets.map((s) => (
         <div key={s.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <label style={labelStyle}>
+          <label htmlFor={`${fieldId}-secret-${s.key}`} style={labelStyle}>
             {s.label}
             {/* Indicates a value is already stored WITHOUT ever showing it —
                 the input below stays empty; typing replaces the stored
@@ -106,6 +107,7 @@ export function TileCredentialPanel({
           </label>
           {s.help && <div style={helpStyle}>{s.help}</div>}
           <input
+            id={`${fieldId}-secret-${s.key}`}
             type={s.kind === 'password' ? 'password' : 'text'}
             value={secretDrafts[s.key] ?? ''}
             onChange={(e) => setSecretDrafts((d) => ({ ...d, [s.key]: e.target.value }))}
@@ -116,8 +118,9 @@ export function TileCredentialPanel({
       ))}
       {config.map((c) => (
         <div key={c.key} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <label style={labelStyle}>{c.label}</label>
+          <label htmlFor={`${fieldId}-config-${c.key}`} style={labelStyle}>{c.label}</label>
           <input
+            id={`${fieldId}-config-${c.key}`}
             type={c.type === 'number' ? 'number' : 'text'}
             value={configDrafts[c.key] ?? ''}
             onChange={(e) => setConfigDrafts((d) => ({ ...d, [c.key]: e.target.value }))}
@@ -131,7 +134,7 @@ export function TileCredentialPanel({
         style={{
           padding: '7px 12px', fontSize: 11, fontWeight: 700,
           background: canSave && !saving ? accent : 'rgba(255,255,255,0.06)',
-          color: canSave && !saving ? '#000' : 'rgba(255,255,255,0.4)',
+          color: canSave && !saving ? '#000' : 'var(--text-disabled)',
           border: 'none', borderRadius: 5,
           cursor: canSave && !saving ? 'pointer' : 'not-allowed',
         }}
@@ -141,16 +144,16 @@ export function TileCredentialPanel({
 }
 
 const labelStyle: React.CSSProperties = {
-  fontSize: 10, fontWeight: 600, color: 'rgba(255,255,255,0.55)',
+  fontSize: 11, fontWeight: 600, color: 'rgba(255,255,255,0.55)',
   letterSpacing: '0.04em',
 };
 
 const helpStyle: React.CSSProperties = {
-  fontSize: 10, color: 'rgba(255,255,255,0.4)', lineHeight: 1.4,
+  fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4,
 };
 
 const savedBadgeStyle: React.CSSProperties = {
-  marginLeft: 6, fontSize: 9, fontWeight: 700, letterSpacing: '0.06em',
+  marginLeft: 6, fontSize: 11, fontWeight: 700, letterSpacing: '0.06em',
   color: 'rgba(120,220,150,0.85)', textTransform: 'uppercase',
 };
 
@@ -158,5 +161,5 @@ const inputStyle: React.CSSProperties = {
   fontSize: 11, padding: '6px 10px', borderRadius: 4,
   background: 'rgba(255,255,255,0.04)', color: '#fff',
   border: '1px solid rgba(255,255,255,0.1)',
-  fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+  fontFamily: '"JetBrains Mono", ui-monospace, monospace',
 };

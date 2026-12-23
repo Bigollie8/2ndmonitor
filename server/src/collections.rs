@@ -6,6 +6,7 @@
 //! path. Signing this too would add a second key-rotation surface for data that
 //! grants nothing.
 
+use crate::db::db_err;
 use crate::state::AppState;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -26,8 +27,8 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, StatusCo
     let heads: Vec<(String, String, Option<String>)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .filter_map(Result::ok)
-        .collect();
+        .collect::<Result<_, _>>()
+        .map_err(db_err("reading collections"))?;
     drop(stmt);
 
     let mut out = Vec::new();
@@ -38,8 +39,8 @@ pub async fn list(State(state): State<AppState>) -> Result<Json<Value>, StatusCo
         let items: Vec<String> = item_stmt
             .query_map([&slug], |r| r.get(0))
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .filter_map(Result::ok)
-            .collect();
+            .collect::<Result<_, _>>()
+            .map_err(db_err("reading collection items"))?;
         out.push(json!({ "slug": slug, "title": title, "blurb": blurb, "items": items }));
     }
     Ok(Json(json!({ "collections": out })))

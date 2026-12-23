@@ -19,6 +19,9 @@
 // "2mh.googlePollen.token" is migrated on first read). Callers pass it to
 // `fetchPollenSample` explicitly.
 
+import { isPhone } from '../phone/env';
+import { fetchPollenViaPc } from '../phone/pcApi';
+
 export interface PollenSample {
   /** Source identifier, surfaced in the UI so the user knows where the
    *  numbers came from. */
@@ -44,6 +47,9 @@ export interface PollenSample {
   pm25: number | null;
   /** Local US AQI for context. */
   usAqi: number | null;
+  /** Why Google's counts are missing even though a key is set, in words for
+   *  the tile. The smoke reading above is still good when this is set. */
+  pollenError?: string;
   fetchedAt: number;
 }
 
@@ -112,6 +118,10 @@ export interface GooglePollenResult {
   healthRecommendations: string[];
 }
 
+/** Its message is written for the tile, unlike a raw fetch error. */
+class GooglePollenError extends Error {}
+const GOOGLE_UNREACHABLE = "Google's pollen service isn't answering.";
+
 async function fetchGooglePollen(token: string, lat: number, lon: number): Promise<GooglePollenResult | null> {
   try {
     const url = `https://pollen.googleapis.com/v1/forecast:lookup`
@@ -120,11 +130,12 @@ async function fetchGooglePollen(token: string, lat: number, lon: number): Promi
       + `&days=1&plantsDescription=false`;
     const res = await fetch(url);
     if (!res.ok) {
-      if (res.status === 400 || res.status === 401 || res.status === 403) {
-        const txt = await res.text().catch(() => '');
-        throw new Error(`Google Pollen rejected the key (${res.status}): ${txt.slice(0, 120)}`);
-      }
-      return null;
+      throw new GooglePollenError(
+        res.status === 400 || res.status === 401 || res.status === 403
+          ? 'Google rejected the pollen key. Check it, and that the Pollen API is turned on.'
+          : res.status === 429 ? "Google's free pollen allowance is used up for now."
+          : GOOGLE_UNREACHABLE,
+      );
     }
     const data = await res.json() as GooglePollenResponse;
     const today = data.dailyInfo?.[0];
@@ -186,14 +197,21 @@ async function fetchGooglePollen(token: string, lat: number, lon: number): Promi
 }
 
 export async function fetchPollenSample(lat: number, lon: number, token: string | null): Promise<PollenSample | null> {
+  // The key stays on the PC, so a phone has the PC make the keyed request.
+  if (isPhone && token) return fetchPollenViaPc(lat, lon);
+
   // Always run Open-Meteo for PM2.5 + AQI (and the EU pollen fallback).
   const meteoPromise = fetchOpenMeteo(lat, lon);
 
   if (token) {
-    // Errors from fetchGooglePollen (e.g. a rejected key) propagate so the
-    // tile can show them to the user.
-    const [meteo, google] = await Promise.all([meteoPromise, fetchGooglePollen(token, lat, lon)]);
-    return buildPollenSample(google, meteo);
+    const [meteo, google] = await Promise.allSettled([meteoPromise, fetchGooglePollen(token, lat, lon)]);
+    const meteoValue = meteo.status === 'fulfilled' ? meteo.value : null;
+    if (google.status === 'fulfilled') return buildPollenSample(google.value, meteoValue);
+    // A refused key must not hide the smoke reading that did arrive.
+    const pollenError = google.reason instanceof GooglePollenError ? google.reason.message : GOOGLE_UNREACHABLE;
+    const sample = buildPollenSample(null, meteoValue);
+    if (!sample) throw new Error(pollenError);
+    return { ...sample, pollenError };
   }
 
   return buildPollenSample(null, await meteoPromise);
@@ -260,8 +278,8 @@ export interface PollenLevel {
 
 /** Universal Pollen Index 0..5 → label + color. Matches Google's UPI scheme. */
 export function pollenLevel(upi: number | null): PollenLevel {
-  if (upi == null) return { label: '—', color: 'rgba(255,255,255,0.3)' };
-  if (upi <= 0) return { label: 'none',      color: 'rgba(255,255,255,0.4)' };
+  if (upi == null) return { label: '—', color: 'var(--text-muted)' };
+  if (upi <= 0) return { label: 'none',      color: 'var(--text-muted)' };
   if (upi <= 1) return { label: 'very low',  color: '#22c55e' };
   if (upi <= 2) return { label: 'low',       color: '#84cc16' };
   if (upi <= 3) return { label: 'moderate',  color: '#facc15' };
@@ -271,7 +289,7 @@ export function pollenLevel(upi: number | null): PollenLevel {
 
 /** PM2.5 → smoke risk band. EPA/AirNow-aligned thresholds. */
 export function smokeLevel(pm25: number | null): PollenLevel {
-  if (pm25 == null) return { label: '—', color: 'rgba(255,255,255,0.3)' };
+  if (pm25 == null) return { label: '—', color: 'var(--text-muted)' };
   if (pm25 < 12)   return { label: 'clean',    color: '#22c55e' };
   if (pm25 < 35)   return { label: 'moderate', color: '#facc15' };
   if (pm25 < 55)   return { label: 'unhealthy (sensitive)', color: '#fb923c' };

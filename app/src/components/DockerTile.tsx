@@ -2,17 +2,18 @@ import React from 'react';
 import { HFTile } from './tiles';
 import { type DockerContainer, fetchDockerContainers } from '../state/docker';
 import { usePoll } from '../state/usePoll';
+import { TileBody, TileEmpty } from './tileStates';
 import type { Density } from '../types';
 
 const REFRESH_MS = 30 * 1000;
 
 function DockerTileImpl({ density, accent }: { density: Density; accent: string }) {
-  const { data: result, error } = usePoll(
+  const poll = usePoll(
     async () => {
       // fetchDockerContainers returns null outside Tauri / on invoke failure;
       // usePoll drives backoff off thrown errors, so promote the null to a
-      // throw. A daemon-side problem still arrives as result.error and renders
-      // through the normal "unavailable" path below.
+      // throw. A daemon-side problem arrives as result.error, which usePoll
+      // throws too, so the last container list survives a restart of Docker.
       const r = await fetchDockerContainers();
       if (r == null) throw new Error('fetch failed');
       return r;
@@ -21,47 +22,34 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
     [],
     'Docker',
   );
+  const { data: result, error } = poll;
 
   const running = result?.containers.filter((c) => c.state === 'running').length ?? 0;
   const total = result?.containers.length ?? 0;
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-    }}>{(error || result?.error) ? 'unavailable' : `${running}/${total}`}</span>
+    }}>{result ? `${running}/${total}` : error ? 'unavailable' : ''}</span>
   );
 
   return (
-    <HFTile title="Docker" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Docker" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 4,
-        overflow: 'hidden',
       }}>
-        {(error || result?.error) && (
-          <div style={{
-            color: 'rgba(255,255,255,0.55)', fontSize: 11, padding: 8,
-            background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)',
-            borderRadius: 5, lineHeight: 1.5,
-          }}>
-            {error || result?.error}
-            <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 4 }}>
-              Start Docker Desktop or expose `docker` in PATH.
-            </div>
+        <TileBody
+          poll={poll}
+          errorLine="Docker isn't answering. Start Docker Desktop, or put the docker command on your PATH."
+          isEmpty={total === 0}
+          empty={<TileEmpty icon="container" line="No containers." />}
+        >
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {result?.containers.map((c) => <ContainerRow key={c.id} c={c} accent={accent} />)}
           </div>
-        )}
-        {!result && (
-          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 4 }}>Loading…</div>
-        )}
-        {result && !result.error && result.containers.length === 0 && (
-          <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 4 }}>
-            No containers.
-          </div>
-        )}
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {result?.containers.map((c) => <ContainerRow key={c.id} c={c} accent={accent} />)}
-        </div>
+        </TileBody>
       </div>
     </HFTile>
   );
@@ -70,7 +58,7 @@ function DockerTileImpl({ density, accent }: { density: Density; accent: string 
 function ContainerRow({ c, accent }: { c: DockerContainer; accent: string }) {
   const isRunning = c.state === 'running';
   const stateColor = isRunning ? '#22c55e'
-    : c.state === 'exited' ? 'rgba(255,255,255,0.45)'
+    : c.state === 'exited' ? 'var(--text-muted)'
     : c.state === 'paused' ? '#facc15' : '#ef4444';
   return (
     <div style={{
@@ -91,13 +79,13 @@ function ContainerRow({ c, accent }: { c: DockerContainer; accent: string }) {
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }} title={c.names}>{c.names}</span>
       <span style={{
-        fontSize: 9.5, color: 'rgba(255,255,255,0.45)',
+        fontSize: 11, color: 'var(--text-muted)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         flexShrink: 0, maxWidth: 120,
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
       }} title={c.image}>{c.image}</span>
       <span style={{
-        fontSize: 9.5, color: stateColor,
+        fontSize: 11, color: stateColor,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         flexShrink: 0,
       }}>{c.state}</span>

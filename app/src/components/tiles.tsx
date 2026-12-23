@@ -1,21 +1,42 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
+import { useSpectrumDemand } from '../state/spectrumDemand';
+import { startFrameLoop } from '../state/frameLoop';
+import { playbackPosition } from '../state/playbackProgress';
+import { playerLayout } from '../state/playerLayout';
+import { PlaybackProgress } from './playback-progress';
+import { ArtBackdrop } from './art-backdrop';
 import { getVizMaxFps } from './viz';
-import React, { useEffect, useRef, useState, type MutableRefObject } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { getDensity } from '../data';
+import { Redacted, useStreamerHides } from './Redacted';
 import type { Density, Track } from '../types';
 import type { Todo } from '../types';
-import { pendingReminders, markReminded, setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos } from '../state/todos';
-import { type Playback, type SpectrumState, mediaControls, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
-import { useLyrics, currentLineIndex } from '../state/lyrics';
+import { setDue, todoUrgency, fmtWhen, fmtDue, sortTodos, reorderTodos, addTodo as appendTodo, restoreTodos } from '../state/todos';
+import { type Playback, type SpectrumState, mediaControls, useNowPlayingBlocked, useSpotify, useSysmon, type SpotifyTrack } from '../state/tauri';
+import { useLyrics, currentLineIndex, lyricsViewState, retryLyrics, trackKeyOf } from '../state/lyrics';
+import { countIn, useLyricTiming } from '../state/lyricsTiming';
+import { LyricTimingControl } from './LyricTimingControl';
+import { checkSpotifyClientId } from '../state/spotifyId';
 import { mediaSourceFor, type MediaSourceInfo, type MediaSourceKind } from '../state/mediaSource';
 import { tempsToChips, tempsTooltip, tempDisplayFor, stripReadings, formatWatts, type TempDisplay } from '../state/temps';
 import type { TempUnit } from '../state/units';
+import { prefersReducedMotion } from '../state/motion';
+import { useCapabilities, whyMissing } from '../state/capabilities';
+import { IS_MAC } from '../state/platform';
 import { Slider } from './Slider';
-import { NARROW_W, useTileBox } from '../phone/tileBox';
+import { PlayButton } from './PlayButton';
+import { CoverArt, TrackText } from './CoverArt';
+import { busiestMetric, countTo, loadColor, sysmonLayout, type SysmonMetric } from '../state/sysmonView';
+import { LARGE_W, useTileBox } from '../phone/tileBox';
+import { TileEmpty, TileError, TileSkeleton } from './tileStates';
+import { StaleBody, StaleChip, type TileSource } from './Freshness';
+import { Icon } from './Icon';
+import { TileCreditLine } from './DataCredit';
+import type { TileCredit } from '../state/dataSources';
 
 export function HFTile({
-  title, badge, headRight, children, density = 'regular', noHead, style, onClick,
+  title, badge, headRight, children, density = 'regular', noHead, style, onClick, source, onSettings, bodyPadding = 'normal', credit,
 }: {
   title?: React.ReactNode;
   badge?: React.ReactNode;
@@ -28,10 +49,36 @@ export function HFTile({
   noHead?: boolean;
   style?: React.CSSProperties;
   onClick?: () => void;
+  /** The poll behind this tile; its header then says when the data is old. */
+  source?: TileSource;
+  /** Whose data this is, on a line at the foot of the tile. */
+  credit?: TileCredit;
+  /** Reopens the tile's setup. Adds a gear to the header, shown on hover. */
+  onSettings?: () => void;
+  /** 'none' for maps, pictures and tiles with full-width bars. Those pad their
+   *  own text with var(--tile-pad). */
+  bodyPadding?: 'normal' | 'none';
 }) {
   const D = getDensity(density);
+  const [hovered, setHovered] = useState(false);
+  const bodyStyle: React.CSSProperties = { flex: 1, minHeight: 0, position: 'relative' };
+  const body = bodyPadding === 'none' ? children : (
+    <div style={{ position: 'absolute', inset: 0, padding: 'var(--tile-pad)' }}>
+      <div style={{
+        position: 'relative', width: '100%', height: '100%',
+        ...(D.zoom === 1 ? null : { zoom: D.zoom }),
+        '--tile-state-pad': '0px',
+      } as React.CSSProperties}>{children}</div>
+    </div>
+  );
   return (
-    <div onClick={onClick} style={{
+    <div
+      onClick={onClick}
+      onMouseEnter={onSettings && (() => setHovered(true))}
+      onMouseLeave={onSettings && (() => setHovered(false))}
+      style={{
+      '--tile-pad': `${D.pad}px`,
+      '--tile-zoom': D.zoom,
       background: 'var(--surface-tile, rgba(22,24,30,0.78))',
       backdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
       WebkitBackdropFilter: 'var(--tile-blur, blur(20px) saturate(140%))',
@@ -46,21 +93,40 @@ export function HFTile({
       // state cues (selection, needs-attention, live meters).
       boxShadow: 'var(--tile-shadow, 0 8px 24px -8px rgba(0,0,0,0.4))',
       ...style,
-    }}>
+    } as React.CSSProperties}>
       {!noHead && (
-        <div style={{
+        <div data-tile-header style={{
           display: 'flex', alignItems: 'center', gap: 8,
           padding: `${D.headerPad}px ${D.pad}px`,
-          fontSize: 10, color: 'rgba(255,255,255,0.55)',
+          fontSize: D.fontTitle, color: 'rgba(255,255,255,0.55)',
           letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600,
           flexShrink: 0,
         }}>
           <span style={{ flex: 1 }}>{title}</span>
           {badge}
+          {source && <StaleChip source={source} />}
           {headRight}
+          {onSettings && (
+            <button
+              data-no-drag
+              onClick={(e) => { e.stopPropagation(); onSettings(); }}
+              onFocus={() => setHovered(true)}
+              onBlur={() => setHovered(false)}
+              title="Tile setup"
+              aria-label="Tile setup"
+              style={{
+                background: 'none', border: 'none', padding: 0, cursor: 'pointer',
+                color: 'rgba(255,255,255,0.7)', fontSize: 12, lineHeight: 1,
+                opacity: hovered ? 1 : 0, transition: 'opacity var(--dur-fast)',
+              }}
+            ><Icon name="settings" size={13} /></button>
+          )}
         </div>
       )}
-      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>{children}</div>
+      {source
+        ? <StaleBody source={source} style={bodyStyle}>{body}</StaleBody>
+        : <div style={bodyStyle}>{body}</div>}
+      {credit && <TileCreditLine credit={credit} />}
     </div>
   );
 }
@@ -84,14 +150,6 @@ const iconBtn = (): React.CSSProperties => ({
 });
 
 // ── Spotify ──────────────────────────────────────────────────────────────────
-function formatMMSS(seconds: number): string {
-  if (!isFinite(seconds) || seconds < 0) return '0:00';
-  const total = Math.floor(seconds);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
 /** Estimate "now" position from the last GSMTC sync, ticking 1Hz when playing. */
 function useLivePosition(playback: Playback | null): number {
   const [now, setNow] = useState(() => performance.now());
@@ -100,21 +158,16 @@ function useLivePosition(playback: Playback | null): number {
     const id = setInterval(() => setNow(performance.now()), 250);
     return () => clearInterval(id);
   }, [playback?.playing, playback?.syncedAt]);
-  if (!playback) return 0;
-  if (!playback.playing) return playback.positionAtSync;
-  const elapsed = (now - playback.syncedAt) / 1000;
-  const projected = playback.positionAtSync + elapsed;
-  return playback.duration > 0 ? Math.min(playback.duration, projected) : projected;
+  return playbackPosition(playback, now);
 }
 
 type SpotifyTab = 'now' | 'lyrics' | 'upnext';
 
-export function SpotifyTile({ density, accent, accent2, track, onPick: _onPick, playback, sourceAppId, spectrumRef }: {
+export function SpotifyTile({ density, accent, accent2, track, playback, sourceAppId, spectrumRef }: {
   density: Density;
   accent: string;
   accent2: string;
-  track: Track;
-  onPick: (t: Track) => void;
+  track: Track | null;
   playback?: Playback | null;
   /** GSMTC SourceAppUserModelId — drives the platform pill and gates the
    *  Spotify-only Up Next + volume controls. */
@@ -128,6 +181,7 @@ export function SpotifyTile({ density, accent, accent2, track, onPick: _onPick, 
       title="Now playing"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -136,10 +190,10 @@ export function SpotifyTile({ density, accent, accent2, track, onPick: _onPick, 
           {tab === 'now' && (
             <SpotifyNowView
               accent={accent} accent2={accent2} track={track}
-              playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef}
+              playback={playback} sourceKind={source.kind} spectrumRef={spectrumRef} withLyrics
             />
           )}
-          {tab === 'lyrics' && <SpotifyLyricsView accent={accent} playback={playback} />}
+          {tab === 'lyrics' && <SpotifyLyricsView accent={accent} track={track} playback={playback} />}
           {tab === 'upnext' && <UpNextRouter accent={accent} source={source} />}
         </div>
         {/* The Now tab already contains the full-size controls between the
@@ -163,7 +217,7 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
   density: Density;
   accent: string;
   accent2: string;
-  track: Track;
+  track: Track | null;
   playback?: Playback | null;
   sourceAppId?: string;
   spectrumRef?: MutableRefObject<SpectrumState>;
@@ -174,6 +228,7 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
       title="Player"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -186,9 +241,10 @@ export function MusicPlayerTile({ density, accent, accent2, track, playback, sou
   );
 }
 
-export function MusicLyricsTile({ density, accent, playback, sourceAppId }: {
+export function MusicLyricsTile({ density, accent, liveTrack, playback, sourceAppId }: {
   density: Density;
   accent: string;
+  liveTrack: Track | null;
   playback?: Playback | null;
   sourceAppId?: string;
 }) {
@@ -198,10 +254,11 @@ export function MusicLyricsTile({ density, accent, playback, sourceAppId }: {
       title="Lyrics"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <SpotifyLyricsView accent={accent} playback={playback} />
+        <SpotifyLyricsView accent={accent} track={liveTrack} playback={playback} />
         <MediaTransportRow playback={playback} compact />
       </div>
     </HFTile>
@@ -220,6 +277,7 @@ export function MusicQueueTile({ density, accent, playback, sourceAppId }: {
       title="Up next"
       density={density}
       badge={<SourceBadge source={source} playback={playback} />}
+      bodyPadding="none"
       style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -235,7 +293,7 @@ function SourceBadge({ source, playback }: { source: MediaSourceInfo; playback?:
   const tone = playing ? source.color : 'rgba(255,255,255,0.55)';
   return (
     <span style={{
-      fontSize: 9, fontWeight: 700, color: tone,
+      fontSize: 11, fontWeight: 700, color: tone,
       padding: '2px 7px', borderRadius: 4,
       background: tone + '18',
       border: `1px solid ${tone}55`,
@@ -255,15 +313,10 @@ function SourceBadge({ source, playback }: { source: MediaSourceInfo; playback?:
  *  view; everything else gets a small explainer so the tab doesn't visually
  *  shimmer when the user switches platforms. */
 function UpNextRouter({ accent, source }: { accent: string; source: MediaSourceInfo }) {
-  if (source.hasQueueIntegration) {
+  // With nothing playing there is no source to go by, and this is the only
+  // place to connect Spotify from.
+  if (source.hasQueueIntegration || source.kind === 'none') {
     return <SpotifyUpNextView accent={accent} />;
-  }
-  if (source.kind === 'none') {
-    return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.45)', fontSize: 11, lineHeight: 1.55 }}>
-        Start playing something to see Up Next.
-      </div>
-    );
   }
   return (
     <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1.55 }}>
@@ -299,11 +352,12 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
             background: active ? `${accent}10` : 'transparent',
             border: 'none', borderBottom: active ? `2px solid ${accent}` : '2px solid transparent',
             color: active ? accent : 'rgba(255,255,255,0.55)',
-            fontSize: 10, fontWeight: 600, letterSpacing: '.06em',
+            fontSize: 11, fontWeight: 600, letterSpacing: '.06em',
             textTransform: 'uppercase',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
             cursor: 'pointer',
-            transition: 'background 0.12s, border-color 0.12s, color 0.12s',
+            transition: 'background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast)',
+            outlineOffset: -2, // the tabs touch the tile edge, which clips
           }}>{t.label}</button>
         );
       })}
@@ -317,101 +371,224 @@ function SpotifyTabBar({ tab, setTab, accent }: { tab: SpotifyTab; setTab: (t: S
  *  footer variant — "music controller should always be visible on tabs".
  *  GSMTC-backed, so it works for every media source the tile supports, not
  *  just Spotify. */
-function MediaTransportRow({ playback, compact }: { playback?: Playback | null; compact?: boolean }) {
-  const side = compact ? 26 : 32;
-  const main = compact ? 32 : 44;
+function MediaTransportRow({ playback, compact, bare, playOnly }: {
+  playback?: Playback | null;
+  compact?: boolean;
+  /** Inline in the sideways player: full-size play button, no row padding. */
+  bare?: boolean;
+  /** Just play/pause, for a player too small for more. */
+  playOnly?: boolean;
+}) {
+  const side = compact || bare ? 26 : 32;
+  const main = compact ? 32 : bare ? 40 : 44;
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!error) return;
+    const id = setTimeout(() => setError(null), 8000);
+    return () => clearTimeout(id);
+  }, [error]);
+  // 'no session' is just nothing playing, which the tile already says.
+  const report = (e: string | null) => setError(e === 'no session' ? null : e);
+  const press = (action: () => Promise<string | null>) => void action().then(report);
   return (
     <div style={{
-      display: 'flex', alignItems: 'center', gap: 12, justifyContent: 'center',
-      padding: compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
+      flexWrap: 'wrap', display: 'flex', alignItems: 'center', gap: bare ? 6 : 12, justifyContent: 'center',
+      padding: bare ? 0 : compact ? '6px 0' : '4px 0 8px', flexShrink: 0,
       ...(compact ? { borderTop: '1px solid var(--hairline, rgba(255,255,255,0.06))' } : {}),
     }}>
-      <button title="Previous" onClick={() => mediaControls.previous()} style={{ ...iconBtn(), width: side, height: side }}>⏮</button>
-      <button
-        title={playback?.playing ? 'Pause' : 'Play'}
-        onClick={() => mediaControls.togglePlayPause()}
-        style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)', fontSize: compact ? 13 : 16 }}
-      >{playback?.playing ? '⏸' : '⏵'}</button>
-      <button title="Next" onClick={() => mediaControls.next()} style={{ ...iconBtn(), width: side, height: side }}>⏭</button>
+      {!playOnly && <button title="Previous" aria-label="Previous track" onClick={() => press(mediaControls.previous)} style={{ ...iconBtn(), width: side, height: side }}><Icon name="skip-back" size={13} solid /></button>}
+      <PlayButton
+        playback={playback} size={compact ? 13 : 16} onResult={report}
+        style={{ ...iconBtn(), width: main, height: main, background: '#fff', color: '#000', borderRadius: 'var(--control-radius-round, 999px)' }}
+      />
+      {!playOnly && <button title="Next" aria-label="Next track" onClick={() => press(mediaControls.next)} style={{ ...iconBtn(), width: side, height: side }}><Icon name="skip-forward" size={13} solid /></button>}
+      {error && <div role="alert" style={{ flexBasis: '100%', textAlign: 'center', fontSize: 11, lineHeight: 1.4, color: '#fca5a5', padding: '0 8px' }}>{error}</div>}
     </div>
   );
 }
 
-function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef }: {
-  accent: string; accent2: string; track: Track;
-  playback?: Playback | null;
-  sourceKind: MediaSourceKind;
-  spectrumRef?: MutableRefObject<SpectrumState>;
-}) {
-  const position = useLivePosition(playback ?? null);
-  const duration = playback?.duration ?? 0;
-  const havePlayback = !!playback && duration > 0;
-  const progressPct = havePlayback ? Math.min(100, (position / duration) * 100) : 0;
-  const positionLabel = havePlayback ? formatMMSS(position) : '—';
-  const durationLabel = havePlayback ? formatMMSS(duration) : '—';
+/** Live size of an element, for layouts that depend on the room they get. */
+export function useElementSize() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setSize((prev) =>
+      prev.w === el.clientWidth && prev.h === el.clientHeight ? prev : { w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, size] as const;
+}
+
+/** Mounted only while there is no track, so its listener costs nothing else. */
+function NothingPlaying() {
+  const missing = whyMissing(useCapabilities(), 'nowPlaying');
+  const blocked = useNowPlayingBlocked();
   return (
     <>
-      {/* Big album art */}
-      <div style={{
-        flex: '1 1 auto',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
-      }}>
-        <div style={{
-          aspectRatio: '1 / 1',
-          maxWidth: 'min(100%, 230px)', maxHeight: '100%', width: '100%',
-          borderRadius: 12,
-          background: track.cover, backgroundSize: 'cover', backgroundPosition: 'center',
-          boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
-          position: 'relative', overflow: 'hidden',
-        }}>
-          {!track.cover.startsWith('center') && (
-            <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
-          )}
-        </div>
-      </div>
-      {/* Track info */}
-      <div style={{ padding: '0 14px', flexShrink: 0, textAlign: 'center' }}>
-        <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-        <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
-        {track.album && (
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.album}</div>
-        )}
-      </div>
-      {/* Progress + time */}
-      <div style={{ padding: '10px 14px 6px', flexShrink: 0 }}>
-        <div style={{ height: 3, background: 'rgba(255,255,255,0.1)', borderRadius: 2, position: 'relative', overflow: 'hidden' }}>
-          <div style={{
-            position: 'absolute', left: 0, top: 0, bottom: 0, width: `${progressPct}%`,
-            background: `linear-gradient(90deg, ${accent2}, ${accent})`,
-            borderRadius: 2,
-            transition: havePlayback ? 'width 0.25s linear' : 'none',
-          }} />
-          <div style={{
-            position: 'absolute', left: `${progressPct}%`, top: '50%', transform: 'translate(-50%,-50%)',
-            width: 9, height: 9, background: '#fff', borderRadius: 999,
-            boxShadow: `0 0 8px ${accent}`,
-            transition: havePlayback ? 'left 0.25s linear' : 'none',
-          }} />
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', marginTop: 4 }}>
-          <span>{positionLabel}</span><span>{durationLabel}</span>
-        </div>
-      </div>
-      {/* Controls */}
-      <MediaTransportRow playback={playback} />
-      {/* Spotify Web API volume — only meaningful when Spotify is the source.
-       *  For Apple Music / browser playback / etc. the user adjusts volume
-       *  through the system mixer (or the audio mixer tile). */}
-      {sourceKind === 'spotify' && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
-      {/* Mini reactive visualizer */}
-      {spectrumRef && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+      <div style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.85)' }}>Nothing playing yet</div>
+      {missing ?? blocked ?? (IS_MAC
+        ? 'Start a song in Music or Spotify and it shows up here.'
+        : 'Start a song in any app and it shows up here.')}
     </>
   );
 }
 
+const ellipsis: React.CSSProperties = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+
+function SpotifyNowView({ accent, accent2, track, playback, sourceKind, spectrumRef, withLyrics = false }: {
+  accent: string; accent2: string; track: Track | null;
+  playback?: Playback | null;
+  sourceKind: MediaSourceKind;
+  spectrumRef?: MutableRefObject<SpectrumState>;
+  /** Show the lyrics beside the player when there is room for both. */
+  withLyrics?: boolean;
+}) {
+  const [bodyRef, body] = useElementSize();
+  const layout = playerLayout(body.w, body.h);
+  const room = withLyrics && layout.kind === 'wide';
+  const lyricsState = lyricsViewState(useLyrics(room), trackKeyOf(track));
+  // Kept while the next song's lyrics load, so a skip does not re-lay the tile.
+  const hadLyrics = useRef(false);
+  const lyricsBeside = room && (lyricsState === 'found' || (lyricsState === 'loading' && hadLyrics.current));
+  useEffect(() => { hadLyrics.current = lyricsBeside; }, [lyricsBeside]);
+  const fill: React.CSSProperties = { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' };
+  if (!track) {
+    return (
+      <div ref={bodyRef} style={fill}>
+        <div style={{
+          flex: 1, minHeight: 0, overflow: 'hidden', padding: '8px 18px', textAlign: 'center',
+          display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4,
+          fontSize: 11.5, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)',
+        }}>
+          <NothingPlaying />
+        </div>
+        <MediaTransportRow playback={playback} compact={body.h > 0 && body.h < 120} />
+      </div>
+    );
+  }
+  const song = `${track.title}|${track.artist}`;
+
+  if (layout.kind === 'mini') {
+    return (
+      <div ref={bodyRef} style={{ ...fill, position: 'relative', isolation: 'isolate' }}>
+        <CoverArt cover={track.cover} style={{ position: 'absolute', inset: 0, zIndex: -1, opacity: 0.45 }} />
+        <div style={{ position: 'absolute', inset: 0, zIndex: -1, background: 'rgba(8,9,12,0.5)' }} />
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 var(--tile-pad)' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <TrackText song={song}>
+              <div title={track.title} style={{ fontSize: 13, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.8)', ...ellipsis }}>{track.artist}</div>
+            </TrackText>
+          </div>
+          <MediaTransportRow playback={playback} bare playOnly={body.w < 260} />
+        </div>
+      </div>
+    );
+  }
+
+  const art = (size: React.CSSProperties) => (
+    <CoverArt cover={track.cover} style={{
+      aspectRatio: '1 / 1',
+      borderRadius: 12,
+      boxShadow: '0 14px 44px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04)',
+      ...size,
+    }}>
+      {!track.cover.startsWith('center') && (
+        <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 30% 30%, rgba(255,255,255,0.28), transparent 60%)' }} />
+      )}
+    </CoverArt>
+  );
+  const info = (
+    <div style={{ padding: '0 var(--tile-pad)', flexShrink: 0, textAlign: 'center' }}>
+      <TrackText song={song}>
+      <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+      <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
+      {track.album && (
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, ...ellipsis }}>{track.album}</div>
+      )}
+      </TrackText>
+    </div>
+  );
+  const progress = (
+    <div style={{ padding: '10px var(--tile-pad) 6px', flexShrink: 0 }}>
+      <PlaybackProgress playback={playback ?? null} trackKey={trackKeyOf(track)} accent={accent} accent2={accent2} variant="stacked" />
+    </div>
+  );
+  const extras = <>
+    {/* Spotify Web API volume — only meaningful when Spotify is the source.
+     *  For Apple Music / browser playback / etc. the user adjusts volume
+     *  through the system mixer (or the audio mixer tile). */}
+    {sourceKind === 'spotify' && layout.volume && <SpotifyVolumeRow accent={accent} accent2={accent2} />}
+    {/* Mini reactive visualizer */}
+    {spectrumRef && layout.meter && <SpotifyMiniViz accent={accent} accent2={accent2} spectrumRef={spectrumRef} />}
+  </>;
+  const column = <>
+    {/* Big album art */}
+    <div style={{
+      flex: '1 1 auto',
+      display: 'flex', alignItems: 'center', justifyContent: 'center',
+      padding: '12px 12px 8px', minHeight: 0, overflow: 'hidden',
+    }}>
+      {art({ height: '100%', maxHeight: Math.min(230, body.w - 24) })}
+    </div>
+    {info}
+    {progress}
+    <MediaTransportRow playback={playback} />
+    {extras}
+  </>;
+
+  return (
+    <div ref={bodyRef} style={{ ...fill, position: 'relative', isolation: 'isolate' }}>
+      {/* Faint enough that muted text stays readable over a white cover. */}
+      <ArtBackdrop cover={track.cover} style={{ zIndex: -1, mixBlendMode: 'normal', opacity: 0.16 }} />
+      {layout.kind === 'row' && <>
+        <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 12, padding: '6px var(--tile-pad) 0' }}>
+          {body.w >= 320 && (
+            <CoverArt cover={track.cover} style={{ width: 64, height: 64, maxHeight: '100%', borderRadius: 8, flexShrink: 0 }} />
+          )}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <TrackText song={song}>
+              <div title={track.title} style={{ fontSize: 14, fontWeight: 700, color: '#fff', ...ellipsis }}>{track.title}</div>
+              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.7)', ...ellipsis }}>{track.artist}</div>
+            </TrackText>
+          </div>
+          <MediaTransportRow playback={playback} bare />
+        </div>
+        {progress}
+        {extras}
+      </>}
+      {layout.kind === 'stacked' && column}
+      {layout.kind === 'wide' && (
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {lyricsBeside ? <>
+            <div style={{ width: '42%', maxWidth: 380, display: 'flex', flexDirection: 'column', minHeight: 0 }}>{column}</div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', borderLeft: '1px solid var(--hairline, rgba(255,255,255,0.06))' }}>
+              <SpotifyLyricsView accent={accent} track={track} playback={playback} />
+            </div>
+          </> : <>
+            <div style={{ flex: '0 1 auto', maxWidth: '50%', padding: 'var(--tile-pad)', display: 'flex', alignItems: 'center' }}>
+              {art({ width: Math.min(body.h - 32, body.w * 0.5 - 32) })}
+            </div>
+            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+              {info}
+              {progress}
+              <MediaTransportRow playback={playback} />
+              {extras}
+            </div>
+          </>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SpotifyUpNextView({ accent }: { accent: string }) {
-  const { state, connect, disconnect, getStoredClientId, play, queueAdd, search, skipToQueued } = useSpotify();
+  const { state, connect, cancelConnect, disconnect, getStoredClientId, play, queueAdd, search, skipToQueued } = useSpotify();
   const [draftId, setDraftId] = useState('');
   const [showHelp, setShowHelp] = useState(false);
 
@@ -420,10 +597,15 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
   }, []);
 
   if (!state.connected) {
+    const idCheck = checkSpotifyClientId(draftId);
+    const canSubmit = idCheck.ok && !state.connecting;
+    const submit = () => {
+      if (canSubmit) connect(draftId.trim()).catch((err) => console.error('spotify connect failed', err));
+    };
     return (
       <div style={{ flex: 1, padding: 14, display: 'flex', flexDirection: 'column', gap: 10, overflow: 'auto' }}>
         <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.85)', lineHeight: 1.5 }}>
-          Connect Spotify to see your queue. Read-only — we never play, pause, or skip on your behalf.
+          Connect Spotify to see your queue, search for songs and set the volume. Playback only changes when you press something here.
         </div>
         <input
           value={draftId}
@@ -433,21 +615,41 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           style={{
             background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 6, color: '#fff', padding: '7px 10px', fontSize: 12,
-            fontFamily: '"JetBrains Mono", ui-monospace, monospace', outline: 'none',
+            fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}
-          onKeyDown={(e) => { if (e.key === 'Enter' && draftId.trim()) connect(draftId.trim()); }}
+          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
         />
-        <button
-          onClick={() => { if (draftId.trim()) connect(draftId.trim()); }}
-          disabled={!draftId.trim() || state.connecting}
-          style={{
-            padding: '8px 12px', fontSize: 12, fontWeight: 700,
-            background: draftId.trim() && !state.connecting ? accent : 'rgba(255,255,255,0.06)',
-            color: draftId.trim() && !state.connecting ? '#000' : 'rgba(255,255,255,0.4)',
-            border: 'none', borderRadius: 6,
-            cursor: draftId.trim() && !state.connecting ? 'pointer' : 'not-allowed',
-          }}
-        >{state.connecting ? 'Authorizing…' : 'Connect Spotify'}</button>
+        {draftId.trim() !== '' && idCheck.problem && (
+          <span style={{ fontSize: 11, color: '#fca5a5', lineHeight: 1.45 }}>{idCheck.problem}</span>
+        )}
+        <div style={{ display: 'flex', gap: 8 }}>
+          <button
+            onClick={submit}
+            disabled={!canSubmit}
+            style={{
+              flex: 1, padding: '8px 12px', fontSize: 12, fontWeight: 700,
+              background: canSubmit ? accent : 'rgba(255,255,255,0.06)',
+              color: canSubmit ? '#000' : 'var(--text-disabled)',
+              border: 'none', borderRadius: 6,
+              cursor: canSubmit ? 'pointer' : 'not-allowed',
+            }}
+          >{state.connecting ? 'Authorizing…' : 'Connect Spotify'}</button>
+          {state.connecting && (
+            <button
+              onClick={() => void cancelConnect()}
+              style={{
+                padding: '8px 12px', fontSize: 11, fontWeight: 600,
+                background: 'rgba(239,68,68,0.1)', color: '#fca5a5',
+                border: '1px solid rgba(239,68,68,0.3)', borderRadius: 6, cursor: 'pointer',
+              }}
+            >Cancel</button>
+          )}
+        </div>
+        {state.connecting && (
+          <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4 }}>
+            Waiting for the browser. Finish authorizing there, or Cancel to try a different ID.
+          </div>
+        )}
         {state.error && (
           <div style={{ fontSize: 11, color: '#fca5a5', padding: 8, borderRadius: 6, background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)' }}>
             {state.error}
@@ -471,6 +673,13 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     );
   }
 
+  // Offline or told to slow down: what is shown may be out of date.
+  const staleNote = state.error && !state.needs_reauth ? (
+    <div role="status" style={{ margin: '6px 12px 0', fontSize: 11, lineHeight: 1.45, color: 'var(--text-muted)' }}>
+      {state.error}
+    </div>
+  ) : null;
+
   const reauthBanner = state.needs_reauth ? (
     <div style={{
       margin: '6px 10px 0',
@@ -482,7 +691,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
       fontSize: 11,
       lineHeight: 1.45,
     }}>
-      Reconnect to enable playback control (volume).
+      {state.error ?? 'Reconnect to enable playback control (volume).'}
       <button
         onClick={() => disconnect()}
         style={{
@@ -490,7 +699,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
           background: 'transparent',
           border: '1px solid rgba(245, 158, 11, 0.55)',
           color: '#fbbf24',
-          fontSize: 10,
+          fontSize: 11,
           padding: '2px 8px',
           borderRadius: 4,
           cursor: 'pointer',
@@ -504,7 +713,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     return (
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-        {reauthBanner}
+        {reauthBanner}{staleNote}
         <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1.55 }}>
           <div>
             <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', marginBottom: 6 }}>Premium required</div>
@@ -519,10 +728,10 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
     return (
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
         <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-        {reauthBanner}
+        {reauthBanner}{staleNote}
         {/* An empty queue is exactly when you want to pick a song (0.9.4). */}
         <SpotifyPickASong accent={accent} play={play} queueAdd={queueAdd} search={search} />
-        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.45)', fontSize: 11 }}>
+        <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 11 }}>
           Nothing queued — search above to start something.
         </div>
       </div>
@@ -532,7 +741,7 @@ function SpotifyUpNextView({ accent }: { accent: string }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <SpotifyConnectionHeader onDisconnect={() => disconnect()} />
-      {reauthBanner}
+      {reauthBanner}{staleNote}
       <SpotifyPickASong accent={accent} play={play} queueAdd={queueAdd} search={search} />
       <div style={{ flex: 1, overflowY: 'auto', padding: '4px 8px 10px' }}>
         {state.queue.map((q, i) => (
@@ -607,13 +816,13 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
         spellCheck={false}
         style={{
           width: '100%', padding: '6px 10px', fontSize: 11, borderRadius: 6,
-          background: 'rgba(0,0,0,0.3)', color: '#fff', outline: 'none',
+          background: 'rgba(0,0,0,0.3)', color: '#fff',
           border: '1px solid rgba(255,255,255,0.08)', fontFamily: 'inherit',
         }}
       />
       {actionError && (
         <div style={{
-          marginTop: 6, fontSize: 10.5, lineHeight: 1.45, color: '#fca5a5',
+          marginTop: 6, fontSize: 11, lineHeight: 1.45, color: '#fca5a5',
           padding: '6px 8px', borderRadius: 5, background: 'rgba(239,68,68,0.08)',
           border: '1px solid rgba(239,68,68,0.25)',
         }}>{actionError}</div>
@@ -621,10 +830,10 @@ function SpotifyPickASong({ accent, play, queueAdd, search }: {
       {query.trim() && (
         <div style={{ maxHeight: 180, overflowY: 'auto', marginTop: 4, borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: 4 }}>
           {searching && (
-            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', padding: '6px 6px' }}>Searching…</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px' }}>Searching…</div>
           )}
           {!searching && results && results.length === 0 && (
-            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', padding: '6px 6px' }}>No matches.</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', padding: '6px 6px' }}>No matches.</div>
           )}
           {!searching && results?.map((t, i) => (
             <UpNextRow key={(t.id || t.title) + ':' + i} track={t} accent={accent}
@@ -641,7 +850,7 @@ function SpotifyConnectionHeader({ onDisconnect }: { onDisconnect: () => void })
   return (
     <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '4px 10px 0' }}>
       <button onClick={onDisconnect} style={{
-        fontSize: 9, color: 'rgba(255,255,255,0.4)',
+        fontSize: 11, color: 'var(--text-muted)',
         background: 'transparent', border: 'none', cursor: 'pointer',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>sign out</button>
@@ -679,12 +888,13 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
       )}
       <div style={{ minWidth: 0, flex: 1 }}>
         <div style={{ fontSize: 11.5, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.title}</div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{track.artist}</div>
       </div>
       {onQueue && hover && (
         <button
           onClick={(e) => { e.stopPropagation(); onQueue(); }}
           title="Add to queue"
+          aria-label={`Add ${track.title} to queue`}
           style={{
             flexShrink: 0, width: 20, height: 20, borderRadius: 4, cursor: 'pointer',
             background: `${accent}22`, color: accent, border: `1px solid ${accent}44`,
@@ -692,22 +902,29 @@ function UpNextRow({ track, accent, onPlay, onQueue }: {
           }}
         >+</button>
       )}
-      <span style={{ fontSize: 10, color: hover && onPlay ? accent : 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
-        {hover && onPlay ? '⏵' : `${mins}:${String(secs).padStart(2, '0')}`}
+      <span style={{ fontSize: 11, color: hover && onPlay ? accent : 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0 }}>
+        {hover && onPlay ? <Icon name="play" size={11} solid /> : `${mins}:${String(secs).padStart(2, '0')}`}
       </span>
     </div>
   );
 }
 
-// GSMTC lags real audio by ~300-800ms; same forward offset as the viz overlay.
-const LYRICS_FORWARD_OFFSET_SECS = 0.4;
+/** A new song's lyrics ease in over the skeleton (keyframes in styles.css). */
+const LYRICS_FADE = 'lyrics-in var(--dur-base) var(--ease-out)';
 
-function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Playback | null }) {
+function SpotifyLyricsView({ accent, track, playback }: { accent: string; track: Track | null; playback?: Playback | null }) {
   const lyrics = useLyrics();
+  const key = trackKeyOf(track);
+  const view = lyricsViewState(lyrics, key);
   const pos = useLivePosition(playback ?? null);
-  const idx = currentLineIndex(lyrics.syncedLines, pos + LYRICS_FORWARD_OFFSET_SECS);
+  const timing = useLyricTiming(key, view === 'found' && lyrics.syncedLines.length > 0);
+  const idx = currentLineIndex(lyrics.syncedLines, pos + timing.offsetSecs);
+  const dots = countIn(lyrics.syncedLines[0]?.tsMs, pos + timing.offsetSecs);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const activeRef = useRef<HTMLDivElement | null>(null);
+  // Opened large, the tile is a page of lyrics to read from across the room.
+  const box = useTileBox();
+  const large = box && box.w >= LARGE_W ? Math.round(Math.min(46, box.w / 26, box.h / 12)) : null;
 
   // Auto-scroll the active line to ~1/3 from the top of the viewport.
   useEffect(() => {
@@ -715,21 +932,31 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
     const a = activeRef.current;
     if (!c || !a) return;
     const target = a.offsetTop - c.clientHeight / 3;
-    c.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-  }, [idx]);
+    c.scrollTo({ top: Math.max(0, target), behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  }, [idx, key, large]);
 
-  if (lyrics.instrumental) {
+  if (view !== 'found') {
     return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 14 }}>
-        ♪ Instrumental
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        {view === 'loading' && <TileSkeleton rows={6} />}
+        {view === 'idle' && <TileEmpty icon="mic-vocal" line="Play a song to see its lyrics." />}
+        {view === 'skipped' && (
+          <TileEmpty icon="mic-vocal" line={lyrics.skipped === 'off'
+            ? 'Looking up lyrics is turned off. You can turn it on in Settings → Privacy.'
+            : 'Lyrics are only looked up for music apps, so titles from browsers and other apps stay on this PC. You can change that in Settings → Privacy.'} />
+        )}
+        {view === 'none' && <TileEmpty icon="mic-vocal" line="No lyrics found for this track." />}
+        {view === 'unavailable' && (
+          <TileError line="The lyrics service isn't answering. Trying again shortly." onRetry={retryLyrics} />
+        )}
       </div>
     );
   }
 
-  if (lyrics.syncedLines.length === 0 && lyrics.plainLines.length === 0) {
+  if (lyrics.instrumental) {
     return (
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 18, textAlign: 'center', color: 'rgba(255,255,255,0.45)', fontSize: 11, lineHeight: 1.55 }}>
-        No lyrics found for this track.
+      <div key={key} style={{ animation: LYRICS_FADE, flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'rgba(255,255,255,0.55)', fontSize: 14 }}>
+        <Icon name="music" size={13} /> Instrumental
       </div>
     );
   }
@@ -737,12 +964,16 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
   // Synced view
   if (lyrics.syncedLines.length > 0) {
     return (
-      <div ref={containerRef} style={{
-        flex: 1, overflowY: 'auto', padding: '14px 16px',
+      <>
+      <div ref={containerRef} key={key} style={{
+        flex: 1, minHeight: 0, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE, position: 'relative',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         fontSize: 12, lineHeight: 1.7,
+        ...(large && { fontSize: large, lineHeight: 1.4, fontFamily: 'inherit', textAlign: 'center' as const, padding: '6% 8% 30%' }),
         scrollBehavior: 'smooth',
       }}>
+        {/* Over the padding, so the lines do not move when it goes. */}
+        {dots > 0 && <div aria-hidden style={{ position: 'absolute', top: 0, left: 16, color: accent, fontSize: 11, lineHeight: '14px', letterSpacing: 4 }}>{'●'.repeat(dots)}</div>}
         {lyrics.syncedLines.map((line, i) => {
           const active = i === idx;
           return (
@@ -750,13 +981,14 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
               key={i}
               ref={active ? activeRef : undefined}
               style={{
-                color: active ? '#fff' : (i < idx ? 'rgba(255,255,255,0.32)' : 'rgba(255,255,255,0.65)'),
+                color: active ? '#fff' : (i < idx ? 'var(--text-muted)' : 'rgba(255,255,255,0.65)'),
                 fontWeight: active ? 700 : 400,
                 background: active ? `linear-gradient(90deg, ${accent}22, transparent)` : 'transparent',
                 borderLeft: active ? `2px solid ${accent}` : '2px solid transparent',
                 padding: '2px 0 2px 8px',
                 margin: '1px -8px',
-                transition: 'color 0.18s, background 0.18s',
+                ...(large && { background: 'transparent', borderLeft: 'none', padding: '0.25em 0', margin: 0, fontWeight: 700, opacity: active ? 1 : 0.55 }),
+                transition: 'color var(--dur-fast), background var(--dur-fast)',
               }}
             >
               {line.text || ' ' /* non-breaking space for empty pause lines */}
@@ -764,15 +996,18 @@ function SpotifyLyricsView({ accent, playback }: { accent: string; playback?: Pl
           );
         })}
       </div>
+      <LyricTimingControl timing={timing} accent={accent} />
+      </>
     );
   }
 
   // Plain-text fallback
   return (
-    <div style={{
-      flex: 1, overflowY: 'auto', padding: '14px 16px',
+    <div key={key} style={{
+      flex: 1, overflowY: 'auto', padding: '14px var(--tile-pad)', animation: LYRICS_FADE,
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       fontSize: 12, lineHeight: 1.7, color: 'rgba(255,255,255,0.7)',
+      ...(large && { fontSize: large * 0.7, lineHeight: 1.5, fontFamily: 'inherit', textAlign: 'center' as const, padding: '4% 8%' }),
     }}>
       {lyrics.plainLines.map((line, i) => (
         <div key={i}>{line || ' '}</div>
@@ -822,7 +1057,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
     <div
       title={hint ?? undefined}
       style={{
-        padding: '2px 14px 8px',
+        padding: '2px var(--tile-pad) 8px',
         flexShrink: 0,
         display: 'flex',
         alignItems: 'center',
@@ -831,14 +1066,14 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
     >
       <span style={{
         fontSize: 13,
-        color: disabled ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.7)',
+        color: disabled ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
         flexShrink: 0,
-      }} aria-hidden>🔊</span>
+      }} ><Icon name="volume-2" size={15} /></span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
           display: 'flex', justifyContent: 'space-between',
-          fontSize: 9, letterSpacing: '.06em', textTransform: 'uppercase',
-          color: 'rgba(255,255,255,0.45)',
+          fontSize: 11, letterSpacing: '.06em', textTransform: 'uppercase',
+          color: 'var(--text-muted)',
           marginBottom: 2, gap: 8,
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>
@@ -848,6 +1083,7 @@ function SpotifyVolumeRow({ accent, accent2 }: { accent: string; accent2: string
           <span style={{ flexShrink: 0, color: 'rgba(255,255,255,0.7)' }}>{percentLabel}</span>
         </div>
         <Slider
+          label="Spotify volume"
           value={value}
           disabled={disabled}
           dimmed={false}
@@ -868,18 +1104,18 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
 }) {
   const COUNT = 36;
   const refs = useRef<(HTMLDivElement | null)[]>([]);
+  useSpectrumDemand();
   useEffect(() => {
-    let raf = 0;
     // Once we've painted the idle floor there's nothing to animate until real
     // audio arrives — skip the 36 DOM writes per frame instead of rewriting
     // the same scaleY(0.08) at 60fps.
     let settled = false;
     const shouldPaint = createMeterGate();
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
-      if (isAppHidden()) return;
+    // Returns false to stop the loop; returning audio wakes it.
+    const tick = (): boolean => {
+      if (isAppHidden()) return false;
       const sample = spectrumRef.current;
-      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return;
+      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return sample.live || !settled;
       const bands = spectrumRef.current.bands;
       const live = spectrumRef.current.live;
       const level = spectrumRef.current.level;
@@ -891,7 +1127,7 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
           }
           settled = true;
         }
-        return;
+        return live;
       }
       settled = false;
       for (let i = 0; i < COUNT; i++) {
@@ -905,9 +1141,9 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
         const el = refs.current[i];
         if (el) el.style.transform = `scaleY(${h})`;
       }
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return startFrameLoop(tick).stop;
   }, [spectrumRef]);
   return (
     <div style={{
@@ -924,7 +1160,7 @@ function SpotifyMiniViz({ accent, accent2, spectrumRef }: {
           opacity: 0.85,
           filter: `drop-shadow(0 0 4px ${accent}55)`,
           transform: 'scaleY(0.05)',
-          transition: 'background 0.4s, opacity 0.4s',
+          transition: 'background var(--dur-slow), opacity var(--dur-slow)',
         }} />
       ))}
     </div>
@@ -940,33 +1176,18 @@ export function NotesTile({
   todos: Todo[];
   setTodos: (next: Todo[]) => void;
 }) {
+  const hideText = useStreamerHides('notes');
   const [draft, setDraft] = useState('');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   /** Row whose due-time editor is open (0.9.8). */
   const [dueEditId, setDueEditId] = useState<string | null>(null);
-  /** In-app reminder banner text; null = hidden. In-app only by design —
-   *  no OS notification permission. */
-  const [reminder, setReminder] = useState<string | null>(null);
-
-  // A 30s clock drives urgency colors, the written-at fineprint, and the
-  // reminder check. Reminders fire once per deadline: markReminded stamps
-  // remindedAt through setTodos, so the next tick's pending list is empty.
+  // A 30s clock drives urgency colors and the written-at fineprint. The
+  // reminder itself is state/useReminders.ts, which runs without this tile.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
-  useEffect(() => {
-    const due = pendingReminders(todos, now);
-    if (!due.length) return;
-    setReminder(due.map((t) => t.text).join(' · '));
-    setTodos(markReminded(todos, new Set(due.map((t) => t.id)), now));
-  }, [todos, now, setTodos]);
-  useEffect(() => {
-    if (!reminder) return;
-    const id = setTimeout(() => setReminder(null), 12_000);
-    return () => clearTimeout(id);
-  }, [reminder]);
 
   // First-entered on top (0.9.13 — supersedes 0.9.8's newest-on-top reading
   // of the same thread), manual drag order once dragged, done sunk.
@@ -975,28 +1196,37 @@ export function NotesTile({
   /** Drag-to-reorder (0.9.13): id being dragged + id currently hovered. */
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
+  /** What the last delete or clear took away, while its Undo row is up. */
+  const [undo, setUndo] = useState<{ removed: Todo[]; at: number } | null>(null);
+  const [listFull, setListFull] = useState(false);
+  useEffect(() => {
+    if (!undo) return;
+    const id = setTimeout(() => setUndo(null), 6_000);
+    return () => clearTimeout(id);
+  }, [undo]);
 
   const addTodo = () => {
     const text = draft.trim();
     if (!text) return;
     const id = (typeof crypto !== 'undefined' && crypto.randomUUID)
       ? crypto.randomUUID() : `t_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    let next: Todo[] = [...todos, { id, text, done: false, createdAt: Date.now() }];
-    if (next.length > 50) {
-      // Drop oldest done item, or oldest of any if none are done.
-      const idxDone = next.findIndex((t) => t.done);
-      next.splice(idxDone >= 0 ? idxDone : 0, 1);
-    }
+    const next = appendTodo(todos, { id, text, done: false, createdAt: Date.now() });
+    // Every slot is an open todo: keep the draft and say so, drop nothing.
+    setListFull(!next);
+    if (!next) return;
     setTodos(next);
     setDraft('');
   };
 
   const toggleTodo = (id: string) => {
+    setListFull(false);
     setTodos(todos.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
   };
 
-  const removeTodo = (id: string) => {
-    setTodos(todos.filter((t) => t.id !== id));
+  const removeTodos = (gone: (t: Todo) => boolean) => {
+    setUndo({ removed: todos.filter(gone), at: Date.now() });
+    setListFull(false);
+    setTodos(todos.filter((t) => !gone(t)));
   };
 
   return (
@@ -1004,41 +1234,30 @@ export function NotesTile({
       title="Todos"
       density={density}
       headRight={
-        <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+          {undoneCount < todos.length && (
+            <button
+              onClick={() => removeTodos((t) => t.done)}
+              title="Remove every completed todo"
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer', padding: 0, marginRight: 8,
+                color: 'inherit', font: 'inherit', textDecoration: 'underline',
+              }}
+            >clear completed</button>
+          )}
           {undoneCount} / {todos.length}
         </span>
       }
       style={{ height: '100%' }}
     >
       <div style={{
-        position: 'absolute', inset: 0, padding: 10, fontSize: 11,
+        position: 'absolute', inset: 0, fontSize: 11,
         color: 'rgba(255,255,255,0.85)', lineHeight: 1.5,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        display: 'flex', flexDirection: 'column', gap: 2, overflow: 'hidden',
+        display: 'flex', flexDirection: 'column', gap: 2,
       }}>
-        {reminder && (
-          <div style={{
-            display: 'flex', alignItems: 'center', gap: 6, padding: '4px 8px',
-            background: `${accent}1e`, border: `1px solid ${accent}66`, borderRadius: 5,
-            flexShrink: 0, marginBottom: 2,
-          }}>
-            <span style={{ fontSize: 10, color: accent, fontWeight: 700, flexShrink: 0 }}>⏰ Due now</span>
-            <span style={{
-              flex: 1, fontSize: 10.5, color: 'rgba(255,255,255,0.9)',
-              overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-            }}>{reminder}</span>
-            <button
-              onClick={() => setReminder(null)}
-              style={{
-                background: 'transparent', border: 'none', cursor: 'pointer',
-                color: 'rgba(255,255,255,0.6)', fontSize: 11, lineHeight: 1, padding: 0,
-              }}
-              aria-label="Dismiss reminder"
-            >×</button>
-          </div>
-        )}
         {todos.length === 0 && (
-          <div style={{ color: 'rgba(255,255,255,0.4)' }}>No todos yet — type below to add.</div>
+          <div style={{ color: 'var(--text-muted)' }}>No todos yet — type below to add.</div>
         )}
         <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
           {sorted.map((todo) => (
@@ -1090,7 +1309,7 @@ export function NotesTile({
                     setOverId(null);
                   }}
                   style={{
-                    cursor: 'grab', color: 'rgba(255,255,255,0.3)', fontSize: 10,
+                    cursor: 'grab', color: 'var(--text-muted)', fontSize: 11,
                     flexShrink: 0, touchAction: 'none', userSelect: 'none',
                     width: 10, textAlign: 'center',
                   }}
@@ -1104,34 +1323,34 @@ export function NotesTile({
                   background: todo.done ? accent : 'transparent',
                   borderRadius: 3, cursor: 'pointer',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 9, color: '#000', fontWeight: 700, lineHeight: 1,
+                  fontSize: 11, color: '#000', fontWeight: 700, lineHeight: 1,
                 }}
                 aria-label={todo.done ? 'Mark not done' : 'Mark done'}
               >
-                {todo.done ? '✓' : ''}
+                {todo.done && <Icon name="check" size={9} />}
               </button>
               <span
-                title={todo.text}
+                title={hideText ? undefined : todo.text}
                 style={{
                   flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
                   textDecoration: todo.done ? 'line-through' : 'none',
-                  color: todo.done ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.85)',
+                  color: todo.done ? 'var(--text-muted)' : 'rgba(255,255,255,0.85)',
                 }}
-              >{todo.text}</span>
+              >{hideText ? <Redacted /> : todo.text}</span>
               {(() => {
                 const urgency = todoUrgency(todo, now);
                 if (todo.dueAt == null || todo.done) return null;
                 return (
                   <span style={{
-                    fontSize: 8.5, flexShrink: 0, lineHeight: 1,
-                    color: urgency === 'overdue' ? '#f87171' : urgency === 'upcoming' ? '#fbbf24' : 'rgba(255,255,255,0.35)',
+                    fontSize: 11, flexShrink: 0, lineHeight: 1,
+                    color: urgency === 'overdue' ? '#f87171' : urgency === 'upcoming' ? '#fbbf24' : 'var(--text-muted)',
                     fontWeight: urgency === 'none' ? 400 : 700,
                   }}>{fmtDue(todo.dueAt, now)}</span>
                 );
               })()}
-              {/* the written-at fineprint — deliberately tiny and faint */}
+              {/* the written-at fineprint — deliberately faint */}
               <span style={{
-                fontSize: 8, color: 'rgba(255,255,255,0.22)', flexShrink: 0, lineHeight: 1,
+                fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, lineHeight: 1,
               }}>{fmtWhen(todo.createdAt, now)}</span>
               {hoveredId === todo.id && (
                 <>
@@ -1140,16 +1359,16 @@ export function NotesTile({
                     title={todo.dueAt != null ? 'Change or clear reminder' : 'Set a reminder'}
                     style={{
                       background: 'transparent', border: 'none', cursor: 'pointer',
-                      color: todo.dueAt != null ? accent : 'rgba(255,255,255,0.5)',
+                      color: todo.dueAt != null ? accent : 'var(--text-muted)',
                       fontSize: 11, padding: '0 2px', lineHeight: 1,
                     }}
                     aria-label="Set reminder"
-                  >⏰</button>
+                  ><Icon name="alarm-clock" size={12} /></button>
                   <button
-                    onClick={() => removeTodo(todo.id)}
+                    onClick={() => removeTodos((t) => t.id === todo.id)}
                     style={{
                       background: 'transparent', border: 'none', cursor: 'pointer',
-                      color: 'rgba(255,255,255,0.5)', fontSize: 12, padding: '0 2px', lineHeight: 1,
+                      color: 'var(--text-muted)', fontSize: 12, padding: '0 2px', lineHeight: 1,
                     }}
                     aria-label="Delete todo"
                   >×</button>
@@ -1177,7 +1396,7 @@ export function NotesTile({
                     if (isFinite(ms)) setTodos(setDue(todos, dueEditId, ms));
                   }}
                   style={{
-                    flex: 1, fontSize: 10, padding: '2px 4px', borderRadius: 3,
+                    flex: 1, fontSize: 11, padding: '2px 4px', borderRadius: 3,
                     background: 'rgba(255,255,255,0.06)', color: '#fff',
                     border: '1px solid rgba(255,255,255,0.12)', fontFamily: 'inherit',
                     colorScheme: 'dark',
@@ -1188,7 +1407,7 @@ export function NotesTile({
                     onClick={() => { setTodos(setDue(todos, dueEditId, null)); setDueEditId(null); }}
                     style={{
                       background: 'transparent', border: 'none', cursor: 'pointer',
-                      color: 'rgba(255,255,255,0.55)', fontSize: 10, lineHeight: 1,
+                      color: 'rgba(255,255,255,0.55)', fontSize: 11, lineHeight: 1,
                     }}
                   >clear</button>
                 )}
@@ -1196,27 +1415,48 @@ export function NotesTile({
                   onClick={() => setDueEditId(null)}
                   style={{
                     background: 'transparent', border: 'none', cursor: 'pointer',
-                    color: accent, fontSize: 10, fontWeight: 600, lineHeight: 1,
+                    color: accent, fontSize: 11, fontWeight: 600, lineHeight: 1,
                   }}
                 >done</button>
               </div>
             );
           })()}
         </div>
-        <div style={{
+        {undo && (
+          <div role="status" style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 4px 0', flexShrink: 0, color: 'rgba(255,255,255,0.6)' }}>
+            <span style={{ flex: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+              {undo.removed.length === 1 ? (hideText ? 'Deleted 1 todo' : `Deleted “${undo.removed[0]!.text}”`) : `Cleared ${undo.removed.length} completed`}
+            </span>
+            <button
+              onClick={() => { setTodos(restoreTodos(todos, undo.removed)); setUndo(null); }}
+              style={{
+                background: 'transparent', border: 'none', cursor: 'pointer', padding: 0,
+                color: accent, font: 'inherit', fontWeight: 700,
+              }}
+            >Undo</button>
+          </div>
+        )}
+        {listFull && (
+          <div role="alert" style={{ padding: '4px 4px 0', flexShrink: 0, color: '#fbbf24' }}>
+            List is full: complete or clear some first
+          </div>
+        )}
+        <div className="focus-row" style={{
           display: 'flex', alignItems: 'center', gap: 6, paddingTop: 6,
           borderTop: '1px solid rgba(255,255,255,0.06)', marginTop: 4, flexShrink: 0,
         }}>
           <span style={{ color: accent, width: 13, textAlign: 'center', flexShrink: 0 }}>+</span>
           <input
             type="text"
-            value={draft}
+            value={hideText ? '' : draft}
+            readOnly={hideText}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
+              if (hideText) return;
               if (e.key === 'Enter') { e.preventDefault(); addTodo(); }
               else if (e.key === 'Escape') { e.preventDefault(); setDraft(''); }
             }}
-            placeholder="Add a todo…"
+            placeholder={hideText ? 'Turn off streamer mode to add a todo' : 'Add a todo…'}
             style={{
               flex: 1, background: 'transparent', border: 'none', outline: 'none',
               color: '#fff', fontFamily: 'inherit', fontSize: 11,
@@ -1229,125 +1469,230 @@ export function NotesTile({
 }
 
 // ── Sysmon ───────────────────────────────────────────────────────────────────
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+/** A reading that counts to its next value when it jumps, over about 300 ms.
+ *  Written to the element directly, so the tile renders once per sample. */
+function LiveNumber({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const shown = useRef(text);
+  useLayoutEffect(() => {
+    const from = shown.current;
+    shown.current = text;
+    if (!ref.current) return;
+    const animate = !isAppHidden() && !prefersReducedMotion();
+    return countTo(ref.current, from, text, animate);
+  }, [text]);
+  return <span ref={ref}>{text}</span>;
+}
+
+interface Metric {
+  id: SysmonMetric;
+  name: string;
+  value: string;
+  sub: string;
+  data: number[];
+  color: string;
+  /** 0..1, or null for the network, which has no ceiling to be near. */
+  load: number | null;
+  /** (0.9.2) Big and beside the value: at the bottom it was easy to miss.
+   *  Absent reading → nothing, never "0°". */
+  temp: TempDisplay | null;
+}
+
+/** The metric's name, and the way to and from its large view. */
+function MetricName({ m, focused, onFocus }: { m: Metric; focused?: boolean; onFocus: (id: SysmonMetric) => void }) {
+  return (
+    <button
+      onClick={(e) => { e.stopPropagation(); onFocus(m.id); }}
+      aria-pressed={!!focused}
+      title={focused ? 'Show everything' : `Show only ${m.name}`}
+      style={{
+        background: 'none', border: 'none', padding: 0, cursor: 'pointer', flexShrink: 0,
+        fontSize: 11, color: 'var(--text-muted)', letterSpacing: '.08em', fontFamily: MONO,
+      }}
+    >{m.name}{focused ? ' ×' : ''}</button>
+  );
+}
+
+const eased = 'color var(--dur-slow), stroke var(--dur-slow)';
+
+function MetricCell({ m, variant, tight, onFocus }: {
+  m: Metric;
+  /** row: a slice of a short, wide tile. card: a small box. panel: a large
+   *  box with a scale on its chart. */
+  variant: 'row' | 'card' | 'panel';
+  /** Short of room: smaller numbers in a row, no scale on a panel's chart. */
+  tight: boolean;
+  onFocus: (id: SysmonMetric) => void;
+}) {
+  const warn = m.load === null ? null : loadColor(m.load);
+  const row = variant === 'row';
+  return (
+    <div
+      // In edit mode a click only selects the tile.
+      onClick={(e) => { if (!e.currentTarget.closest('[data-tile-editing]')) onFocus(m.id); }}
+      style={{
+        flex: 1, minWidth: 0, minHeight: 0, overflow: 'hidden', cursor: 'pointer',
+        display: 'flex', flexDirection: 'column', gap: row ? 6 : 4,
+        ...(row
+          ? null
+          : { padding: variant === 'panel' ? '10px 12px' : 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }),
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: row ? 'flex-start' : 'space-between', gap: row ? 6 : 8, minHeight: row ? undefined : 18, whiteSpace: 'nowrap' }}>
+        <MetricName m={m} onFocus={onFocus} />
+        {row && <span style={{ fontSize: tight ? 14 : 18, fontWeight: 700, color: warn ?? '#fff', transition: eased, fontFamily: MONO, lineHeight: 1 }}><LiveNumber text={m.value} /></span>}
+        {!row && m.temp && <span style={{ fontSize: 13, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO }}>{m.temp.text}</span>}
+      </div>
+      {row
+        ? m.temp && <div style={{ fontSize: 15, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>
+        : <div style={{ fontSize: variant === 'panel' ? 28 : 22, fontWeight: 700, color: warn ?? '#fff', transition: eased, fontFamily: MONO, lineHeight: 1.05, flexShrink: 0, ...ellipsis }}><LiveNumber text={m.value} /></div>}
+      <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+        <MetricChart m={m} color={warn ?? m.color} scale={variant === 'panel' && !tight} />
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', flexShrink: 0, ...ellipsis }}>{m.sub}</div>
+    </div>
+  );
+}
+
+function MetricChart({ m, color, scale }: { m: Metric; color: string; scale: boolean }) {
+  const mark: React.CSSProperties = { position: 'absolute', fontSize: 11, lineHeight: 1, color: 'var(--text-muted)', fontFamily: MONO };
+  return (
+    <div style={{ position: 'absolute', inset: 0 }}>
+      {scale && [0, 50, 100].map((y) => (
+        <div key={y} style={{ position: 'absolute', left: 0, right: 0, top: `${y}%`, height: 1, background: 'rgba(255,255,255,0.06)' }} />
+      ))}
+      <Sparkline data={m.data} color={color} height="100%" />
+      {scale && m.load !== null && <span style={{ ...mark, right: 0, top: 3 }}>100%</span>}
+      {scale && <span style={{ ...mark, left: 0, bottom: 3 }}>1 min ago</span>}
+    </div>
+  );
+}
+
+/** One metric with the whole tile to itself. */
+function MetricFocus({ m, w, h, pinned, onFocus }: {
+  m: Metric; w: number; h: number; pinned: boolean; onFocus: (id: SysmonMetric) => void;
+}) {
+  const color = (m.load === null ? null : loadColor(m.load)) ?? m.color;
+  const size = Math.max(40, Math.min(h, w * 0.48, 180));
+  const r = size / 2 - 5;
+  const length = 2 * Math.PI * r;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', height: '100%' }}>
+      {m.load !== null && (
+        <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
+          <svg width={size} height={size} aria-hidden style={{ display: 'block', transform: 'rotate(-90deg)' }}>
+            <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth={7} />
+            <circle
+              cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={7} strokeLinecap="round"
+              strokeDasharray={`${Math.max(0.01, Math.min(1, m.load)) * length} ${length}`} style={{ transition: eased }}
+            />
+          </svg>
+          <div style={{
+            position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            fontSize: size * 0.25, fontWeight: 700, color: '#fff', fontFamily: MONO, letterSpacing: '-0.04em',
+          }}><LiveNumber text={m.value} /></div>
+        </div>
+      )}
+      <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', gap: 5 }}>
+        <MetricName m={m} focused={pinned} onFocus={onFocus} />
+        {m.load === null && <div style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: MONO, lineHeight: 1, maxWidth: '100%', ...ellipsis }}>{m.value}</div>}
+        {m.temp && <div style={{ fontSize: 17, fontWeight: 700, color: m.temp.color, transition: eased, fontFamily: MONO, lineHeight: 1 }}>{m.temp.text}</div>}
+        <div title={m.sub} style={{ fontSize: 11, color: 'var(--text-muted)', maxWidth: '100%', ...ellipsis }}>{m.sub}</div>
+        {w >= 260 && h >= 80 && (
+          <div style={{ flex: 1, alignSelf: 'stretch', minHeight: 0, position: 'relative' }}>
+            <MetricChart m={m} color={color} scale={h >= 150} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The four busiest processes; Rust sends them busiest first. */
+function TopProcesses({ top, accent }: { top: { name: string; cpu: number }[]; accent: string }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>Top processes</div>
+      {top.length === 0 && <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>—</div>}
+      {top.slice(0, 4).map((p, i) => (
+        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11, fontFamily: MONO, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
+          <span style={ellipsis}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SysMonTileImpl({ density, accent, accent2, tempUnit }: { density: Density; accent: string; accent2: string; tempUnit: TempUnit }) {
   // Subscribes itself so the 1Hz sample stream re-renders only this tile,
   // not the App root that used to own the subscription.
-  const history = useSysmon();
-  // Phone card (src/phone/tileBox.tsx): 2×2 metric grid + process list
-  // instead of five side-by-side columns. Null on the desktop.
-  const box = useTileBox();
-  const narrow = !!box && box.w < NARROW_W;
-  // `temp` (0.9.2): the part's temperature as big bold glanceable text right
-  // under the usage figure — the tester feedback was that the bottom chip
-  // strip was easy to miss entirely. Absent reading → no line, never "0°".
-  const Cell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 6, padding: '0 14px', borderRight: '1px solid rgba(255,255,255,0.05)' }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-        <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{k}</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: '#fff', fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>{v}</span>
-      </div>
-      {temp && (
-        <div style={{ fontSize: 15, fontWeight: 700, color: temp.color, fontFamily: '"JetBrains Mono", ui-monospace, monospace', lineHeight: 1 }}>
-          {temp.text}
-        </div>
-      )}
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <Sparkline data={data} color={color} height="100%" />
-      </div>
-      <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>{sub}</div>
-    </div>
-  );
-  const top = history.latest.top.slice(0, 4);
-  const cpuTemp = tempDisplayFor(history.latest.temps, 'CPU', tempUnit);
-  const gpuTemp = tempDisplayFor(history.latest.temps, 'GPU', tempUnit);
-  // The strip keeps the non-CPU/GPU parts (Board/drives) so nothing is lost.
-  const tempChips = tempsToChips(stripReadings(history.latest.temps), tempUnit);
-  const watts = formatWatts(history.latest.power_watts);
-  if (narrow) {
-    const mono = '"JetBrains Mono", ui-monospace, monospace';
-    const NarrowCell = ({ k, v, sub, data, color, temp }: { k: string; v: string; sub: string; data: number[]; color: string; temp?: TempDisplay | null }) => (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, padding: 10, borderRadius: 10, background: 'rgba(255,255,255,0.03)' }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
-          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', letterSpacing: '.08em', fontFamily: mono }}>{k}</span>
-          {temp && <span style={{ fontSize: 13, fontWeight: 700, color: temp.color, fontFamily: mono }}>{temp.text}</span>}
-        </div>
-        <span style={{ fontSize: 24, fontWeight: 700, color: '#fff', fontFamily: mono, lineHeight: 1.05, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{v}</span>
-        <div style={{ height: 26 }}><Sparkline data={data} color={color} height="100%" /></div>
-        <span style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.45)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</span>
-      </div>
-    );
-    return (
-      <HFTile title="System · live" density={density}
-              headRight={watts ? <span style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.85)', fontFamily: mono }}>⚡ {watts}</span> : undefined}
-              style={{ height: '100%' }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0, padding: '8px 10px 10px', overflow: 'hidden' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            <NarrowCell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
-            <NarrowCell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-            <NarrowCell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
-            <NarrowCell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          </div>
-          {top.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minHeight: 0, overflow: 'hidden' }}>
-              {top.map((p, i) => (
-                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 11.5, fontFamily: mono, color: i === 0 ? accent : 'rgba(255,255,255,0.7)' }}>
-                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </HFTile>
-    );
-  }
+  const { latest, cpu, ram, gpu, net } = useSysmon();
+  const [bodyRef, { w, h }] = useElementSize();
+  /** The metric the user chose to look at alone. */
+  const [chosen, setChosen] = useState<SysmonMetric | null>(null);
+  const busiest = useRef<SysmonMetric>('cpu');
+  busiest.current = busiestMetric(latest, busiest.current);
+
+  const noGpu = whyMissing(useCapabilities(), 'gpu');
+  const metrics: Metric[] = [
+    { id: 'cpu', name: 'CPU', value: latest.cpu_pct_text, sub: latest.cpu_sub, data: cpu, color: accent, load: latest.cpu, temp: tempDisplayFor(latest.temps, 'CPU', tempUnit) },
+    { id: 'ram', name: 'RAM', value: latest.ram_text, sub: latest.ram_sub, data: ram, color: accent2, load: latest.ram, temp: null },
+    ...(noGpu ? [] : [{ id: 'gpu' as const, name: 'GPU', value: latest.gpu_pct_text, sub: latest.gpu_sub, data: gpu, color: '#facc15', load: latest.gpu, temp: tempDisplayFor(latest.temps, 'GPU', tempUnit) }]),
+    { id: 'net', name: 'NET', value: latest.net_text, sub: latest.net_sub, data: net, color: '#22c55e', load: null, temp: null },
+  ];
+  const onFocus = (id: SysmonMetric) => setChosen((now) => (now === id ? null : id));
+  const layout = chosen ? 'focus' : sysmonLayout(w, h);
+  // The parts without a cell of their own (board, drives), where there is room.
+  const tempChips = tempsToChips(stripReadings(latest.temps), tempUnit);
+  const showChips = tempChips.length > 0 && layout !== 'focus' && h >= (layout === 'grid' ? 290 : 90);
+  const watts = formatWatts(latest.power_watts);
+  const cells = (variant: 'row' | 'card' | 'panel') => metrics.map((m) => <MetricCell key={m.id} m={m} variant={variant} tight={variant === 'row' ? w < 420 : h < 330} onFocus={onFocus} />);
+  const pairs: React.CSSProperties = {
+    flex: 1, minWidth: 0, minHeight: 0, display: 'grid', gap: 8,
+    gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gridTemplateRows: 'repeat(2, minmax(0, 1fr))',
+  };
+
   return (
-    <HFTile title="System · live" density={density}
-            headRight={<span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>1Hz</span>}
-            style={{ height: '100%' }}>
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 }}>
-        <div style={{ display: 'flex', flex: 1, padding: '8px 0', minHeight: 0 }}>
-          <Cell k="CPU" v={history.latest.cpu_pct_text} sub={history.latest.cpu_sub} data={history.cpu} color={accent} temp={cpuTemp} />
-          <Cell k="RAM" v={history.latest.ram_text} sub={history.latest.ram_sub} data={history.ram} color={accent2} />
-          <Cell k="GPU" v={history.latest.gpu_pct_text} sub={history.latest.gpu_sub} data={history.gpu} color="#facc15" temp={gpuTemp} />
-          <Cell k="NET" v={history.latest.net_text} sub={history.latest.net_sub} data={history.net} color="#22c55e" />
-          <div style={{ flex: 0.9, display: 'flex', flexDirection: 'column', gap: 4, padding: '0 14px', justifyContent: 'center' }}>
-            <div style={{ fontSize: 9, color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase', letterSpacing: '.08em' }}>Top processes</div>
-            {top.length === 0 && (
-              <div style={{ fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'rgba(255,255,255,0.3)' }}>—</div>
-            )}
-            {top.map((p, i) => (
-              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10.5, fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: i === 1 ? accent : 'rgba(255,255,255,0.7)' }}>
-                <span>{p.name}</span><span>{p.cpu.toFixed(1)}%</span>
-              </div>
-            ))}
+    <HFTile
+      title="System · live" density={density}
+      headRight={watts ? (
+        <span
+          title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
+          style={{ fontSize: 11, fontWeight: 700, color: 'rgba(255,255,255,0.88)', fontFamily: MONO, whiteSpace: 'nowrap' }}
+        ><Icon name="zap" size={12} /> {watts}</span>
+      ) : undefined}
+      style={{ height: '100%' }}
+    >
+      <div ref={bodyRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, height: '100%', minHeight: 0 }}>
+        {layout === 'focus' && (
+          <MetricFocus m={metrics.find((m) => m.id === (chosen ?? busiest.current))!} w={w} h={h} pinned={!!chosen} onFocus={onFocus} />
+        )}
+        {layout === 'row' && (
+          <div style={{ display: 'flex', flex: 1, minHeight: 0, gap: 12 }}>
+            {cells('row')}
+            {w >= 560 && <div style={{ flex: 1.1, minWidth: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}><TopProcesses top={latest.top} accent={accent} /></div>}
           </div>
-        </div>
-        {(tempChips.length > 0 || watts) && (
-          <div
-            title={tempsTooltip(tempChips)}
-            style={{
-              display: 'flex', alignItems: 'center', flexShrink: 0,
-              padding: '4px 14px 6px', borderTop: '1px solid rgba(255,255,255,0.05)',
-              fontSize: 10, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-              whiteSpace: 'nowrap', overflow: 'hidden',
-            }}
-          >
+        )}
+        {layout === 'grid' && <>
+          <div style={{ ...pairs, maxHeight: 340 }}>{cells('card')}</div>
+          {h >= 380 && latest.top.length > 0 && <TopProcesses top={latest.top} accent={accent} />}
+        </>}
+        {layout === 'panels' && (
+          <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: 14 }}>
+            <div style={pairs}>{cells('panel')}</div>
+            {w >= 620 && <div style={{ width: 190, flexShrink: 0, paddingTop: 10 }}><TopProcesses top={latest.top} accent={accent} /></div>}
+          </div>
+        )}
+        {showChips && (
+          <div title={tempsTooltip(tempChips)} style={{ flexShrink: 0, fontSize: 11, fontFamily: MONO, ...ellipsis }}>
             {tempChips.map((c, i) => (
               <span key={c.label} style={{ color: c.color }}>
-                {i > 0 && <span style={{ color: 'rgba(255,255,255,0.25)', margin: '0 6px' }}>·</span>}
+                {i > 0 && <span style={{ color: 'var(--text-muted)', margin: '0 6px' }}>·</span>}
                 {c.text}
               </span>
             ))}
-            {/* Total draw (0.9.2) — right-aligned, bold, and simply absent
-                when no power sensor exists (no fake 0 W). */}
-            {watts && (
-              <span
-                title="Total draw: CPU package + GPU board power (LibreHardwareMonitor; GPU-only when NVML is the sole source)"
-                style={{ marginLeft: 'auto', fontWeight: 700, fontSize: 11, color: 'rgba(255,255,255,0.88)' }}
-              >
-                ⚡ {watts}
-              </span>
-            )}
           </div>
         )}
       </div>

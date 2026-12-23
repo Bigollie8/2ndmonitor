@@ -20,8 +20,8 @@ export const MILKDROP_GLUE = String.raw`
   var presets = PACK.getPresets();
 
   // AudioProcessor.updateAudio wants three Uint8Array(1024) time-domain
-  // buffers (getByteTimeDomainData convention, 128 = silence). Mono capture,
-  // so L/R duplicate. Allocated once, mutated per frame.
+  // buffers (getByteTimeDomainData convention, 128 = silence). L/R repeat the
+  // mono mix until stereo arrives. Allocated once, mutated per frame.
   var W = 1024;
   var levels = {
     timeByteArray: new Uint8Array(W),
@@ -30,10 +30,22 @@ export const MILKDROP_GLUE = String.raw`
   };
   levels.timeByteArray.fill(128); levels.timeByteArrayL.fill(128); levels.timeByteArrayR.fill(128);
 
+  // f.gain is Sensitivity times Adaptive gain. The waveform bytes are raw, so
+  // without it neither setting would reach a preset.
+  function copyWave(dst, src, gain) {
+    var n = Math.min(W, src.length);
+    for (var i = 0; i < n; i++) dst[i] = Math.max(0, Math.min(255, 128 + (src[i] - 128) * gain));
+  }
+
   // The runtime's applySize has already stamped the init size onto the canvas.
   var canvas = viz.canvas;
   var lastW = Math.max(2, canvas.width);
   var lastH = Math.max(2, canvas.height);
+
+  // The canvas is already sized in real pixels, so the ratio is always 1. Left
+  // out, butterchurn multiplies its internal textures by devicePixelRatio on
+  // top of that; it also keeps the old ratio unless every resize repeats it.
+  var RATIO = { pixelRatio: 1 };
 
   // Window-level singleton: the sandbox iframe (and its <canvas id="c">) is
   // NOT remounted across a re-init — 'init' fires again on hot-reload and on
@@ -49,10 +61,10 @@ export const MILKDROP_GLUE = String.raw`
   // enough on its own.
   var visualizer = window.__mdViz;
   if (!visualizer) {
-    visualizer = BC.createVisualizer(null, canvas, { width: lastW, height: lastH });
+    visualizer = BC.createVisualizer(null, canvas, { width: lastW, height: lastH, pixelRatio: 1 });
     window.__mdViz = visualizer;
   } else {
-    visualizer.setRendererSize(lastW, lastH);
+    visualizer.setRendererSize(lastW, lastH, RATIO);
   }
 
   viz.on('data', function (msg) {
@@ -71,13 +83,13 @@ export const MILKDROP_GLUE = String.raw`
     if (canvas.width !== lastW || canvas.height !== lastH) {
       lastW = Math.max(2, canvas.width);
       lastH = Math.max(2, canvas.height);
-      visualizer.setRendererSize(lastW, lastH);
+      visualizer.setRendererSize(lastW, lastH, RATIO);
     }
     if (f.waveform) {
-      var src = f.waveform.length > 1024 ? f.waveform.subarray(0, 1024) : f.waveform;
-      levels.timeByteArray.set(src);
-      levels.timeByteArrayL.set(src);
-      levels.timeByteArrayR.set(src);
+      var gain = f.gain == null ? 1 : f.gain;
+      copyWave(levels.timeByteArray, f.waveform, gain);
+      copyWave(levels.timeByteArrayL, f.waveformL || f.waveform, gain);
+      copyWave(levels.timeByteArrayR, f.waveformR || f.waveform, gain);
     }
     visualizer.render({ audioLevels: levels });
   });

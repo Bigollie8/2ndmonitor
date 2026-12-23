@@ -1,0 +1,40 @@
+{
+  "label": "R1-full-layout-nothing-pulsing",
+  "takenAt": "2026-12-22T18:19:16",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 42188",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 16.6,
+    "p95": 23.7,
+    "max": 23.7
+  },
+  "workingSetMb": {
+    "median": 676.2,
+    "p95": 679.0,
+    "max": 679.0
+  },
+  "hubGpuPct": {
+    "median": 0.8,
+    "p95": 1.1,
+    "max": 1.1
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 10.1,
+    "p95": 20.1,
+    "max": 20.1
+  },
+  "hubVramMb": {
+    "median": 310.7,
+    "p95": 314.2,
+    "max": 314.2
+  },
+  "vramGrowthMb": -3.5,
+  "wsGrowthMb": 2.5
+}

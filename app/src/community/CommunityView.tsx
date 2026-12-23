@@ -3,6 +3,7 @@ import { useMarketplaceAuth } from '../state/marketplaceAuth';
 import { CreatorsDirectory } from './CreatorsDirectory';
 import { ForumView } from './ForumView';
 import { ShoutBox } from './ShoutBox';
+import { ModalPanel } from '../components/ModalPanel';
 
 type Tab = 'creators' | 'forum';
 
@@ -46,13 +47,13 @@ export function CommunityView({ accent, onClose, onOpenCreator }: {
         background: 'rgba(0,0,0,0.5)',
       }}
     >
-      <div
+      <ModalPanel label="Community"
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(1040px, 94vw)', height: 'min(700px, 88vh)',
           display: 'flex', flexDirection: 'column', borderRadius: 14,
           background: 'rgba(16,17,22,0.97)', border: '1px solid rgba(255,255,255,0.1)',
-          backdropFilter: 'blur(18px)', overflow: 'hidden',
+          overflow: 'hidden',
         }}
       >
         <div style={{
@@ -69,7 +70,7 @@ export function CommunityView({ accent, onClose, onOpenCreator }: {
             aria-label="Close community"
             style={{
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         </div>
@@ -88,7 +89,7 @@ export function CommunityView({ accent, onClose, onOpenCreator }: {
             <ShoutBox accent={accent} signedIn={signedIn} />
           </div>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }

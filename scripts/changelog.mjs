@@ -44,24 +44,36 @@ function extractSection(body, name) {
 export const CHANGELOG_URL =
   'https://github.com/Bigollie8/2ndmonitor/blob/main/CHANGELOG.md';
 
+/** Where anyone can download a version. Public builds start at 0.9.0. */
+export const downloadUrl = (version) =>
+  `https://github.com/Bigollie8/2ndmonitor-releases/releases/tag/v${version}`;
+
 const EMBED_DESCRIPTION_MAX = 4096;
 
-export function truncateDescription(text) {
-  if (text.length <= EMBED_DESCRIPTION_MAX) return text;
+export function truncateDescription(text, max = EMBED_DESCRIPTION_MAX) {
+  if (text.length <= max) return text;
   const suffix = `…[full changelog](${CHANGELOG_URL})`;
-  return `${text.slice(0, EMBED_DESCRIPTION_MAX - suffix.length - 2)}\n\n${suffix}`.slice(0, EMBED_DESCRIPTION_MAX);
+  return `${text.slice(0, max - suffix.length - 2)}\n\n${suffix}`.slice(0, max);
 }
 
-export function buildReleaseEmbed({ version, date, body }) {
+/** Embed description and title link, ending in a download line when there is
+ *  somewhere to download from. The line is never what truncation removes. */
+function withDownload(text, download) {
+  if (!download) return { description: truncateDescription(text) };
+  const line = `\n\n[Download for Windows or macOS](${download})`;
+  return { url: download, description: truncateDescription(text, EMBED_DESCRIPTION_MAX - line.length) + line };
+}
+
+export function buildReleaseEmbed({ version, date, body }, download) {
   return {
     title: `2ndMonitor v${version}`,
-    description: truncateDescription(body),
+    ...withDownload(body, download),
     color: 0x5865f2,
     footer: { text: `2ndMonitor Releases • ${date}` },
   };
 }
 
-export function buildSpotlightEmbed({ version, date, added, fixed }) {
+export function buildSpotlightEmbed({ version, date, added, fixed }, download) {
   // Fall back to Fixed when a release adds nothing (0.8.3). This only ever
   // read `### Added`, so a fixes-only release posted nothing to the features
   // channel — and 0.8.2, which shipped four fixes plus one incidental Added
@@ -80,7 +92,7 @@ export function buildSpotlightEmbed({ version, date, added, fixed }) {
     title: added
       ? `✨ New in 2ndMonitor v${version}`
       : `🔧 Fixed in 2ndMonitor v${version}`,
-    description: truncateDescription(body),
+    ...withDownload(body, download),
     color: 0x57f287,
     footer: { text: `2ndMonitor Features • ${date}` },
   };

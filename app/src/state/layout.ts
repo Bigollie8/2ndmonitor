@@ -308,6 +308,79 @@ export function clampRectFrac(
   return { x, y, w, h };
 }
 
+/** Keep a MOVED rect on the canvas by stopping it at the edges. Unlike
+ *  `clampRectFrac` (resize / size entry), the size is preserved: that one trims
+ *  width and height to fit, which squashed a tile pushed against the right or
+ *  bottom edge. No minimum is enforced either — `renderRectFrac` legitimately
+ *  shows smaller tiles on small canvases and a move must not inflate them. */
+export function moveRectFrac(
+  r: Rect,
+  canvasPx: { w: number; h: number },
+  topInsetPx: number = CHROME_TOP_PX,
+): Rect {
+  const topF = topInsetPx / canvasPx.h;
+  const botLimit = 1 - CHROME_BOTTOM_PX / canvasPx.h;
+  const w = Math.min(r.w, 1);
+  const h = Math.min(r.h, botLimit - topF);
+  return {
+    x: Math.max(0, Math.min(1 - w, r.x)),
+    y: Math.max(topF, Math.min(botLimit - h, r.y)),
+    w, h,
+  };
+}
+
+export type ResizeEdge = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+/** Resize by dragging one edge or corner. Works on edges, not x/y/w/h: only
+ *  the edges named by `edge` are moved, snapped and clamped, so the rest of the
+ *  tile cannot shift — including when it starts off the snap grid. */
+export function resizeRectFrac(
+  orig: Rect,
+  edge: ResizeEdge,
+  dx: number,
+  dy: number,
+  canvasPx: { w: number; h: number },
+  { snap, topInsetPx = CHROME_TOP_PX }: {
+    /** true = the grid; a function places the edge itself (state/snapping.ts). */
+    snap: boolean | ((v: number, axis: 'x' | 'y') => number);
+    topInsetPx?: number;
+  },
+): Rect {
+  const at = typeof snap === 'function' ? snap : snap ? snapFrac : (v: number) => v;
+  // A tile already under the minimum (see renderRectFrac) keeps its size as its
+  // own floor instead of jumping up to the minimum on the first pointer move.
+  const minW = Math.min(orig.w, MIN_SIZE_PX.w / canvasPx.w);
+  const minH = Math.min(orig.h, MIN_SIZE_PX.h / canvasPx.h);
+  const right = orig.x + orig.w;
+  const bottom = orig.y + orig.h;
+  const next = { ...orig };
+  if (edge.includes('e')) {
+    next.w = Math.max(minW, Math.min(1, at(right + dx, 'x')) - orig.x);
+  } else if (edge.includes('w')) {
+    next.x = Math.min(right - minW, Math.max(0, at(orig.x + dx, 'x')));
+    next.w = right - next.x;
+  }
+  if (edge.includes('s')) {
+    next.h = Math.max(minH, Math.min(1 - CHROME_BOTTOM_PX / canvasPx.h, at(bottom + dy, 'y')) - orig.y);
+  } else if (edge.includes('n')) {
+    next.y = Math.min(bottom - minH, Math.max(topInsetPx / canvasPx.h, at(orig.y + dy, 'y')));
+    next.h = bottom - next.y;
+  }
+  return next;
+}
+
+/** Fine arrow-key step (Shift): one pixel at the 2560px design width. */
+const FINE_NUDGE_FRAC = 1 / 2560;
+
+/** Arrow-key step along one axis. A normal nudge is exactly one drag-snap cell
+ *  (the snap grid is SNAP_FRAC on both axes), so a nudged tile stays on the grid
+ *  a dragged one lands on. The fine step is off-grid by design, so it is
+ *  aspect-corrected to cover the same distance either way. */
+export function nudgeStep(axis: 'x' | 'y', canvasPx: { w: number; h: number }, fine: boolean): number {
+  if (!fine) return SNAP_FRAC;
+  return axis === 'x' ? FINE_NUDGE_FRAC : FINE_NUDGE_FRAC * (canvasPx.w / Math.max(1, canvasPx.h));
+}
+
 /** Snap a fractional value to `SNAP_FRAC` increments. */
 export function snapFrac(v: number): number {
   return Math.round(v / SNAP_FRAC) * SNAP_FRAC;
@@ -317,9 +390,9 @@ export function snapFrac(v: number): number {
  * payloads are preserved. An impossible minimum-size fit is reported, never
  * silently turned into overlapping tiles. */
 export function arrangeTiles(tiles: TileInstance[], canvas: { w: number; h: number },
-  orientation: Orientation): TileInstance[] {
+  orientation: Orientation, topInsetPx: number = CHROME_TOP_PX): TileInstance[] {
   if (!tiles.length) return tiles;
-  const rawTop = CHROME_TOP_PX / canvas.h;
+  const rawTop = topInsetPx / canvas.h;
   const rawBottom = 1 - CHROME_BOTTOM_PX / canvas.h;
   let best: Rect[] | null = null;
   let bestCost = Infinity;
@@ -351,9 +424,9 @@ export function arrangeTiles(tiles: TileInstance[], canvas: { w: number; h: numb
     if (best) break;
   }
   if (!best || !Number.isFinite(canvas.w) || !Number.isFinite(canvas.h) || canvas.w <= 0 || canvas.h <= 0) {
-    throw new Error('Not enough room to auto-fit these tiles. Enlarge the window or remove a tile.');
+    throw new Error('Not enough room for all these tiles. Enlarge the window or remove a tile.');
   }
-  return tiles.map((tile, i) => ({ ...tile, rect: clampRectFrac(best![i]!, canvas) }));
+  return tiles.map((tile, i) => ({ ...tile, rect: clampRectFrac(best![i]!, canvas, topInsetPx) }));
 }
 
 /** Display-time clamp against the fixed-pixel chrome bars (0.9.4).
@@ -387,6 +460,14 @@ export function renderRectFrac(
   const w = Math.max(minW, Math.min(r.w, 1));
   const x = Math.max(0, Math.min(r.x, 1 - w));
   return { x, y, w, h };
+}
+
+/** Where a tile opened large sits: most of the space between the bars, centred.
+ *  Display only. It is never saved, so closing it returns the tile exactly. */
+export function enlargedRectFrac(canvasPx: { w: number; h: number }, topInsetPx: number = CHROME_TOP_PX): Rect {
+  const top = topInsetPx / canvasPx.h;
+  const free = 1 - CHROME_BOTTOM_PX / canvasPx.h - top;
+  return { x: 0.07, y: top + free * 0.04, w: 0.86, h: free * 0.92 };
 }
 
 /** One-shot conversion: legacy 2560x1440 px rect -> fractional rect. */
@@ -455,7 +536,8 @@ export function useOrientation(): Orientation {
 
 /** Convert a legacy profile shape (top-level `layout`/`hidden` in 2560x1440 px)
  *  to the new orientation-aware shape using TileInstance arrays. Idempotent —
- *  if both orientations already have `tiles`, returns them unchanged. */
+ *  if both orientations already have `tiles`, returns them unchanged. Any other
+ *  field is kept: a phone's profiles carry their own layout in `phone`. */
 export function migrateLegacyProfileToOrientations<T extends {
   id: string; name: string; color: string;
   layout?: Layout;
@@ -477,9 +559,11 @@ export function migrateLegacyProfileToOrientations<T extends {
     return migrateLayoutHiddenToTiles(layout, hidden, defaults);
   };
 
+  const { layout: _layout, hidden: _hidden, ...kept } = p;
+
   if (p.landscape?.tiles && p.portrait?.tiles) {
     return {
-      id: p.id, name: p.name, color: p.color,
+      ...kept,
       landscape: { tiles: p.landscape.tiles },
       portrait: { tiles: p.portrait.tiles },
     };
@@ -497,7 +581,7 @@ export function migrateLegacyProfileToOrientations<T extends {
   const portraitSrc = p.portrait ?? { layout: {}, hidden: legacyHidden };
 
   return {
-    id: p.id, name: p.name, color: p.color,
+    ...kept,
     landscape: { tiles: slotToTiles(landscapeSrc, DEFAULT_LANDSCAPE_LAYOUT) },
     portrait:  { tiles: slotToTiles(portraitSrc, DEFAULT_PORTRAIT_LAYOUT) },
   };
@@ -508,6 +592,12 @@ export function migrateLegacyProfileToOrientations<T extends {
  *  never disagree about what "overlaps" means. */
 export function rectsOverlap(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+/** A visualizer with tiles sitting on it is a backdrop, not a neighbour. */
+export function isBackdrop(tile: TileInstance, tiles: TileInstance[]): boolean {
+  return tile.type === 'viz' && tiles.some(({ rect: r, type }) => type !== 'viz'
+    && rectsOverlap(tile.rect, { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 1e-9, h: 1e-9 }));
 }
 
 /** Find a snap-aligned, non-overlapping rect close to `preferred`. If `preferred`

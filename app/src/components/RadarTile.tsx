@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { HFTile } from './tiles';
+import { RAINVIEWER_CREDIT } from '../state/dataSources';
 import { MapView, RecenterButton, type ProjectFn } from './map/MapView';
 import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
@@ -14,8 +15,10 @@ import {
   type RadarSpeed,
 } from '../state/rainviewer';
 import { usePoll } from '../state/usePoll';
+import { TileError } from './tileStates';
 import { formatClock } from '../state/dateTime';
 import type { Density, WeatherLocation } from '../types';
+import { Icon } from './Icon';
 
 const MANIFEST_REFRESH_MS = 5 * 60 * 1000;
 /** Spec: radar frames overlay at a fixed 0.7 opacity. */
@@ -47,7 +50,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
 
   // Manifest fetch: on mount + every 5 minutes. Returns null on failure —
   // throw so usePoll backs off and keeps the last good manifest visible.
-  const { data: manifest } = usePoll(
+  const poll = usePoll(
     async () => {
       const m = await fetchRainViewerManifest();
       if (m == null) throw new Error('fetch failed');
@@ -57,6 +60,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
     [],
     'Radar',
   );
+  const manifest = poll.data;
 
   /** The configured loop window of past frames, oldest → newest. */
   const frames: RainViewerFrame[] = useMemo(
@@ -131,11 +135,12 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
   const headRight = (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <span style={{
-        fontSize: 10, color: 'rgba(255,255,255,0.55)',
+        fontSize: 11, color: 'rgba(255,255,255,0.55)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
       }}>{location.label}</span>
       <button
         onClick={() => setPlaying((p) => !p)}
+        aria-label={playing ? 'Pause radar loop' : 'Play radar loop'}
         title={playing ? 'Pause' : `Play the last ${radarCfg.windowMin === 30 ? '30 minutes' : radarCfg.windowMin === 60 ? 'hour' : '2 hours'}`}
         style={{
           padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 5,
@@ -145,7 +150,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
           cursor: 'pointer',
         }}
       >
-        {playing ? '⏸' : '▶'}
+        <Icon name={playing ? 'pause' : 'play'} size={12} solid />
       </button>
     </div>
   );
@@ -163,7 +168,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
   );
 
   return (
-    <HFTile title="Weather radar" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile credit={RAINVIEWER_CREDIT} title="Weather radar" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -195,7 +200,9 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
               fontSize: 11, color: 'rgba(255,255,255,0.55)',
               pointerEvents: 'none',
             }}>
-              Loading radar…
+              {poll.error
+                ? <TileError line="Can't reach the radar service." onRetry={poll.refresh} />
+                : 'Loading radar…'}
             </div>
           )}
           {manifest && !hasFrames && (
@@ -219,7 +226,7 @@ function RadarTileImpl({ density, accent, location, config, setConfig, redacted 
             padding: '6px 4px 0',
           }}>
             <span data-testid="radar-frame-time" style={{
-              fontSize: 10, color: 'rgba(255,255,255,0.6)',
+              fontSize: 11, color: 'rgba(255,255,255,0.6)',
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               flexShrink: 0, minWidth: 110,
             }}>
@@ -304,12 +311,12 @@ function FooterSeg<T extends string>({ value, options, labels, onChange, accent,
             key={o}
             onClick={() => onChange(o)}
             style={{
-              padding: '2px 6px', fontSize: 9, borderRadius: 4,
+              padding: '2px 6px', fontSize: 11, borderRadius: 4,
               fontFamily: '"JetBrains Mono", ui-monospace, monospace',
               fontWeight: active ? 600 : 400,
               background: active ? `${accent}22` : 'transparent',
               border: active ? `1px solid ${accent}44` : '1px solid transparent',
-              color: active ? accent : 'rgba(255,255,255,0.5)',
+              color: active ? accent : 'var(--text-muted)',
               cursor: 'pointer',
             }}
           >{labels[o]}</button>

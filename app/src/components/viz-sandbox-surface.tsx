@@ -1,13 +1,25 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getVizDpr, useAnimateGate, makeSpectrumReader, type VizProps } from './viz';
+import { Icon } from './Icon';
 import { useWaveformRef } from '../state/waveform';
+import { useSpectrumDemand } from '../state/spectrumDemand';
 import { useVizSync } from '../state/vizSync';
-import { paceFrame, type PaceState } from '../state/framePace';
+import { startFrameLoop } from '../state/frameLoop';
+import { prefersReducedMotion } from '../state/motion';
+import { getVizMaxPixels, getVizPerfHint, onVizBudgetChange } from '../state/vizBudget';
+import { dropVizCost, isEnabled as perfDebugOn, recordVizCost, recordVizSent, recordVizTick } from '../perf/debug';
+import { createCalmWave, isVizCalm } from '../state/calmViz';
 import { SANDBOX_ATTR, SANDBOX_SRC } from '../sandbox/sandbox-html';
 import { validateManifest } from '../sandbox/manifest';
 import type { InitMessage, SandboxToHost } from '../sandbox/manifest';
-import { buildFrameMessage, clampDt, toVizPlayback } from '../sandbox/frame';
+import { restartDelay } from '../state/contextLoss';
+import { buildFrameMessage, clampDt, frameResolution, toVizPlayback } from '../sandbox/frame';
+import { createFrameLedger } from '../sandbox/backPressure';
+import { createThemeFade, FADE_MS } from '../sandbox/themeFade';
+import { paletteFromAccents } from '../state/artPalette';
+import { coverUrl } from './art-backdrop';
 import { makeBrokerHandler, permissionsOf, type RpcRequest } from '../sandbox/broker';
+import { effectivePermissions } from '../state/permissionDelta';
 
 const settingsKey = (id: string) => `scripted.settings.${id}`;
 
@@ -62,6 +74,20 @@ function loadSandboxToken(): Promise<void> {
  *  the frame has not yet stopped pinging when the banner appears. */
 const READY_TOKEN_GRACE_PINGS = 40;
 
+/** The cover as a small square picture a frame can draw. */
+async function coverBitmap(url: string): Promise<ImageBitmap> {
+  const image = new Image();
+  await new Promise((resolve, reject) => { image.onload = resolve; image.onerror = reject; image.src = url; });
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = ART_SIZE;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingQuality = 'high';
+  const side = Math.min(image.naturalWidth, image.naturalHeight);
+  ctx.drawImage(image, (image.naturalWidth - side) / 2, (image.naturalHeight - side) / 2, side, side, 0, 0, ART_SIZE, ART_SIZE);
+  return createImageBitmap(canvas);
+}
+const ART_SIZE = 256;
+
 export type ScriptError = { message: string; line: number | null } | null;
 
 /** The no-capability iframe runtime shared by every sandboxed visualizer:
@@ -80,8 +106,8 @@ export type ScriptError = { message: string; line: number | null } | null;
  *  surface's concern. */
 export function SandboxVizSurface({
   bundleId, accent, accent2, spectrumRef, sensitivity = 1, smoothing = 0, autoGain = false,
-  paused, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
-  localSource, onData, dataSenderRef,
+  paused, followSound, track, playback, reloadKey, suppressErrorBanner, onError, maxFps,
+  localSource, onData, dataSenderRef, onDrawn, onFirstPaint, retired,
 }: VizProps & {
   bundleId: string | null;
   // Deliberately no `chrome` flag: this component renders only the iframe
@@ -110,10 +136,12 @@ export function SandboxVizSurface({
    *  (not instead of) the global cap — a single shared module flag would
    *  throttle the main hero surface too, which is not the goal. */
   maxFps?: number;
+  /** Called after every picture the frame has drawn. */
+  onDrawn?: () => void;
   /** First-party code to run instead of an installed bundle. When set, the
    *  surface skips visualizers_read and manifest validation entirely and grants
    *  NO broker permissions. MUST be a module-scope constant (stable identity). */
-  localSource?: { code: string; surface?: 'canvas' | 'dom' };
+  localSource?: { code: string; surface?: 'canvas' | 'dom'; hidpi?: boolean; stereo?: boolean };
   /** Payloads the frame sends via viz.post. Only honoured after the frame has
    *  proven itself (readyRef) — same gate as every other message. */
   onData?: (payload: unknown) => void;
@@ -123,50 +151,76 @@ export function SandboxVizSurface({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // Label the perf-debug draw-rate bucket with the concrete bundle (or the
+  // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
+  // installed bundle styles otherwise collapse into a single indistinguishable
+  // bucket in the perf HUD.
+  // The gate rides the spectrum ref: full rate while real audio flows; in
+  // silence it holds or stages down (state/animatePace.ts, state/idlePace.ts).
+  // A replaced surface only has to look alive for the length of a fade.
+  const fpsLimit = retired ? Math.min(maxFps || 30, 30) : maxFps;
+  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef, followSound, fpsLimit);
   const sizeRef = useRef({ width: 0, height: 0 });
+  /** Restarts the frame pump after it parked (paused, silent, not ready). */
+  const wakePumpRef = useRef<() => void>(() => {});
   // Layout size changes far less often than audio frames. Keep geometry
   // reads out of the frame pump, including while resizing or changing zoom.
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
-    const measure = () => {
-      const rect = host.getBoundingClientRect();
-      sizeRef.current = { width: Math.round(rect.width), height: Math.round(rect.height) };
+    const measure = (e?: unknown) => {
+      // Layout size, not getBoundingClientRect: that includes the transform of
+      // a tile gliding to a new place, and nothing would re-measure at the end.
+      const width = host.clientWidth;
+      const height = host.clientHeight;
+      // App fires a window resize when the render resolution changes, so that
+      // one counts even at the same size.
+      if (width === sizeRef.current.width && height === sizeRef.current.height
+        && !(e instanceof Event)) return;
+      sizeRef.current = { width, height };
+      // A held or paused picture would just be stretched to the new shape.
+      nudge();
     };
+    const nudge = () => { gate.redraw(); wakePumpRef.current(); };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure());
     observer.observe(host);
     window.addEventListener('resize', measure);
-    return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
+    // Every frame carries its size, so a running picture picks up a new pixel
+    // limit by itself. A held or paused one has no next frame.
+    const stopBudget = onVizBudgetChange(nudge);
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure); stopBudget(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, []);
   const [wantsStereo, setWantsStereo] = useState(false);
-  const waveRef = useWaveformRef({ stereo: wantsStereo });
+  const waveRef = useWaveformRef({ stereo: wantsStereo, active: !paused });
+  useSpectrumDemand(!paused);
   // Spotify beat/bar/section grid (0.9.10): polled only while a bundle whose
   // manifest declares "sync": true is mounted and unpaused; reposted to the
   // frame on track change and after every (re-)init.
   const [wantsSync, setWantsSync] = useState(false);
-  const { grid: syncGrid, version: syncVersion } = useVizSync(wantsSync && !paused);
+  const { grid: syncGrid, version: syncVersion } = useVizSync(
+    wantsSync && !paused && (playback === undefined || playback?.playing === true));
   const syncGridRef = useRef(syncGrid);
   syncGridRef.current = syncGrid;
   const wantsSyncRef = useRef(wantsSync);
   wantsSyncRef.current = wantsSync;
-  // Label the perf-debug draw-rate bucket with the concrete bundle (or the
-  // authoring surface's fixed id) rather than a hardcoded 'scripted' — all 12
-  // installed bundle styles otherwise collapse into a single indistinguishable
-  // bucket in the perf HUD.
-  // The idle stage (state/idlePace.ts) rides the spectrum ref: full rate
-  // while real audio flows, staged down during sustained silence.
-  const gate = useAnimateGate(paused, bundleId ? `scripted:${bundleId}` : 'scripted', spectrumRef);
-
   const [scriptError, setScriptErrorState] = useState<ScriptError>(null);
   const onErrorRef = useRef(onError);
   onErrorRef.current = onError;
+  const onFirstPaintRef = useRef(onFirstPaint);
+  onFirstPaintRef.current = onFirstPaint;
+  const retiredRef = useRef(retired);
+  retiredRef.current = retired;
   const setScriptError = useCallback((e: ScriptError) => {
     setScriptErrorState(e);
+    if (e) onFirstPaintRef.current?.(); // the message is what there is to see
     onErrorRef.current?.(e);
   }, []);
   const onDataRef = useRef(onData);
   onDataRef.current = onData;
+  const onDrawnRef = useRef(onDrawn);
+  onDrawnRef.current = onDrawn;
   // Read via ref inside the [bundleId, reloadKey] effect: localSource is
   // documented as a module-scope constant, so it never *changes* — the ref
   // only dodges an exhaustive-deps entry that would re-init on every render
@@ -175,6 +229,8 @@ export function SandboxVizSurface({
   localSourceRef.current = localSource;
 
   const readyRef = useRef(false);
+  const ledgerRef = useRef<ReturnType<typeof createFrameLedger> | null>(null);
+  const ledger = ledgerRef.current ??= createFrameLedger();
   /** Count of `ready` pings dropped because the frame could not prove itself.
    *  Drives the give-up banner; reset whenever a fresh load starts. */
   const unprovenReadyRef = useRef(0);
@@ -210,8 +266,60 @@ export function SandboxVizSurface({
   // validation short-circuits before codeRef is populated, so sendInit never
   // fires for it; this ref cannot carry an unvalidated value into `init`.
   const surfaceRef = useRef<'canvas' | 'dom'>('canvas');
-  const themeRef = useRef({ accent, accent2 });
-  themeRef.current = { accent, accent2 };
+  const hidpiRef = useRef(false);
+  /** Size and pixel ratio for the next message. Only the dashboard's own
+   *  visualizer goes above 1x; preview cards have no use for the pixels. */
+  const resolution = () => frameResolution(
+    sizeRef.current,
+    followSound ? getVizDpr() : Math.min(1, getVizDpr()),
+    { hidpi: hidpiRef.current, dom: surfaceRef.current === 'dom', maxPixels: getVizMaxPixels() },
+  );
+  const resolutionRef = useRef(resolution);
+  resolutionRef.current = resolution;
+  /** Identifies this surface in the perf log: the same visualizer can be on the
+   *  dashboard and in a preview card at once. */
+  const costKey = useRef({}).current;
+  const costName = `${bundleId ?? 'scripted'}${followSound ? '' : ' (preview)'}`;
+  const costNameRef = useRef(costName);
+  costNameRef.current = costName;
+  useEffect(() => () => dropVizCost(costKey, costName), [costKey, costName]);
+  /** Canvas pixels asked for, for the perf log. A DOM surface has no canvas. */
+  const canvasPx = (side: number, dpr = 1) => (surfaceRef.current === 'dom' ? 0 : Math.round(side * dpr));
+
+  // Replacing the iframe (its key carries the epoch) is how a lost WebGL
+  // context is recovered: the new frame pings `ready` and is inited as usual.
+  const [frameEpoch, setFrameEpoch] = useState(0);
+  const [contextDead, setContextDead] = useState(false);
+  const lossesRef = useRef<number[]>([]);
+  const restartTimerRef = useRef(0);
+  const restartFrame = useCallback(() => {
+    window.clearTimeout(restartTimerRef.current);
+    setContextDead(false);
+    setFrameEpoch((n) => n + 1);
+  }, []);
+  // A different bundle gets a new frame anyway, and a clean record.
+  useEffect(() => {
+    lossesRef.current = [];
+    setContextDead(false);
+    return () => window.clearTimeout(restartTimerRef.current);
+  }, [bundleId]);
+  // The track's own colours unless a fixed theme or an override is in charge.
+  const trackPalette = track?.accent === accent && track.accent2 === accent2 ? track.palette : undefined;
+  const theme = useMemo(
+    () => ({ accent, accent2, palette: trackPalette ?? paletteFromAccents(accent, accent2) }),
+    [accent, accent2, trackPalette],
+  );
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const fadeRef = useRef<ReturnType<typeof createThemeFade> | null>(null);
+  const fade = fadeRef.current ??= createThemeFade(theme);
+  // Read when the loaded bundle's manifest asks for the cover. A ref beside the
+  // state: sendInit runs before the state has re-rendered, and the cover must
+  // never reach a bundle that did not ask.
+  const [wantsArt, setWantsArt] = useState(false);
+  const wantsArtRef = useRef(false);
+  const allowArt = (on: boolean) => { wantsArtRef.current = on; setWantsArt(on); };
+  const artRef = useRef<ImageBitmap | null>(null);
   const trackRef = useRef(track ?? null);
   trackRef.current = track ?? null;
   const playbackRef = useRef(playback ?? null);
@@ -242,12 +350,16 @@ export function SandboxVizSurface({
     codeRef.current = '';
     brokerRef.current = null;
     surfaceRef.current = 'canvas';
+    hidpiRef.current = false;
+    allowArt(false);
     const local = localSourceRef.current;
     if (local) {
       // First-party code shipped inside the app bundle: nothing to read over
       // IPC, nothing to validate, and — deliberately — nothing brokered.
       brokerRef.current = null;
       surfaceRef.current = local.surface ?? 'canvas';
+      hidpiRef.current = local.hidpi === true;
+      setWantsStereo(local.stereo === true);
       setWantsSync(false);
       codeRef.current = local.code;
       sendInit();
@@ -256,7 +368,7 @@ export function SandboxVizSurface({
     (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        const src = await invoke<{ manifest: string; code: string }>('visualizers_read', { id: bundleId });
+        const src = await invoke<{ manifest: string; code: string; approved?: string[] | null }>('visualizers_read', { id: bundleId });
         if (cancelled) return;
         let manifestErr: string | null = null;
         try {
@@ -267,12 +379,14 @@ export function SandboxVizSurface({
             manifestErr = v.error;
           } else {
             surfaceRef.current = v.manifest.surface ?? 'canvas';
+            hidpiRef.current = v.manifest.hidpi === true;
+            allowArt(v.manifest.art === true);
             // Stereo waveform is opt-in per manifest (0.8.7): only bundles
             // declaring "stereo": true turn the second emit on, so the ~8 KB
             // per-frame stereo IPC is paid only while a stereo meter is up.
             setWantsStereo(v.manifest.stereo === true);
             setWantsSync(v.manifest.sync === true);
-            brokerRef.current = makeBrokerHandler(permissionsOf(v.manifest.permissions), {
+            brokerRef.current = makeBrokerHandler(permissionsOf(effectivePermissions(v.manifest.permissions, src.approved)), {
               fetch: async (url) => {
                 const { invoke } = await import('@tauri-apps/api/core');
                 return invoke('broker_fetch', { url });
@@ -312,17 +426,23 @@ export function SandboxVizSurface({
       type: 'init',
       code: codeRef.current,
       settings,
-      size: sizeRef.current,
+      ...resolutionRef.current(),
       theme: themeRef.current,
       surface: surfaceRef.current,
     };
     win.postMessage(msg, '*');
+    ledger.reset();
     // A re-inited frame starts with no cached grid — replay it (the sync
     // post effect below only fires on VERSION changes, and a hot reload or
     // handshake retry doesn't bump the version).
     if (wantsSyncRef.current && syncGridRef.current) {
       win.postMessage({ type: 'sync', grid: syncGridRef.current }, '*');
     }
+    if (wantsArtRef.current && artRef.current) win.postMessage({ type: 'art', bitmap: artRef.current }, '*');
+    // A new frame document is black until its first draw, and with no sound (or
+    // behind a panel) no other draw is coming.
+    gate.intro();
+    wakePumpRef.current();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bundleId]);
 
@@ -335,6 +455,28 @@ export function SandboxVizSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncVersion, wantsSync]);
 
+  // The album cover, once per picture. Keyed on the cover rather than the song:
+  // it can arrive a moment after the title.
+  const artUrl = wantsArt && track ? coverUrl(track.cover) : null;
+  useEffect(() => {
+    if (!wantsArt) { artRef.current?.close(); artRef.current = null; return; }
+    let cancelled = false;
+    const show = (bitmap: ImageBitmap | null) => {
+      if (cancelled) { bitmap?.close(); return; }
+      artRef.current?.close();
+      artRef.current = bitmap;
+      const win = iframeRef.current?.contentWindow;
+      if (!win || !readyRef.current || !wantsArtRef.current) return;
+      win.postMessage({ type: 'art', bitmap }, '*');
+      gate.redraw();
+      wakePumpRef.current();
+    };
+    if (artUrl === null) show(null);
+    else coverBitmap(artUrl).then(show, () => show(null));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
+  }, [artUrl, wantsArt]);
+
   // Host→frame payload channel for first-party surfaces (see localSource).
   useEffect(() => {
     if (!dataSenderRef) return;
@@ -342,9 +484,14 @@ export function SandboxVizSurface({
       const win = iframeRef.current?.contentWindow;
       if (!win || !readyRef.current) return false;
       win.postMessage({ type: 'data', payload }, '*');
+      // First-party payloads change the picture (a MilkDrop preset): show it
+      // even when nothing is playing.
+      gate.intro();
+      wakePumpRef.current();
       return true;
     };
     return () => { dataSenderRef.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
   }, [dataSenderRef]);
 
   // Sandbox → host messages.
@@ -426,9 +573,21 @@ export function SandboxVizSurface({
           win?.postMessage({ type: 'rpc:result', rpcId: msg.rpcId, ...r }, '*');
         if (!handler) { reply({ ok: false, error: 'no permissions granted' }); return; }
         void handler({ rpc: msg.rpc, url: msg.url, command: msg.command, args: msg.args }).then(reply);
+      } else if (msg?.type === 'drawn') {
+        ledger.drawn(msg.seq);
+        onDrawnRef.current?.();
+        if (perfDebugOn()) recordVizCost(costKey, costNameRef.current, msg);
       } else if (msg?.type === 'error') {
         setScriptError({ message: msg.message, line: msg.line });
+      } else if (msg?.type === 'context-lost') {
+        window.clearTimeout(restartTimerRef.current);
+        const delay = restartDelay(lossesRef.current, performance.now());
+        if (delay === null) setContextDead(true);
+        else restartTimerRef.current = window.setTimeout(restartFrame, delay);
+      } else if (msg?.type === 'painted') {
+        onFirstPaintRef.current?.();
       } else if (msg?.type === 'settings:set' && bundleId) {
+        if (retiredRef.current) return;
         try {
           const cur = JSON.parse(localStorage.getItem(settingsKey(bundleId)) ?? '{}');
           cur[msg.key] = msg.value;
@@ -441,56 +600,85 @@ export function SandboxVizSurface({
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bundleId, sendInit]);
+  }, [bundleId, sendInit, restartFrame]);
 
   // Frame pump.
   useEffect(() => {
     const reader = makeSpectrumReader(64, spectrumRef, sensitivity, smoothing, autoGain);
-    let raf = 0;
+    const calmWave = createCalmWave();
     let last = performance.now();
-    const paceState: PaceState = { nextDue: 0 };
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
+    // Returns false to park the loop. Woken by sendInit, a pause change, a
+    // resize, returning audio, a cap change or the window coming back.
+    // `frameAt` is the animation frame's own timestamp from the loop: when the
+    // display's frame began, not when this callback got to run.
+    const tick = (frameAt: number): boolean => {
+      if (perfDebugOn()) recordVizTick(costKey, costNameRef.current, frameAt);
       const win = iframeRef.current?.contentWindow;
-      if (!win || !readyRef.current || !hostRef.current) return;
-      if (!gate.shouldDraw()) return;
+      if (!win || !readyRef.current || !codeRef.current || !hostRef.current) return false;
       const now = performance.now();
-      // Per-instance reduced budget (e.g. card previews), on top of — not
-      // instead of — the global cap `gate.shouldDraw()` already applied.
-      if (maxFps && !paceFrame(now, paceState, 1000 / maxFps)) return;
+      // Still drawing the last ones: skip before the gate counts this as drawn.
+      if (ledger.full(now)) return true;
+      if (!gate.shouldDraw()) return !gate.parked();
       const dtMs = now - last;
       last = now;
       // Real elapsed time, not an assumed 40ms step — the reader's AGC and
       // onset decays are wall-clock-true since 0.8.7 (see read()'s doc).
       reader.read(clampDt(dtMs));
+      const { mono, left, right, stereoLive } = waveRef.current;
+      const calm = isVizCalm();
+      const waveGain = calm ? calmWave.step(mono, clampDt(dtMs)) : 1;
+      const wave = (w: Uint8Array, slot: number) => (calm ? calmWave.apply(w, slot) : w);
       const msg = buildFrameMessage({
         spectrum: reader.out,
-        waveform: waveRef.current.mono,
-        waveformL: waveRef.current.stereoLive ? waveRef.current.left : undefined,
-        waveformR: waveRef.current.stereoLive ? waveRef.current.right : undefined,
+        waveform: wave(mono, 0),
+        waveformL: stereoLive ? wave(left, 1) : undefined,
+        waveformR: stereoLive ? wave(right, 2) : undefined,
         bands: reader.bands,
         onset: reader.onset,
-        level: spectrumRef?.current.level ?? 0,
+        level: (spectrumRef?.current.level ?? 0) * waveGain,
+        gain: reader.gain,
         dtMs,
-        size: sizeRef.current,
-        theme: themeRef.current,
-        track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist } : null,
+        ...resolutionRef.current(),
+        theme: fade.at(now),
+        track: trackRef.current ? { title: trackRef.current.title, artist: trackRef.current.artist, album: trackRef.current.album } : null,
         playback: toVizPlayback(playbackRef.current, now),
+        reducedMotion: prefersReducedMotion() || calm,
+        perf: getVizPerfHint(),
       });
+      msg.seq = ledger.sent(now);
       win.postMessage(msg, '*');
+      if (perfDebugOn()) recordVizSent(costKey, costNameRef.current, msg.seq, canvasPx(msg.size.width, msg.dpr), canvasPx(msg.size.height, msg.dpr));
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const loop = startFrameLoop(tick);
+    wakePumpRef.current = loop.wake;
+    return () => { loop.stop(); wakePumpRef.current = () => {}; };
     // bundleId is a dep so `gate` (whose perf-debug label is derived from it)
     // is re-captured by this closure on every bundle switch, not just at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId, maxFps]);
+  }, [spectrumRef, sensitivity, smoothing, autoGain, bundleId]);
+
+  useEffect(() => { wakePumpRef.current(); }, [paused, followSound]);
+  // Fade to new colours. A held or paused picture gets no frames of its own, so
+  // it is nudged along until the fade is over.
+  useEffect(() => {
+    fade.to(theme, performance.now());
+    const nudge = () => { gate.redraw(); wakePumpRef.current(); };
+    nudge();
+    if (!fade.active(performance.now())) return;
+    const step = window.setInterval(() => {
+      if (gate.parked()) nudge();
+    }, 50);
+    const end = window.setTimeout(() => { window.clearInterval(step); nudge(); }, FADE_MS + 20);
+    return () => { window.clearInterval(step); window.clearTimeout(end); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- gate reads through refs
+  }, [theme]);
 
   return (
     <div ref={hostRef} style={{ position: 'absolute', inset: 0, background: '#000', overflow: 'hidden' }}>
       {bundleId && (
         <iframe
-          key={bundleId}
+          key={`${bundleId}:${frameEpoch}`}
           ref={attachIframe}
           // `src`, NOT `srcDoc`: a srcdoc frame inherits the embedder's CSP
           // policy container and the two policies intersect, so in a packaged
@@ -507,6 +695,25 @@ export function SandboxVizSurface({
         />
       )}
 
+      {contextDead && !suppressErrorBanner && (
+        <div role="alert" style={{
+          position: 'absolute', inset: 0, zIndex: 3, display: 'grid', placeItems: 'center', background: '#06070a',
+        }}>
+          <div style={{ textAlign: 'center', padding: 20 }}>
+            <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginBottom: 12 }}>
+              The graphics driver keeps dropping this visualizer.
+            </div>
+            <button
+              onClick={() => { lossesRef.current = []; restartFrame(); }}
+              style={{
+                padding: '8px 14px', fontSize: 12, cursor: 'pointer', borderRadius: 'var(--control-radius, 8px)',
+                background: 'rgba(255,255,255,0.06)', color: accent, border: `1px solid ${accent}55`,
+              }}
+            >Restart visualizer</button>
+          </div>
+        </div>
+      )}
+
       {scriptError && !suppressErrorBanner && (
         <div style={{
           position: 'absolute', left: 10, right: 10, top: 10, padding: '8px 12px',
@@ -514,14 +721,16 @@ export function SandboxVizSurface({
           fontSize: 11, color: 'rgba(255,180,180,0.95)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           display: 'flex', gap: 10, alignItems: 'baseline',
           // Must paint above a first-party host's pointer shield (viz-milkdrop.tsx's
-          // `data-pointer-shield` sits at zIndex 1) or the ✕ below is visible but
+          // `data-pointer-shield` sits at zIndex 1) or the cross below is visible but
           // unclickable. Milkdrop chrome is 2, the Scripted picker overlay is 5.
           zIndex: 3,
         }}>
           <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {scriptError.line != null ? `line ${scriptError.line}: ` : ''}{scriptError.message}
           </span>
-          <span style={{ cursor: 'pointer', opacity: 0.7 }} onClick={() => setScriptError(null)}>✕</span>
+          <button aria-label="Dismiss error" onClick={() => setScriptError(null)} style={{
+            background: 'none', border: 'none', padding: 0, color: 'inherit', cursor: 'pointer', opacity: 0.7,
+          }}><Icon name="x" /></button>
         </div>
       )}
     </div>

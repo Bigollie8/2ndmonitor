@@ -8,7 +8,7 @@
 //! Ratings are public, unsigned browse data — same trust tier as download
 //! counts.
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::db::now;
 use crate::state::AppState;
 use axum::extract::State;
@@ -47,9 +47,13 @@ pub async fn rate(
     Json(body): Json<RateBody>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".into()))?;
+    if !rate_ok(&state, &user_key(user_id), "rate") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
     let stars = validate_stars(&body.stars).map_err(|e| (StatusCode::BAD_REQUEST, e))?;
 
     let db = state.db.lock();
+    crate::auth::require_not_suspended(&db, user_id)?;
     // Any approved version counts — a rating targets the bundle id, not a
     // specific release (see the `bundle_id` column comment in db.rs), and
     // this single check also covers "bundle does not exist at all" for free:
@@ -63,6 +67,19 @@ pub async fn rate(
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     if !approved {
         return Err((StatusCode::BAD_REQUEST, "bundle does not exist or is not approved".into()));
+    }
+
+    // The id belongs to whoever published it first (see submit.rs), so one
+    // version of theirs is enough to say it is their own work.
+    let own: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM bundles WHERE id = ?1 AND author_id = ?2)",
+            rusqlite::params![body.id, user_id],
+            |r| r.get(0),
+        )
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if own {
+        return Err((StatusCode::FORBIDDEN, "you cannot rate your own work".into()));
     }
 
     db.execute(
@@ -79,8 +96,11 @@ pub async fn ratings(State(state): State<AppState>) -> Result<Json<Value>, Statu
     let mut stmt = db
         .prepare(
             "SELECT r.bundle_id, AVG(r.stars), COUNT(*)
-             FROM ratings r
-             WHERE EXISTS (SELECT 1 FROM bundles b WHERE b.id = r.bundle_id AND b.status = 'approved')
+             FROM ratings r JOIN users u ON u.id = r.user_id
+             WHERE u.suspended = 0
+               -- Refused on the way in now; this is for the ones already here.
+               AND NOT EXISTS (SELECT 1 FROM bundles o WHERE o.id = r.bundle_id AND o.author_id = r.user_id)
+               AND EXISTS (SELECT 1 FROM bundles b WHERE b.id = r.bundle_id AND b.status = 'approved')
              GROUP BY r.bundle_id",
         )
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

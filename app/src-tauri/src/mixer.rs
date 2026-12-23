@@ -1,12 +1,12 @@
-//! Audio mixer — master volume, output-device picker, per-app sessions on
-//! Windows; output-device picker only on macOS (see `macimpl` below for why
-//! master volume and per-app sessions aren't there).
+//! Audio mixer — master volume and output-device picker, plus per-app sessions
+//! with their own volume on Windows. macOS lists the apps that are playing, but
+//! Core Audio has no per-app volume to offer for them.
 //!
 //! On Windows, all COM work runs on a single apartment-threaded worker
 //! thread. The frontend posts setter commands via a static mpsc Sender (kept
 //! simple — these fire a few times per second at most, on slider drag).
-//! After every applied command we re-emit a fresh `mixer:state` snapshot,
-//! plus a steady 1 Hz heartbeat so external changes (Windows volume slider,
+//! After every applied command we re-emit a fresh `mixer:state` snapshot, and
+//! look again every second (emitting only what changed, see `Sent`) so external changes (Windows volume slider,
 //! sessions appearing/disappearing) show up in the UI within a second. The
 //! macOS worker mirrors this same command/snapshot loop (see `macimpl`) minus
 //! the COM apartment dance, which Core Audio's `AudioObject*` calls don't need.
@@ -20,11 +20,10 @@ use parking_lot::{const_mutex, Mutex};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MasterState {
     pub volume: f32,
     pub mute: bool,
@@ -32,14 +31,14 @@ pub struct MasterState {
     pub device_name: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct OutputDevice {
     pub id: String,
     pub name: String,
     pub is_default: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AppSession {
     pub pid: u32,
     pub name: String,
@@ -55,7 +54,7 @@ pub struct AppSession {
     pub exe: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MixerSnapshot {
     pub master: Option<MasterState>,
     pub devices: Vec<OutputDevice>,
@@ -82,11 +81,49 @@ static MIXER_ACTIVE: AtomicBool = AtomicBool::new(false);
 static MIXER_PHONE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_phone_active(active: bool) {
-    MIXER_PHONE.store(active, Ordering::Relaxed);
+    // A tile that just appeared needs a snapshot even if nothing has changed.
+    if !MIXER_PHONE.swap(active, Ordering::Relaxed) && active {
+        send(MixerCmd::Refresh);
+    }
 }
 
 fn mixer_active() -> bool {
-    MIXER_ACTIVE.load(Ordering::Relaxed) || MIXER_PHONE.load(Ordering::Relaxed)
+    (MIXER_ACTIVE.load(Ordering::Relaxed) && crate::desktop_visible())
+        || MIXER_PHONE.load(Ordering::Relaxed)
+}
+
+/// The window can be seen again: catch up now instead of at the next look.
+pub fn desktop_returned() {
+    send(MixerCmd::Refresh);
+}
+
+/// What the tiles were last told, so a mixer nobody touches stays quiet instead
+/// of resending every icon and re-rendering the tile each second.
+#[derive(Default)]
+struct Sent(Option<(MixerSnapshot, Instant)>);
+
+impl Sent {
+    /// Repeat an unchanged snapshot now and then, for a listener that attached
+    /// just after the last one went out.
+    const RESYNC: Duration = Duration::from_secs(10);
+
+    /// Whether to emit `snap`. `forced`: someone asked, or changed something and
+    /// is waiting to see the result.
+    fn due(&mut self, snap: &MixerSnapshot, forced: bool, now: Instant) -> bool {
+        let same = self.0.as_ref().is_some_and(|(last, at)| {
+            last == snap && now.duration_since(*at) < Self::RESYNC
+        });
+        if same && !forced {
+            return false;
+        }
+        self.0 = Some((snap.clone(), now));
+        true
+    }
+
+    /// Nobody is looking; whoever looks next starts from nothing.
+    fn forget(&mut self) {
+        self.0 = None;
+    }
 }
 
 fn send(cmd: MixerCmd) {
@@ -121,37 +158,41 @@ pub fn mixer_refresh() {
 }
 #[tauri::command]
 pub fn set_mixer_active(active: bool) {
-    MIXER_ACTIVE.store(active, Ordering::Relaxed);
+    // The tile's own `mixer_refresh` can arrive before this does.
+    if !MIXER_ACTIVE.swap(active, Ordering::Relaxed) && active {
+        send(MixerCmd::Refresh);
+    }
 }
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     let (tx, rx) = mpsc::channel::<MixerCmd>();
     *SENDER.lock() = Some(tx);
-    thread::spawn(move || {
-        if let Err(e) = worker(app, rx) {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "mixer", move || {
+        if let Err(e) = worker(app.clone(), &rx) {
             eprintln!("mixer disabled: {e}");
         }
     });
 }
 
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-fn worker<R: Runtime>(_app: AppHandle<R>, _rx: Receiver<MixerCmd>) -> Result<(), String> {
+fn worker<R: Runtime>(_app: AppHandle<R>, _rx: &Receiver<MixerCmd>) -> Result<(), String> {
     Ok(())
 }
 
 /// Same shape as the Windows worker above, minus the COM apartment dance —
-/// Core Audio's `AudioObject*` calls need no per-thread initialization. Only
-/// `SetDefaultOutput` is handled; master/session volume commands are no-ops
-/// on macOS (no public per-app or master-volume API — see module docs), so
-/// `MixerSnapshot.master` stays `None` and `.sessions` stays empty. The
-/// frontend already renders that combination correctly (master row disabled,
-/// no per-app rows, device rows populated).
+/// Core Audio's `AudioObject*` calls need no per-thread initialization.
+/// Session volume commands are no-ops (see module docs), and
+/// `MixerSnapshot.master` is `None` for an output without a volume control of
+/// its own, such as most HDMI displays.
 #[cfg(target_os = "macos")]
-fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), String> {
+fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<MixerCmd>) -> Result<(), String> {
+    let mut sent = Sent::default();
     loop {
-        // Block up to 1 second for a setter; emit a snapshot either way —
+        // Block up to 1 second for a setter; look at the state either way —
         // mirrors the Windows loop's coalescing behaviour.
         let cmd = rx.recv_timeout(Duration::from_secs(1));
+        let asked = cmd.is_ok();
         if let Ok(c) = cmd {
             macimpl::apply_cmd(c);
             while let Ok(c) = rx.try_recv() {
@@ -159,6 +200,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
             }
         }
         if !mixer_active() {
+            sent.forget();
             continue;
         }
         let snap = macimpl::capture().unwrap_or_else(|_| MixerSnapshot {
@@ -166,12 +208,14 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
             devices: vec![],
             sessions: vec![],
         });
-        let _ = app.emit("mixer:state", snap);
+        if sent.due(&snap, asked, Instant::now()) {
+            let _ = app.emit("mixer:state", snap);
+        }
     }
 }
 
 #[cfg(target_os = "windows")]
-fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), String> {
+fn worker<R: Runtime>(app: AppHandle<R>, rx: &Receiver<MixerCmd>) -> Result<(), String> {
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED)
@@ -182,9 +226,11 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
     let enumerator =
         unsafe { winimpl::create_enumerator() }.map_err(|e| format!("MMDeviceEnumerator: {e}"))?;
 
+    let mut sent = Sent::default();
     loop {
-        // Block up to 1 second for a setter; emit a snapshot either way.
+        // Block up to 1 second for a setter; look at the state either way.
         let cmd = rx.recv_timeout(Duration::from_secs(1));
+        let asked = cmd.is_ok();
         if let Ok(c) = cmd {
             unsafe { winimpl::apply_cmd(&enumerator, c) };
             // Coalesce any other commands that piled up during slider drags.
@@ -197,6 +243,7 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
         // setter commands), so when the flag flips back on, the very next
         // iteration produces a fresh snapshot within ~1 s.
         if !mixer_active() {
+            sent.forget();
             continue;
         }
         let snap = unsafe { winimpl::capture(&enumerator) }.unwrap_or_else(|_| MixerSnapshot {
@@ -204,7 +251,9 @@ fn worker<R: Runtime>(app: AppHandle<R>, rx: Receiver<MixerCmd>) -> Result<(), S
             devices: vec![],
             sessions: vec![],
         });
-        let _ = app.emit("mixer:state", snap);
+        if sent.due(&snap, asked, Instant::now()) {
+            let _ = app.emit("mixer:state", snap);
+        }
     }
 }
 
@@ -245,6 +294,13 @@ pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> {
 /// that quietly answers "no apps" if anything ever reached it.
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 pub fn sessions_snapshot() -> Result<Vec<AppSession>, String> { Ok(vec![]) }
+
+/// The current default output, to keep a lyrics delay per headphone or speaker
+/// without the mixer running.
+#[tauri::command]
+pub async fn mixer_output_id() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| default_endpoint_id().ok()).await.ok().flatten()
+}
 
 /// Device id of the current default *render* endpoint (`eConsole` role) — the
 /// one WASAPI loopback captures. The audio supervisor polls this to notice a
@@ -323,6 +379,8 @@ pub struct AudioApp {
     pub bundle_id: String,
     pub name: String,
     pub pid: u32,
+    /// Making sound (or holding an output stream open) right now.
+    pub playing: bool,
 }
 
 /// Apps with a Core Audio process object, deduped by bundle id. Drives both
@@ -694,11 +752,12 @@ mod winimpl {
     // Sync. A `None` value means a previous extraction failed — we cache the
     // miss too so we don't re-attempt once-per-emit forever.
     use std::collections::HashMap;
-    use std::sync::Mutex as StdMutex;
-    static ICON_CACHE: StdMutex<Option<HashMap<String, Option<String>>>> = StdMutex::new(None);
+    // parking_lot, so a panic during extraction does not poison the cache.
+    use parking_lot::{const_mutex, Mutex};
+    static ICON_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = const_mutex(None);
     // Per-exe cache for the version-info FileDescription. Same pattern as
     // ICON_CACHE: cache misses too so we don't re-query every emit.
-    static NAME_CACHE: StdMutex<Option<HashMap<String, Option<String>>>> = StdMutex::new(None);
+    static NAME_CACHE: Mutex<Option<HashMap<String, Option<String>>>> = const_mutex(None);
     /// Cap for both per-exe caches (0.9.5 leak audit): they grew one entry —
     /// including a base64 PNG for icons — per distinct exe ever seen, with no
     /// eviction. 128 distinct audio apps is far past any real session; when
@@ -707,7 +766,7 @@ mod winimpl {
     pub(super) const EXE_CACHE_CAP: usize = 128;
 
     pub fn cached_friendly_name(exe_path: &str) -> Option<String> {
-        let mut guard = NAME_CACHE.lock().ok()?;
+        let mut guard = NAME_CACHE.lock();
         let map = guard.get_or_insert_with(HashMap::new);
         if let Some(v) = map.get(exe_path) {
             return v.clone();
@@ -785,7 +844,7 @@ mod winimpl {
     }
 
     pub fn cached_icon_data_url(exe_path: &str) -> Option<String> {
-        let mut guard = ICON_CACHE.lock().ok()?;
+        let mut guard = ICON_CACHE.lock();
         let map = guard.get_or_insert_with(HashMap::new);
         if let Some(v) = map.get(exe_path) {
             return v.clone();
@@ -935,7 +994,7 @@ mod winimpl {
 /// for this module; `MixerSnapshot.master` is always `None` on macOS today).
 #[cfg(target_os = "macos")]
 mod macimpl {
-    use super::{AudioApp, MixerCmd, MixerSnapshot, OutputDevice};
+    use super::{AppSession, AudioApp, MasterState, MixerCmd, MixerSnapshot, OutputDevice};
     use core_foundation_sys::base::CFRelease;
     use core_foundation_sys::string::{
         kCFStringEncodingUTF8, CFStringGetCString, CFStringGetCStringPtr, CFStringRef,
@@ -947,11 +1006,11 @@ mod macimpl {
         kAudioObjectPropertyElementMaster, kAudioObjectPropertyName,
         kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
         AudioBuffer, AudioBufferList, AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize,
-        AudioObjectID, AudioObjectPropertyAddress, AudioObjectSetPropertyData,
+        AudioObjectID, AudioObjectIsPropertySettable, AudioObjectPropertyAddress,
+        AudioObjectSetPropertyData,
     };
     use objc2::rc::autoreleasepool;
     use objc2_app_kit::NSRunningApplication;
-    use std::collections::HashSet;
     use std::ffi::{c_void, CStr};
     use std::mem;
     use std::ptr::null;
@@ -970,6 +1029,13 @@ mod macimpl {
     const K_AUDIO_HARDWARE_PROPERTY_PROCESS_OBJECT_LIST: u32 = fourcc(b"prol");
     /// `kAudioProcessPropertyPID` on one of those process objects.
     const K_AUDIO_PROCESS_PROPERTY_PID: u32 = fourcc(b"ppid");
+    /// `kAudioProcessPropertyIsRunningOutput`, likewise.
+    const K_AUDIO_PROCESS_PROPERTY_IS_RUNNING_OUTPUT: u32 = fourcc(b"piro");
+    /// `kAudioHardwareServiceDeviceProperty_VirtualMainVolume`: the one volume
+    /// the menu bar slider shows, whatever channels the device has.
+    const K_VIRTUAL_MAIN_VOLUME: u32 = fourcc(b"vmvc");
+    /// `kAudioDevicePropertyMute`.
+    const K_DEVICE_MUTE: u32 = fourcc(b"mute");
 
     fn check(status: i32) -> Result<(), String> {
         if status != kAudioHardwareNoError as i32 {
@@ -1205,6 +1271,59 @@ mod macimpl {
         }
     }
 
+    fn output_address(selector: u32) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress { mScope: kAudioObjectPropertyScopeOutput, ..global_address(selector) }
+    }
+
+    /// Has the property AND lets us change it. False for the volume of most
+    /// HDMI displays and some DACs, which leave it to their own knob.
+    fn settable(device: AudioObjectID, selector: u32) -> bool {
+        let addr = output_address(selector);
+        let mut yes: u8 = 0;
+        // SAFETY: both pointers outlive the call; a missing property is a status.
+        let status =
+            unsafe { AudioObjectIsPropertySettable(device, &addr as *const _, &mut yes as *mut _ as *mut _) };
+        status == kAudioHardwareNoError as i32 && yes != 0
+    }
+
+    /// Volume and mute of the default output, or `None` when it has no volume
+    /// we can set. An output without a mute control reads as not muted.
+    pub fn master_state() -> Option<MasterState> {
+        let id = default_output_device_id().ok().filter(|id| *id != 0)?;
+        if !settable(id, K_VIRTUAL_MAIN_VOLUME) {
+            return None;
+        }
+        unsafe {
+            let volume: f32 = get_scalar(id, &output_address(K_VIRTUAL_MAIN_VOLUME), 0.0).ok()?;
+            let mute: u32 = get_scalar(id, &output_address(K_DEVICE_MUTE), 0).unwrap_or(0);
+            Some(MasterState {
+                volume: volume.clamp(0.0, 1.0),
+                mute: mute != 0,
+                device_id: id.to_string(),
+                device_name: read_device_name(id).unwrap_or_else(|| "Unknown".to_string()),
+            })
+        }
+    }
+
+    fn set_on_default_output<T: Copy>(selector: u32, value: T) -> Result<(), String> {
+        let id = default_output_device_id()?;
+        if !settable(id, selector) {
+            return Err("this output has no such control".into());
+        }
+        let addr = output_address(selector);
+        // SAFETY: `value` lives across the call and its size is passed with it.
+        check(unsafe {
+            AudioObjectSetPropertyData(
+                id,
+                &addr as *const _,
+                0,
+                null(),
+                mem::size_of::<T>() as u32,
+                &value as *const T as *const c_void,
+            )
+        })
+    }
+
     /// Every Core Audio process object the HAL currently knows about.
     ///
     /// Two-call sizing like `devices_snapshot` above, with one difference that
@@ -1264,8 +1383,7 @@ mod macimpl {
     /// macOS counterpart of the Windows side skipping the system-sounds session.
     pub fn audio_process_apps() -> Result<Vec<AudioApp>, String> {
         let objects = unsafe { process_object_list()? };
-        let mut seen: HashSet<String> = HashSet::new();
-        let mut out = Vec::new();
+        let mut out: Vec<AudioApp> = Vec::new();
         // The lookups below hand back autoreleased temporaries; this thread is
         // the mixer/audio-supervisor worker, not an AppKit run loop, so nothing
         // else would ever drain them.
@@ -1289,41 +1407,108 @@ mod macimpl {
                     continue;
                 };
                 let bundle_id = bundle.to_string().to_lowercase();
-                if bundle_id.is_empty() || !seen.insert(bundle_id.clone()) {
+                if bundle_id.is_empty() {
+                    continue;
+                }
+                let addr = global_address(K_AUDIO_PROCESS_PROPERTY_IS_RUNNING_OUTPUT);
+                let playing = unsafe { get_scalar(object, &addr, 0u32) }.unwrap_or(0) != 0;
+                if let Some(known) = out.iter_mut().find(|a| a.bundle_id == bundle_id) {
+                    known.playing |= playing;
                     continue;
                 }
                 let name = unsafe { app.localizedName() }
                     .map(|n| n.to_string())
                     .filter(|n| !n.is_empty())
                     .unwrap_or_else(|| bundle_id.clone());
-                out.push(AudioApp { bundle_id, name, pid: pid as u32 });
+                out.push(AudioApp { bundle_id, name, pid: pid as u32, playing });
             }
         });
         Ok(out)
     }
 
-    /// Applies one queued mixer command. Only `SetDefaultOutput` does
-    /// anything on macOS; the rest are master/session-volume commands with
-    /// no Core Audio path wired up here (see module docs), so they're
-    /// intentionally no-ops rather than errors — matching how the Windows
-    /// worker just logs-and-continues on a failed command.
+    /// The apps making sound right now, in the shape of a Windows session but
+    /// with nothing to adjust. Our own capture keeps an output stream open, so
+    /// this process always looks busy and is left out.
+    fn playing_sessions() -> Vec<AppSession> {
+        audio_process_apps()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|a| a.playing && a.pid != std::process::id())
+            .map(|a| AppSession {
+                pid: a.pid,
+                name: a.name,
+                volume: 1.0,
+                mute: false,
+                is_system_sounds: false,
+                icon: None,
+                exe: Some(a.bundle_id),
+            })
+            .collect()
+    }
+
+    /// Applies one queued mixer command. The per-app ones have nothing to act
+    /// on here (see module docs).
     pub fn apply_cmd(cmd: MixerCmd) {
         let result = match cmd {
             MixerCmd::SetDefaultOutput(id) => set_default_output(&id),
-            MixerCmd::SetMasterVolume(_)
-            | MixerCmd::SetMasterMute(_)
-            | MixerCmd::SetSessionVolume(_, _)
-            | MixerCmd::SetSessionMute(_, _)
-            | MixerCmd::Refresh => Ok(()),
+            MixerCmd::SetMasterVolume(v) => set_on_default_output(K_VIRTUAL_MAIN_VOLUME, v),
+            MixerCmd::SetMasterMute(m) => set_on_default_output(K_DEVICE_MUTE, u32::from(m)),
+            MixerCmd::SetSessionVolume(_, _) | MixerCmd::SetSessionMute(_, _) | MixerCmd::Refresh => Ok(()),
         };
         if let Err(e) = result {
             eprintln!("mixer cmd: {e}");
         }
     }
 
-    /// One snapshot for the worker's periodic emit: real devices, no master
-    /// state, no sessions (see module docs for why).
+    /// One snapshot for the worker's periodic emit.
     pub fn capture() -> Result<MixerSnapshot, String> {
-        Ok(MixerSnapshot { master: None, devices: devices_snapshot()?, sessions: vec![] })
+        Ok(MixerSnapshot {
+            master: master_state(),
+            devices: devices_snapshot()?,
+            sessions: playing_sessions(),
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        /// Reads only: nothing here changes the machine's volume. A runner
+        /// without an audio device has nothing to check.
+        #[test]
+        fn a_snapshot_reads_the_real_output() {
+            let Ok(snap) = super::capture() else { return };
+            println!("{snap:?}");
+            if let Some(m) = &snap.master {
+                assert!((0.0..=1.0).contains(&m.volume));
+                assert!(snap.devices.iter().any(|d| d.is_default && d.id == m.device_id));
+            }
+            assert!(snap.sessions.iter().all(|s| s.pid != std::process::id()));
+        }
+    }
+}
+
+#[cfg(test)]
+mod sent_tests {
+    use super::{MixerSnapshot, OutputDevice, Sent};
+    use std::time::{Duration, Instant};
+
+    fn snapshot(device: &str) -> MixerSnapshot {
+        let d = OutputDevice { id: device.into(), name: device.into(), is_default: true };
+        MixerSnapshot { master: None, devices: vec![d], sessions: vec![] }
+    }
+
+    #[test]
+    fn only_news_goes_out() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let (a, b) = (snapshot("a"), snapshot("b"));
+        let mut sent = Sent::default();
+        assert!(sent.due(&a, false, at(0)), "the first look");
+        assert!(!sent.due(&a, false, at(1)));
+        assert!(sent.due(&b, false, at(2)), "something changed");
+        assert!(sent.due(&b, true, at(3)), "a new tile asked");
+        assert!(!sent.due(&b, false, at(12)));
+        assert!(sent.due(&b, false, at(13)), "resync ten seconds after the last one");
+        sent.forget();
+        assert!(sent.due(&b, false, at(14)), "looked at again after a pause");
     }
 }

@@ -263,3 +263,174 @@ async fn password_reset_refuses_identically_for_known_and_unknown_addresses() {
     assert_eq!(known, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(unknown, known, "differing status would leak whether an account exists");
 }
+
+// ── the links in the emails open something that works ───────────────────────
+
+async fn open_in_browser(app: &axum::Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::ACCEPT, "text/html,application/xhtml+xml,*/*;q=0.8")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (st, h) = (res.status(), res.headers().clone());
+    let b = res.into_body().collect().await.unwrap().to_bytes();
+    (st, h, String::from_utf8(b.to_vec()).unwrap())
+}
+
+/// The path a mail body links to, so these follow what is actually sent.
+fn link_in(body: &str) -> String {
+    let start = body.find("https://m.test").unwrap() + "https://m.test".len();
+    body[start..].split_whitespace().next().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_link_in_the_reset_mail_opens_a_form() {
+    let app = router(test_state());
+    let (_, mail) = hub_marketplace::email::reset_body("https://m.test", "abc");
+    let (st, h, html) = open_in_browser(&app, &link_in(&mail)).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("<form"));
+    assert!(!html.contains("abc"), "the token stays in the address, not the page");
+    assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
+    assert!(h[header::CONTENT_SECURITY_POLICY].to_str().unwrap().contains("default-src 'none'"));
+}
+
+#[tokio::test]
+async fn the_link_in_the_verification_mail_says_what_happened() {
+    let app = router(test_state());
+    let (_, body) = post_json(&app, "/auth/register",
+        serde_json::json!({"email": "a@b.c", "password": "hunter22"})).await;
+    let (_, mail) = hub_marketplace::email::verify_body("https://m.test", body["verify_token"].as_str().unwrap());
+    let link = link_in(&mail);
+    let (st, _, html) = open_in_browser(&app, &link).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(html.contains("confirmed"));
+    let (st, _, html) = open_in_browser(&app, &link).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert!(html.contains("no longer works"));
+}
+
+#[tokio::test]
+async fn an_emailed_reset_also_confirms_the_address() {
+    let app = router(test_state());
+    post_json(&app, "/auth/register", serde_json::json!({"email": "a@b.c", "password": "hunter22"})).await;
+    let (_, body) = post_json(&app, "/auth/request-reset", serde_json::json!({"email": "a@b.c"})).await;
+    let (st, _) = post_json(&app, "/auth/reset",
+        serde_json::json!({"token": body["reset_token"], "password": "new-password-9"})).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = post_json(&app, "/auth/login",
+        serde_json::json!({"email": "a@b.c", "password": "new-password-9"})).await;
+    assert_eq!(st, StatusCode::OK, "they proved the inbox; asking again is a dead end");
+}
+
+#[tokio::test]
+async fn a_verification_mail_can_be_sent_again_without_revealing_accounts() {
+    let app = router(test_state());
+    post_json(&app, "/auth/register", serde_json::json!({"email": "a@b.c", "password": "hunter22"})).await;
+    let (st, body) = post_json(&app, "/auth/resend-verification", serde_json::json!({"email": "a@b.c"})).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _) = get(&app, &format!("/auth/verify?token={}", body["verify_token"].as_str().unwrap())).await;
+    assert_eq!(st, StatusCode::OK);
+
+    for email in ["a@b.c", "nobody@b.c", "not an address"] {
+        let (st, body) = post_json(&app, "/auth/resend-verification", serde_json::json!({"email": email})).await;
+        assert_eq!((st, body), (StatusCode::OK, serde_json::json!({"ok": true})), "{email}");
+    }
+}
+
+#[tokio::test]
+async fn one_inbox_is_not_flooded_from_many_addresses() {
+    let state = test_state();
+    let app = router(state.clone());
+    let mut last = StatusCode::OK;
+    for _ in 0..6 {
+        // As if from somewhere new each time.
+        state.limiter.lock().retain(|(_, route), _| route == "mail-reset");
+        last = post_json(&app, "/auth/request-reset", serde_json::json!({"email": "ghost@b.c"})).await.0;
+    }
+    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+    // Using that up does not also stop the other kind of mail.
+    let (st, _) = post_json(&app, "/auth/resend-verification", serde_json::json!({"email": "ghost@b.c"})).await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_address_cannot_pass_for_an_erased_account() {
+    let app = router(test_state());
+    let (st, _) = post_json(&app, "/auth/register",
+        serde_json::json!({"email": "Deleted:x@y.z", "password": "hunter22"})).await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_address_that_was_never_confirmed_can_be_registered_again_once_the_link_lapses() {
+    let state = test_state();
+    let app = router(state.clone());
+    let mine = serde_json::json!({"email": "a@b.c", "password": "the-owner-1"});
+    post_json(&app, "/auth/register", serde_json::json!({"email": "a@b.c", "password": "a-squatter"})).await;
+    let (st, _) = post_json(&app, "/auth/register", mine.clone()).await;
+    assert_eq!(st, StatusCode::CONFLICT, "the first link is still good");
+
+    state.db.lock().execute("UPDATE tokens SET expires_at = 1", []).unwrap();
+    let (st, body) = post_json(&app, "/auth/register", mine.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+    get(&app, &format!("/auth/verify?token={}", body["verify_token"].as_str().unwrap())).await;
+    let (st, _) = post_json(&app, "/auth/login", mine.clone()).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Confirmed accounts are never up for grabs.
+    state.db.lock().execute("DELETE FROM tokens", []).unwrap();
+    let (st, _) = post_json(&app, "/auth/register", mine).await;
+    assert_eq!(st, StatusCode::CONFLICT);
+}
+
+/// Hashing a password takes a good part of a second. On this one-threaded test
+/// runtime, doing it on the request's own thread would let nothing else run
+/// until it was over.
+#[tokio::test]
+async fn other_requests_are_answered_while_a_password_is_hashed() {
+    use tower::ServiceExt;
+    let app = hub_marketplace::router(hub_marketplace::test_state());
+    let request = |method: &str, uri: &str, body: &str| {
+        axum::http::Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(body.to_string()))
+            .unwrap()
+    };
+    let signing_up = tokio::spawn(
+        app.clone().oneshot(request("POST", "/auth/register", r#"{"email":"slow@x.y","password":"hunter22"}"#)),
+    );
+    // Lets the sign-up run until it has to wait for something.
+    tokio::task::yield_now().await;
+    let res = app.oneshot(request("GET", "/health", "")).await.unwrap();
+    assert_eq!(res.status(), 200);
+    assert!(!signing_up.is_finished(), "the sign-up ran to its end before anything else could");
+    assert_eq!(signing_up.await.unwrap().unwrap().status(), 200);
+}
+
+/// The app throws its session away on a 401, so only a session that is really
+/// over may get one.
+#[tokio::test]
+async fn a_database_error_does_not_look_like_an_expired_session() {
+    use tower::ServiceExt;
+    let state = hub_marketplace::test_state();
+    let app = hub_marketplace::router(state.clone());
+    let whoami = || {
+        axum::http::Request::builder()
+            .uri("/auth/whoami")
+            .header("authorization", "Bearer nobody")
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    assert_eq!(app.clone().oneshot(whoami()).await.unwrap().status(), 401);
+    state.db.lock().execute("ALTER TABLE tokens RENAME TO gone", []).unwrap();
+    assert_eq!(app.oneshot(whoami()).await.unwrap().status(), 500);
+}

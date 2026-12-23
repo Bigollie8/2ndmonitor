@@ -24,7 +24,7 @@ export function FilterChips({ accent, facets, onRemove, onClear }: {
   if (facets.updates) chips.push({ key: 'updates', label: 'updates', clear: { updates: undefined } });
   if (facets.needsSetup) chips.push({ key: 'needsSetup', label: 'needs setup', clear: { needsSetup: undefined } });
   if (facets.hasPreview) chips.push({ key: 'hasPreview', label: 'has preview', clear: { hasPreview: undefined } });
-  if (facets.noPermissions) chips.push({ key: 'noPermissions', label: 'no network', clear: { noPermissions: undefined } });
+  if (facets.noPermissions) chips.push({ key: 'noPermissions', label: 'no permissions', clear: { noPermissions: undefined } });
   if (facets.removed) chips.push({ key: 'removed', label: 'removed', clear: { removed: undefined } });
   if (facets.incompatible) chips.push({ key: 'incompatible', label: 'incompatible', clear: { incompatible: undefined } });
 
@@ -36,7 +36,7 @@ export function FilterChips({ accent, facets, onRemove, onClear }: {
         <span key={c.key} style={{
           display: 'inline-flex', alignItems: 'center', gap: 5,
           padding: '3px 6px 3px 9px', borderRadius: 999,
-          fontSize: 10.5, fontFamily: MONO,
+          fontSize: 11, fontFamily: MONO,
           background: `${accent}18`, color: accent, border: `1px solid ${accent}33`,
         }}>
           {c.label}
@@ -53,8 +53,8 @@ export function FilterChips({ accent, facets, onRemove, onClear }: {
       <button
         onClick={onClear}
         style={{
-          padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontFamily: MONO,
-          background: 'transparent', color: 'rgba(255,255,255,0.5)',
+          padding: '3px 9px', borderRadius: 999, fontSize: 11, fontFamily: MONO,
+          background: 'transparent', color: 'var(--text-muted)',
           border: '1px solid rgba(255,255,255,0.12)', cursor: 'pointer',
         }}
       >Clear all</button>

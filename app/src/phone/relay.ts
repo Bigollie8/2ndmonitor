@@ -1,17 +1,18 @@
 // Desktop side of the phone bridge. The Rust server forwards a paired phone's
 // invoke as a `phone://invoke` event to this (main) webview; we run the real
-// command here — so any command the app has, now or later, works for the
-// phone — and hand the result back with `phone_relay_reply`.
+// command here and hand the result back with `phone_relay_reply`. Requests
+// that need a saved credential are done here for the phone (pcCommands.ts).
 //
-// The Rust side (phone/route.rs) already refused everything the phone must not
-// reach; the prefix check below is a second gate, not the policy.
+// The Rust side (phone/route.rs) decides what a phone may reach and already
+// refused the rest; the check below is a second gate, not the policy.
+import { isPcCommand, runPcCommand } from './pcCommands';
 
 export interface RelayRequest { rid: number; cmd: string; args?: Record<string, unknown> }
 
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
 export function relayAllowed(cmd: string): boolean {
-  return typeof cmd === 'string' && cmd.length > 0 && !cmd.startsWith('plugin:') && !cmd.startsWith('phone_');
+  return typeof cmd === 'string' && cmd.length > 0 && !cmd.startsWith('plugin:') && !cmd.startsWith('phone_') && !cmd.startsWith('secret_');
 }
 
 /** JSON-safe form of whatever a command rejected with. */
@@ -26,7 +27,8 @@ export async function runRelayed(req: RelayRequest, invoke: Invoke): Promise<voi
     return;
   }
   try {
-    const value = await invoke(req.cmd, req.args ?? {});
+    const args = req.args ?? {};
+    const value = isPcCommand(req.cmd) ? await runPcCommand(req.cmd, args, invoke) : await invoke(req.cmd, args);
     await invoke('phone_relay_reply', { rid: req.rid, ok: true, value: value === undefined ? null : value });
   } catch (err) {
     await invoke('phone_relay_reply', { rid: req.rid, ok: false, error: errorValue(err) }).catch(() => {});

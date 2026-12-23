@@ -160,6 +160,42 @@ pub fn match_sessions(exes: &[String], sessions: &[(String, u32)]) -> Vec<Option
         .collect()
 }
 
+/// Every running process by pid: who started it and its lowercased executable
+/// name. Built by `audio::process_table`.
+pub type ProcessTable = std::collections::HashMap<u32, (u32, String)>;
+
+/// The first process of the app `pid` belongs to: the furthest ancestor that
+/// runs the same executable.
+///
+/// A per-app capture takes a process and everything it started, and an app can
+/// play from more than one process. Spotify holds a session in its main process
+/// and another in a helper of it, and plays some songs from each: captured at
+/// the helper, the main process's songs are silence. Captured at the first
+/// process, both are heard, and the pid stays the same whichever one plays.
+///
+/// A parent's pid can outlive it and be given to another process. The name
+/// check stops the climb at a stranger; one that happens to run the same
+/// executable is taken for the parent.
+pub fn app_root(pid: u32, processes: &ProcessTable) -> u32 {
+    let Some((_, exe)) = processes.get(&pid) else { return pid };
+    let mut root = pid;
+    // Bounded: reused pids can form a loop.
+    for _ in 0..32 {
+        match processes.get(&root) {
+            Some((parent, _)) if *parent != root && processes.get(parent).is_some_and(|(_, e)| e == exe) => {
+                root = *parent;
+            }
+            _ => break,
+        }
+    }
+    root
+}
+
+/// Session pairs with every pid replaced by its app's first process.
+pub fn root_sessions(sessions: Vec<(String, u32)>, processes: &ProcessTable) -> Vec<(String, u32)> {
+    sessions.into_iter().map(|(exe, pid)| (exe, app_root(pid, processes))).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -226,6 +262,47 @@ mod tests {
             match_sessions(&["spotify.exe".to_string()], &sessions),
             vec![Some(100)]
         );
+    }
+
+    fn table(rows: &[(u32, u32, &str)]) -> ProcessTable {
+        rows.iter().map(|(pid, parent, exe)| (*pid, (*parent, exe.to_string()))).collect()
+    }
+
+    /// Seen on 23 December 2026: Spotify held one session in its main process
+    /// (31412) and one in a helper it had started (8676). The helper sorted
+    /// first and was captured alone, so every song the main process played was
+    /// silence to the visualizer.
+    #[test]
+    fn an_app_with_a_session_in_a_helper_is_captured_from_its_first_process() {
+        let processes = table(&[
+            (11528, 4, "explorer.exe"),
+            (31412, 11528, "spotify.exe"),
+            (8676, 31412, "spotify.exe"),
+        ]);
+        let sessions = vec![("spotify.exe".to_string(), 8676u32), ("spotify.exe".to_string(), 31412u32)];
+        let rooted = root_sessions(sessions, &processes);
+        assert_eq!(match_sessions(&["spotify.exe".to_string()], &rooted), vec![Some(31412)]);
+    }
+
+    #[test]
+    fn app_root_climbs_only_through_the_same_program() {
+        let processes = table(&[
+            (10, 1, "launcher.exe"),
+            (20, 10, "game.exe"),
+            (30, 20, "game.exe"),
+            (40, 30, "game.exe"),
+        ]);
+        assert_eq!(app_root(40, &processes), 20, "a helper of a helper");
+        assert_eq!(app_root(20, &processes), 20, "started by another program");
+        assert_eq!(app_root(10, &processes), 10, "its parent is gone");
+        assert_eq!(app_root(99, &processes), 99, "not in the table");
+    }
+
+    #[test]
+    fn app_root_ends_on_a_loop_of_reused_pids() {
+        let processes = table(&[(5, 6, "a.exe"), (6, 5, "a.exe"), (7, 7, "a.exe")]);
+        assert!([5, 6].contains(&app_root(5, &processes)));
+        assert_eq!(app_root(7, &processes), 7);
     }
 
     /// macOS puts a bundle id (`com.spotify.client`) in the same `exe` field

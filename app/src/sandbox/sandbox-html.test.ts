@@ -1,10 +1,11 @@
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import {
-  buildSandboxHtml, SANDBOX_ATTR, SANDBOX_CSP,
+  buildSandboxHtml, SANDBOX_ATTR, SANDBOX_CSP, SANDBOX_HEADER_CSP,
   SANDBOX_ORIGIN, SANDBOX_SCHEME, SANDBOX_SRC,
 } from './sandbox-html';
 
@@ -81,6 +82,12 @@ test('SANDBOX_CSP grants no connect-src, which is what keeps the frame off the I
   // The Rust copy is byte-pinned to this one above, so both move together.
 });
 
+test('the ways out that no policy covers are removed before anything else runs', () => {
+  const html = buildSandboxHtml();
+  const removal = html.indexOf("['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'WebTransport']");
+  assert.ok(removal > 0 && removal < html.indexOf('var __sbToken'), 'a child frame may break the runtime after its first lines');
+});
+
 test('sandbox document references no external origins', () => {
   const html = buildSandboxHtml();
   assert.ok(!/https?:\/\//.test(html), 'sandbox document must not reference http(s) URLs');
@@ -105,11 +112,13 @@ test('committed src-tauri/sandbox.html matches buildSandboxHtml()', () => {
 
 test('the Rust handler serves the same CSP the TS module declares', () => {
   const rs = readApp('src-tauri', 'src', 'sandbox.rs');
-  assert.ok(rs.includes(`"${SANDBOX_CSP}"`),
-    'sandbox.rs SANDBOX_CSP must be byte-identical to the TS SANDBOX_CSP');
+  assert.ok(rs.includes(`"${SANDBOX_HEADER_CSP}"`),
+    'sandbox.rs SANDBOX_CSP must be byte-identical to the TS SANDBOX_HEADER_CSP');
+  assert.equal(SANDBOX_HEADER_CSP.replace("'sha256-__SCRIPT_HASH__'", "'unsafe-inline'"), SANDBOX_CSP,
+    'the header may differ from the documented base policy only in naming the script');
   assert.ok(rs.includes(`pub const SCHEME: &str = "${SANDBOX_SCHEME}"`),
     'sandbox.rs SCHEME must match SANDBOX_SCHEME');
-  assert.ok(rs.includes('.header("Content-Security-Policy", csp_with_ancestors(dev_origin))'),
+  assert.ok(rs.includes('.header("Content-Security-Policy", csp_with_ancestors(&csp, dev_origin))'),
     'the policy must be delivered as a real response header, not only <meta>');
 });
 
@@ -123,7 +132,7 @@ test('the served policy restricts who may frame the sandbox', () => {
   const rs = readApp('src-tauri', 'src', 'sandbox.rs');
   assert.ok(/frame-ancestors \{EMBEDDER_ORIGIN\}/.test(rs),
     'the response CSP must carry a frame-ancestors directive');
-  assert.ok(rs.includes('const EMBEDDER_ORIGIN: &str = "http://tauri.localhost"'),
+  assert.ok(rs.includes('if cfg!(target_os = "macos") { "tauri://localhost" } else { "http://tauri.localhost" }'),
     'the packaged embedder origin must be named explicitly, not \'self\' (which names the sandbox scheme) and not a wildcard');
   // The dev-server origin is allowed only in a debug build.
   assert.ok(/fn dev_origin[\s\S]*?if !cfg!\(debug_assertions\) \{\s*return None;/.test(rs),
@@ -152,7 +161,7 @@ test('the served document carries a token placeholder the host can check', () =>
   const rs = readApp('src-tauri', 'src', 'sandbox.rs');
   assert.ok(rs.includes('const TOKEN_PLACEHOLDER: &str = "__SANDBOX_TOKEN__"'),
     'the Rust placeholder must match the one in the document');
-  assert.ok(rs.includes('SANDBOX_HTML.replace(TOKEN_PLACEHOLDER, token())'),
+  assert.ok(rs.includes('.replace(TOKEN_PLACEHOLDER, token)') && rs.includes('document(token())') && rs.includes('document(phone_token())'),
     'the handler must substitute the live token into every response');
   assert.ok(rs.includes('webview.label() != "main"'),
     'sandbox_token must be readable only by the main webview — the inner gate, below the app ACL manifest that scopes every app command to the main webview');
@@ -378,4 +387,129 @@ test('surface: data sender refuses to post to an unready frame', () => {
   const sender = tsx.slice(tsx.indexOf('dataSenderRef.current = ('), tsx.indexOf('return true;'));
   assert.ok(sender.includes('if (!win || !readyRef.current) return false;'),
     'sender must gate on readyRef, mirroring sendInit and the frame pump');
+});
+
+test('surface: the cost report is read below the token gate, and only for perf debug', () => {
+  const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
+  const gate = tsx.indexOf('if (!readyRef.current) return;');
+  const use = tsx.indexOf('if (perfDebugOn()) recordVizCost(costKey, costNameRef.current, msg);');
+  assert.ok(gate > 0 && use > gate);
+  assert.ok(!/msg\.(ms|ran|threw|lost|gpuMs|level|scale)\b/.test(tsx), 'a bundle writes these numbers: nothing here may act on them');
+});
+
+test('surface: a new pixel limit reaches a held picture too', () => {
+  const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
+  assert.ok(tsx.includes('maxPixels: getVizMaxPixels()'));
+  assert.ok(tsx.includes('onVizBudgetChange(nudge)') && tsx.includes('stopBudget();'));
+});
+
+test('surface: every perf call in the frame loop is behind the perf debug switch', () => {
+  const tsx = readApp('src', 'components', 'viz-sandbox-surface.tsx');
+  assert.match(tsx, /const tick = \(frameAt: number\): boolean => \{\s+if \(perfDebugOn\(\)\) recordVizTick\(costKey, costNameRef\.current, frameAt\)/, 'a tick is counted, with the frame\'s own timestamp, before anything can turn it away');
+  for (const [, before] of tsx.matchAll(/^(.*)\brecordViz(?:Tick|Sent|Cost)\(/gm)) assert.ok(before!.includes('if (perfDebugOn())'), before);
+});
+
+// ── what an answer says about the handlers, run for real in a stub document ──
+
+function answers(...codes: string[]) {
+  const posts: Record<string, unknown>[] = [];
+  const rafs: (() => void)[] = [];
+  const on: Record<string, (ev: unknown) => void> = {};
+  const parent = { postMessage: (m: Record<string, unknown>) => { posts.push(m); } };
+  const canvas = { addEventListener: (name: string, cb: () => void) => { on[name] = cb; }, getContext: () => null };
+  const win: Record<string, unknown> = { addEventListener: (name: string, cb: (ev: unknown) => void) => { on[name] = cb; } };
+  new Function('window', 'document', 'parent', 'requestAnimationFrame', 'setInterval', 'clearInterval', 'navigator', /<script>([\s\S]*)<\/script>/.exec(buildSandboxHtml())![1]!)(
+    win, { getElementById: () => canvas }, parent, (cb: () => void) => rafs.push(cb), () => 1, () => {}, { userAgent: 'Chrome' });
+  (globalThis as Record<string, unknown>).viz = win.viz;
+  let seq = 0;
+  const frame = () => {
+    on.message!({ source: parent, data: { type: 'frame', seq: ++seq, dt: 0.02 } });
+    for (const cb of rafs.splice(0)) cb();
+    const { type, ms, ...rest } = posts.at(-1)!;
+    assert.equal(type, 'drawn');
+    assert.equal(typeof ms, 'number');
+    return rest;
+  };
+  const init = (code: string) => on.message!({ source: parent, data: { type: 'init', code } });
+  return { seen: codes.map((code) => { init(code); return frame(); }), on, frame };
+}
+
+test('runtime: an answer says how many handlers ran and how many threw', () => {
+  const { seen, on, frame } = answers(
+    'viz.on("frame", () => {})',
+    'this is not a program',
+    'throw new Error("while loading"); viz.on("frame", () => {})',
+    'viz.on("frame", () => { throw 1; })',
+    'viz.on("frame", () => { throw 1; }); viz.on("frame", () => {})',
+  );
+  assert.deepEqual(seen, [
+    { seq: 1, ran: 1, threw: 0 }, { seq: 2, ran: 0, threw: 0 }, { seq: 3, ran: 0, threw: 0 },
+    { seq: 4, ran: 1, threw: 1 }, { seq: 5, ran: 2, threw: 1 },
+  ]);
+  on.webglcontextlost!({});
+  assert.deepEqual(frame(), { seq: 6, ran: 2, threw: 1, lost: 1 });
+  on.webglcontextrestored!({});
+  assert.deepEqual(frame(), { seq: 7, ran: 2, threw: 1 });
+});
+
+/** What one frame makes the runtime post. The bundle and the runtime share one
+ *  global scope, as in a real frame, so the runtime's variables can be reached. */
+function postsOf(code: string) {
+  const posts: { type: string; message?: string; line?: number | null }[] = [];
+  const rafs: (() => void)[] = [];
+  let onMessage: (ev: unknown) => void = () => {};
+  const parent = { postMessage: (m: { type: string }) => { posts.push(JSON.parse(JSON.stringify(m))); } };
+  const frame: Record<string, unknown> = {
+    parent, performance: { now: () => 1 }, navigator: { userAgent: 'Chrome' },
+    document: { getElementById: () => ({ addEventListener() {}, getContext: () => null }) },
+    requestAnimationFrame: (cb: () => void) => rafs.push(cb), setTimeout: () => 0, setInterval: () => 1, clearInterval() {},
+    addEventListener: (name: string, cb: typeof onMessage) => { if (name === 'message') onMessage = cb; },
+  };
+  frame.window = frame;
+  runInNewContext(/<script>([\s\S]*)<\/script>/.exec(buildSandboxHtml())![1]!, frame);
+  onMessage({ source: parent, data: { type: 'init', code } });
+  onMessage({ source: parent, data: { type: 'frame', seq: 1, dt: 0.02 } });
+  // As in a browser: what escapes the callback stops nothing else.
+  for (const cb of rafs.splice(0)) try { cb(); } catch { /* reported by the window */ }
+  return posts;
+}
+const answer = (code: string) => {
+  const all = postsOf(code).filter((p) => p.type === 'drawn');
+  assert.ok(all.length < 2, 'one answer to a frame');
+  return all[0];
+};
+const drawn = (ran: number, threw: number) => ({ type: 'drawn', seq: 1, ms: 0, ran, threw });
+
+test('runtime: a handler that clears the handler list has still run', () => {
+  assert.deepEqual(answer('viz.on("frame", () => { frameCbs = []; throw 1; })'), drawn(1, 1));
+  assert.deepEqual(answer('viz.on("frame", () => { frameCbs.length = 0; })'), drawn(1, 0));
+  assert.deepEqual(answer('viz.on("frame", () => { frameCbs = []; }); viz.on("frame", () => { throw 1; })'), drawn(1, 0), 'the second never ran');
+  assert.deepEqual(answer('viz.on("frame", () => { throw 1; }); viz.on("frame", () => { threw = 0; ran = 0; })'), drawn(2, 1), 'the counts are not globals');
+  assert.deepEqual(answer(''), drawn(0, 0));
+});
+
+test('runtime: whatever a handler throws is counted, reported and answered', () => {
+  for (const [value, message] of [
+    ['Object.create(null)', /^\S/], ['{ toString() { throw 1; } }', /^\S/], ['Symbol("x")', /x/], ['null', /null/], ['undefined', /undefined/],
+    ['{ get message() { throw 1; } }', /^\S/], ['{ get stack() { throw 1; }, message: "still told" }', /^still told$/],
+    ['{ message: Object.create(null) }', /^\S/], ['{ stack: Object.create(null), message: "told" }', /^told$/],
+    ['new Proxy({}, { get() { throw 1; } })', /^\S/], ['new Error("plain")', /^plain$/],
+  ] as const) {
+    const posts = postsOf(`viz.on("frame", () => { throw (${value}); }); viz.on("frame", () => {})`);
+    assert.deepEqual(posts.find((p) => p.type === 'drawn'), drawn(2, 1), value);
+    assert.match(posts.find((p) => p.type === 'error')?.message ?? '', message, value);
+  }
+  assert.equal(postsOf('throw Object.create(null)').filter((p) => p.type === 'drawn').length, 1, 'while loading, too');
+});
+
+test('runtime: a frame is answered whatever its handler does to the runtime\'s variables', () => {
+  // Not a list: nothing more to run, and nothing thrown.
+  for (const list of ['null', 'undefined', '7', '{ length: 3 }', '"abc"', '() => {}']) {
+    assert.deepEqual(answer(`viz.on("frame", () => { frameCbs = ${list}; }); viz.on("frame", () => {})`), drawn(1, 0), list);
+    assert.deepEqual(answer(`viz.on("frame", () => { frameCbs = ${list}; throw 1; })`), drawn(1, 1), list);
+    assert.deepEqual(answer(`frameCbs = ${list}`), drawn(0, 0), `${list} while loading`);
+  }
+  for (const name of ['reportError', 'addStats', 'drawFrame', 'canvas', 'pendingFrame', 'perfHint', 'lastErrorAt', '__now', 'STAT_NAMES', 'parent', 'Array', 'Date', 'String', 'isFinite']) {
+    assert.deepEqual(answer(`viz.stats = {}; viz.on("frame", () => { ${name} = null; throw 1; })`), drawn(1, 1), name);
+  }
 });

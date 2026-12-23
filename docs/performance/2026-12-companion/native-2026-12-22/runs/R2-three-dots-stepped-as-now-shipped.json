@@ -1,0 +1,40 @@
+{
+  "label": "R2-three-dots-stepped-as-now-shipped",
+  "takenAt": "2026-12-22T18:19:30",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 42188",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 27.1,
+    "p95": 31.6,
+    "max": 31.6
+  },
+  "workingSetMb": {
+    "median": 696.2,
+    "p95": 701.0,
+    "max": 701.0
+  },
+  "hubGpuPct": {
+    "median": 3.1,
+    "p95": 12.6,
+    "max": 12.6
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 12.1,
+    "p95": 24.2,
+    "max": 24.2
+  },
+  "hubVramMb": {
+    "median": 311.5,
+    "p95": 314.6,
+    "max": 314.6
+  },
+  "vramGrowthMb": -5.5,
+  "wsGrowthMb": 12.7
+}

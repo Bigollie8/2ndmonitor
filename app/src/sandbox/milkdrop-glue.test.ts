@@ -17,8 +17,43 @@ test('glue: UMD default-interop for both libraries', () => {
 test('glue: audio levels follow the Web Audio byte convention (128 = silence)', () => {
   assert.ok(MILKDROP_GLUE.includes('fill(128)'), 'silence baseline');
   assert.ok(MILKDROP_GLUE.includes('timeByteArrayL'), 'butterchurn wants three buffers');
-  assert.ok(/f\.waveform\.length > 1024 \? f\.waveform\.subarray\(0, 1024\) : f\.waveform/.test(MILKDROP_GLUE),
-    'oversized capture buffers are truncated, not overflowed');
+});
+
+/** Runs the glue with stand-in libraries; returns what butterchurn was given. */
+function renderWith(f: Record<string, unknown>) {
+  let levels: Record<string, Uint8Array> = {};
+  let onFrame: (f: unknown) => void = () => {};
+  const window = {
+    butterchurn: { createVisualizer: () => ({ render: (o: { audioLevels: typeof levels }) => { levels = o.audioLevels; }, setRendererSize() {} }) },
+    butterchurnPresets: { getPresets: () => ({}) },
+  };
+  const viz = {
+    canvas: { width: 100, height: 100 }, post() {},
+    on: (name: string, cb: typeof onFrame) => { if (name === 'frame') onFrame = cb; },
+  };
+  new Function('window', 'viz', MILKDROP_GLUE)(window, viz);
+  onFrame(f);
+  return levels;
+}
+const wave = (v: number, n = 1024) => new Uint8Array(n).fill(v);
+
+test('glue: the waveform is scaled by the gain around silence, and clamped', () => {
+  assert.equal(renderWith({ waveform: wave(138), gain: 3 }).timeByteArray![0], 158);
+  assert.equal(renderWith({ waveform: wave(118), gain: 3 }).timeByteArray![0], 98);
+  assert.equal(renderWith({ waveform: wave(228), gain: 3 }).timeByteArray![0], 255);
+  assert.equal(renderWith({ waveform: wave(28), gain: 3 }).timeByteArray![0], 0);
+  assert.equal(renderWith({ waveform: wave(138) }).timeByteArray![0], 138, 'no gain sent');
+});
+
+test('glue: left and right are the real channels when there are any', () => {
+  const s = renderWith({ waveform: wave(130), waveformL: wave(140), waveformR: wave(120), gain: 1 });
+  assert.deepEqual([s.timeByteArray![5], s.timeByteArrayL![5], s.timeByteArrayR![5]], [130, 140, 120]);
+  const m = renderWith({ waveform: wave(130), gain: 1 });
+  assert.deepEqual([m.timeByteArrayL![5], m.timeByteArrayR![5]], [130, 130]);
+});
+
+test('glue: an oversized capture buffer is truncated, not overflowed', () => {
+  assert.equal(renderWith({ waveform: wave(140, 4096), gain: 1 }).timeByteArray!.length, 1024);
 });
 
 test('glue: resize goes through setRendererSize, render every frame', () => {
@@ -43,8 +78,14 @@ test('glue: reuses a window-level visualizer singleton across re-inits, no fresh
   assert.ok(MILKDROP_GLUE.includes('window.__mdViz'), 'visualizer is cached on window, surviving IIFE re-execution');
   assert.ok(/if\s*\(!visualizer\)\s*{\s*visualizer = BC\.createVisualizer/.test(MILKDROP_GLUE),
     'createVisualizer only runs when no cached instance exists yet');
-  assert.ok(MILKDROP_GLUE.includes('visualizer.setRendererSize(lastW, lastH)'),
+  assert.ok(MILKDROP_GLUE.includes('visualizer.setRendererSize(lastW, lastH, RATIO)'),
     'a reused visualizer still picks up the current init size');
+});
+
+test('glue: every sizing call pins pixelRatio, so display scaling is applied once', () => {
+  const calls = MILKDROP_GLUE.match(/(createVisualizer|setRendererSize)\([^;]*;/g) ?? [];
+  assert.equal(calls.length, 3);
+  for (const call of calls) assert.match(call, /pixelRatio: 1|RATIO/);
 });
 
 test('milkdrop-code assembles butterchurn + starter pack + glue via ?raw (source scan — module not importable under node)', () => {

@@ -194,7 +194,7 @@ separates what was fixed in 0.9.14 from what is recommended.
 
 | # | Risk | Where | Recommendation |
 |---|------|-------|----------------|
-| R1 | A panic still kills the thread it happens on; a worker that panics (audio supervisor, Claude scanner) stays dead until restart. | `audio.rs`, `claude.rs`, `sysmon.rs` workers | Wrap each worker loop body in `catch_unwind` and restart with backoff (log via the hook). Deferred: needs per-worker state-reset design. |
+| R1 | A panic still kills the thread it happens on; a worker that panics (audio supervisor, Claude scanner) stays dead until restart. | `audio.rs`, `claude.rs`, `sysmon.rs` workers | Wrap each worker loop body in `catch_unwind` and restart with backoff (log via the hook). Deferred: needs per-worker state-reset design. **Done after 0.9.23** (`supervise.rs`, release profile now unwinds), except the two audio threads, which are reported as stopped but not restarted. |
 | R2 | Unbounded network retry in `usePoll` users on persistent failure. | `state/usePoll.ts` consumers | `usePoll` already backs off on thrown errors; verify ceiling per poller; acceptable today. |
 | R3 | `DeclarativeTile` view.json from third-party bundles drives rendering. | `components/DeclarativeTile.tsx`, `sandbox/template.ts` | Already validated by `validateViewSpec` (tests cover shape/URL/interval caps); keep adding fixtures for new directives. |
 | R4 | Rust host CPU ~50% while music plays (0.9.13 measurement) | `audio.rs` FFT + per-frame IPC | Not a stability risk; a perf follow-up (batch IPC / lower emit Hz when no viz is live). |

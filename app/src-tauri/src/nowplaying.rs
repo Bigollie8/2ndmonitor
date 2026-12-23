@@ -1,4 +1,5 @@
 //! Now-playing track via Windows Global System Media Transport Controls (GSMTC).
+//! On macOS the Music and Spotify apps are asked instead; see mac_media.rs.
 //!
 //! GSMTC reports the active media session for *any* app on Windows — Spotify,
 //! Apple Music, browser audio, anything that registers with the SMTC API.
@@ -28,6 +29,7 @@
 
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Runtime};
 
 #[derive(Debug, Clone, Serialize, Default, PartialEq)]
@@ -39,14 +41,120 @@ pub struct NowPlaying {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
-    /// Data-URL of the thumbnail. Only included when the (title, artist, album)
-    /// changes — frontend keeps the previous one across position-only updates.
-    pub art_data_url: Option<String>,
+    /// The player accepts a new position (`media_seek`). Always false on macOS.
+    pub can_seek: bool,
+    /// Identifies this track's cover; the image itself (up to several MB) is
+    /// fetched once with `nowplaying_art`, never carried by the tick. None
+    /// when the track has no cover, or while `art_pending`.
+    pub art_id: Option<String>,
+    /// True while a new track settles and its thumbnail has not been opened
+    /// yet (see `ThumbnailGate`), so the UI can hold the old cover for those
+    /// moments instead of flashing the placeholder.
+    pub art_pending: bool,
     /// Application User Model ID of the GSMTC source — e.g. "Spotify.exe",
     /// "AppleInc.AppleMusicWin_nzyj5cx40ttqa!App", "msedge". The frontend uses
     /// this to label the platform pill and gate platform-specific UI (queue,
     /// volume control). Empty string when no session.
     pub source_app_id: String,
+    /// Set when macOS refuses to let us ask Music or Spotify: what to do about
+    /// it, ready to show.
+    pub blocked: Option<&'static str>,
+}
+
+impl NowPlaying {
+    fn track_key(&self) -> String {
+        format!("{}\0{}\0{}", self.title, self.artist, self.album)
+    }
+}
+
+/// What one poll saw. `art` is `Some` only on the poll that opened the
+/// thumbnail, and then holds the image as a data URL if there was one.
+#[derive(Default)]
+pub struct Polled {
+    np: NowPlaying,
+    art: Option<Option<String>>,
+}
+
+/// The last opened thumbnail, tied to the track it was opened for. An entry is
+/// only ever replaced, never cleared: the gate opens each track once, so a
+/// brief session drop-out or a skip that is undone must still find it here.
+#[derive(Default)]
+struct ArtStore {
+    track_key: Option<String>,
+    /// (id, data URL)
+    image: Option<(String, String)>,
+}
+
+impl ArtStore {
+    /// Record what the poll opened and return the payload with its art fields
+    /// filled in. Matching on the track key is what stops a song without a
+    /// cover from inheriting the previous one.
+    fn resolve(&mut self, polled: Polled) -> NowPlaying {
+        let Polled { mut np, art } = polled;
+        if !np.has_session {
+            return np;
+        }
+        let key = np.track_key();
+        if let Some(image) = art {
+            self.image = image.map(|url| (art_id(&url), url));
+            self.track_key = Some(key.clone());
+        }
+        if self.track_key.as_ref() == Some(&key) {
+            np.art_id = self.image.as_ref().map(|(id, _)| id.clone());
+        } else {
+            np.art_pending = true;
+        }
+        np
+    }
+
+    fn data_url(&self, id: &str) -> Option<String> {
+        self.image.as_ref().filter(|(have, _)| have == id).map(|(_, url)| url.clone())
+    }
+}
+
+/// Content hash, so tracks of one album share an id and are not re-fetched.
+fn art_id(data_url: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(&Sha256::digest(data_url.as_bytes())[..8])
+}
+
+/// Seconds to the 100 ns ticks Windows counts positions in. None for a value
+/// no player position can have.
+fn seek_ticks(position: f64) -> Option<i64> {
+    // A week: far beyond any track, far below where the cast would overflow.
+    (0.0..=604_800.0).contains(&position).then(|| (position * 10_000_000.0).round() as i64)
+}
+
+/// Decides whether a poll is worth sending to the UI, which advances the
+/// position by itself while playing.
+#[derive(Default)]
+struct EmitGate {
+    last: Option<(NowPlaying, Instant)>,
+}
+
+/// Send at least this often, so a listener that missed or misjudged a tick
+/// is put right.
+const RESYNC: Duration = Duration::from_secs(10);
+/// Position error the UI tolerates (FORWARD_RESYNC_THRESHOLD in
+/// playbackDerive.ts).
+const POSITION_SLACK_SECS: f64 = 1.0;
+
+impl EmitGate {
+    fn should_emit(&mut self, np: &NowPlaying, now: Instant) -> bool {
+        let unchanged = self.last.as_ref().is_some_and(|(prev, at)| {
+            let elapsed = now.duration_since(*at);
+            let expected = prev.position + elapsed.as_secs_f64();
+            let position_ok = np.position == prev.position
+                || (np.playing && (np.position - expected).abs() <= POSITION_SLACK_SECS);
+            elapsed < RESYNC
+                && position_ok
+                && NowPlaying { position: prev.position, ..np.clone() } == *prev
+        });
+        if !unchanged {
+            self.last = Some((np.clone(), now));
+        }
+        !unchanged
+    }
 }
 
 /// Decides when the album-art thumbnail may be opened. Pure, so it is
@@ -120,10 +228,88 @@ mod gate_tests {
     }
 }
 
-#[cfg(windows)]
-mod windows_impl {
-    use super::{NowPlaying, ThumbnailGate};
+#[cfg(test)]
+mod payload_tests {
+    use super::*;
+
+    fn track(title: &str) -> NowPlaying {
+        NowPlaying { title: title.into(), has_session: true, playing: true, duration: 200.0, ..Default::default() }
+    }
+    fn poll(title: &str, art: Option<Option<&str>>) -> Polled {
+        Polled { np: track(title), art: art.map(|a| a.map(String::from)) }
+    }
+
+    #[test]
+    fn a_track_without_a_cover_does_not_inherit_the_previous_one() {
+        let mut store = ArtStore::default();
+        let a = store.resolve(poll("a", Some(Some("data:a"))));
+        assert_eq!(store.data_url(a.art_id.as_deref().unwrap()).as_deref(), Some("data:a"));
+
+        let settling = store.resolve(poll("b", None));
+        assert_eq!((settling.art_id, settling.art_pending), (None, true));
+        let settled = store.resolve(poll("b", Some(None)));
+        assert_eq!((settled.art_id, settled.art_pending), (None, false));
+        assert_eq!(store.resolve(poll("b", None)).art_pending, false);
+    }
+
+    #[test]
+    fn a_cover_survives_a_session_blip_and_an_undone_skip() {
+        // The gate will not open "a" again in either case.
+        let mut store = ArtStore::default();
+        let id = store.resolve(poll("a", Some(Some("data:a")))).art_id;
+        assert!(id.is_some());
+        assert_eq!(store.resolve(Polled::default()), NowPlaying::default());
+        assert_eq!(store.resolve(poll("a", None)).art_id, id);
+        store.resolve(poll("b", None));
+        assert_eq!(store.resolve(poll("a", None)).art_id, id);
+    }
+
+    #[test]
+    fn a_seek_position_becomes_ticks_or_nothing() {
+        assert_eq!(seek_ticks(0.0), Some(0));
+        assert_eq!(seek_ticks(83.5), Some(835_000_000));
+        for bad in [-1.0, f64::NAN, f64::INFINITY, 1e12] {
+            assert_eq!(seek_ticks(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_news_and_the_resync_are_emitted() {
+        let mut gate = EmitGate::default();
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let pos = |position: f64| NowPlaying { position, ..track("a") };
+
+        assert!(gate.should_emit(&pos(10.0), at(0)));
+        assert!(!gate.should_emit(&pos(12.0), at(2)), "plain playback");
+        assert!(!gate.should_emit(&pos(10.0), at(4)), "source has not updated its position");
+        assert!(gate.should_emit(&pos(90.0), at(6)), "seek");
+        assert!(!gate.should_emit(&pos(92.0), at(8)));
+        assert!(gate.should_emit(&NowPlaying { playing: false, ..pos(94.0) }, at(10)), "pause");
+        assert!(gate.should_emit(&NowPlaying { playing: false, ..pos(95.0) }, at(12)), "moved while paused");
+        assert!(!gate.should_emit(&NowPlaying { playing: false, ..pos(95.0) }, at(14)));
+        assert!(gate.should_emit(&NowPlaying { playing: false, ..pos(95.0) }, at(22)), "resync");
+        let arrived = NowPlaying { playing: false, art_id: Some("x".into()), ..pos(95.0) };
+        assert!(gate.should_emit(&arrived, at(23)), "cover arrived");
+    }
+}
+
+#[cfg(any(windows, target_os = "macos"))]
+fn image_data_url(bytes: &[u8]) -> String {
     use base64::Engine;
+    let mime = if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "image/png"
+    } else if bytes.starts_with(b"GIF8") {
+        "image/gif"
+    } else {
+        "image/jpeg"
+    };
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[cfg(windows)]
+mod backend {
+    use super::{NowPlaying, Polled, ThumbnailGate};
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession,
         GlobalSystemMediaTransportControlsSessionManager,
@@ -176,13 +362,13 @@ mod windows_impl {
             }
         }
 
-        pub fn poll(&mut self) -> NowPlaying {
+        pub fn poll(&mut self) -> Polled {
             self.try_poll().unwrap_or_default()
         }
 
-        fn try_poll(&mut self) -> windows::core::Result<NowPlaying> {
+        fn try_poll(&mut self) -> windows::core::Result<Polled> {
             let Some(session) = self.session() else {
-                return Ok(NowPlaying::default());
+                return Ok(Polled::default());
             };
             let source_app_id = session
                 .SourceAppUserModelId()
@@ -195,17 +381,6 @@ mod windows_impl {
             let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
             let artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
             let album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
-            let track_key = format!("{title}\0{artist}\0{album}");
-
-            // Album art only when the track has SETTLED (same key on two
-            // consecutive polls) and only once per track — the bytes are
-            // big, and opening the stream mid-swap is the crash path.
-            let art = if self.gate.should_extract(&track_key) {
-                extract_thumbnail(&props)
-            } else {
-                None
-            };
-
             let (position, duration) = match timeline {
                 Some(t) => {
                     let pos = t.Position().map(|ts| ts.Duration as f64 / 10_000_000.0).unwrap_or(0.0);
@@ -216,11 +391,16 @@ mod windows_impl {
             };
 
             let playing = playback
+                .as_ref()
                 .and_then(|p| p.PlaybackStatus().ok())
                 .map(|s| s == Status::Playing)
                 .unwrap_or(false);
+            let can_seek = playback
+                .and_then(|p| p.Controls().ok())
+                .and_then(|c| c.IsPlaybackPositionEnabled().ok())
+                .unwrap_or(false);
 
-            Ok(NowPlaying {
+            let np = NowPlaying {
                 title,
                 artist,
                 album,
@@ -228,9 +408,15 @@ mod windows_impl {
                 playing,
                 position,
                 duration,
-                art_data_url: art,
+                can_seek,
                 source_app_id,
-            })
+                ..Default::default()
+            };
+            // Album art only when the track has SETTLED (same key on two
+            // consecutive polls) and only once per track — the bytes are
+            // big, and opening the stream mid-swap is the crash path.
+            let art = self.gate.should_extract(&np.track_key()).then(|| extract_thumbnail(&props));
+            Ok(Polled { np, art })
         }
     }
 
@@ -249,17 +435,7 @@ mod windows_impl {
         let mut buffer = vec![0u8; size as usize];
         reader.ReadBytes(&mut buffer).ok()?;
 
-        let mime = if buffer.starts_with(b"\xFF\xD8\xFF") {
-            "image/jpeg"
-        } else if buffer.starts_with(b"\x89PNG\r\n\x1a\n") {
-            "image/png"
-        } else if buffer.starts_with(b"GIF8") {
-            "image/gif"
-        } else {
-            "image/jpeg"
-        };
-        let b64 = base64::engine::general_purpose::STANDARD.encode(&buffer);
-        Some(format!("data:{};base64,{}", mime, b64))
+        Some(super::image_data_url(&buffer))
     }
 
     pub fn toggle_play_pause() -> Result<(), String> {
@@ -288,83 +464,250 @@ mod windows_impl {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+
+    pub fn seek(ticks: i64) -> Result<(), String> {
+        let s = current_session().ok_or("no session")?;
+        let accepted = s
+            .TryChangePlaybackPositionAsync(ticks)
+            .map_err(|e| e.to_string())?
+            .get()
+            .map_err(|e| e.to_string())?;
+        if accepted { Ok(()) } else { Err("the player did not take the new position".into()) }
+    }
 }
 
-#[cfg(not(windows))]
-mod windows_impl {
-    use super::NowPlaying;
+#[cfg(target_os = "macos")]
+mod backend {
+    use super::{image_data_url, NowPlaying, Polled, ThumbnailGate};
+    use crate::mac_media::{self, Access, Failure, Player, State};
+    use objc2::rc::autoreleasepool;
+    use objc2_app_kit::NSRunningApplication;
+    use objc2_foundation::NSString;
+    use parking_lot::Mutex;
+    use std::time::Instant;
+
+    const BLOCKED: &str = "macOS is not letting this app see what is playing. Turn on Music and \
+        Spotify for it under System Settings > Privacy & Security > Automation.";
+
+    /// The player the transport buttons act on: the last one shown.
+    static SHOWN: Mutex<Option<Player>> = Mutex::new(None);
+
+    fn is_running(player: Player) -> bool {
+        autoreleasepool(|_| {
+            let id = NSString::from_str(player.bundle_id());
+            // SAFETY: a read-only class method, safe from any thread.
+            unsafe { !NSRunningApplication::runningApplicationsWithBundleIdentifier(&id).is_empty() }
+        })
+    }
+
+    pub struct Poller {
+        gate: ThumbnailGate,
+        access: [Access; 2],
+    }
+
+    impl Poller {
+        pub fn new() -> Self {
+            Self { gate: ThumbnailGate::default(), access: Default::default() }
+        }
+
+        /// A playing app wins over a paused one, and the one already shown
+        /// over the other.
+        pub fn poll(&mut self) -> Polled {
+            if !crate::audio::PERMISSIONS_EXPLAINED.load(std::sync::atomic::Ordering::Relaxed) {
+                return Polled::default();
+            }
+            let mut players = Player::ALL;
+            if *SHOWN.lock() == Some(players[1]) {
+                players.swap(0, 1);
+            }
+            let mut found: Option<(Player, State)> = None;
+            let mut blocked = false;
+            for player in players {
+                if !is_running(player) {
+                    self.access[player as usize].closed();
+                    continue;
+                }
+                if let Some(state) = self.ask(player) {
+                    if state.playing || found.is_none() {
+                        let playing = state.playing;
+                        found = Some((player, state));
+                        if playing {
+                            break;
+                        }
+                    }
+                }
+                blocked |= self.access[player as usize].denied();
+            }
+            let Some((player, state)) = found else {
+                *SHOWN.lock() = None;
+                return Polled {
+                    np: NowPlaying { blocked: blocked.then_some(BLOCKED), ..Default::default() },
+                    art: None,
+                };
+            };
+            *SHOWN.lock() = Some(player);
+            let np = NowPlaying {
+                title: state.title.clone(),
+                artist: state.artist.clone(),
+                album: state.album.clone(),
+                has_session: true,
+                playing: state.playing,
+                position: state.position,
+                duration: state.duration,
+                source_app_id: player.bundle_id().to_string(),
+                ..Default::default()
+            };
+            let art = self
+                .gate
+                .should_extract(&np.track_key())
+                .then(|| mac_media::artwork(player, &state).map(|bytes| image_data_url(&bytes)));
+            Polled { np, art }
+        }
+
+        fn ask(&mut self, player: Player) -> Option<State> {
+            let access = &mut self.access[player as usize];
+            if !access.due(Instant::now()) {
+                return None;
+            }
+            let reply = mac_media::state(player, access.timeout());
+            if let Err(failure) = &reply {
+                eprintln!("nowplaying: {} did not say what is playing: {failure:?}", player.bundle_id());
+            }
+            access.settle(reply, Instant::now())
+        }
+    }
+
+    fn command(name: &str) -> Result<(), String> {
+        let shown = *SHOWN.lock();
+        let player = shown
+            .or_else(|| Player::ALL.into_iter().find(|p| is_running(*p)))
+            .ok_or("Open Music or Spotify first.")?;
+        mac_media::command(player, name).map_err(|failure| match failure {
+            Failure::Denied => BLOCKED.to_string(),
+            Failure::TimedOut => "The player did not answer.".to_string(),
+            Failure::Other(e) => e,
+        })
+    }
+
+    pub fn toggle_play_pause() -> Result<(), String> { command("playpause") }
+    pub fn next() -> Result<(), String> { command("next track") }
+    pub fn previous() -> Result<(), String> { command("previous track") }
+    /// Not offered: `can_seek` stays false here, so the bar has no knob.
+    pub fn seek(_ticks: i64) -> Result<(), String> { Err("not available on this platform".into()) }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+mod backend {
+    use super::Polled;
     pub struct Poller;
     impl Poller {
         pub fn new() -> Self { Poller }
-        pub fn poll(&mut self) -> NowPlaying { NowPlaying::default() }
+        pub fn poll(&mut self) -> Polled { Polled::default() }
     }
-    pub fn toggle_play_pause() -> Result<(), String> { Err("Windows-only".into()) }
-    pub fn next() -> Result<(), String> { Err("Windows-only".into()) }
-    pub fn previous() -> Result<(), String> { Err("Windows-only".into()) }
+    pub fn toggle_play_pause() -> Result<(), String> { Err("not available on this platform".into()) }
+    pub fn next() -> Result<(), String> { Err("not available on this platform".into()) }
+    pub fn previous() -> Result<(), String> { Err("not available on this platform".into()) }
+    pub fn seek(_ticks: i64) -> Result<(), String> { Err("not available on this platform".into()) }
 }
 
-// Cache for the last extracted art so position-only updates don't lose it.
-static LAST_ART: once_cell::sync::Lazy<Mutex<Option<String>>> =
-    once_cell::sync::Lazy::new(|| Mutex::new(None));
+// What the two replay commands below answer from.
+static CURRENT: once_cell::sync::Lazy<Mutex<NowPlaying>> = once_cell::sync::Lazy::new(Default::default);
+static ART: once_cell::sync::Lazy<Mutex<ArtStore>> = once_cell::sync::Lazy::new(Default::default);
 
 pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     // Named so a future minidump attributes this thread (the 0.9.18 dumps
     // showed it as one of many anonymous threads).
-    let _ = std::thread::Builder::new().name("nowplaying-poll".into()).spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "nowplaying-poll", move || {
         let mut last_track_key: Option<String> = None;
-        let mut poller = windows_impl::Poller::new();
+        let mut last_spotify: Option<(String, bool)> = None;
+        let mut played = crate::lyrics::PlayedGate::default();
+        let mut poller = backend::Poller::new();
+        let mut gate = EmitGate::default();
+        let mut schedule = crate::background::WorkSchedule::new();
         loop {
-            let mut np = poller.poll();
-            // Re-attach the cached art if this poll didn't re-extract.
-            let mut cached = LAST_ART.lock();
-            if let Some(new_art) = np.art_data_url.as_ref() {
-                *cached = Some(new_art.clone());
-            } else if np.has_session {
-                np.art_data_url = cached.clone();
-            }
-            drop(cached);
+            let polled = poller.poll();
+            let np = ART.lock().resolve(polled);
 
             // Track-change signal for the lyrics worker.
-            if np.has_session {
-                let key = format!("{}\0{}\0{}", np.artist, np.title, np.album);
-                if last_track_key.as_deref() != Some(key.as_str()) {
-                    last_track_key = Some(key);
-                    if let Some(tx) = crate::lyrics::track_sender() {
-                        let _ = tx.send(crate::lyrics::TrackInfo {
-                            title: np.title.clone(),
-                            artist: np.artist.clone(),
-                            album: np.album.clone(),
-                            duration_secs: np.duration,
-                        });
-                    }
-                }
-            } else if last_track_key.is_some() {
-                last_track_key = None;
-                if let Some(tx) = crate::lyrics::track_sender() {
-                    let _ = tx.send(crate::lyrics::TrackInfo {
-                        title: String::new(), artist: String::new(),
-                        album: String::new(), duration_secs: 0.0,
-                    });
-                }
+            let named = np.has_session && played.observe(&np.source_app_id, np.playing);
+            // Duration included: it can settle a poll or two after the title,
+            // and lyrics are matched on it.
+            let key = named.then(|| {
+                format!("{}\0{}\0{}\0{}\0{:.0}", np.source_app_id, np.artist, np.title, np.album, np.duration)
+            });
+            let spotify = np.source_app_id.to_ascii_lowercase().contains("spotify")
+                .then(|| (np.track_key(), np.playing));
+            if spotify != last_spotify {
+                last_spotify = spotify;
+                crate::spotify::playback_changed();
+            }
+            if key != last_track_key {
+                last_track_key = key;
+                crate::lyrics::set_track(named.then(|| crate::lyrics::TrackInfo {
+                    title: np.title.clone(),
+                    artist: np.artist.clone(),
+                    album: np.album.clone(),
+                    duration_secs: np.duration,
+                    source_app_id: np.source_app_id.clone(),
+                }));
             }
 
-            let _ = app.emit("nowplaying:tick", &np);
-            std::thread::sleep(std::time::Duration::from_secs(2));
+            *CURRENT.lock() = np.clone();
+            if gate.should_emit(&np, Instant::now()) {
+                let _ = app.emit("nowplaying:tick", &np);
+            }
+            // Slower while hidden, but never stopped: lyrics and Discord
+            // presence follow track changes from here.
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                if schedule.due(crate::window_visible(), 2, 5) {
+                    break;
+                }
+            }
         }
     });
 }
 
+/// The latest payload, for a page or phone that started listening after it was
+/// emitted (events have no replay).
+#[tauri::command]
+pub async fn nowplaying_current() -> NowPlaying {
+    CURRENT.lock().clone()
+}
+
+/// The cover for an `art_id` from a payload, as a data URL. None once another
+/// track's cover has replaced it.
+#[tauri::command]
+pub async fn nowplaying_art(id: String) -> Option<String> {
+    ART.lock().data_url(&id)
+}
+
+/// A player can take seconds to answer, so not on the async executor.
+async fn transport(action: fn() -> Result<(), String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(action).await.map_err(|e| format!("media control failed: {e}"))?
+}
+
 #[tauri::command]
 pub async fn media_toggle() -> Result<(), String> {
-    windows_impl::toggle_play_pause()
+    transport(backend::toggle_play_pause).await
 }
 
 #[tauri::command]
 pub async fn media_next() -> Result<(), String> {
-    windows_impl::next()
+    transport(backend::next).await
 }
 
 #[tauri::command]
 pub async fn media_previous() -> Result<(), String> {
-    windows_impl::previous()
+    transport(backend::previous).await
+}
+
+/// Move the current track to `position` seconds.
+#[tauri::command]
+pub async fn media_seek(position: f64) -> Result<(), String> {
+    let ticks = seek_ticks(position).ok_or("not a position")?;
+    tauri::async_runtime::spawn_blocking(move || backend::seek(ticks))
+        .await
+        .map_err(|e| e.to_string())?
 }

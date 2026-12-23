@@ -5,7 +5,9 @@ import {
   moonPhase,
   auroraVisibility,
   parseKpResponse,
-  parseKpForecastResponse,
+  upcomingKp,
+  peakKp,
+  fetchKpRecent,
 } from './aurora';
 
 test('moonPhase: known new moon (2026-04-17 ~21:52 UTC)', () => {
@@ -46,28 +48,53 @@ test('auroraVisibility: KP 5 at 50N → northern horizon', () => {
     `expected horizon or overhead, got ${result}`);
 });
 
-test('parseKpResponse: extracts KP values from NOAA array format', () => {
-  // NOAA returns array-of-arrays: [headers, ...rows]
-  const fixture = [
+// Rows captured from the live feeds on 2026-12-22.
+test('parseKpResponse: reads the object rows of the recent feed', () => {
+  const out = parseKpResponse([
+    { time_tag: '2026-12-15T00:00:00', Kp: 2.0, a_running: 7, station_count: 8 },
+    { time_tag: '2026-12-15T03:00:00', Kp: 3.33, a_running: 18, station_count: 8 },
+  ]);
+  assert.deepEqual(out, [
+    { time: Date.UTC(2026, 11, 15, 0) / 1000, kp: 2 },
+    { time: Date.UTC(2026, 11, 15, 3) / 1000, kp: 3.33 },
+  ]);
+});
+
+test('parseKpResponse: reads the lower-case kp of the forecast feed', () => {
+  const out = parseKpResponse([
+    { time_tag: '2026-12-24T21:00:00', kp: 3.33, observed: 'predicted', noaa_scale: null },
+  ]);
+  assert.deepEqual(out, [{ time: Date.UTC(2026, 11, 24, 21) / 1000, kp: 3.33 }]);
+});
+
+test('parseKpResponse: still reads the older array rows and skips their header', () => {
+  const out = parseKpResponse([
     ['time_tag', 'Kp', 'a_running', 'station_count'],
     ['2026-05-07 00:00:00', '3.00', '15', '8'],
     ['2026-05-07 03:00:00', '4.33', '20', '8'],
-  ];
-  const out = parseKpResponse(fixture);
-  assert.equal(out.length, 2);
-  assert.equal(out[0]?.kp, 3.00);
-  assert.equal(out[1]?.kp, 4.33);
+  ]);
+  assert.deepEqual(out.map((e) => e.kp), [3, 4.33]);
 });
 
-test('parseKpForecastResponse: extracts forecast entries', () => {
-  // Forecast format is similar but includes a "observed_or_estimated" column.
-  const fixture = [
-    ['time_tag', 'kp', 'observed', 'noaa_scale'],
-    ['2026-05-07 12:00:00', '4.0', 'predicted', 'G0'],
-    ['2026-05-07 15:00:00', '5.33', 'predicted', 'G1'],
-  ];
-  const out = parseKpForecastResponse(fixture);
-  assert.equal(out.length, 2);
-  assert.equal(out[0]?.kp, 4.0);
-  assert.equal(out[1]?.kp, 5.33);
+test('upcomingKp drops the past week and keeps the window in progress', () => {
+  const h = 3600;
+  const rows = Array.from({ length: 20 }, (_, i) => ({ time: i * 3 * h, kp: i % 9 }));
+  const next = upcomingKp(rows, 10 * 3 * h + h);
+  assert.equal(next.length, 8);
+  assert.equal(next[0]!.time, 10 * 3 * h);
+  assert.deepEqual(upcomingKp(rows, 1e9), []);
+});
+
+test('peakKp finds the highest window', () => {
+  assert.equal(peakKp([{ time: 1, kp: 2 }, { time: 2, kp: 5 }, { time: 3, kp: 5 }])?.time, 2);
+  assert.equal(peakKp([]), null);
+});
+
+test('fetchKpRecent throws when NOAA fails or changes its format', async (t) => {
+  const answer = (body: unknown, status = 200) =>
+    t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(body), { status }));
+  answer({}, 503);
+  await assert.rejects(fetchKpRecent(), /503/);
+  answer([{ when: 'later', index: 4 }]);
+  await assert.rejects(fetchKpRecent(), /format/);
 });

@@ -8,6 +8,8 @@ import {
   DEFAULT_ICONS,
 } from '../state/actions';
 import type { Profile } from '../types';
+import { ModalPanel } from './ModalPanel';
+import { useCapabilities, whyMissing } from '../state/capabilities';
 
 const KIND_LABELS: Record<ActionConfig['kind'], string> = {
   spotifyPlayPause: '🎵 Spotify play/pause',
@@ -58,6 +60,7 @@ export interface StreamDeckActionPickerProps {
 export function StreamDeckActionPicker({
   initial, profiles, accent, onSave, onDelete, onClose,
 }: StreamDeckActionPickerProps) {
+  const noHotkeys = whyMissing(useCapabilities(), 'hotkeys');
   // Form state
   const initialKind: ActionConfig['kind'] = initial?.action.kind ?? 'spotifyPlayPause';
   const [kind, setKind] = useState<ActionConfig['kind']>(initialKind);
@@ -166,7 +169,7 @@ export function StreamDeckActionPicker({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div
+      <ModalPanel label={initial ? 'Edit button' : 'Add button'}
         onClick={(e) => e.stopPropagation()}
         style={{
           width: 'min(440px, 90%)', maxHeight: '85%',
@@ -196,7 +199,8 @@ export function StreamDeckActionPicker({
               onChange={(e) => setKind(e.target.value as ActionConfig['kind'])}
               style={inputStyle}
             >
-              {KIND_ORDER.map((k) => (
+              {/* Still offered while editing a button that already uses it. */}
+              {KIND_ORDER.filter((k) => k !== 'sendHotkey' || !noHotkeys || initialKind === k).map((k) => (
                 <option key={k} value={k} style={optionStyle}>{KIND_LABELS[k]}</option>
               ))}
             </select>
@@ -263,7 +267,7 @@ export function StreamDeckActionPicker({
                   label="Win" active={!!hotkey.meta}
                   onClick={() => setHotkey({ ...hotkey, meta: !hotkey.meta })}
                 />
-                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>+</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>+</span>
                 <select
                   value={hotkey.key}
                   onChange={(e) => setHotkey({ ...hotkey, key: e.target.value })}
@@ -274,9 +278,11 @@ export function StreamDeckActionPicker({
                   ))}
                 </select>
               </div>
-              <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', marginTop: 4 }}>
-                Sent globally — works in any focused application.
-              </span>
+              {noHotkeys ? <FieldError>{noHotkeys} This button will do nothing here.</FieldError> : (
+                <span style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                  Sent globally — works in any focused application.
+                </span>
+              )}
             </Field>
           )}
 
@@ -354,12 +360,12 @@ export function StreamDeckActionPicker({
             style={{
               padding: '8px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
               background: canSave ? accent : 'rgba(255,255,255,0.08)',
-              color: canSave ? '#000' : 'rgba(255,255,255,0.4)',
+              color: canSave ? '#000' : 'var(--text-disabled)',
               border: 'none', cursor: canSave ? 'pointer' : 'not-allowed',
             }}
           >Save</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>,
     document.body,
   );
@@ -383,7 +389,7 @@ const optionStyle: React.CSSProperties = {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-      <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{label}</span>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{label}</span>
       {children}
     </label>
   );
@@ -391,7 +397,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function FieldError({ children }: { children: React.ReactNode }) {
   return (
-    <span style={{ fontSize: 10, color: '#fca5a5', marginTop: 2 }}>{children}</span>
+    <span style={{ fontSize: 11, color: '#fca5a5', marginTop: 2 }}>{children}</span>
   );
 }
 

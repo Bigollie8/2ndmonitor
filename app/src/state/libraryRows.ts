@@ -10,10 +10,12 @@
 // shipping. "Hide" is what that button does.
 // ─────────────────────────────────────────────────────────────────────────────
 import type { CatalogItem } from './catalog';
+import type { TileEntry } from '../tiles/tileRegistry';
+import { TILE_CATEGORY_LABELS } from './tileMeta';
 import { EMPTY_FACETS, type Facets } from './catalogFilter';
 import { isCompatible } from './appCompat';
 
-export type RowAction = 'add' | 'setup' | 'update' | 'remove' | 'hide' | 'restore';
+export type RowAction = 'add' | 'use' | 'setup' | 'update' | 'remove' | 'hide' | 'restore';
 
 export interface RowPlan {
   /** In display order. The most blocking action leads. */
@@ -55,11 +57,31 @@ export function rowPlanFor(item: CatalogItem, appVersion: string): RowPlan {
   // Only a tile has a dashboard instance to place. A broken one is excluded:
   // placing it would draw an error frame the user then has to remove again.
   if (item.kind === 'tile' && item.brokenReason === null) actions.push('add');
+  // The other two kinds are not placed, they are switched to.
+  if ((item.kind === 'visualizer' || item.kind === 'preset') && item.brokenReason === null) actions.push('use');
   actions.push(isBuiltIn ? 'hide' : 'remove');
 
-  // 'setup' and 'update' lead; 'add' sits before the destructive action.
-  const order: RowAction[] = ['setup', 'update', 'add', 'remove', 'hide'];
+  // 'setup' and 'update' lead; 'add' or 'use' sits before the destructive action.
+  const order: RowAction[] = ['setup', 'update', 'add', 'use', 'remove', 'hide'];
   actions.sort((a, b) => order.indexOf(a) - order.indexOf(b));
 
   return { actions, removeLabel, incompatibleNote };
+}
+
+/** How many of this tile are on the layout in view, and whether another may
+ *  join them. A tile the dashboard has not listed yet counts as single. */
+export function placementOf(
+  type: string, placed: readonly string[], catalog: readonly { type: TileEntry['type']; meta: Pick<TileEntry['meta'], 'multiInstance'> }[],
+): { count: number; canAdd: boolean } {
+  const count = placed.filter((p) => p === type).length;
+  return { count, canAdd: count === 0 || catalog.find((e) => e.type === type)?.meta.multiInstance === true };
+}
+
+/** Tiles under their category headings; anything without a known one is last. */
+export function groupTiles(items: readonly CatalogItem[]): { title: string; items: CatalogItem[] }[] {
+  const known = Object.keys(TILE_CATEGORY_LABELS);
+  return [
+    ...Object.entries(TILE_CATEGORY_LABELS).map(([id, title]) => ({ title, items: items.filter((i) => i.category === id) })),
+    { title: 'Other', items: items.filter((i) => !known.includes(i.category)) },
+  ].filter((g) => g.items.length > 0);
 }

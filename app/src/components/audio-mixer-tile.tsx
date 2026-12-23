@@ -1,5 +1,7 @@
 import { createMeterGate } from '../state/meterPace';
 import { isAppHidden } from '../state/framePace';
+import { useSpectrumDemand } from '../state/spectrumDemand';
+import { startFrameLoop } from '../state/frameLoop';
 import { getVizMaxFps } from './viz';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { HFTile } from './tiles';
@@ -15,10 +17,12 @@ import {
 import type { AudioSource } from '../state/audioSource';
 import { MAX_AUDIO_APPS, toggleAppInSource } from '../state/audioSource';
 import { Slider } from './Slider';
+import { useCapabilities, whyMissing } from '../state/capabilities';
+import { Icon } from './Icon';
 
 export function AudioMixerTile({
   density, accent, accent2, spectrumRef, audioSource, onSetAudioSource,
-  eqEnabled, eqBands, onSetEq,
+  eqEnabled, eqBands, eqError, onSetEq,
 }: {
   density: Density;
   accent: string;
@@ -32,12 +36,17 @@ export function AudioMixerTile({
    *  owns pushing changes to Rust so they apply live and on boot. */
   eqEnabled: boolean;
   eqBands: number[];
+  /** Why the last push to Equalizer APO failed, or null when it worked. */
+  eqError: string | null;
   onSetEq: (enabled: boolean, bands: number[]) => void;
 }) {
   const state = useMixerState();
   const master = state?.master ?? null;
   const sessions = state?.sessions ?? [];
   const devices = state?.devices ?? [];
+  const noAppVolume = whyMissing(useCapabilities(), 'perAppVolume');
+  // An output is there but has no volume of its own (most HDMI displays).
+  const fixedVolume = !master && devices.some((d) => d.is_default);
 
   // Tell the Rust worker someone is actually looking: the 1Hz COM
   // device/session enumeration only runs while a mixer tile is mounted.
@@ -56,19 +65,20 @@ export function AudioMixerTile({
       title="Audio mixer"
       density={density}
       headRight={<DevicePicker devices={devices} accent={accent} />}
-      style={{ height: '100%' }}
+      bodyPadding="none" style={{ height: '100%' }}
     >
       <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <MasterRow master={master} accent={accent} accent2={accent2} spectrumRef={spectrumRef} />
+        <MasterRow master={master} fixedVolume={fixedVolume} accent={accent} accent2={accent2} spectrumRef={spectrumRef} />
         <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)' }} />
         <SessionList
           sessions={sessions}
+          noAppVolume={noAppVolume}
           accent={accent}
           accent2={accent2}
           audioSource={audioSource}
           onSetAudioSource={onSetAudioSource}
         />
-        <EqSection accent={accent} accent2={accent2} enabled={eqEnabled} bands={eqBands} onSet={onSetEq} />
+        <EqSection accent={accent} accent2={accent2} enabled={eqEnabled} bands={eqBands} error={eqError} onSet={onSetEq} />
       </div>
     </HFTile>
   );
@@ -82,11 +92,12 @@ export function AudioMixerTile({
 const EQ_HZ_LABELS = ['31', '63', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
 const EQ_GAIN_RANGE = 12; // ±dB, mirrors Rust's clamp_gain
 
-function EqSection({ accent, accent2, enabled, bands, onSet }: {
+function EqSection({ accent, accent2, enabled, bands, error, onSet }: {
   accent: string;
   accent2: string;
   enabled: boolean;
   bands: number[];
+  error: string | null;
   onSet: (enabled: boolean, bands: number[]) => void;
 }) {
   const [status, setStatus] = useState<{ supported: boolean; installed: boolean } | null>(null);
@@ -106,17 +117,17 @@ function EqSection({ accent, accent2, enabled, bands, onSet }: {
   const flat = bands.every((b) => b === 0);
   return (
     <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', flexShrink: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 12px' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px var(--tile-pad)' }}>
         <button
           onClick={() => setOpen((v) => !v)}
           style={{
             background: 'transparent', border: 'none', cursor: 'pointer', padding: 0,
-            color: 'rgba(255,255,255,0.55)', fontSize: 10, fontWeight: 600,
+            color: 'rgba(255,255,255,0.55)', fontSize: 11, fontWeight: 600,
             letterSpacing: '.08em', textTransform: 'uppercase',
             display: 'flex', alignItems: 'center', gap: 6,
           }}
         >
-          <span style={{ fontSize: 9 }}>{open ? '▾' : '▸'}</span>
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
           Equalizer · system-wide
         </button>
         <div style={{ flex: 1 }} />
@@ -126,7 +137,7 @@ function EqSection({ accent, accent2, enabled, bands, onSet }: {
             title="Reset all bands to 0 dB"
             style={{
               background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-              color: 'rgba(255,255,255,0.7)', fontSize: 10, padding: '2px 8px',
+              color: 'rgba(255,255,255,0.7)', fontSize: 11, padding: '2px 8px',
               borderRadius: 3, cursor: 'pointer',
             }}
           >Flat</button>
@@ -134,19 +145,21 @@ function EqSection({ accent, accent2, enabled, bands, onSet }: {
         {status.installed && (
           <button
             onClick={() => onSet(!enabled, bands)}
+            aria-label="System equalizer"
+            aria-pressed={enabled}
             title={enabled ? 'Bypass the EQ (keeps your bands)' : 'Enable the EQ'}
             style={{
               background: enabled ? accent : 'rgba(255,255,255,0.06)',
               border: '1px solid ' + (enabled ? accent : 'rgba(255,255,255,0.1)'),
               color: enabled ? '#000' : 'rgba(255,255,255,0.7)',
-              fontSize: 10, fontWeight: 700, padding: '2px 10px',
+              fontSize: 11, fontWeight: 700, padding: '2px 10px',
               borderRadius: 3, cursor: 'pointer',
             }}
           >{enabled ? 'ON' : 'OFF'}</button>
         )}
       </div>
       {open && !status.installed && (
-        <div style={{ padding: '2px 12px 10px', fontSize: 11, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)' }}>
+        <div style={{ padding: '2px var(--tile-pad) 10px', fontSize: 11, lineHeight: 1.5, color: 'rgba(255,255,255,0.55)' }}>
           Shapes what your speakers actually play — needs the free{' '}
           <button
             onClick={() => void appActions.openUrl('https://sourceforge.net/projects/equalizerapo/')}
@@ -155,8 +168,13 @@ function EqSection({ accent, accent2, enabled, bands, onSet }: {
           {' '}installed (run its Configurator once for your output device, then restart this app).
         </div>
       )}
+      {status.installed && error && (
+        <div role="alert" style={{ padding: '2px var(--tile-pad) 8px', fontSize: 11, lineHeight: 1.5, color: '#fb7185' }}>
+          The equalizer could not be updated: {error}
+        </div>
+      )}
       {open && status.installed && (
-        <div style={{ display: 'flex', gap: 4, padding: '2px 12px 8px', opacity: enabled ? 1 : 0.45 }}>
+        <div style={{ display: 'flex', gap: 4, padding: '2px var(--tile-pad) 8px', opacity: enabled ? 1 : 0.45 }}>
           {EQ_HZ_LABELS.map((label, i) => (
             <EqBandColumn
               key={label}
@@ -233,7 +251,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
           borderRadius: 2, minHeight: value === 0 ? 0 : 2,
         }} />
       </div>
-      <div style={{ fontSize: 8.5, textAlign: 'center', color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
+      <div style={{ fontSize: 11, textAlign: 'center', color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{label}</div>
     </div>
   );
 }
@@ -241,7 +259,7 @@ function EqBandColumn({ label, value, accent, accent2, onChange }: {
 function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accent: string }) {
   const current = devices.find((d) => d.is_default);
   if (devices.length === 0) {
-    return <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)' }}>—</span>;
+    return <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>—</span>;
   }
   return (
     <select
@@ -253,16 +271,16 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
         }
       }}
       title="Default output device"
+      aria-label="Default output device"
       style={{
         background: 'rgba(0,0,0,0.3)',
         border: '1px solid rgba(255,255,255,0.08)',
         color: 'rgba(255,255,255,0.8)',
-        fontSize: 10,
+        fontSize: 11,
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         borderRadius: 4,
         padding: '2px 6px',
         maxWidth: 180,
-        outline: 'none',
         cursor: 'pointer',
         accentColor: accent,
       }}
@@ -275,67 +293,69 @@ function DevicePicker({ devices, accent }: { devices: MixerOutputDevice[]; accen
 }
 
 function MasterRow({
-  master, accent, accent2, spectrumRef,
+  master, fixedVolume, accent, accent2, spectrumRef,
 }: {
+  fixedVolume: boolean;
   master: { volume: number; mute: boolean; device_name: string } | null;
   accent: string;
   accent2: string;
   spectrumRef?: MutableRefObject<SpectrumState>;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  useSpectrumDemand(!!spectrumRef);
   // Subtle reactive glow: pulse the master track's box-shadow with the live
   // FFT level so the tile feels alive when audio is playing. No-op when there's
   // no spectrumRef (mock mode) or no live audio.
   useEffect(() => {
     if (!spectrumRef) return;
-    let raf = 0;
     // Once the idle glow is painted there's nothing to animate until audio
     // arrives — skip the style write instead of rewriting it at 60fps.
     let settled = false;
     const shouldPaint = createMeterGate();
-    const tick = () => {
-      raf = requestAnimationFrame(tick);
-      if (isAppHidden()) return;
+    // Returns false to stop the loop; returning audio wakes it.
+    const tick = (): boolean => {
+      if (isAppHidden()) return false;
       const sample = spectrumRef.current;
-      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return;
+      if (!shouldPaint(performance.now(), sample.live, sample.frameId, getVizMaxFps())) return sample.live || !settled;
       const el = trackRef.current;
-      if (!el) return;
+      if (!el) return true;
       const live = spectrumRef.current.live;
       if (!live) {
         if (!settled) {
           el.style.boxShadow = `0 0 10px ${accent}14`;
           settled = true;
         }
-        return;
+        return false;
       }
       settled = false;
       const lvl = spectrumRef.current.level;
       const intensity = Math.min(1, lvl * 1.2);
       el.style.boxShadow = `0 0 ${10 + intensity * 16}px ${accent}${Math.round(20 + intensity * 60).toString(16).padStart(2, '0')}`;
+      return true;
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    return startFrameLoop(tick).stop;
   }, [spectrumRef, accent]);
 
   return (
     <div style={{
       display: 'flex', alignItems: 'center', gap: 10,
-      padding: '12px 14px', flexShrink: 0,
+      padding: '12px var(--tile-pad)', flexShrink: 0,
     }}>
-      <MuteButton muted={master?.mute ?? false} disabled={!master} accent={accent}
+      <MuteButton name="master volume" muted={master?.mute ?? false} disabled={!master} accent={accent}
                   onToggle={() => master && mixerControls.setMasterMute(!master.mute)} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{
-          fontSize: 10, color: 'rgba(255,255,255,0.55)', letterSpacing: '.06em',
+          fontSize: 11, color: 'rgba(255,255,255,0.55)', letterSpacing: '.06em',
           textTransform: 'uppercase', fontWeight: 600, marginBottom: 4,
           display: 'flex', justifyContent: 'space-between',
         }}>
-          <span>Master</span>
+          <span>{fixedVolume ? 'Master · this output has no volume control' : 'Master'}</span>
           <span style={{ fontFamily: '"JetBrains Mono", ui-monospace, monospace', color: 'rgba(255,255,255,0.85)' }}>
             {master ? `${Math.round((master.mute ? 0 : master.volume) * 100)}%` : '—'}
           </span>
         </div>
         <Slider
+          label="Master volume"
           trackRef={trackRef}
           value={master?.volume ?? 0}
           disabled={!master}
@@ -350,8 +370,10 @@ function MasterRow({
 }
 
 function SessionList({
-  sessions, accent, accent2, audioSource, onSetAudioSource,
+  sessions, noAppVolume, accent, accent2, audioSource, onSetAudioSource,
 }: {
+  /** Why the apps are listed without a slider, or null when they have one. */
+  noAppVolume: string | null;
   sessions: { pid: number; name: string; volume: number; mute: boolean; is_system_sounds: boolean; icon: string | null; exe: string | null }[];
   accent: string;
   accent2: string;
@@ -362,9 +384,9 @@ function SessionList({
     return (
       <div style={{
         flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-        color: 'rgba(255,255,255,0.4)', fontSize: 11, padding: 16, textAlign: 'center',
+        color: 'var(--text-muted)', fontSize: 11, padding: 16, textAlign: 'center',
       }}>
-        No apps playing audio
+        {noAppVolume ?? 'No apps playing audio'}
       </div>
     );
   }
@@ -374,19 +396,24 @@ function SessionList({
         <SessionRow
           key={s.pid + ':' + s.name}
           session={s}
+          adjustable={!noAppVolume}
           accent={accent}
           accent2={accent2}
           audioSource={audioSource}
           onSetAudioSource={onSetAudioSource}
         />
       ))}
+      {noAppVolume && (
+        <div style={{ padding: '4px 8px', fontSize: 11, color: 'var(--text-muted)' }}>{noAppVolume}</div>
+      )}
     </div>
   );
 }
 
 function SessionRow({
-  session, accent, accent2, audioSource, onSetAudioSource,
+  session, adjustable, accent, accent2, audioSource, onSetAudioSource,
 }: {
+  adjustable: boolean;
   session: { pid: number; name: string; volume: number; mute: boolean; is_system_sounds: boolean; icon: string | null; exe: string | null };
   accent: string;
   accent2: string;
@@ -410,42 +437,45 @@ function SessionRow({
         }}>
           <span title={displayName} style={{
             fontSize: 11.5,
-            color: session.mute ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.9)',
+            color: session.mute ? 'var(--text-muted)' : 'rgba(255,255,255,0.9)',
             fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
             paddingRight: 8,
           }}>
             {displayName}
           </span>
-          <span style={{
-            fontSize: 10, color: 'rgba(255,255,255,0.5)',
+          {adjustable && <span style={{
+            fontSize: 11, color: 'var(--text-muted)',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace', flexShrink: 0,
           }}>
             {Math.round((session.mute ? 0 : session.volume) * 100)}%
-          </span>
+          </span>}
         </div>
-        <Slider
+        {adjustable && <Slider
+          label={`${displayName} volume`}
           value={session.volume}
           disabled={false}
           dimmed={session.mute}
           accent={accent}
           accent2={accent2}
           onCommit={(v) => mixerControls.setSessionVolume(session.pid, v)}
-        />
+        />}
       </div>
       {exe != null && (
         <SourceButton
+          name={displayName}
           active={isIncluded}
           atCap={atCap}
           accent={accent}
           onToggle={() => onSetAudioSource(toggleAppInSource(audioSource, exe))}
         />
       )}
-      <MuteButton
+      {adjustable && <MuteButton
+        name={displayName}
         muted={session.mute}
         disabled={false}
         accent={accent}
         onToggle={() => mixerControls.setSessionMute(session.pid, !session.mute)}
-      />
+      />}
     </div>
   );
 }
@@ -468,7 +498,7 @@ function SessionAvatar({ name, icon, isSystem }: { name: string; icon: string | 
         background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.08)',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 14, color: 'rgba(255,255,255,0.7)',
-      }}>♪</div>
+      }}><Icon name="music" size={14} /></div>
     );
   }
   if (icon) {
@@ -514,8 +544,8 @@ function hashColor(s: string): string {
 }
 
 function SourceButton({
-  active, atCap, accent, onToggle,
-}: { active: boolean; atCap: boolean; accent: string; onToggle: () => void }) {
+  name, active, atCap, accent, onToggle,
+}: { name: string; active: boolean; atCap: boolean; accent: string; onToggle: () => void }) {
   // Membership toggle in the visualizer's include set: from mix this starts
   // the set as [this app]; at the 4-app cap the add is refused, so disable
   // the button and say why rather than offering a silent no-op.
@@ -529,7 +559,8 @@ function SourceButton({
       onClick={onToggle}
       disabled={atCap}
       title={title}
-      aria-label={title}
+      aria-label={`${name} as a visualizer source`}
+      aria-pressed={active}
       style={{
         width: 26, height: 26, padding: 0, flexShrink: 0,
         background: active ? `${accent}22` : 'rgba(255,255,255,0.05)',
@@ -541,19 +572,19 @@ function SourceButton({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 13,
       }}
-    >🎧</button>
+    ><Icon name="headphones" size={14} /></button>
   );
 }
 
 function MuteButton({
-  muted, disabled, accent, onToggle,
-}: { muted: boolean; disabled: boolean; accent: string; onToggle: () => void }) {
+  name, muted, disabled, accent, onToggle,
+}: { name: string; muted: boolean; disabled: boolean; accent: string; onToggle: () => void }) {
   return (
     <button
       onClick={onToggle}
       disabled={disabled}
       title={muted ? 'Unmute' : 'Mute'}
-      aria-label={muted ? 'Unmute' : 'Mute'}
+      aria-label={`${muted ? 'Unmute' : 'Mute'} ${name}`}
       style={{
         width: 26, height: 26, padding: 0, flexShrink: 0,
         background: muted ? `${accent}22` : 'rgba(255,255,255,0.05)',
@@ -565,6 +596,6 @@ function MuteButton({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
         fontSize: 13,
       }}
-    >{muted ? '🔇' : '🔊'}</button>
+    ><Icon name={muted ? 'volume-x' : 'volume-2'} size={14} /></button>
   );
 }

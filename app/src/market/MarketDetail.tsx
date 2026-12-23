@@ -15,14 +15,15 @@ import { CommentsSection } from './CommentsSection';
 import { ForumView } from '../community/ForumView';
 import { authorLabelOf } from '../state/authorIndex';
 import { glyphFor } from './MarketCard';
+import { Glyph } from '../components/Icon';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (
   <div style={{ marginTop: 18 }}>
     <div style={{
-      fontSize: 9, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
-      color: 'rgba(255,255,255,0.28)', textTransform: 'uppercase', marginBottom: 7,
+      fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.12em',
+      color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 7,
     }}>{title}</div>
     {children}
   </div>
@@ -38,7 +39,7 @@ const dateOf = (sec: number | null): string =>
  *  single preview, shown large. */
 export function MarketDetail({
   item, history, accent, accent2, spectrumRef, appVersion, glyph: tileGlyph,
-  busy, disabled, signedIn, ratingBusy, onRate, onInstall, onOpenLibrary, onTag,
+  busy, settling, disabled, useLabel, signedIn, ratingBusy, onRate, onInstall, onUse, onSetup, onOpenLibrary, onTag,
   onAuthor, onReviewError,
 }: {
   item: CatalogItem;
@@ -49,11 +50,15 @@ export function MarketDetail({
   appVersion: string;
   glyph: string | null;
   busy: boolean;
+  settling: boolean;
   disabled: boolean;
+  useLabel: string | null;
   signedIn: boolean;
   ratingBusy: boolean;
   onRate: (stars: number) => void;
   onInstall: () => void;
+  onUse: () => void;
+  onSetup: () => void;
   onOpenLibrary: () => void;
   onTag: (tag: string) => void;
   onAuthor: (author: string) => void;
@@ -64,7 +69,7 @@ export function MarketDetail({
   const authorLabel = authorLabelOf(item);
   const glyph = glyphFor(item, tileGlyph);
   const fallbackContent = (
-    <span style={{ fontSize: 56, fontWeight: 700, color: `${accent}cc` }}>{glyph}</span>
+    <span style={{ fontSize: 56, fontWeight: 700, color: `${accent}cc` }}><Glyph value={glyph} size={62} /></span>
   );
   // Auto-mounted, unlike a card's hover-gated preview: this is ONE sandbox
   // for one item the user deliberately opened, not six speculative ones. The
@@ -100,7 +105,7 @@ export function MarketDetail({
         <span style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
           {item.name}
         </span>
-        <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+        <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
           {item.kind} · v{item.installed ? item.installedVersion : item.availableVersion ?? '—'}
         </span>
       </div>
@@ -121,7 +126,7 @@ export function MarketDetail({
           }}
         >by {item.authorHandle ? `@${item.authorHandle}` : authorLabel} ›</button>
       ) : item.authorDisplay ? (
-        <div style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.4)', marginTop: 3 }}>
+        <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 3 }}>
           by {item.authorDisplay}
         </div>
       ) : null}
@@ -132,14 +137,24 @@ export function MarketDetail({
         </div>
       )}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14 }}>
+      {item.updateAvailable && item.changelog && (
+        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.55)', marginTop: 10, lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>
+          New in v{item.availableVersion}: {item.changelog}
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 14, flexWrap: 'wrap' }}>
         <InstallButton
           item={item}
           accent={accent}
           appVersion={appVersion}
           busy={busy}
+          settling={settling}
           disabled={disabled}
+          useLabel={useLabel}
           onInstall={onInstall}
+          onUse={onUse}
+          onSetup={onSetup}
           onOpenLibrary={onOpenLibrary}
         />
         <StarRating
@@ -148,6 +163,7 @@ export function MarketDetail({
           ratable={item.source !== 'first-party'}
           busy={ratingBusy}
           onRate={onRate}
+          accent={accent}
         />
         {/* Marketplace bundles only: a first-party built-in has no server
             row for a favourite to attach to. */}
@@ -163,7 +179,7 @@ export function MarketDetail({
               key={t}
               onClick={() => onTag(t)}
               style={{
-                padding: '3px 9px', borderRadius: 999, fontSize: 10.5, fontFamily: MONO,
+                padding: '3px 9px', borderRadius: 999, fontSize: 11, fontFamily: MONO,
                 background: 'rgba(255,255,255,0.04)', color: 'rgba(255,255,255,0.6)',
                 border: '1px solid rgba(255,255,255,0.09)', cursor: 'pointer',
               }}
@@ -181,7 +197,7 @@ export function MarketDetail({
       )}
 
       <Section title="Permissions">
-        <PermissionList permissions={item.permissions} accent={accent} />
+        <PermissionList item={item} accent={accent} />
       </Section>
 
       <Section title="Versions">
@@ -193,7 +209,7 @@ export function MarketDetail({
                   <span style={{ fontSize: 11.5, fontFamily: MONO, color: 'rgba(255,255,255,0.75)' }}>
                     v{v.version}
                   </span>
-                  <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+                  <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                     {dateOf(v.approvedAt)}
                   </span>
                 </div>
@@ -206,7 +222,7 @@ export function MarketDetail({
             ))}
           </div>
         ) : (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)' }}>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
             No published version history.
           </div>
         )}
@@ -250,19 +266,19 @@ export function MarketDetail({
           display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '5px 14px',
           fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.55)',
         }}>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>installs</span>
+          <span style={{ color: 'var(--text-muted)' }}>installs</span>
           <span>{item.downloads ?? '—'}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>rating</span>
+          <span style={{ color: 'var(--text-muted)' }}>rating</span>
           <span>{item.rating ? `${item.rating.avg} (${item.rating.count})` : 'unrated'}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>published</span>
+          <span style={{ color: 'var(--text-muted)' }}>published</span>
           <span>{dateOf(history?.publishedAt ?? null)}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>updated</span>
+          <span style={{ color: 'var(--text-muted)' }}>updated</span>
           <span>{dateOf(history?.updatedAt ?? null)}</span>
-          <span style={{ color: 'rgba(255,255,255,0.32)' }}>category</span>
+          <span style={{ color: 'var(--text-muted)' }}>category</span>
           <span>{item.category}</span>
           {item.minAppVersion && (
             <>
-              <span style={{ color: 'rgba(255,255,255,0.32)' }}>needs app</span>
+              <span style={{ color: 'var(--text-muted)' }}>needs app</span>
               <span>{item.minAppVersion}</span>
             </>
           )}

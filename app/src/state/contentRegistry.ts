@@ -31,6 +31,10 @@ export interface InstalledVizFolder {
    *  by `marketplace_install`; "local" for a hand-authored draft (e.g. the
    *  "+ New visualizer" template). See the filter in `mergeVizStyles` below. */
   source: 'marketplace' | 'local';
+  /** What the installed copy may do. Null when its manifest is unreadable. */
+  permissions?: string[] | null;
+  /** Its manifest carries the `flashing` tag. */
+  flashing?: boolean;
 }
 
 export interface VizStyleEntry {
@@ -46,7 +50,14 @@ export interface VizStyleEntry {
    *  official bundles resolve through the repo metadata compiled in below;
    *  third-party bundles default to 'scene'. */
   category: VizCategory;
+  /** Large parts of the picture can flash about three times a second or more
+   *  with fast music. From the `flashing` tag in bundles/metadata.json for
+   *  official bundles, or in the bundle's own manifest. Absent on somebody else's bundle means
+   *  nobody has said, not that it is safe. */
+  flashing?: true;
 }
+
+export const FLASHING_TAG = 'flashing';
 
 export const BUNDLE_PREFIX = 'bundle:';
 
@@ -79,6 +90,25 @@ export function officialBundleCategory(id: string): VizCategory {
   return c && VIZ_CATEGORIES.has(c) ? (c as VizCategory) : 'scene';
 }
 
+export function officialBundleFlashing(id: string): boolean {
+  return (bundleMetadata as Record<string, { tags?: string[] }>)[id]?.tags?.includes(FLASHING_TAG) === true;
+}
+
+/** Official bundles that still draw marks on black, so the album-art backdrop
+ *  has dark space to tint. */
+export const SPARSE_OFFICIAL_BUNDLES: readonly string[] = ['shaderlab', 'strings'];
+
+/** Whether the album-art backdrop suits this style. The backdrop screens a
+ *  blurred cover over the picture, which tints a style drawn on black. The
+ *  rebuilt official bundles paint a whole lit scene in the album's own colours;
+ *  over those it only lifts the blacks, and the scene looks hazy. Builtin styles
+ *  and somebody else's bundles keep whatever the user chose. */
+export function takesArtBackdrop(mode: string): boolean {
+  const id = bundleIdOf(mode);
+  if (id === null || !Object.prototype.hasOwnProperty.call(bundleMetadata, id)) return true;
+  return SPARSE_OFFICIAL_BUNDLES.includes(id);
+}
+
 export function mergeVizStyles(
   builtin: VizStyle[],
   installed: InstalledVizFolder[],
@@ -91,6 +121,7 @@ export function mergeVizStyles(
     desc: s.desc,
     source: 'builtin',
     category: s.category,
+    ...(s.flashing && { flashing: true }),
   }));
 
   const bundleEntries: VizStyleEntry[] = installed
@@ -104,6 +135,7 @@ export function mergeVizStyles(
       author: f.author,
       version: f.version,
       category: officialBundleCategory(f.id),
+      ...((f.flashing || officialBundleFlashing(f.id)) && { flashing: true as const }),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
 

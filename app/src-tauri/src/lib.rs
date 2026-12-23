@@ -14,56 +14,111 @@ mod audio;
 mod audio_ring;
 mod audio_loopback;
 mod audio_source;
+mod audio_spectrum;
 /// Core Audio process taps — the macOS counterpart to `audio_loopback`'s
 /// WASAPI process loopback.
 #[cfg(target_os = "macos")]
 mod audio_tap;
+mod child_process;
 mod claude;
 mod discord;
 mod discord_rpc;
+mod debounce;
+mod displays;
 mod docker_tile;
+mod external_url;
 mod foreground;
 mod glass;
+mod home_assistant;
+mod hotkeys;
 mod lyrics;
+mod lyrics_store;
+/// GPU use from the IO registry, for sysmon.rs.
+#[cfg(target_os = "macos")]
+mod mac_gpu;
+/// Now playing via Music and Spotify, for nowplaying.rs.
+#[cfg(any(target_os = "macos", test))]
+mod mac_media;
+mod main_window;
 mod market;
 mod news;
 mod crash_log;
 mod mixer;
 mod nowplaying;
+mod platform;
+mod oauth;
 mod phone;
+mod power;
 mod marketplace;
 mod presets;
 mod presets_cloud;
+mod problem_report;
+mod recovery;
 mod sandbox;
 mod secrets;
 mod seed;
+mod session_store;
 mod tiles;
 mod visualizers;
 mod spotify;
+mod supervise;
 mod sysmon;
 mod eq;
 mod temps;
 mod tray;
 mod tweaks;
+mod tweaks_backup;
 mod weather;
 mod webtiles;
 mod webview_policy;
+mod webview_recovery;
 
 #[cfg(test)]
 mod command_thread_tests;
 
 /// Mirrors the `hub://window-visibility` signal for BACKEND consumers
 /// (0.9.6): audio's analysis loop idles while the window is hidden to the
-/// tray, since nothing can display a spectrum. Set at every site that
-/// emits the event; read in audio::process_loop.
-pub static WINDOW_VISIBLE: std::sync::atomic::AtomicBool =
+/// tray or minimized, since nothing can display a spectrum. Written only by
+/// [`set_window_visible`], so the flag and the event cannot drift apart.
+static WINDOW_VISIBLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
+
+/// Record whether the main window can be seen, and tell the frontend when that
+/// changed. Edge-triggered: repeated calls with the same value emit nothing.
+/// Only the signal changes here. The webviews stay as they are, so a browser
+/// tile keeps playing audio while the window is minimized.
+pub fn set_window_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible: bool) {
+    use tauri::Emitter;
+    if WINDOW_VISIBLE.swap(visible, std::sync::atomic::Ordering::Relaxed) != visible {
+        let _ = app.emit("hub://window-visibility", visible);
+        if visible {
+            mixer::desktop_returned();
+        }
+    }
+}
+
+/// What a resize or focus event says about the main window. Win32 calls a
+/// minimized window "visible", so both answers are needed. A window that just
+/// took focus is on screen whatever the getters say: macOS focuses a window
+/// while it is still being restored from the Dock and sends no later event,
+/// which would otherwise leave the app asleep. Windows does send one (a resize
+/// on both minimize and restore), and there a minimized window can hold focus,
+/// so the shortcut is not used.
+fn window_on_screen(is_visible: bool, is_minimized: bool, gained_focus: bool, macos: bool) -> bool {
+    (macos && gained_focus) || (is_visible && !is_minimized)
+}
+
+/// Whether someone at the PC can see the window: it is on screen, and the PC is
+/// not locked with its displays asleep (power.rs).
+pub fn desktop_visible() -> bool {
+    WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) && !power::away()
+}
 
 /// Whether anything can display live data right now: the desktop window, or
 /// a paired phone with an open session (phone/). Background loops that idle
 /// while hidden to the tray read this instead of WINDOW_VISIBLE directly.
 pub fn window_visible() -> bool {
-    WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed) || phone::any_connected()
+    desktop_visible() || phone::any_connected()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -74,14 +129,14 @@ pub fn run() {
         // Single-instance must be the FIRST plugin registered so a second
         // launch is intercepted before any other plugin does work. The
         // callback re-surfaces the existing window instead of opening a new one.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            use tauri::{Emitter, Manager};
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
-                WINDOW_VISIBLE.store(true, std::sync::atomic::Ordering::Relaxed);
-                let _ = win.emit("hub://window-visibility", true);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|a| a == recovery::SAFE_MODE_ARG) {
+                recovery::restart(app, true);
+                return;
+            }
+            // The sign-in entry running late is not somebody asking for the window.
+            if !args.iter().any(|a| a == main_window::AUTOSTART_ARG) {
+                main_window::surface(app);
             }
         }))
         // DECORATIONS excluded from saved state (0.9.6): the plugin restores
@@ -92,20 +147,20 @@ pub fn run() {
         // never session state.
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
-                )
+                .with_state_flags(main_window::state_flags())
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec![main_window::AUTOSTART_ARG]),
         ))
         .plugin(crash_log::plugin())
+        .plugin(recovery::plugin())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        // No capability grants its commands: only hotkeys.rs may register keys.
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         // Serves the scripted-visualizer sandbox document with its own CSP
         // header. Must be registered before `build()`: the protocol table is
         // copied onto each pending webview at creation time
@@ -114,11 +169,15 @@ pub fn run() {
         // See sandbox.rs for why srcdoc could not work in a packaged build.
         .register_uri_scheme_protocol(sandbox::SCHEME, sandbox::handle)
         .invoke_handler(tauri::generate_handler![
-            webtiles::position_tile,
-            webtiles::close_tile,
+            webtiles::browser_tile_open,
+            webtiles::browser_tile_go,
+            webtiles::browser_tile_sign_out,
+            nowplaying::nowplaying_current,
+            nowplaying::nowplaying_art,
             nowplaying::media_toggle,
             nowplaying::media_next,
             nowplaying::media_previous,
+            nowplaying::media_seek,
             discord::discord_connect,
             discord::discord_cancel_connect,
             discord::discord_disconnect,
@@ -135,12 +194,25 @@ pub fn run() {
             market::fetch_stock_quotes,
             news::fetch_news_headlines,
             crash_log::crash_log_path,
+            crash_log::log_frontend_error,
+            recovery::recovery_status,
+            recovery::recovery_restart,
+            recovery::recovery_installing_update,
+            problem_report::problem_report_info,
+            problem_report::problem_report_save,
             market::fetch_tide_predictions,
+            market::fetch_tide_stations_near,
             market::fetch_aircraft_states,
             foreground::foreground_get,
+            platform::platform_capabilities,
+            power::power_state,
             docker_tile::docker_list_containers,
+            home_assistant::ha_states,
+            home_assistant::ha_entities,
+            home_assistant::ha_call_service,
             spotify::spotify_status,
             spotify::spotify_connect,
+            spotify::spotify_cancel_connect,
             spotify::spotify_disconnect,
             spotify::spotify_get_client_id,
             spotify::spotify_set_volume,
@@ -153,15 +225,26 @@ pub fn run() {
             tweaks::tweaks_save,
             tweaks::tweaks_export,
             tweaks::tweaks_import,
+            tweaks::tweaks_set_aside_damaged,
+            tweaks::tweaks_open_folder,
+            tweaks_backup::tweaks_backup_create,
+            tweaks_backup::tweaks_backups_list,
+            tweaks_backup::tweaks_backup_read,
             weather::set_weather_location,
             weather::weather_current,
+            weather::weather_refetch,
+            lyrics::lyrics_current,
+            lyrics::lyrics_retry,
+            lyrics::lyrics_clear_saved,
             audio::set_audio_emit_hz,
+            audio::set_spectrum_enabled,
             audio::set_waveform_enabled,
             eq::eq_status,
             eq::eq_apply,
             audio::set_stereo_waveform_enabled,
             audio::audio_set_source,
             audio::audio_get_source,
+            audio::audio_open_privacy_settings,
             audio_source::audio_sources_list,
             presets::presets_list,
             presets::presets_read,
@@ -181,7 +264,10 @@ pub fn run() {
             marketplace::marketplace_fetch_creator,
             marketplace::marketplace_register,
             marketplace::marketplace_verify_account,
+            marketplace::marketplace_send_link,
+            marketplace::marketplace_sends_mail,
             marketplace::marketplace_publish_layout,
+            marketplace::marketplace_fetch_layout,
             marketplace::marketplace_follow_status,
             marketplace::marketplace_set_follow,
             marketplace::marketplace_follows_mine,
@@ -234,20 +320,35 @@ pub fn run() {
             mixer::mixer_set_session_mute,
             mixer::mixer_set_default_output,
             mixer::mixer_refresh,
+            mixer::mixer_output_id,
             mixer::set_mixer_active,
             claude::set_claude_active,
+            lyrics::set_lyrics_active,
+            spotify::set_spotify_active,
+            lyrics::set_lyrics_policy,
             background::set_content_editing,
             secrets::secret_get,
             secrets::secret_set,
             secrets::secret_delete,
             tray::set_close_to_tray,
+            tray::set_tray_state,
+            hotkeys::set_global_hotkeys,
             glass::set_glass,
+            main_window::app_ready,
+            main_window::prepare_restart,
+            main_window::restore_quietly,
+            displays::displays_list,
             sandbox::sandbox_token,
             phone::phone_status,
             phone::phone_set_enabled,
             phone::phone_begin_pairing,
             phone::phone_cancel_pairing,
             phone::phone_revoke,
+            phone::phone_copy_layout,
+            phone::phone_rename,
+            phone::phone_open_firewall_settings,
+            phone::phone_set_grants,
+            phone::phone_set_networks,
             phone::phone_relay_reply,
         ])
         .setup(|app| {
@@ -266,35 +367,95 @@ pub fn run() {
                     let _ = win.set_decorations(true);
                 }
             }
-            sysmon::spawn(app.handle().clone());
-            nowplaying::spawn(app.handle().clone());
-            lyrics::spawn(app.handle().clone());
-            audio::spawn(app.handle().clone());
+            main_window::setup(app.handle());
+            displays::watch(app.handle());
+            // Safe mode leaves out the workers that call into Windows media,
+            // audio, GPU, power and Discord interfaces. Their commands still answer.
+            if !recovery::boot(app.handle()).safe_mode {
+                sysmon::spawn(app.handle().clone());
+                nowplaying::spawn(app.handle().clone());
+                lyrics::spawn(app.handle().clone());
+                audio::spawn(app.handle().clone());
+                mixer::spawn(app.handle().clone());
+                discord_rpc::spawn(app.handle().clone());
+                power::spawn(app.handle().clone());
+            }
             visualizers::spawn_watcher(app.handle().clone());
             tiles::spawn_watcher(app.handle().clone());
-            mixer::spawn(app.handle().clone());
             claude::spawn(app.handle().clone());
             weather::spawn(app.handle().clone());
             discord::spawn(app.handle().clone());
-            discord_rpc::spawn(app.handle().clone());
             spotify::spawn(app.handle().clone());
             tray::init(app.handle())?;
             phone::init(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && tray::close_to_tray_enabled() {
-                    use tauri::Emitter;
+            use tauri::{Manager, WindowEvent};
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::CloseRequested { api, .. } if tray::close_to_tray_enabled() => {
                     api.prevent_close();
                     let _ = window.hide();
-                    WINDOW_VISIBLE.store(false, std::sync::atomic::Ordering::Relaxed);
-                    let _ = window.emit("hub://window-visibility", false);
+                    set_window_visible(window.app_handle(), false);
+                    let _ = tauri::Emitter::emit_to(window.app_handle(), "main", "hub://closed-to-tray", ());
+                    main_window::save_place(window.app_handle());
                 }
+                WindowEvent::Moved(_) => main_window::save_place_soon(window.app_handle()),
+                WindowEvent::ScaleFactorChanged { .. } => displays::changed(window.app_handle()),
+                // Minimize and restore, from the title bar, the taskbar or
+                // Win+D. tao has no minimize event; it reports a resize.
+                WindowEvent::Resized(_) | WindowEvent::Focused(_) => {
+                    if matches!(event, WindowEvent::Resized(_)) {
+                        main_window::save_place_soon(window.app_handle());
+                    }
+                    // Still hidden because it has not been shown yet: the
+                    // workers should be fetching what it is about to show.
+                    if !main_window::settled() {
+                        return;
+                    }
+                    let visible = window_on_screen(
+                        window.is_visible().unwrap_or(true),
+                        window.is_minimized().unwrap_or(false),
+                        matches!(event, WindowEvent::Focused(true)),
+                        cfg!(target_os = "macos"),
+                    );
+                    set_window_visible(window.app_handle(), visible);
+                }
+                _ => {}
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            // Dock icon clicked, or the app opened again, while the window is
+            // hidden. AppKit only asks; nothing is shown unless we do it.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = _event {
+                main_window::surface(_app);
+            }
+        });
+}
+
+#[cfg(test)]
+mod window_visibility_tests {
+    use super::window_on_screen;
+
+    #[test]
+    fn minimized_or_hidden_is_off_screen() {
+        assert!(window_on_screen(true, false, false, false));
+        assert!(!window_on_screen(true, true, false, false), "Win32 calls minimized visible");
+        assert!(!window_on_screen(false, false, false, false), "hidden to the tray");
+        assert!(!window_on_screen(false, true, false, false), "minimized, then hidden to the tray");
+    }
+
+    #[test]
+    fn focus_wakes_a_restoring_mac_window_only() {
+        assert!(window_on_screen(true, true, true, true));
+        assert!(!window_on_screen(true, true, true, false), "a minimized window can hold focus on Windows");
+    }
 }
 
 #[cfg(test)]

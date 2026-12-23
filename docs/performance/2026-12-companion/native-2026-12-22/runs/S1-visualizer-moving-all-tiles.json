@@ -1,0 +1,40 @@
+{
+  "label": "S1-visualizer-moving-all-tiles",
+  "takenAt": "2026-12-22T18:21:17",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 33468",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 73.8,
+    "p95": 81.3,
+    "max": 81.3
+  },
+  "workingSetMb": {
+    "median": 683.3,
+    "p95": 699.2,
+    "max": 699.2
+  },
+  "hubGpuPct": {
+    "median": 17.6,
+    "p95": 26.4,
+    "max": 26.4
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 32.9,
+    "p95": 41.3,
+    "max": 41.3
+  },
+  "hubVramMb": {
+    "median": 340.6,
+    "p95": 341.9,
+    "max": 341.9
+  },
+  "vramGrowthMb": 1.3,
+  "wsGrowthMb": -11.5
+}

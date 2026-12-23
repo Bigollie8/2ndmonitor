@@ -4,17 +4,26 @@ const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
 export interface LrcLine { tsMs: number; text: string }
 
+/** `idle`: nothing is playing, or the native side hasn't said anything yet. */
+export type LyricsStatus = 'idle' | 'loading' | 'found' | 'none' | 'unavailable';
+
 export interface LyricsState {
+  /** The track this is about, whatever the status. */
   trackKey: string | null;
+  status: LyricsStatus;
   syncedLines: LrcLine[];
   plainLines: string[];
   instrumental: boolean;
+  /** Why this track was not looked up: lookups are off, or its app is one we
+   *  only name with permission (Settings → Privacy). Null otherwise. */
+  skipped: 'off' | 'source' | null;
 }
 
-const EMPTY: LyricsState = { trackKey: null, syncedLines: [], plainLines: [], instrumental: false };
+const EMPTY: LyricsState = { trackKey: null, status: 'idle', syncedLines: [], plainLines: [], instrumental: false, skipped: null };
 
 interface LyricsPayload {
   track_key: string;
+  status: Exclude<LyricsStatus, 'idle'>;
   synced_lrc: string | null;
   plain_lyrics: string | null;
   instrumental: boolean;
@@ -54,9 +63,12 @@ export function parseLrc(lrc: string): LrcLine[] {
   return out;
 }
 
+/** Shown when the player names no artist. The native key has nothing there. */
+export const UNKNOWN_ARTIST = 'Unknown artist';
+
 /** Mirrors lyrics.rs `track_key()` — `artist|title|album`, trimmed — so the
  *  frontend can check WHOSE lyrics the store currently holds (0.9.7). The
- *  store only clears on `lyrics:clear` (empty title or 404), so a video
+ *  store holds the last looked-up track, so a video
  *  session (Netflix in a browser via GSMTC) with no LRCLIB match leaves the
  *  previous song's lines cached — and without this check they replayed over
  *  the visualizer against the video's playback position. Null when there is
@@ -66,7 +78,26 @@ export function trackKeyOf(
 ): string | null {
   const title = t?.title?.trim();
   if (!title) return null;
-  return `${(t?.artist ?? '').trim()}|${title}|${(t?.album ?? '').trim()}`;
+  const artist = (t?.artist ?? '').trim();
+  return `${artist === UNKNOWN_ARTIST ? '' : artist}|${title}|${(t?.album ?? '').trim()}`;
+}
+
+/** What the lyrics view shows for the playing track. Lines are shown only when
+ *  they belong to it: until the store has caught up with a track change, it
+ *  still holds the previous song. */
+export function lyricsViewState(lyrics: LyricsState, currentKey: string | null): LyricsStatus | 'skipped' {
+  if (!currentKey) return 'idle';
+  if (lyrics.skipped) return 'skipped';
+  if (lyrics.trackKey !== currentKey) return 'loading';
+  return lyrics.status;
+}
+
+/** Ask again now after an `unavailable`. */
+export function retryLyrics(): void {
+  if (!isTauri) return;
+  void import('@tauri-apps/api/core')
+    .then(({ invoke }) => invoke('lyrics_retry'))
+    .catch((err) => console.warn('lyrics_retry failed', err));
 }
 
 /** Returns the current synced-line index, or -1 if before the first line. */
@@ -100,19 +131,25 @@ function attachListenersOnce(): Promise<void> {
   if (!isTauri) return Promise.resolve();
   attachInFlight = (async () => {
     const { listen } = await import('@tauri-apps/api/event');
-    await listen<LyricsPayload>('lyrics:update', (e) => {
-      const p = e.payload;
+    let heard = false;
+    const apply = (p: LyricsPayload) => {
       setStoreState({
         trackKey: p.track_key,
+        status: p.status,
         syncedLines: parseLrc(p.synced_lrc ?? ''),
         plainLines: (p.plain_lyrics ?? '').split(/\r?\n/).filter((l) => l.length > 0),
         instrumental: p.instrumental,
+        skipped: null,
       });
-    });
-    await listen<unknown>('lyrics:clear', () => {
-      setStoreState(EMPTY);
-    });
+    };
+    await listen<LyricsPayload>('lyrics:update', (e) => { heard = true; apply(e.payload); });
+    await listen<LyricsState['skipped']>('lyrics:clear', (e) => { heard = true; setStoreState({ ...EMPTY, skipped: e.payload ?? null }); });
     listenersAttached = true;
+    // Catch up on whatever was looked up before we were listening. Anything
+    // heard meanwhile is newer.
+    const { invoke } = await import('@tauri-apps/api/core');
+    const last = await invoke<LyricsPayload | null>('lyrics_current');
+    if (last && !heard) apply(last);
   })().catch((err) => {
     console.warn('lyrics listen failed:', err);
     attachInFlight = null;
@@ -120,8 +157,45 @@ function attachListenersOnce(): Promise<void> {
   return attachInFlight;
 }
 
-export function useLyrics(): LyricsState {
+// Titles only go to the lyrics service while something on screen wants them, so
+// every mounted lyrics view holds one demand and Rust hears about the first and
+// the last. Calls are chained: the listener must be attached before Rust answers
+// with a cached result, and a quick unmount/remount must not arrive reversed.
+let demand = 0;
+let sentDemand: boolean | null = null;
+let demandChain: Promise<void> = Promise.resolve();
+
+function syncDemand(): void {
+  if (!isTauri) return;
+  demandChain = demandChain.then(async () => {
+    await attachListenersOnce();
+    const want = demand > 0;
+    if (want === sentDemand) return;
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('set_lyrics_active', { active: want });
+    sentDemand = want;
+  }).catch((err) => console.warn('lyrics demand failed:', err));
+}
+
+/** Push the Settings → Privacy switches to the PC side, which looks nothing up
+ *  until it has them. Also restates the demand: a reloaded page starts from
+ *  none, whatever the previous one had asked for. */
+export async function setLyricsPolicy(online: boolean, allSources: boolean): Promise<void> {
+  if (!isTauri) return;
+  syncDemand();
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('set_lyrics_policy', { online, allSources });
+}
+
+/** `wanted` false keeps the hook mounted without asking for lookups. */
+export function useLyrics(wanted = true): LyricsState {
   const [state, setState] = useState<LyricsState>(storeState);
+  useEffect(() => {
+    if (!wanted) return;
+    demand += 1;
+    syncDemand();
+    return () => { demand -= 1; syncDemand(); };
+  }, [wanted]);
   useEffect(() => {
     void attachListenersOnce();
     const update = () => setState(storeState);

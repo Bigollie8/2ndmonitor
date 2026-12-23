@@ -1,4 +1,10 @@
 import React from 'react';
+import { redactDetail, reportError } from '../state/errorReport';
+import { Icon } from './Icon';
+import { isPhone } from '../phone/env';
+
+// Lazy: this file has to load whatever else is broken.
+const ReportDialog = React.lazy(() => import('./ReportDialog').then((m) => ({ default: m.ReportDialog })));
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The app had NO error boundary anywhere (0.8.5).
@@ -24,26 +30,55 @@ interface Props {
    *  as a fixed full-window overlay, so one tile's throw reads as one broken
    *  tile while the rest of the dashboard keeps running. */
   inline?: boolean;
-  /** 0.9.14: root-level use — offer a reload of the whole window. */
+  /** 0.9.14: root-level use — nothing is left running behind this panel, so
+   *  the text says so and a reload of the whole window is offered. */
   allowReload?: boolean;
   children: React.ReactNode;
 }
 
 interface State {
   error: Error | null;
+  copied: boolean;
+  reporting: boolean;
 }
 
+/** Waits before a broken tile is tried again by itself: this app sits on a
+ *  screen nobody may be looking at, and most tile errors are one bad reply.
+ *  After the last one it stays down until somebody presses Try again. */
+export const TILE_RETRY_MS = [30_000, 120_000];
+/** A tile that stays up this long has recovered and gets both retries back. */
+export const TILE_STABLE_MS = 10 * 60_000;
+
 export class ErrorBoundary extends React.Component<Props, State> {
-  state: State = { error: null };
+  state: State = { error: null, copied: false, reporting: false };
+  private retries = 0;
+  private timer: ReturnType<typeof setTimeout> | undefined;
 
   static getDerivedStateFromError(error: Error): State {
-    return { error };
+    return { error, copied: false, reporting: false };
   }
+
+  componentWillUnmount() {
+    clearTimeout(this.timer);
+  }
+
+  private retry = () => {
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.retries = 0; }, TILE_STABLE_MS);
+    this.setState({ error: null });
+  };
 
   componentDidCatch(error: Error, info: React.ErrorInfo) {
     // Keep the full detail in the console for anyone who can open devtools,
     // while the UI below shows the readable part.
     console.error(`[${this.props.surface}] crashed:`, error, info.componentStack);
+    reportError(this.props.surface, error, info.componentStack ?? '');
+    clearTimeout(this.timer);
+    const delay = this.props.inline ? TILE_RETRY_MS[this.retries] : undefined;
+    if (delay !== undefined) {
+      this.retries++;
+      this.timer = setTimeout(this.retry, delay);
+    }
   }
 
   render() {
@@ -57,19 +92,19 @@ export class ErrorBoundary extends React.Component<Props, State> {
           background: 'rgba(40,8,10,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
         }}>
           <div style={{ fontSize: 11, fontWeight: 700, color: '#fca5a5', marginBottom: 4 }}>
-            ⚠ {this.props.surface} hit an error
+            <Icon name="triangle-alert" size={12} /> {this.props.surface} hit an error
           </div>
-          <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
+          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', marginBottom: 8 }}>
             The rest of the dashboard is unaffected. Details are in the crash log (Settings → Advanced).
           </div>
           <pre style={{
-            fontSize: 9.5, color: '#fca5a5', margin: '0 0 8px', whiteSpace: 'pre-wrap',
+            fontSize: 11, color: '#fca5a5', margin: '0 0 8px', whiteSpace: 'pre-wrap',
             wordBreak: 'break-word', userSelect: 'text', maxHeight: 120, overflow: 'auto',
           }}>{String(error?.message || error)}</pre>
           <button
-            onClick={() => this.setState({ error: null })}
+            onClick={this.retry}
             style={{
-              padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
+              padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 'var(--control-radius, 5px)',
               background: 'rgba(255,255,255,0.08)', color: '#fff',
               border: '1px solid var(--control-border, rgba(255,255,255,0.15))', cursor: 'pointer',
             }}
@@ -85,12 +120,14 @@ export class ErrorBoundary extends React.Component<Props, State> {
         background: 'rgba(9,10,13,0.97)', padding: 24,
       }}>
         <div style={{ maxWidth: 560, lineHeight: 1.55 }}>
-          <div style={{ fontSize: 28, marginBottom: 10 }}>⚠</div>
+          <Icon name="triangle-alert" size={28} style={{ marginBottom: 10 }} />
           <div style={{ fontSize: 15, fontWeight: 700, color: '#fff', marginBottom: 8 }}>
-            {this.props.surface} hit an error
+            {this.props.allowReload ? 'The dashboard stopped' : `${this.props.surface} hit an error`}
           </div>
           <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.6)', marginBottom: 12 }}>
-            The rest of the app is still running. Closing this and reopening it is safe.
+            {this.props.allowReload
+              ? 'An error stopped the whole window. Your saved layout and settings are safe. Reloading usually fixes it.'
+              : 'The rest of the app is still running. Closing this and reopening it is safe.'}
           </div>
           <pre style={{
             fontSize: 11, fontFamily: '"JetBrains Mono", ui-monospace, monospace',
@@ -99,7 +136,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
             padding: 10, margin: '0 0 14px', maxHeight: 220, overflow: 'auto',
             whiteSpace: 'pre-wrap', wordBreak: 'break-word', userSelect: 'text',
           }}>{String(error?.stack || error?.message || error)}</pre>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             <button
               onClick={() => this.setState({ error: null })}
               style={{
@@ -117,6 +154,40 @@ export class ErrorBoundary extends React.Component<Props, State> {
                 }}
               >Reload app</button>
             )}
+            {this.props.allowReload && (
+              <button
+                onClick={() => {
+                  void navigator.clipboard?.writeText(redactDetail(String(error?.stack || error?.message || error)))
+                    .then(() => this.setState({ copied: true }))
+                    .catch((err) => console.warn('copy failed:', err));
+                }}
+                style={{
+                  padding: '7px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
+                  background: 'rgba(255,255,255,0.08)', color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.15)', cursor: 'pointer',
+                }}
+              >{this.state.copied ? 'Copied' : 'Copy details'}</button>
+            )}
+            {this.props.allowReload && !isPhone && [
+              { label: 'Report a problem', act: () => this.setState({ reporting: true }) },
+              {
+                label: 'Restart in safe mode',
+                act: () => {
+                  void import('../state/recovery').then((m) => m.restartApp(true))
+                    .catch((err) => console.warn('safe mode restart failed:', err));
+                },
+              },
+            ].map(({ label, act }) => (
+              <button
+                key={label}
+                onClick={act}
+                style={{
+                  padding: '7px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
+                  background: 'rgba(255,255,255,0.08)', color: '#fff',
+                  border: '1px solid rgba(255,255,255,0.15)', cursor: 'pointer',
+                }}
+              >{label}</button>
+            ))}
             {this.props.onClose && (
               <button
                 onClick={() => { this.setState({ error: null }); this.props.onClose?.(); }}
@@ -128,6 +199,13 @@ export class ErrorBoundary extends React.Component<Props, State> {
             )}
           </div>
         </div>
+        {this.state.reporting && (
+          <ErrorBoundary surface="The report" onClose={() => this.setState({ reporting: false })}>
+            <React.Suspense fallback={null}>
+              <ReportDialog accent="#a78bfa" onClose={() => this.setState({ reporting: false })} />
+            </React.Suspense>
+          </ErrorBoundary>
+        )}
       </div>
     );
   }

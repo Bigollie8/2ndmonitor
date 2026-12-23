@@ -9,7 +9,7 @@
 //! the same `abc***` shape `index.rs` uses for bundle authors, so there is no
 //! endpoint anywhere that can serialize a raw address.
 
-use crate::auth::bearer_user;
+use crate::auth::{bearer_user, rate_ok, user_key};
 use crate::handle::validate as validate_handle;
 use crate::state::AppState;
 use axum::extract::{Path, State};
@@ -94,6 +94,9 @@ pub async fn claim_handle(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".to_string()))?;
+    if !rate_ok(&state, &user_key(user_id), "handle") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
     let raw = body.get("handle").and_then(Value::as_str).unwrap_or("");
     let handle = validate_handle(raw).map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
@@ -127,6 +130,9 @@ pub async fn patch_account(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
     let user_id = bearer_user(&state, &headers).map_err(|s| (s, "auth required".to_string()))?;
+    if !rate_ok(&state, &user_key(user_id), "profile") {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "slow down".into()));
+    }
 
     // VALIDATE EVERYTHING FIRST, apply second (0.9.4). The old per-field
     // validate-then-write loop committed earlier fields before a later one
@@ -139,6 +145,14 @@ pub async fn patch_account(
 
     if let Some(v) = body.get("displayName") {
         let name = v.as_str().unwrap_or("").trim().to_string();
+        // Also in every index entry this person has, where one of these
+        // takes six bytes.
+        if name.chars().any(char::is_control) {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "display name cannot contain control characters".into(),
+            ));
+        }
         if name.chars().count() > MAX_DISPLAY_NAME {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -208,14 +222,34 @@ pub async fn patch_account(
         }
     }
 
+    // Resolved before the lock is held, like bearer_user. Staff are exempt
+    // from the per-author share here as they are when publishing.
+    let staff = crate::roles::role_of(&state, user_id) >= crate::roles::Role::Moderator;
+    let failed = |e: rusqlite::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+
     let db = state.db.lock();
-    for (column, value) in updates {
-        // `column` is one of four compile-time literals above, never input.
-        db.execute(
-            &format!("UPDATE users SET {column} = ?1 WHERE id = ?2"),
-            rusqlite::params![value, user_id],
-        )
-        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let current: Option<String> = db
+        .query_row("SELECT display_name FROM users WHERE id = ?1", [user_id], |r| r.get(0))
+        .map_err(failed)?;
+    let renamed = updates.iter().any(|(column, value)| *column == "display_name" && *value != current);
+    let write = |db: &rusqlite::Connection| -> Result<(), (StatusCode, String)> {
+        for (column, value) in &updates {
+            // `column` is one of four compile-time literals above, never input.
+            db.execute(
+                &format!("UPDATE users SET {column} = ?1 WHERE id = ?2"),
+                rusqlite::params![value, user_id],
+            )
+            .map_err(failed)?;
+        }
+        Ok(())
+    };
+    if renamed {
+        // The name is repeated on everything they have published.
+        crate::index::within_budget(&db, (!staff).then_some(user_id), write)?;
+    } else {
+        let tx = db.unchecked_transaction().map_err(failed)?;
+        write(&tx)?;
+        tx.commit().map_err(failed)?;
     }
 
     Ok(Json(json!({ "ok": true })))

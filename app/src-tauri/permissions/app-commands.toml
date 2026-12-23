@@ -55,6 +55,9 @@
 # be added below, or it will be rejected everywhere with
 # "Command <name> not allowed by ACL". `lib.rs` has a test that pins the two
 # lists together so this cannot be forgotten silently.
+#
+# Then decide what a paired phone may do with it: add it to `RELAYED` or
+# `PC_ONLY` in `src/phone/route.rs`. A test there fails until you do.
 
 [[permission]]
 identifier = "allow-app-commands"
@@ -65,17 +68,19 @@ tile, which loads arbitrary remote pages) get no app-command access at all;
 they neither need nor ever had a legitimate use for one.
 """
 commands.allow = [
-  # webtiles — child-webview placement. No frontend caller today
-  # (src/state/browserWebview.ts drives the JS `Webview` API and the
-  # `core:webview:*` plugin permissions instead), kept allowed so this change
-  # is a security fix and not also a silent feature removal.
-  "position_tile",
-  "close_tile",
+  # webtiles — creating and steering the browser tile (src/state/browserWebview.ts,
+  # which places, hides and closes it through `core:webview:*`).
+  "browser_tile_open",
+  "browser_tile_go",
+  "browser_tile_sign_out",
 
-  # nowplaying — SMTC transport controls (src/state/tauri.ts).
+  # nowplaying — replay, cover fetch and SMTC transport controls (src/state/tauri.ts).
+  "nowplaying_current",
+  "nowplaying_art",
   "media_toggle",
   "media_next",
   "media_previous",
+  "media_seek",
 
   # discord / discord_rpc (src/state/tauri.ts).
   "discord_connect",
@@ -100,16 +105,32 @@ commands.allow = [
   # News tile: category RSS headlines via the BBC/Guardian proxy (0.8.6).
   "fetch_news_headlines",
   "crash_log_path",
+  "log_frontend_error",
+  # Safe mode and problem reports (src/state/{recovery,problemReport}.ts).
+  "recovery_status",
+  "recovery_restart",
+  "recovery_installing_update",
+  "problem_report_info",
+  "problem_report_save",
   "fetch_tide_predictions",
+  "fetch_tide_stations_near",
   "fetch_aircraft_states",
 
   # foreground / docker (src/state/{foreground,docker}.ts).
   "foreground_get",
+  # What works on this platform (src/state/capabilities.ts).
+  "platform_capabilities",
   "docker_list_containers",
+
+  # home_assistant — Smart home + Energy tiles (src/state/homeAssistant.ts).
+  "ha_states",
+  "ha_entities",
+  "ha_call_service",
 
   # spotify (src/state/tauri.ts).
   "spotify_status",
   "spotify_connect",
+  "spotify_cancel_connect",
   "spotify_disconnect",
   "spotify_get_client_id",
   "spotify_set_volume",
@@ -124,15 +145,31 @@ commands.allow = [
   "tweaks_save",
   "tweaks_export",
   "tweaks_import",
+  # Recovery of a damaged settings file, and the rolling backups
+  # (src/state/settingsBackups.ts).
+  "tweaks_set_aside_damaged",
+  "tweaks_open_folder",
+  "tweaks_backup_create",
+  "tweaks_backups_list",
+  "tweaks_backup_read",
 
   # weather / audio engine knobs (src/state/weatherLocation.ts, src/App.tsx,
   # src/state/waveform.ts).
   "set_weather_location",
   # Replays the last forecast to a webview that attached after the emit.
   "weather_current",
+  # Retry button and network-back signal of the forecast tile.
+  "weather_refetch",
+  # Same replay for lyrics, and the Retry button (src/state/lyrics.ts).
+  "lyrics_current",
+  "lyrics_retry",
   "set_audio_emit_hz",
+  # Fullscreen app, battery, locked PC (src/state/usePower.ts).
+  "power_state",
   "eq_status",
   "eq_apply",
+  # Whether anything on screen shows the spectrum (src/state/spectrumDemand.ts).
+  "set_spectrum_enabled",
   "set_waveform_enabled",
   "set_stereo_waveform_enabled",
 
@@ -142,6 +179,8 @@ commands.allow = [
   "audio_sources_list",
   "audio_set_source",
   "audio_get_source",
+  # Opens the macOS pane for the audio permission (src/components/settings.tsx).
+  "audio_open_privacy_settings",
 
   # milkdrop presets (src/components/viz-milkdrop.tsx).
   "presets_list",
@@ -182,7 +221,10 @@ commands.allow = [
   "marketplace_fetch_creator",
   "marketplace_register",
   "marketplace_verify_account",
+  "marketplace_send_link",
+  "marketplace_sends_mail",
   "marketplace_publish_layout",
+  "marketplace_fetch_layout",
   # 0.9.0 community layer: follows, favourites, feed, comments, blocks,
   # reports (src/state/social.ts and the market/profile components).
   "marketplace_follow_status",
@@ -251,8 +293,15 @@ commands.allow = [
   "mixer_set_session_mute",
   "mixer_set_default_output",
   "mixer_refresh",
+  "mixer_output_id",
   "set_mixer_active",
   "set_claude_active",
+  # Spotify is polled only while a tile shows it (src/state/tauri.ts).
+  "set_spotify_active",
+  # lyrics — demand flag and the two Settings → Privacy switches (src/state/lyrics.ts).
+  "set_lyrics_active",
+  "set_lyrics_policy",
+  "lyrics_clear_saved",
   "set_content_editing",
 
   # secrets — DPAPI-backed credential store, read by the Settings credential UI
@@ -263,9 +312,21 @@ commands.allow = [
 
   # tray (src/App.tsx).
   "set_close_to_tray",
+  "set_tray_state",
+
+  # global shortcuts (src/state/globalHotkeys.ts).
+  "set_global_hotkeys",
 
   # liquid glass — runtime acrylic behind the transparent window (src/App.tsx).
   "set_glass",
+
+  # main window: first showing, saving its place before an update, coming back
+  # when its monitor does, and the monitors it can live on
+  # (src/state/windowBoot.ts, windowPlacement.ts).
+  "app_ready",
+  "prepare_restart",
+  "restore_quietly",
+  "displays_list",
 
   # sandbox proof token (src/components/viz-sandbox-surface.tsx). Keeps its own
   # `webview.label() != "main"` guard in sandbox.rs as well — the ACL is now the
@@ -282,5 +343,10 @@ commands.allow = [
   "phone_begin_pairing",
   "phone_cancel_pairing",
   "phone_revoke",
+  "phone_copy_layout",
+  "phone_rename",
+  "phone_open_firewall_settings",
+  "phone_set_grants",
+  "phone_set_networks",
   "phone_relay_reply",
 ]

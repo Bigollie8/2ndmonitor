@@ -62,7 +62,7 @@ function LawsOfPowerTileImpl({ instanceId, density, accent, editing, config, set
       value={intervalHours}
       onChange={(e) => setConfig({ intervalHours: Number(e.target.value) })}
       style={{
-        fontSize: 10, padding: '2px 4px', borderRadius: 4,
+        fontSize: 11, padding: '2px 4px', borderRadius: 4,
         background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.8)',
         border: '1px solid rgba(255,255,255,0.12)', fontFamily: MONO,
       }}
@@ -72,7 +72,7 @@ function LawsOfPowerTileImpl({ instanceId, density, accent, editing, config, set
       ))}
     </select>
   ) : (
-    <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: MONO }}>
+    <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
       {intervalHours === 24 ? 'daily' : `${intervalHours}h`}
     </span>
   );
@@ -80,9 +80,8 @@ function LawsOfPowerTileImpl({ instanceId, density, accent, editing, config, set
   return (
     <HFTile title="48 Laws of Power" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: '12px 14px',
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 6,
-        overflow: 'hidden',
       }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
           <span style={{ fontSize: 11, fontWeight: 700, color: accent, fontFamily: MONO }}>

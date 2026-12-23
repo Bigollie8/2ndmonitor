@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { paceFrame, isWindowHidden, setWindowHidden, isAppHidden, subscribeVisibility, type PaceState } from './framePace';
+import { paceFrame, isWindowHidden, setWindowHidden, setAppAway, isAppHidden, subscribeVisibility, type PaceState } from './framePace';
 
 function simulate(vsyncHz: number, capFps: number, frames: number): number[] {
   const minDelta = 1000 / capFps;
@@ -55,6 +55,17 @@ test('setWindowHidden(false) flips isWindowHidden back to false', () => {
   setWindowHidden(true);
   setWindowHidden(false);
   assert.equal(isWindowHidden(), false);
+});
+
+test('a locked PC hides the app whatever its window does', () => {
+  try {
+    setAppAway(true);
+    setWindowHidden(true);
+    setWindowHidden(false);
+    assert.equal(isAppHidden(), true);
+    setAppAway(false);
+    assert.equal(isAppHidden(), false);
+  } finally { setAppAway(false); setWindowHidden(false); }
 });
 
 test('native visibility notifies once per transition and cleanup removes the listener', () => {

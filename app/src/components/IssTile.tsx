@@ -5,8 +5,10 @@ import { drawHomeDot } from './map/homeDot';
 import { useMapView } from './map/useMapView';
 import { distanceKm, fetchIssPosition } from '../state/iss';
 import { usePoll } from '../state/usePoll';
+import { TileError } from './tileStates';
 import { redactLocation } from '../state/streamer';
 import type { Density, WeatherLocation } from '../types';
+import { Icon } from './Icon';
 
 const REFRESH_MS = 15 * 1000;
 const MAP_MIN_ZOOM = 1;
@@ -27,7 +29,7 @@ export interface IssTileProps {
 }
 
 function IssTileImpl({ density, accent, location, config, setConfig, redacted = false }: IssTileProps) {
-  const { data: pos } = usePoll(
+  const poll = usePoll(
     async () => {
       // fetchIssPosition returns null on failure; usePoll drives backoff off
       // thrown errors, so promote the null to a throw. Last good position is
@@ -40,6 +42,7 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
     [],
     'Space station',
   );
+  const pos = poll.data;
 
   // Ground track accumulated while the tile runs. A ref, not state — the tile
   // re-renders on every poll anyway, and the overlay reads it at draw time.
@@ -104,13 +107,13 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-    }}>{pos ? (inEclipse ? '🌑 eclipsed' : '☀ daylight') : '—'}</span>
+    }}>{pos ? <><Icon name={inEclipse ? 'moon' : 'sun'} size={11} /> {inEclipse ? 'eclipsed' : 'daylight'}</> : '—'}</span>
   );
 
   return (
-    <HFTile title="ISS · live" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="ISS · live" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }} source={{ id: poll.healthId }}>
       <div style={{
         position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column',
@@ -130,26 +133,29 @@ function IssTileImpl({ density, accent, location, config, setConfig, redacted = 
             redacted={redacted}
           />
           {overridden && <RecenterButton accent={accent} onClick={recenter} />}
+          {!pos && poll.error && (
+            <TileError line="Can't reach the station tracker." onRetry={poll.refresh} />
+          )}
         </div>
         {/* Stats row */}
         <div style={{
           display: 'flex', padding: '6px 10px', gap: 8,
-          fontSize: 10, color: 'rgba(255,255,255,0.7)',
+          fontSize: 11, color: 'rgba(255,255,255,0.7)',
           fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           flexShrink: 0, justifyContent: 'space-between',
         }}>
           {pos ? (
             <>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>lat </span>{pos.lat.toFixed(2)}°</span>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>lon </span>{pos.lon.toFixed(2)}°</span>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>v </span>{Math.round(pos.velocity)} km/h</span>
-              <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>alt </span>{pos.altitude.toFixed(0)} km</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>lat </span>{pos.lat.toFixed(2)}°</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>lon </span>{pos.lon.toFixed(2)}°</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>v </span>{Math.round(pos.velocity)} km/h</span>
+              <span><span style={{ color: 'var(--text-muted)' }}>alt </span>{pos.altitude.toFixed(0)} km</span>
               {distance != null && (
-                <span><span style={{ color: 'rgba(255,255,255,0.4)' }}>Δ </span>{redactLocation(`${Math.round(distance)} km`, redacted)}</span>
+                <span><span style={{ color: 'var(--text-muted)' }}>Δ </span>{redactLocation(`${Math.round(distance)} km`, redacted)}</span>
               )}
             </>
           ) : (
-            <span style={{ color: 'rgba(255,255,255,0.45)' }}>fetching…</span>
+            <span style={{ color: 'var(--text-muted)' }}>{poll.error ? 'no position' : 'finding the station…'}</span>
           )}
         </div>
       </div>

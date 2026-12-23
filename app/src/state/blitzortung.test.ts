@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { decodeLZW } from './blitzortung';
+import { decodeLZW, formatStrikeAge, nearestStrike } from './blitzortung';
 
 /** Helper: build a "compressed" input string from a list of char codes.
  *  Codes < 256 are literal characters; codes >= 256 are dictionary references.
@@ -74,4 +74,16 @@ test('decodeLZW: realistic JSON payload with repeated substrings', () => {
   assert.equal(decoded, '{"lat":45.5,"lon":45.5}');
   // And it is valid JSON, as the websocket handler requires.
   assert.deepEqual(JSON.parse(decoded), { lat: 45.5, lon: 45.5 });
+});
+
+test('nearestStrike is the closest one, not the most recent one', () => {
+  const newestFirst = [{ distance: 600 }, { distance: 20 }, { distance: 300 }];
+  assert.equal(nearestStrike(newestFirst)?.distance, 20);
+  assert.equal(nearestStrike([]), null);
+});
+
+test('formatStrikeAge never goes negative and switches to minutes', () => {
+  assert.equal(formatStrikeAge(-1500), '0s ago');
+  assert.equal(formatStrikeAge(8_000), '8s ago');
+  assert.equal(formatStrikeAge(150_000), '2m ago');
 });

@@ -5,6 +5,8 @@ import {
 } from '../state/community';
 import { avatarSrc } from '../state/avatarUrl';
 import { report, setBlock } from '../state/social';
+import { Offline } from './Offline';
+import { SignInPrompt } from '../profile/SignInGate';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
@@ -26,7 +28,7 @@ function Author({ handle, displayName, avatarSeed, accent, hasAvatar, fallbackAc
         alt="" width={20} height={20}
         style={{ borderRadius: 5, objectFit: 'cover', border: `1px solid ${tint}44` }}
       />
-      <span style={{ fontSize: 10.5, fontFamily: MONO, color: tint }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: tint }}>
         {handle ? `@${handle}` : displayName ?? 'someone'}
       </span>
     </span>
@@ -58,6 +60,11 @@ export function ForumView({ accent, signedIn, bundleId }: {
   const [note, setNote] = useState('');
   const [reload, setReload] = useState(0);
   const [search, setSearch] = useState('');
+  // Kept apart from an empty list: "nothing here yet, start the first topic"
+  // is the wrong thing to say about a server that is down.
+  const [topicsFailed, setTopicsFailed] = useState(false);
+  const [repliesFailed, setRepliesFailed] = useState(false);
+  const retry = () => setReload((n) => n + 1);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,8 +72,9 @@ export function ForumView({ accent, signedIn, bundleId }: {
     // in the client would quietly hide topics.
     const timer = setTimeout(() => {
       void fetchTopics(bundleId, search)
-        .then((t) => { if (!cancelled) setTopics(t); })
-        .catch(() => { if (!cancelled) setTopics([]); });
+        .then((t) => { if (!cancelled) { setTopics(t); setTopicsFailed(false); } })
+        // Topics already on screen stay there.
+        .catch(() => { if (!cancelled) setTopicsFailed(true); });
     }, search ? 220 : 0);
     return () => { cancelled = true; clearTimeout(timer); };
   }, [bundleId, reload, search]);
@@ -75,9 +83,10 @@ export function ForumView({ accent, signedIn, bundleId }: {
     if (!open) { setReplies(null); return; }
     let cancelled = false;
     setReplies(null);
+    setRepliesFailed(false);
     void fetchReplies(open.id)
       .then((r) => { if (!cancelled) setReplies(r); })
-      .catch(() => { if (!cancelled) setReplies([]); });
+      .catch(() => { if (!cancelled) setRepliesFailed(true); });
     return () => { cancelled = true; };
   }, [open, reload]);
 
@@ -124,7 +133,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
   const fieldStyle: React.CSSProperties = {
     width: '100%', padding: '7px 9px', fontSize: 11.5, borderRadius: 7,
     background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.9)',
-    border: '1px solid rgba(255,255,255,0.1)', outline: 'none',
+    border: '1px solid rgba(255,255,255,0.1)',
     fontFamily: 'inherit', boxSizing: 'border-box',
   };
 
@@ -145,7 +154,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
           <Author {...open} fallbackAccent={accent} />
-          <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+          <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
             {when(open.createdAt)}
           </span>
         </div>
@@ -159,17 +168,19 @@ export function ForumView({ accent, signedIn, bundleId }: {
         {error && <div style={{ fontSize: 11, color: '#fb7185', marginBottom: 8 }}>{error}</div>}
         {note && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', marginBottom: 8 }}>{note}</div>}
 
-        {replies == null ? (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading replies…</div>
+        {repliesFailed ? (
+          <Offline what="The replies" onRetry={retry} />
+        ) : replies == null ? (
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading replies…</div>
         ) : replies.length === 0 ? (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>No replies yet.</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>No replies yet.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {replies.map((r) => (
               <div key={r.id}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <Author {...r} fallbackAccent={accent} />
-                  <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+                  <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                     {when(r.createdAt)}
                   </span>
                   <div style={{ flex: 1 }} />
@@ -201,15 +212,13 @@ export function ForumView({ accent, signedIn, bundleId }: {
             <div>
               <button
                 onClick={() => void submitReply()}
-                disabled={busy || !replyDraft.trim()}
-                style={primaryBtn(accent, busy || !replyDraft.trim())}
+                disabled={busy || repliesFailed || !replyDraft.trim()}
+                style={primaryBtn(accent, busy || repliesFailed || !replyDraft.trim())}
               >{busy ? 'Posting…' : 'Reply'}</button>
             </div>
           </div>
         ) : (
-          <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
-            Sign in to reply.
-          </div>
+          <SignInPrompt accent={accent} to="to reply." style={{ marginTop: 16 }} />
         )}
       </div>
     );
@@ -237,7 +246,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
         spellCheck={false}
         style={{
           width: '100%', maxWidth: 320, marginTop: 10, padding: '6px 9px', fontSize: 11.5,
-          background: 'rgba(255,255,255,0.05)', color: '#fff', outline: 'none',
+          background: 'rgba(255,255,255,0.05)', color: '#fff',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 7, boxSizing: 'border-box',
         }}
       />
@@ -264,17 +273,21 @@ export function ForumView({ accent, signedIn, bundleId }: {
           <div>
             <button
               onClick={() => void submitTopic()}
-              disabled={busy || !title.trim() || !body.trim()}
-              style={primaryBtn(accent, busy || !title.trim() || !body.trim())}
+              disabled={busy || topicsFailed || !title.trim() || !body.trim()}
+              style={primaryBtn(accent, busy || topicsFailed || !title.trim() || !body.trim())}
             >{busy ? 'Posting…' : 'Post topic'}</button>
           </div>
         </div>
       )}
 
-      {topics == null ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)', marginTop: 16 }}>Loading…</div>
+      {topicsFailed && (
+        <div style={{ marginTop: 16 }}><Offline what="The forum" onRetry={retry} /></div>
+      )}
+      {/* An empty list from before the failure is not news about the forum. */}
+      {topics == null || (topicsFailed && topics.length === 0) ? !topicsFailed && (
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>Loading…</div>
       ) : topics.length === 0 ? (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
           {search
             ? `No topics match “${search}”.`
             : signedIn ? 'Nothing here yet — start the first topic.' : 'Nothing here yet.'}
@@ -296,7 +309,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 5 }}>
                 <Author {...t} fallbackAccent={accent} />
-                <span style={{ fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)' }}>
+                <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                   {t.replyCount} {t.replyCount === 1 ? 'reply' : 'replies'} · {when(t.lastAt)}
                 </span>
               </div>
@@ -310,7 +323,7 @@ export function ForumView({ accent, signedIn, bundleId }: {
 
 const linkBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
-  fontSize: 9.5, fontFamily: MONO, color: 'rgba(255,255,255,0.3)',
+  fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
 };
 
 const primaryBtn = (accent: string, disabled: boolean): React.CSSProperties => ({

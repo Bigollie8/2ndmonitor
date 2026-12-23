@@ -5,7 +5,7 @@
 // MUST be the first import in main.tsx: several modules capture
 // `isTauri = '__TAURI_INTERNALS__' in window` at import time.
 import { Bridge, type SocketLike } from './bridge';
-import { phoneConfig, setPhoneLinkState } from './env';
+import { isPermissionRefusal, phoneConfig, postToShell, setPhoneLinkState, showPhoneNotice } from './env';
 
 type Handler = (ev: { event: string; id: number; payload: unknown }) => void;
 
@@ -40,7 +40,13 @@ export function localPluginAnswer(cmd: string, view: { w: number; h: number; dpr
   return { ok: false, error: 'Not available on the phone' };
 }
 
-export function installPhoneShim(connect: (url: string) => SocketLike = (u) => new WebSocket(u) as unknown as SocketLike): void {
+function openSocket(url: string): SocketLike {
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer'; // audio frames
+  return ws as unknown as SocketLike;
+}
+
+export function installPhoneShim(connect: (url: string) => SocketLike = openSocket): void {
   const cfg = phoneConfig();
   if (!cfg || '__TAURI_INTERNALS__' in window) return;
 
@@ -64,14 +70,25 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
   };
 
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const bridgeUrl = (host: string) => `${proto}//${host}/bridge?device=${encodeURIComponent(cfg.deviceId)}`;
+  let linkHost = location.host;
   const bridge = new Bridge({
-    url: `${proto}//${location.host}/bridge?device=${encodeURIComponent(cfg.deviceId)}`,
+    url: bridgeUrl(linkHost),
     key: cfg.key,
     connect,
     onState: setPhoneLinkState,
     onEvent: dispatch,
+    onHosts: (hosts) => { if (Array.isArray(hosts)) postToShell({ type: 'hosts', hosts }); },
+    onReload: () => {
+      // Once the link moved, this page's own address may be dead: the shell loads the other one.
+      if (linkHost === location.host) location.reload(); else postToShell({ type: 'replaced' });
+    },
     isUnpaired: async () => {
-      const r = await fetch(`/api/device?device=${encodeURIComponent(cfg.deviceId)}`, { cache: 'no-store' });
+      // Bounded: reconnecting waits for this answer.
+      const ctl = new AbortController();
+      const limit = setTimeout(() => ctl.abort(), 5000);
+      const r = await fetch(`/api/device?device=${encodeURIComponent(cfg.deviceId)}`, { cache: 'no-store', signal: ctl.signal })
+        .finally(() => clearTimeout(limit));
       if (!r.ok) return false;
       const j = (await r.json()) as { paired?: boolean };
       return j.paired === false;
@@ -138,7 +155,12 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
         if (a.ok) return a.value;
         throw a.error;
       }
-      return bridge.invoke(cmd, args);
+      try {
+        return await bridge.invoke(cmd, args);
+      } catch (e) {
+        if (isPermissionRefusal(e)) showPhoneNotice(e);
+        throw e;
+      }
     },
   };
 
@@ -149,6 +171,12 @@ export function installPhoneShim(connect: (url: string) => SocketLike = (u) => n
   });
   (window as unknown as { isTauri: boolean }).isTauri = true;
   bridge.start();
+  window.__HUB_MOVE__ = (host) => {
+    if (!/^[0-9.]+$/.test(host)) return;
+    linkHost = `${host}:${location.port}`;
+    bridge.moveTo(bridgeUrl(linkHost));
+  };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) bridge.wake(); });
 }
 
 installPhoneShim();

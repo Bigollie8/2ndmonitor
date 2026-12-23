@@ -21,11 +21,10 @@
 //!   fallback to fail *into*: 0.6.6 deleted the auto-fallback state machine,
 //!   so a refused per-app tap leaves the selected apps silent and the sticky
 //!   `supported` flag cleared, never a silently-substituted system mix.
-//! * `is_alive` therefore can't key off "the pump returned". It keys off
-//!   IOProc progress instead: Core Audio clocks the IO cycle off the aggregate
-//!   device's main sub-device, so callbacks keep arriving whether or not the
-//!   tapped processes are making noise, and callbacks *stopping* is what a dead
-//!   device looks like from here.
+//! * `is_alive` therefore can't key off "the pump returned"; it asks Core Audio
+//!   whether the aggregate device still exists. Callbacks stopping is NOT
+//!   death, because they also stop in quiet periods: `audio.rs` weighs them
+//!   against whether anything is playing, and restarts this same tap first.
 //!
 //! Two things in here would be catastrophic to get wrong and are called out at
 //! their use sites: the tap's mute behaviour (a muted tap silences the user's
@@ -58,7 +57,8 @@ use core_foundation_sys::string::{
     CFStringRef,
 };
 use coreaudio_sys::{
-    kAudioDevicePropertyDeviceUID, kAudioDevicePropertyNominalSampleRate,
+    kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceUID,
+    kAudioDevicePropertyNominalSampleRate,
     kAudioHardwareNoError, kAudioHardwarePropertyDefaultOutputDevice,
     kAudioObjectPropertyElementMaster, kAudioObjectPropertyScopeGlobal, kAudioObjectSystemObject,
     AudioBuffer, AudioBufferList, AudioObjectGetPropertyData, AudioObjectID,
@@ -70,7 +70,7 @@ use objc2::{msg_send, sel};
 use crate::audio::AudioRing;
 use parking_lot::Mutex;
 use std::ffi::{c_char, c_void, CStr, CString};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -180,13 +180,6 @@ pub const AGGREGATE_UID_PREFIX: &str = "com.secondmonitorhub.tap.";
 /// rate. Only ever used after both queries have failed, and logged when it is.
 const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 
-/// How long the IOProc may go without firing before `is_alive` calls the
-/// capture dead. The supervisor watches on a 2 s tick, so this is two to three
-/// polls — long enough to ride out a device format change, short enough that a
-/// frozen visualizer gets rebuilt before it reads as broken.
-// (STALE_AFTER + the liveness clock were removed in 0.9.13 with the
-// callback-progress check — see `is_alive`.)
-
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -222,9 +215,10 @@ pub enum TapTarget {
 struct Shared {
     buffer: Arc<Mutex<AudioRing>>,
     ring_cap: usize,
-    /// Bumped once per IOProc invocation. The only thing the callback writes
-    /// besides the ring, and the only evidence `is_alive` has.
+    /// Bumped once per IOProc invocation; see `TapCapture::progressed`.
     callbacks: AtomicU64,
+    /// Set by the first sample that is not exactly zero.
+    heard: AtomicBool,
 }
 
 pub struct TapCapture {
@@ -233,7 +227,13 @@ pub struct TapCapture {
     /// discipline: nothing may report this capture as live once teardown has
     /// begun.
     alive: AtomicBool,
-    sample_rate: u32,
+    /// Whether the aggregate reported itself alive when it was built. Only a
+    /// change from that is believed: a shape of aggregate that always says no
+    /// must not cause a rebuild, and with it a permission prompt, forever.
+    reports_alive: bool,
+    /// `callbacks` as of the last `progressed` call.
+    seen_callbacks: AtomicU64,
+    sample_rate: AtomicU32,
     /// The pids this tap was actually built with — a SUBSET of what `start`
     /// was asked for, because an app that stopped playing between the caller's
     /// session snapshot and `create_tap` has no process object to tap. The
@@ -250,7 +250,45 @@ impl TapCapture {
     /// `audio.rs` derives its 64 log band edges from this, so reporting 48 kHz
     /// for a 44.1 kHz tap would silently misplace every band.
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.sample_rate.load(Ordering::Relaxed)
+    }
+
+    /// Re-read the rate, which moves when it is changed in Audio MIDI Setup.
+    /// `Some` only when it did. The tap itself carries on.
+    pub fn rate_change(&self) -> Option<u32> {
+        let rate = unsafe { read_tap_format(self.tap_id) }.ok()?.mSampleRate.round() as u32;
+        (rate > 0 && self.sample_rate.swap(rate, Ordering::Relaxed) != rate).then_some(rate)
+    }
+
+    /// Has the IOProc fired since the last call?
+    pub fn progressed(&self) -> bool {
+        let now = self.shared.callbacks.load(Ordering::Relaxed);
+        self.seen_callbacks.swap(now, Ordering::Relaxed) != now
+    }
+
+    /// Has any actual sound arrived? A refused audio permission shows up as a
+    /// tap that works and only ever delivers zeros.
+    pub fn heard(&self) -> bool {
+        self.shared.heard.load(Ordering::Relaxed)
+    }
+
+    /// Stop and start the IO cycle of the existing tap. Creates nothing, so
+    /// unlike a rebuild it cannot show the permission prompt.
+    pub fn restart(&self) -> Result<(), String> {
+        let status = unsafe {
+            AudioDeviceStop(self.aggregate_id, self.proc_id);
+            AudioDeviceStart(self.aggregate_id, self.proc_id)
+        };
+        if status == kAudioHardwareNoError as i32 {
+            Ok(())
+        } else {
+            Err(format!("AudioDeviceStart failed ({})", status_text(status)))
+        }
+    }
+
+    /// Give up on this capture; `is_alive` answers no from here on.
+    pub fn mark_dead(&self) {
+        self.alive.store(false, Ordering::Relaxed);
     }
 
     /// The pids actually in this tap. May be shorter than what `start` was
@@ -260,29 +298,38 @@ impl TapCapture {
         &self.included_pids
     }
 
-    /// False once the IOProc has stopped feeding the ring, for any reason.
+    /// False once the aggregate device is gone, or `mark_dead` was called.
     ///
-    /// Core Audio does not hand us an error channel for a device that dies
-    /// underneath us (the tapped process quitting, the default output changing,
-    /// the aggregate device being torn down by the HAL), and a dead device
-    /// leaves the ring frozen on its last samples with the visualizer locked to
-    /// a static frame. Callback progress is the signal we do have.
-    ///
-    /// 0.9.13: the callback-progress staleness check is GONE, exactly per the
-    /// contingency the previous version of this comment documented. The
-    /// assumption (the IO cycle keeps firing through silence) proved wrong on
-    /// real hardware: quiet audio stalled the callback counter, this method
-    /// reported the tap dead, the supervisor rebuilt it, and EVERY rebuild is
-    /// a fresh `AudioHardwareCreateProcessTap` — which is a fresh chance for
-    /// macOS to show the capture-permission prompt. That was the "it still
-    /// spams you with permission requests even though you may grant it once"
-    /// report. Liveness is now the `alive` error flag alone: Core Audio sets
-    /// it on genuine device death, and a genuinely dead device also fires the
-    /// default-output-changed path, which still rebuilds. The trade — a
-    /// stopped-but-not-erroring device could freeze the visualizer until the
-    /// next real device event — is strictly better than prompt spam.
+    /// Callback progress is deliberately not part of this (0.9.13): quiet
+    /// audio stalls the callbacks, and every rebuild is a fresh
+    /// `AudioHardwareCreateProcessTap`, so treating a stall as death kept
+    /// re-showing the capture-permission prompt.
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::Relaxed)
+            && !(self.reports_alive && unsafe { device_alive(self.aggregate_id) } == Some(false))
+    }
+}
+
+/// `kAudioDevicePropertyDeviceIsAlive`. A device the HAL no longer knows at all
+/// counts as dead; any other failed read is no news (`None`).
+unsafe fn device_alive(device: AudioObjectID) -> Option<bool> {
+    let addr = global_address(kAudioDevicePropertyDeviceIsAlive);
+    let mut alive: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    let st = AudioObjectGetPropertyData(
+        device,
+        &addr as *const _,
+        0,
+        std::ptr::null(),
+        &mut size as *mut _,
+        &mut alive as *mut u32 as *mut c_void,
+    );
+    if st == kAudioHardwareNoError as i32 {
+        Some(alive != 0)
+    } else if st == fourcc(b"!obj") as i32 || st == fourcc(b"!dev") as i32 {
+        Some(false)
+    } else {
+        None
     }
 }
 
@@ -404,6 +451,7 @@ pub fn start(
             buffer,
             ring_cap,
             callbacks: AtomicU64::new(0),
+            heard: AtomicBool::new(false),
         });
         // Taken *before* `shared` moves into `TapCapture`. An `Arc`'s payload
         // lives on the heap, so moving the handle leaves this pointer valid.
@@ -436,7 +484,9 @@ pub fn start(
         Ok(TapCapture {
             shared,
             alive: AtomicBool::new(true),
-            sample_rate,
+            reports_alive: device_alive(aggregate_id) == Some(true),
+            seen_callbacks: AtomicU64::new(0),
+            sample_rate: AtomicU32::new(sample_rate),
             included_pids,
             tap_id,
             aggregate_id,
@@ -560,7 +610,7 @@ unsafe extern "C" fn io_proc(
     // IOProc before releasing it, so it is live for every call.
     let shared = &*(in_client_data as *const Shared);
     // Bumped even for an empty buffer list: the point is that the IO cycle is
-    // still turning, which is exactly what `is_alive` asks.
+    // still turning.
     shared.callbacks.fetch_add(1, Ordering::Relaxed);
 
     if in_input_data.is_null() {
@@ -592,7 +642,13 @@ unsafe extern "C" fn io_proc(
         count += 1;
     }
     if count > 0 {
+        if !shared.heard.load(Ordering::Relaxed)
+            && planes[..count].iter().any(|(samples, _)| samples.iter().any(|s| *s != 0.0))
+        {
+            shared.heard.store(true, Ordering::Relaxed);
+        }
         push_stereo(&planes[..count], &shared.buffer, shared.ring_cap);
+        crate::audio_ring::note_packet();
     }
     kAudioHardwareNoError as i32
 }
@@ -988,6 +1044,28 @@ unsafe fn read_default_output_uid() -> Option<String> {
 // Format and sample rate
 // ---------------------------------------------------------------------------
 
+unsafe fn read_tap_format(tap_id: AudioObjectID) -> Result<AudioStreamBasicDescription, String> {
+    let addr = global_address(K_AUDIO_TAP_PROPERTY_FORMAT);
+    let mut asbd = AudioStreamBasicDescription::default();
+    let mut size = std::mem::size_of::<AudioStreamBasicDescription>() as u32;
+    let st = AudioObjectGetPropertyData(
+        tap_id,
+        &addr as *const _,
+        0,
+        std::ptr::null(),
+        &mut size as *mut _,
+        &mut asbd as *mut AudioStreamBasicDescription as *mut c_void,
+    );
+    if st != kAudioHardwareNoError as i32 {
+        return Err(format!(
+            "could not read the tap's stream format ({}), so there is no way to know how to \
+             interpret its samples",
+            status_text(st)
+        ));
+    }
+    Ok(asbd)
+}
+
 /// Read the tap's `AudioStreamBasicDescription`, **require** it to be 32-bit
 /// float, and derive the sample rate from it.
 ///
@@ -1007,24 +1085,7 @@ unsafe fn resolve_sample_rate(
     tap_id: AudioObjectID,
     aggregate_id: AudioObjectID,
 ) -> Result<u32, String> {
-    let addr = global_address(K_AUDIO_TAP_PROPERTY_FORMAT);
-    let mut asbd = AudioStreamBasicDescription::default();
-    let mut size = std::mem::size_of::<AudioStreamBasicDescription>() as u32;
-    let st = AudioObjectGetPropertyData(
-        tap_id,
-        &addr as *const _,
-        0,
-        std::ptr::null(),
-        &mut size as *mut _,
-        &mut asbd as *mut AudioStreamBasicDescription as *mut c_void,
-    );
-    if st != kAudioHardwareNoError as i32 {
-        return Err(format!(
-            "could not read the tap's stream format ({}), so there is no way to know how to \
-             interpret its samples",
-            status_text(st)
-        ));
-    }
+    let asbd = read_tap_format(tap_id)?;
     // Both conditions are positive assertions rather than "not obviously
     // wrong". An earlier version skipped the check when `mFormatFlags == 0`,
     // which is exactly what a packed-integer descriptor reports — the hole let

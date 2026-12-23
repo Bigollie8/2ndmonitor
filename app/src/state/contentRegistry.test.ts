@@ -4,8 +4,10 @@ import {
   mergeVizStyles, bundleModeId, isBundleMode, bundleIdOf,
   remapRetiredVizMode, RETIRED_BUILTIN_VIZ_MODES,
   firstAvailableVizMode, resolveVizSurface, resolvedVizModeLabel,
+  takesArtBackdrop, SPARSE_OFFICIAL_BUNDLES,
   type InstalledVizFolder,
 } from './contentRegistry';
+import bundleMetadata from '../../../bundles/metadata.json';
 import { FIRST_PARTY_VIZ } from './firstParty';
 import type { VizStyle } from '../components/viz-styles';
 import { BUILTIN_VIZ_STYLES } from '../components/viz-styles';
@@ -265,4 +267,31 @@ test('mergeVizStyles: a marketplace folder that failed validation is skipped', (
     folder({ id: 'sample-bundle', source: 'marketplace', manifest_error: 'main.js missing' }),
   ]);
   assert.equal(out.some((s) => s.source === 'bundle'), false);
+});
+
+// ── Album-art backdrop ───────────────────────────────────────────────────────
+// The backdrop screens a blurred cover over the picture. That tints a style
+// that draws marks on black. Over a style that paints a whole lit scene it only
+// lifts the blacks, which reads as haze.
+
+test('takesArtBackdrop: builtin styles keep the backdrop', () => {
+  for (const s of BUILTIN_VIZ_STYLES) assert.equal(takesArtBackdrop(s.id), true, s.id);
+});
+
+test('takesArtBackdrop: official scene bundles paint their own backdrop', () => {
+  for (const id of ['lasers', 'city', 'terrain', 'vectorscope', 'vinyl', 'murmuration', 'bars']) {
+    assert.equal(takesArtBackdrop(bundleModeId(id)), false, id);
+  }
+});
+
+test('takesArtBackdrop: official bundles that still draw on black keep it', () => {
+  for (const id of SPARSE_OFFICIAL_BUNDLES) assert.equal(takesArtBackdrop(bundleModeId(id)), true, id);
+});
+
+test('takesArtBackdrop: the sparse list only names official bundles', () => {
+  for (const id of SPARSE_OFFICIAL_BUNDLES) assert.ok(id in bundleMetadata, `${id} is not in bundles/metadata.json`);
+});
+
+test("takesArtBackdrop: somebody else's bundle keeps the user's choice", () => {
+  assert.equal(takesArtBackdrop(bundleModeId('somebody-elses')), true);
 });

@@ -38,6 +38,11 @@ pub fn key_to_b64(k: &Key) -> String {
 }
 
 pub fn seal(key: &Key, plain: &[u8]) -> String {
+    B64.encode(seal_bytes(key, plain))
+}
+
+/// `seal` without the base64, for binary WebSocket messages.
+pub fn seal_bytes(key: &Key, plain: &[u8]) -> Vec<u8> {
     let cipher = XSalsa20Poly1305::new(key.into());
     let mut nonce = [0u8; NONCE_LEN];
     rand::rngs::OsRng.fill_bytes(&mut nonce);
@@ -47,11 +52,14 @@ pub fn seal(key: &Key, plain: &[u8]) -> String {
     let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ct);
-    B64.encode(out)
+    out
 }
 
 pub fn open(key: &Key, frame: &str) -> Option<Vec<u8>> {
-    let raw = B64.decode(frame.trim()).ok()?;
+    open_bytes(key, &B64.decode(frame.trim()).ok()?)
+}
+
+pub fn open_bytes(key: &Key, raw: &[u8]) -> Option<Vec<u8>> {
     if raw.len() < NONCE_LEN + 16 {
         return None;
     }

@@ -72,6 +72,9 @@ export function useContentMutations(args: {
       const { invoke } = await import('@tauri-apps/api/core');
       await invoke('marketplace_install', {
         url: cfgUrl(), id: bundle.id, version: bundle.version, sha256: bundle.sha256, kind: bundle.kind,
+        // What the caller showed the user, or found already approved. Rust
+        // refuses a zip whose manifest asks for anything beyond it.
+        approved: bundle.permissions,
       });
       // Clear any tombstone from a prior removal — otherwise the next
       // seed_sync skips the thing the user just asked to install.
@@ -81,7 +84,7 @@ export function useContentMutations(args: {
       // re-querying presets_market_list every render; this event is how it
       // learns disk changed. Fires on install, remove AND restore.
       if (item.kind === 'preset') window.dispatchEvent(new Event('market-presets:changed'));
-      flash(`Installed ${item.name}`);
+      flash(`${item.updateAvailable ? 'Updated' : 'Installed'} ${item.name}`);
     } catch (e) {
       flash(String(e));
     } finally {

@@ -67,8 +67,10 @@ test('filterItems: kind, updates, needsSetup, hasPreview each narrow', () => {
 
 test('filterItems: noPermissions selects the offline-safe bundles', () => {
   const out = filterItems([
-    item({ key: 'a', id: 'a', permissions: [] }),
-    item({ key: 'b', id: 'b', permissions: ['net:example.com'] }),
+    item({ key: 'a', id: 'a', permissions: [], trust: 'declared' }),
+    item({ key: 'b', id: 'b', permissions: ['net:example.com'], trust: 'declared' }),
+    item({ key: 'c', id: 'c', permissions: [], trust: 'built-in' }),
+    item({ key: 'd', id: 'd', permissions: [] }),
   ], { ...EMPTY_FACETS, noPermissions: true }, APP);
   assert.deepEqual(out.map((i) => i.id), ['a']);
 });

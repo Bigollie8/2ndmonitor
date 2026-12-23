@@ -1,22 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { HFTile } from './tiles';
+import { HFTile, useElementSize } from './tiles';
+import { FadeLayers } from './SkyScene';
 import {
   type SolarTimes,
   type SunPhase,
   currentSunPhase,
+  nextSolarEvent,
+  solarDayKey,
   solarTimes,
 } from '../state/solar';
+import { type SunBand, dayLengthMs, formatDuration, sunArc, sunHeadline } from '../state/sunArc';
+import { skyGradient } from '../state/sky';
 import { formatClock } from '../state/dateTime';
 import type { Density, WeatherLocation } from '../types';
 
-const PHASE_META: Record<SunPhase, { label: string; icon: string; color: string }> = {
-  night:          { label: 'Night',          icon: '🌙', color: '#6b7280' },
-  dawn:           { label: 'Dawn',           icon: '🌄', color: '#a78bfa' },
-  morningGolden:  { label: 'Morning golden', icon: '🌅', color: '#fbbf24' },
-  day:            { label: 'Day',            icon: '☀',  color: '#fb923c' },
-  eveningGolden:  { label: 'Evening golden', icon: '🌇', color: '#f59e0b' },
-  dusk:           { label: 'Dusk',           icon: '🌆', color: '#a78bfa' },
+const PHASE_META: Record<SunPhase, { label: string; color: string }> = {
+  night:          { label: 'Night',          color: '#a5b4d4' },
+  dawn:           { label: 'Dawn',           color: '#a78bfa' },
+  morningGolden:  { label: 'Morning golden', color: '#fbbf24' },
+  day:            { label: 'Day',            color: '#fb923c' },
+  eveningGolden:  { label: 'Evening golden', color: '#f59e0b' },
+  dusk:           { label: 'Dusk',           color: '#a78bfa' },
 };
+
+const BAND_STROKE: Record<SunBand, { color: string; width: number }> = {
+  night:    { color: 'rgba(148,163,200,0.35)', width: 1.5 },
+  twilight: { color: 'rgba(167,139,250,0.7)', width: 2 },
+  golden:   { color: '#f59e0b', width: 3 },
+  day:      { color: '#fde68a', width: 2.5 },
+};
+
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 export interface SunTileProps {
   density: Density;
@@ -32,138 +46,151 @@ function SunTileImpl({ density, accent, location, hour12 }: SunTileProps) {
     const id = setInterval(() => setTick((n) => n + 1), 60_000);
     return () => clearInterval(id);
   }, []);
+  const [bodyRef, size] = useElementSize();
 
   const now = new Date();
-  const times = useMemo<SolarTimes>(
-    () => solarTimes(location.lat, location.lon, now),
-    // Recompute when the location changes or the local date rolls over.
+  const { times, longerBy } = useMemo(() => {
+    const today = solarTimes(location.lat, location.lon, now);
+    const yesterday = solarTimes(location.lat, location.lon, new Date(now.getTime() - 86_400_000));
+    return { times: today, longerBy: dayLengthMs(today) - dayLengthMs(yesterday) };
+    // Recompute when the location changes or the solar day there rolls over.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [location.lat, location.lon, dayKey(now)],
-  );
+  }, [location.lat, location.lon, solarDayKey(location.lon, now)]);
   const phase = currentSunPhase(now, times);
   const meta = PHASE_META[phase];
+  const headline = sunHeadline(nextSolarEvent(location.lat, location.lon, now), now, times.polar);
+
+  const time = (d: Date | null) => (d ? formatClock(d.getTime(), { hour12 }) : '—');
+  const facts = [
+    { label: 'Golden AM', value: range(time(times.sunrise), time(times.morningGoldenEnd)) },
+    { label: 'Golden PM', value: range(time(times.eveningGoldenStart), time(times.sunset)) },
+    { label: 'Solar noon', value: time(times.solarNoon) },
+    { label: 'Daylight', value: formatDuration(Math.round(dayLengthMs(times) / 60_000)), note: changeText(longerBy) },
+  ];
+
+  const showEnds = size.w >= 220 && size.h >= 110;
+  // Two rows of facts in a narrow tile, one in a wide one.
+  const factColumns = size.w >= 470 ? 4 : 2;
+  const factsH = size.w >= 260 && size.h >= (factColumns === 4 ? 180 : 230) ? (factColumns === 4 ? 46 : 84) : 0;
+  const below = showEnds ? 32 : 16;
+  const headH = size.h >= 170 ? 50 : 32;
 
   const headRight = (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-      <span style={{ fontSize: 13, lineHeight: 1 }}>{meta.icon}</span>
-      <span style={{
-        fontSize: 10, color: meta.color,
-        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600,
-      }}>{meta.label}</span>
-    </div>
+    <span style={{
+      fontSize: 11, color: meta.color, fontFamily: MONO,
+      textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600, whiteSpace: 'nowrap',
+    }}>{meta.label}</span>
   );
 
   return (
-    <HFTile title="Sun & golden hour" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
-      <div style={{
-        display: 'flex', flexDirection: 'column',
-        gap: 4, padding: '4px 2px',
-        width: '100%', height: '100%',
-      }}>
-        <Row icon="↑" label="Sunrise" time={fmtTime(times.sunrise, hour12)} accent={accent} />
-        <Row icon="↓" label="Sunset"  time={fmtTime(times.sunset, hour12)}  accent={accent} />
-        <Divider />
-        <Row icon="🌅" label="Golden AM" time={fmtRange(times.sunrise, times.morningGoldenEnd, hour12)} subtle />
-        <Row icon="🌇" label="Golden PM" time={fmtRange(times.eveningGoldenStart, times.sunset, hour12)} subtle />
-        <Divider />
-        <Row icon="☀" label="Solar noon" time={fmtTime(times.solarNoon, hour12)} subtle />
-        <NextEventLine now={now} times={times} />
+    <HFTile title="Sun & golden hour" headRight={headRight} accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
+      <div
+        ref={bodyRef}
+        title={[`Sunrise ${time(times.sunrise)}, sunset ${time(times.sunset)}`, ...facts.map((f) => `${f.label} ${f.value}`)].join('\n')}
+        style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}
+      >
+        <FadeLayers background={skyGradient(phase, 'clear')} ms={3000} />
+        {size.h > 0 && (
+          <DayArc
+            lat={location.lat} lon={location.lon} now={now}
+            w={size.w} top={headH + 12} horizon={size.h - factsH - below} bottom={size.h - factsH - 8}
+            rise={showEnds ? times.sunrise : null} set={showEnds ? times.sunset : null} time={time}
+          />
+        )}
+        <div style={{
+          position: 'absolute', top: 8, left: 'var(--tile-pad)', right: 'var(--tile-pad)',
+          display: 'flex', alignItems: 'baseline', columnGap: 7, whiteSpace: 'nowrap',
+        }}>
+          <span style={{ fontSize: headH > 40 ? 13 : 11.5, color: 'rgba(255,255,255,0.75)' }}>{headline.lead}</span>
+          <span style={{
+            fontSize: headH > 40 ? 26 : 17, fontWeight: 700, color: '#fff', lineHeight: 1.15, letterSpacing: '-0.02em',
+            fontFamily: `var(--font-display, ${MONO})`,
+          }}>{headline.value}</span>
+        </div>
+        {factsH > 0 && (
+          <div style={{
+            position: 'absolute', left: 0, right: 0, bottom: 0, height: factsH,
+            display: 'grid', gridTemplateColumns: `repeat(${factColumns}, auto)`, justifyContent: 'space-between', alignContent: 'center',
+            gap: '6px 12px', padding: '0 var(--tile-pad)', background: 'rgba(0,0,0,0.18)',
+          }}>
+            {facts.map((f) => (
+              <div key={f.label} style={{ minWidth: 0, whiteSpace: 'nowrap' }}>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</div>
+                <div style={{ fontSize: 11, color: '#fff', fontFamily: MONO }}>
+                  {f.value}{f.note && <span style={{ color: 'var(--text-muted)' }}> {f.note}</span>}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </HFTile>
   );
 }
 
-function Row({
-  icon, label, time, accent, subtle,
-}: {
-  icon: string;
-  label: string;
-  time: string;
-  accent?: string;
-  subtle?: boolean;
+function DayArc({ lat, lon, now, w, top, horizon, bottom, rise, set, time }: {
+  lat: number; lon: number; now: Date;
+  w: number; top: number; horizon: number; bottom: number;
+  /** Labelled where the arc crosses the horizon. */
+  rise: Date | null; set: Date | null;
+  time: (d: Date) => string;
 }) {
+  if (horizon - top < 14 || w < 60) return null;
+  // Capped so a tall tile gets an arc and not a spike.
+  const peak = Math.max(top, horizon - w * 0.42);
+  const { segments, marker, xAt } = sunArc(lat, lon, now, { w, top: peak, horizon, bottom, inset: 10 });
+  const above = segments.filter((s) => s.band === 'day' || s.band === 'golden').map((s) => s.d.replace('M', 'L')).join('');
+  const label = { y: horizon + 14, fontSize: 11, fontFamily: MONO, fill: 'rgba(255,255,255,0.75)' };
+  const mid = rise && set ? (xAt(rise) + xAt(set)) / 2 : 0;
+  // Under the arc, inside its ends; a short winter day in a narrow tile has
+  // no room for both side by side, so there they are pushed out to fit.
+  const reach = rise && set ? Math.max((xAt(set) - xAt(rise)) / 2 - 4, 62) : 0;
   return (
-    <div style={{
-      display: 'flex', alignItems: 'baseline', gap: 6,
-      fontSize: subtle ? 10 : 11, lineHeight: 1.4,
-    }}>
-      <span style={{
-        width: 14, textAlign: 'center', flexShrink: 0,
-        color: subtle ? 'rgba(255,255,255,0.4)' : (accent ?? 'rgba(255,255,255,0.6)'),
-      }}>{icon}</span>
-      <span style={{
-        flex: 1,
-        color: subtle ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.7)',
-      }}>{label}</span>
-      <span style={{
-        fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        color: subtle ? 'rgba(255,255,255,0.55)' : '#fff',
-      }}>{time}</span>
-    </div>
+    <svg width={w} height={bottom + 8} aria-hidden style={{ position: 'absolute', left: 0, top: 0, display: 'block' }}>
+      <defs>
+        <radialGradient id="sun-glow">
+          <stop offset="0" stopColor="#fde68a" stopOpacity="0.75" />
+          <stop offset="1" stopColor="#f59e0b" stopOpacity="0" />
+        </radialGradient>
+        <linearGradient id="sun-day" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fbbf24" stopOpacity="0.22" />
+          <stop offset="1" stopColor="#fbbf24" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      {above && <path d={`${above.replace('L', 'M')}Z`} fill="url(#sun-day)" />}
+      <line x1={0} x2={w} y1={horizon} y2={horizon} stroke="rgba(255,255,255,0.2)" />
+      {segments.map((s, i) => (
+        <path key={i} d={s.d} fill="none" stroke={BAND_STROKE[s.band].color} strokeWidth={BAND_STROKE[s.band].width} strokeLinecap="round" strokeLinejoin="round" />
+      ))}
+      {rise && set && <>
+        <text {...label} x={mid - reach} textAnchor="start">{time(rise)}</text>
+        <text {...label} x={mid + reach} textAnchor="end">{time(set)}</text>
+      </>}
+      <g style={{ transform: `translate(${marker.x}px, ${marker.y}px)`, transition: 'transform 1s ease' }}>
+        {marker.up ? <>
+          <circle r={18} fill="url(#sun-glow)" />
+          <circle r={6} fill="#fff3c4" />
+        </> : <>
+          <circle r={7} fill="rgba(148,163,200,0.25)" />
+          <circle r={4.5} fill="#a5b4d4" />
+        </>}
+      </g>
+    </svg>
   );
 }
 
-function Divider() {
-  return <div style={{ height: 1, background: 'rgba(255,255,255,0.06)', margin: '2px 0' }} />;
+function range(from: string, to: string): string {
+  if (from !== '—' && to !== '—') return `${from} – ${to}`;
+  // Under a midnight sun the golden hour can start without a sunset to end it.
+  return from !== '—' ? `from ${from}` : to !== '—' ? `until ${to}` : '—';
 }
 
-function NextEventLine({ now, times }: { now: Date; times: SolarTimes }) {
-  const event = nextEvent(now, times);
-  if (!event) return null;
-  const minsUntil = Math.max(1, Math.round((event.at.getTime() - now.getTime()) / 60_000));
-  return (
-    <div style={{
-      marginTop: 'auto', paddingTop: 4,
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
-      fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-      textAlign: 'center',
-    }}>
-      Next: {event.label} in {fmtMinutes(minsUntil)}
-    </div>
-  );
-}
-
-function nextEvent(now: Date, times: SolarTimes): { label: string; at: Date } | null {
-  const t = now.getTime();
-  const candidates: { label: string; at: Date | null }[] = [
-    { label: 'sunrise',         at: times.sunrise },
-    { label: 'morning golden',  at: times.morningGoldenEnd },
-    { label: 'evening golden',  at: times.eveningGoldenStart },
-    { label: 'sunset',          at: times.sunset },
-  ];
-  let best: { label: string; at: Date } | null = null;
-  for (const c of candidates) {
-    if (!c.at) continue;
-    if (c.at.getTime() <= t) continue;
-    if (!best || c.at.getTime() < best.at.getTime()) {
-      best = { label: c.label, at: c.at };
-    }
-  }
-  return best;
-}
-
-function fmtTime(d: Date | null, hour12: boolean): string {
-  if (!d) return '—';
-  return formatClock(d.getTime(), { hour12 });
-}
-
-function fmtRange(a: Date | null, b: Date | null, hour12: boolean): string {
-  if (!a || !b) return '—';
-  return `${formatClock(a.getTime(), { hour12 })} → ${formatClock(b.getTime(), { hour12 })}`;
-}
-
-function fmtMinutes(mins: number): string {
-  if (mins < 60) return `${mins}m`;
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  return m === 0 ? `${h}h` : `${h}h ${m}m`;
-}
-
-function dayKey(d: Date): string {
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${d.getFullYear()}-${m}-${day}`;
+/** "+2m 14s" against yesterday; nothing when it is the same to the second. */
+function changeText(ms: number): string {
+  const secs = Math.round(Math.abs(ms) / 1000);
+  if (secs === 0) return '';
+  const m = Math.floor(secs / 60);
+  return `${ms > 0 ? '+' : '−'}${m > 0 ? `${m}m ` : ''}${secs % 60}s`;
 }
 
 /** Memoised (0.7.3 P2): App re-renders on any tweak change, and this tile's

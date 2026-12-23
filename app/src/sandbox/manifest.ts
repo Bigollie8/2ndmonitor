@@ -28,6 +28,17 @@ export interface VizManifest {
    *  mounted. Absent = no polling — the grid is only fetched for visuals
    *  that actually consume it. */
   sync?: boolean;
+  /** Declares that this bundle draws sharply on scaled displays: `f.size` stays
+   *  in CSS pixels, the canvas holds `f.pixelSize` real ones, and the 2D context
+   *  arrives already scaled by `f.dpr`. The bundle must multiply `shadowBlur` by
+   *  `f.dpr` itself (canvas shadows ignore the transform) and use `f.pixelSize`
+   *  for WebGL viewports and image data. Absent = `f.size` is canvas pixels and
+   *  the canvas never exceeds 1x, as before. */
+  hidpi?: boolean;
+  /** Declares that this bundle draws `f.track.art`, the album cover, so the
+   *  host sends it. Ignored for a bundle with any permission: one that can
+   *  reach the network must not also be handed pictures. */
+  art?: boolean;
   /** Named credentials this tile needs. The host renders an input per entry,
    *  stores the value, and injects it into outgoing requests — the bundle
    *  itself never receives it. Every key here must also appear as a
@@ -235,6 +246,8 @@ export function validateManifest(
       // manifest (no field) and a malformed one behave identically.
       stereo: m.stereo === true,
       sync: m.sync === true,
+      hidpi: m.hidpi === true,
+      art: m.art === true && permissions.length === 0,
     },
   };
 }
@@ -242,11 +255,15 @@ export function validateManifest(
 // ── postMessage protocol ─────────────────────────────────────────────────────
 // Host → sandbox:
 //   { type: 'init', code, settings, size, theme, surface }
-//   { type: 'frame', spectrum, waveform, bands, onset, level, dt, size, theme, track, playback }
+//   { type: 'art', bitmap }    (once per cover, only for manifests with "art")
+//   { type: 'frame', spectrum, waveform, bands, onset, level, dt, size, theme, track, playback, perf? }
 // Sandbox → host:
 //   { type: 'ready', token }   (repeated until an 'init' arrives)
 //   { type: 'error', message, line }
 //   { type: 'settings:set', key, value }
+//   { type: 'context-lost' }
+//   { type: 'drawn', seq, ms, ran, threw, lost?, gpuMs?, level?, scale? }
+//                              (the newest frame drawn; older ones were merged into it)
 //   { type: 'data', payload }   (both directions; first-party surfaces only —
 //                                delivered to viz.on('data') / posted by viz.post)
 
@@ -257,9 +274,15 @@ export const MSG_ERROR = 'error';
 export const MSG_SETTINGS_SET = 'settings:set';
 export const MSG_DATA = 'data';
 
-export interface VizTheme { accent: string; accent2: string }
+export interface VizTheme {
+  accent: string;
+  accent2: string;
+  /** Five hex colours: main, contrasting, supporting, highlight, near-black
+   *  background. From the album cover while the theme follows the music. */
+  palette?: string[];
+}
 export interface VizSize { width: number; height: number }
-export interface VizTrackInfo { title: string; artist: string }
+export interface VizTrackInfo { title: string; artist: string; album: string }
 
 /** Live playback state. Additive to api 1 — bundles that don't read it are
  *  unaffected. Used by tape/record-style visualizers (cassette, vinyl).
@@ -267,7 +290,7 @@ export interface VizTrackInfo { title: string; artist: string }
  *  Deliberately NOT the host's `Playback` shape. That type carries GSMTC sync
  *  internals (`positionAtSync` + `syncedAt`) that every consumer must
  *  interpolate to get a usable position; exposing them would make each bundle
- *  reimplement `useLivePos`. The host does the projection once per frame and
+ *  reimplement `playbackPosition`. The host does the projection once per frame and
  *  hands over a plain answer. */
 export interface VizPlayback {
   playing: boolean;
@@ -282,6 +305,8 @@ export interface InitMessage {
   code: string;
   settings: Record<string, unknown>;
   size: VizSize;
+  /** See FrameMessage.dpr. */
+  dpr?: number;
   theme: VizTheme;
   /** Which surface (canvas or DOM root) the frame should show for this
    *  bundle. The host reads this off the bundle's *validated* manifest — see
@@ -292,6 +317,8 @@ export interface InitMessage {
 
 export interface FrameMessage {
   type: typeof MSG_FRAME;
+  /** Echoed back in `drawn`. See backPressure.ts. */
+  seq?: number;
   /** 64 spectrum bins, [0,1]. */
   spectrum: Float32Array;
   /** 1024 time-domain bytes, 0-255 centered 128. */
@@ -307,12 +334,23 @@ export interface FrameMessage {
   bands: { bass: number; mid: number; treble: number };
   onset: { kick: number; snare: number; hat: number };
   level: number;
+  /** Sensitivity times Adaptive gain. Already in `spectrum` and `bands`, not in
+   *  the raw waveforms. */
+  gain?: number;
   /** Seconds since previous frame. */
   dt: number;
   size: VizSize;
+  /** Canvas pixels per unit of `size`. 1 unless the bundle opted into `hidpi`. */
+  dpr?: number;
   theme: VizTheme;
   track: VizTrackInfo | null;
   playback: VizPlayback | null;
+  /** The user asked for less motion (the system switch, or Settings). Bundles
+   *  should drop flashes, shakes and fast travel; ignoring it is allowed. */
+  reducedMotion?: boolean;
+  /** What a frame may cost while the app is easing off; bundles read it as
+   *  `viz.perf`. Advice only. Absent when there is none. See vizBudget.ts. */
+  perf?: { budgetMs: number; minLevel: number };
 }
 
 /** Re-posted on a short interval until the host answers with `init`, so the
@@ -329,4 +367,27 @@ export interface SettingsSetMessage { type: typeof MSG_SETTINGS_SET; key: string
  *  nowhere. */
 export interface DataMessage { type: typeof MSG_DATA; payload: unknown }
 
-export type SandboxToHost = ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage;
+/** The canvas lost its WebGL context; the host answers with a fresh frame. */
+export interface ContextLostMessage { type: 'context-lost' }
+
+/** The first frame since `init` has been drawn. */
+export interface PaintedMessage { type: 'painted' }
+/** Everything after `seq` is for the perf log only (perf/vizCost.ts). A bundle
+ *  can post this message itself, so never decide anything on it. */
+export interface DrawnMessage {
+  type: 'drawn';
+  seq: number;
+  /** Milliseconds the bundle's frame handler ran. Not graphics card time. */
+  ms: number;
+  /** How many of the bundle's frame handlers were called, and how many of them threw. */
+  ran: number;
+  threw: number;
+  /** 1 while the canvas has no WebGL context. Otherwise absent. */
+  lost?: 1;
+  /** The bundle's own figures, from `viz.stats`. */
+  gpuMs?: number;
+  level?: number;
+  scale?: number;
+}
+
+export type SandboxToHost = DrawnMessage | PaintedMessage | ReadyMessage | ErrorMessage | SettingsSetMessage | DataMessage | ContextLostMessage;

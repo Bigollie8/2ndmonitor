@@ -101,11 +101,30 @@ export const SANDBOX_SRC = `${SANDBOX_ORIGIN}/index.html`;
 // remote page mounted as a webtile child webview.
 export const SANDBOX_CSP = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'";
 
+/** The policy the frame is really served with: like SANDBOX_CSP, but the only
+ *  inline script allowed is the runtime below, by hash. sandbox.rs fills in the
+ *  hash, because it also fills in the token inside that script. The <meta> copy
+ *  cannot carry it; two policies combine to the stricter one.
+ *
+ *  This is about child frames. A bundle can make a srcdoc frame, which gets
+ *  fresh globals (RTCPeerConnection included) but inherits this policy. With
+ *  'unsafe-inline' it could run anything there. With the hash it can run only
+ *  the runtime, which removes those globals first. Bundle code itself arrives
+ *  through new Function, so it needs only 'unsafe-eval'. */
+export const SANDBOX_HEADER_CSP = "default-src 'none'; script-src 'sha256-__SCRIPT_HASH__' 'unsafe-eval'; style-src 'unsafe-inline'";
+
 /** The runtime shim. Kept as a plain string (not a bundled module) so the
  *  served document is fully self-contained and inspectable. See manifest.ts
  *  for the message shapes. */
 const RUNTIME = String.raw`
 'use strict';
+// Must stay first. No CSP directive covers WebRTC, so while these exist a
+// bundle can send anything to anyone. Child frames cannot get them back: see
+// SANDBOX_HEADER_CSP. scripts/sandbox-escape.ts tries.
+['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'WebTransport'].forEach(function (name) {
+  delete window[name];
+  Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+});
 // Proof that this document came from the Rust protocol handler. The handler
 // substitutes a per-process random value for the placeholder below on every
 // response, and the host refuses to init a frame whose 'ready' does not echo
@@ -166,12 +185,24 @@ var canvas = document.getElementById('c');
 var root = document.getElementById('root');
 var ctx2d = null;
 var userGotContext = false;
+var painted = false;
 var lastSpectrum = null;
 // Spotify beat/bar/section grid (0.9.10). Sent once per track via
 // { type: 'sync' } - NOT per frame (it is kilobytes) - and handed to every
 // frame callback as f.sync (null when unavailable; fall back to f.onset).
 var lastSync = null;
+// The album cover, for manifests with "art": true. Sent once per cover via
+// { type: 'art' } and shown to frame callbacks as f.track.art (null without one).
+var lastArt = null;
 var binCache = {};
+// Advice from the host on what a frame may cost, or null. Read as viz.perf.
+var perfHint = null;
+// What the bundle says about itself (viz.stats = { gpuMs, level, scale }). Its
+// numbers go back with every 'drawn', for the host's perf log only.
+var stats = null;
+var STAT_NAMES = ['gpuMs', 'level', 'scale'];
+// Kept before bundle code can replace it.
+var __now = performance.now.bind(performance);
 
 // Broker RPC: requests go up as {type:'rpc', rpcId, rpc, ...}; the host
 // consults the installed manifest's permissions and answers with
@@ -194,6 +225,10 @@ function rpc(payload) {
 var viz = Object.freeze({
   canvas: canvas,
   root: root,
+  // Accessors, because the object is frozen: perf is read-only, stats is not.
+  get perf() { return perfHint; },
+  get stats() { return stats; },
+  set stats(value) { stats = value; },
   bins: function (n) {
     var count = __clampBinCount(n);
     if (!binCache[count]) binCache[count] = new Float32Array(count);
@@ -227,24 +262,147 @@ var viz = Object.freeze({
 // Expose for user code (new Function scope sees globals only).
 window.viz = viz;
 
+// Never throws. e is whatever the bundle threw: reading it or making it a string
+// can throw again.
 function reportError(e) {
-  var now = Date.now();
-  if (now - lastErrorAt < 1000) return; // throttle per-frame error spam
-  lastErrorAt = now;
-  var line = null;
-  if (e && e.stack) {
-    var m = /<anonymous>:(\d+):/.exec(e.stack);
-    if (m) line = Math.max(1, parseInt(m[1], 10) - 2); // new Function wraps in 2 header lines
-  }
-  parent.postMessage({ type: 'error', message: String(e && e.message ? e.message : e), line: line }, '*');
+  try {
+    var now = Date.now();
+    if (now - lastErrorAt < 1000) return; // throttle per-frame error spam
+    lastErrorAt = now;
+    var line = null;
+    try {
+      var m = e && e.stack ? /<anonymous>:(\d+):/.exec(e.stack) : null;
+      if (m) line = Math.max(1, parseInt(m[1], 10) - 2); // new Function wraps in 2 header lines
+    } catch (_) { /* no line, then */ }
+    var message = 'threw a value that cannot be shown as text';
+    try { message = String(e && e.message ? e.message : e); } catch (_) { /* as it says */ }
+    parent.postMessage({ type: 'error', message: message, line: line }, '*');
+  } catch (_) { /* the bundle broke what this needs */ }
 }
 
 window.addEventListener('error', function (ev) { reportError(ev.error || ev.message); });
 
-function applySize(size) {
+// GL calls on a lost context do not throw, so without this the surface would
+// just stay black. The host replaces the whole frame, which is the only way to
+// a working context when a bundle keeps no way to rebuild its own.
+var contextLost = false;
+canvas.addEventListener('webglcontextrestored', function () { contextLost = false; });
+canvas.addEventListener('webglcontextlost', function () {
+  contextLost = true;
+  parent.postMessage({ type: 'context-lost' }, '*');
+});
+
+// size is what the bundle draws in; dpr is canvas pixels per unit of it (1
+// unless the manifest declares "hidpi").
+function applySize(size, dpr) {
   if (!size) return;
-  if (canvas.width !== size.width) canvas.width = size.width;
-  if (canvas.height !== size.height) canvas.height = size.height;
+  var w = Math.round(size.width * (dpr || 1));
+  var h = Math.round(size.height * (dpr || 1));
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+}
+
+// Draw the newest frame once per paint. Messages can arrive faster than a heavy
+// bundle draws; drawing each of them would fall further and further behind the
+// music. A replaced frame leaves its time and its hits to the next one.
+var pendingFrame = null;
+var paintQueued = false;
+// WebKit (the Mac app, iPhones) holds animation frames of a frame like this one
+// to 30 a second until it is clicked, so there a plain task does the merging.
+// Both kept before bundle code can replace them.
+var __raf = requestAnimationFrame;
+var __timeout = setTimeout;
+var webkit = /AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent);
+function nextPaint(cb) { if (webkit) __timeout(cb, 0); else __raf(cb); }
+function queueFrame(msg) {
+  var old = pendingFrame;
+  if (old) {
+    msg.dt = Math.min(0.25, old.dt + msg.dt);
+    if (old.onset && msg.onset) {
+      msg.onset = {
+        kick: Math.max(old.onset.kick, msg.onset.kick),
+        snare: Math.max(old.onset.snare, msg.onset.snare),
+        hat: Math.max(old.onset.hat, msg.onset.hat),
+      };
+    }
+  }
+  pendingFrame = msg;
+  if (!paintQueued) { paintQueued = true; nextPaint(paint); }
+}
+function paint() {
+  paintQueued = false;
+  var msg = pendingFrame;
+  pendingFrame = null;
+  if (!msg) return;
+  // A bundle that failed to load, or throws every time, answers all the same:
+  // the host must not wait for it. ran and threw tell the perf log so. Bundle
+  // code can replace any variable up here, even parent, while it draws; the
+  // answer to that frame still goes out, for all but code that never returns.
+  var done = { type: 'drawn', seq: msg.seq, ms: 0, ran: 0, threw: 0 };
+  var host = parent;
+  try {
+    drawFrame(msg, done);
+  } finally {
+    if (contextLost) done.lost = 1;
+    try { if (stats && typeof stats === 'object') addStats(done); } catch (e) { /* addStats was replaced */ }
+    host.postMessage(done, '*');
+  }
+}
+// A bundle's getter may throw; the answer must still go out.
+function addStats(done) {
+  try {
+    for (var i = 0; i < STAT_NAMES.length; i++) {
+      var value = stats[STAT_NAMES[i]];
+      if (typeof value === 'number' && isFinite(value)) done[STAT_NAMES[i]] = value;
+    }
+  } catch (e) { /* its loss */ }
+}
+// A bundle can put anything in place of the list.
+function handlerCount() { return Array.isArray(frameCbs) ? frameCbs.length : 0; }
+// Notes in done how long the bundle's own code took, how many handlers were
+// called and how many of those threw. Counted as they are called: a handler can
+// change the list.
+function drawFrame(msg, done) {
+  applySize(msg.size, msg.dpr);
+  perfHint = msg.perf || null;
+  if (!handlerCount()) return;
+  // Lazily grab a 2D context unless user code already took webgl/webgl2.
+  if (!ctx2d && !userGotContext) {
+    try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
+    userGotContext = true;
+  }
+  // Every frame, because resizing the canvas resets the transform.
+  if (ctx2d && msg.dpr && msg.dpr !== 1) ctx2d.setTransform(msg.dpr, 0, 0, msg.dpr, 0, 0);
+  lastSpectrum = msg.spectrum;
+  if (msg.track) msg.track.art = lastArt;
+  var payload = {
+    ctx: ctx2d,
+    spectrum: msg.spectrum,
+    waveform: msg.waveform,
+    waveformL: msg.waveformL,
+    waveformR: msg.waveformR,
+    bands: msg.bands,
+    onset: msg.onset,
+    level: msg.level,
+    gain: msg.gain == null ? 1 : msg.gain,
+    dt: msg.dt,
+    size: msg.size,
+    dpr: msg.dpr || 1,
+    pixelSize: { width: canvas.width, height: canvas.height },
+    theme: msg.theme,
+    track: msg.track,
+    playback: msg.playback || null,
+    sync: lastSync,
+    reducedMotion: msg.reducedMotion === true,
+  };
+  var start = __now();
+  for (var i = 0; i < handlerCount(); i++) {
+    done.ran++;
+    try { frameCbs[i](payload); } catch (e) { done.threw++; reportError(e); }
+  }
+  done.ms = __now() - start;
+  // Once per init: the host may be waiting to fade this frame in.
+  if (!painted) { painted = true; parent.postMessage({ type: 'painted' }, '*'); }
 }
 
 window.addEventListener('message', function (ev) {
@@ -270,10 +428,15 @@ window.addEventListener('message', function (ev) {
     }
   } else if (msg.type === 'init') {
     stopReadyPings();
+    painted = false;
+    pendingFrame = null;
     frameCbs = [];
     dataCbs = [];
     settingsCache = msg.settings || {};
-    applySize(msg.size);
+    lastArt = null; // the host sends it again after every init
+    perfHint = null;
+    stats = null;
+    applySize(msg.size, msg.dpr);
     // Surface selection (I11): the host sends msg.surface (Task 3). Absent
     // means 'canvas', so every existing bundle is unaffected. Clearing root
     // stops a hot reload from stacking two renders on top of each other; it
@@ -289,35 +452,11 @@ window.addEventListener('message', function (ev) {
       reportError(e);
     }
   } else if (msg.type === 'frame') {
-    applySize(msg.size);
-    if (!frameCbs.length) return;
-    // Lazily grab a 2D context unless user code already took webgl/webgl2.
-    if (!ctx2d && !userGotContext) {
-      try { ctx2d = canvas.getContext('2d'); } catch (e) { /* user took webgl */ }
-      userGotContext = true;
-    }
-    lastSpectrum = msg.spectrum;
-    var payload = {
-      ctx: ctx2d,
-      spectrum: msg.spectrum,
-      waveform: msg.waveform,
-      waveformL: msg.waveformL,
-      waveformR: msg.waveformR,
-      bands: msg.bands,
-      onset: msg.onset,
-      level: msg.level,
-      dt: msg.dt,
-      size: msg.size,
-      theme: msg.theme,
-      track: msg.track,
-      playback: msg.playback || null,
-      sync: lastSync,
-    };
-    for (var i = 0; i < frameCbs.length; i++) {
-      try { frameCbs[i](payload); } catch (e) { reportError(e); }
-    }
+    queueFrame(msg);
   } else if (msg.type === 'sync') {
     lastSync = msg.grid || null;
+  } else if (msg.type === 'art') {
+    lastArt = msg.bitmap || null;
   } else if (msg.type === 'data') {
     for (var i = 0; i < dataCbs.length; i++) {
       try { dataCbs[i](msg.payload); } catch (e) { reportError(e); }

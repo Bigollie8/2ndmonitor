@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  toPublishedLayout, layoutDependencies, isPublishedLayout,
+  toPublishedLayout, layoutDependencies, isPublishedLayout, publishErrorMessage,
   type PublishSource,
 } from './layoutPublish';
 import type { TileInstance, TileType } from './layout';
@@ -135,4 +135,11 @@ test('isPublishedLayout rejects malformed and future payloads', () => {
     false,
     'an empty tile type is not readable',
   );
+});
+
+// The raw strings are the server's own, from server/src/submit.rs.
+test('a taken id is explained as something to change, other errors pass through', () => {
+  assert.match(publishErrorMessage('id "work" belongs to another author'), /Choose a different one/);
+  assert.match(publishErrorMessage('this id+version already exists'), /Choose a different id/);
+  assert.equal(publishErrorMessage('publish failed: HTTP 500'), 'publish failed: HTTP 500');
 });

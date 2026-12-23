@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRail } from './catalogRail';
+import { buildRail, buildStrip } from './catalogRail';
+import { EMPTY_FACETS, filterItems } from '../state/catalogFilter';
 import type { CatalogItem } from '../state/catalog';
 
 const item = (o: Partial<CatalogItem> = {}): CatalogItem => ({
@@ -114,4 +115,30 @@ test('buildRail: no presets means no preset heading or row', () => {
   const rail = buildRail([item()]);
   assert.equal(rail.some((r) => r.id === 'preset:all'), false);
   assert.equal(rail.some((r) => r.id === 'heading:preset'), false);
+});
+
+test('buildStrip: every kind with items can be reached, and selects that kind', () => {
+  const items = [
+    item(), item({ key: 'tile:y', id: 'y', category: 'system' }),
+    item({ key: 'visualizer:v', kind: 'visualizer', id: 'v', category: 'wave' }),
+    item({ key: 'preset:p', kind: 'preset', id: 'p', category: 'milkdrop' }),
+    item({ key: 'layout:l', kind: 'layout', id: 'l' }),
+  ];
+  const { kinds, categories } = buildStrip(buildRail(items), EMPTY_FACETS);
+  for (const kind of ['tile', 'visualizer', 'preset', 'layout'] as const) {
+    const row = kinds.find((r) => r.facets.kind === kind);
+    assert.ok(row, `${kind} is missing from the strip`);
+    assert.equal(filterItems(items, row.facets, '0.0.0').length, row.count, 'the count is what picking it shows');
+  }
+  assert.equal(kinds[0].id, 'all');
+  assert.deepEqual(categories, [], 'no second row until a kind is chosen');
+});
+
+test('buildStrip: choosing a kind offers its categories and only its own', () => {
+  const rail = buildRail([
+    item(), item({ key: 'tile:y', id: 'y', category: 'system' }),
+    item({ key: 'visualizer:v', kind: 'visualizer', id: 'v', category: 'wave' }),
+  ]);
+  const picked = buildStrip(rail, { ...EMPTY_FACETS, kind: 'tile', category: 'system' });
+  assert.deepEqual(picked.categories.map((r) => r.id), ['tile:system', 'tile:weather']);
 });

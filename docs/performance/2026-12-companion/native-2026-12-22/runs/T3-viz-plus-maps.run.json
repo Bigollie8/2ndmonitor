@@ -1,0 +1,54 @@
+{
+  "label": "T3-viz-plus-maps",
+  "monitor": "DISPLAY1",
+  "overrides": {
+    "vizMode": "bundle:pinscreen",
+    "glassEnabled": true,
+    "vizArtBg": true,
+    "perfMode": "balanced"
+  },
+  "startedAt": "2026-12-22T18:03:49",
+  "pid": 33904,
+  "window": "80,80 1280x720",
+  "sample": {
+    "label": "T3-viz-plus-maps",
+    "takenAt": "2026-12-22T18:04:13",
+    "seconds": 10,
+    "samples": 9,
+    "root": "pid 33904",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 10.6,
+      "p95": 26.7,
+      "max": 26.7
+    },
+    "workingSetMb": {
+      "median": 604.6,
+      "p95": 605.4,
+      "max": 605.4
+    },
+    "hubGpuPct": {
+      "median": 0.1,
+      "p95": 0.2,
+      "max": 0.2
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 7.2,
+      "p95": 11.6,
+      "max": 11.6
+    },
+    "hubVramMb": {
+      "median": 227.6,
+      "p95": 228.8,
+      "max": 228.8
+    },
+    "vramGrowthMb": -5.5,
+    "wsGrowthMb": 2.5
+  },
+  "perfLog": "{\"samples\":11,\"vizSchema\":3,\"page\":\"http://tauri.localhost/\"}"
+}

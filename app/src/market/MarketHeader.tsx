@@ -31,7 +31,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
   const field = {
     padding: '5px 10px', fontSize: 11.5, borderRadius: 6,
     background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.9)',
-    border: '1px solid rgba(255,255,255,0.1)', outline: 'none',
+    border: '1px solid rgba(255,255,255,0.1)',
   } as const;
 
   return (
@@ -52,9 +52,9 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
       <span style={{
         fontSize: 11, fontFamily: MONO, fontWeight: 700, letterSpacing: '0.14em',
         color: accent, textTransform: 'uppercase',
-      }}>Market</span>
+      }}>Marketplace</span>
 
-      <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.35)' }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
         {totalCount} item{totalCount === 1 ? '' : 's'}
       </span>
 
@@ -77,7 +77,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
             style={{
               position: 'absolute', right: 4, top: '50%', transform: 'translateY(-50%)',
               background: 'transparent', border: 'none', cursor: 'pointer',
-              color: 'rgba(255,255,255,0.45)', fontSize: 13, lineHeight: 1, padding: '0 4px',
+              color: 'var(--text-muted)', fontSize: 13, lineHeight: 1, padding: '0 4px',
             }}
           >×</button>
         )}
@@ -106,7 +106,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
             padding: '4px 10px', borderRadius: 999, flexShrink: 0,
             background: 'rgba(255,255,255,0.05)', color: 'rgba(255,255,255,0.7)',
             border: '1px solid rgba(255,255,255,0.12)',
-            cursor: 'pointer', fontSize: 10.5, fontWeight: 600, whiteSpace: 'nowrap',
+            cursor: 'pointer', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
           }}
         >Community</button>
       )}
@@ -129,7 +129,7 @@ export const MarketHeader = forwardRef<HTMLInputElement, {
         aria-label="Close the market"
         style={{
           background: 'transparent', border: 'none', cursor: 'pointer',
-          color: 'rgba(255,255,255,0.5)', fontSize: 18, lineHeight: 1, padding: '0 4px',
+          color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: '0 4px',
         }}
       >×</button>
     </div>

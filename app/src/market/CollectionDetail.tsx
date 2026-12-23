@@ -14,7 +14,7 @@ import { MarketCard } from './MarketCard';
  *  entire point of a collection, and re-sorting it would discard the only
  *  thing it contributes over a facet. */
 export function CollectionDetail({
-  collection, items, accent, accent2, spectrumRef, appVersion, glyphOf, cardMin,
+  collection, items, accent, accent2, spectrumRef, appVersion, glyphOf, openKey, cardMin,
   onInstallAll, onOpen,
 }: {
   collection: Collection | undefined;
@@ -25,20 +25,22 @@ export function CollectionDetail({
   spectrumRef?: MutableRefObject<SpectrumState>;
   appVersion: string;
   glyphOf: (item: CatalogItem) => string | null;
+  /** The item open in the detail pane, highlighted here. */
+  openKey?: string | null;
   cardMin: number;
   onInstallAll: () => void;
   onOpen: (item: CatalogItem) => void;
 }) {
   if (!collection) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         That collection is no longer published.
       </div>
     );
   }
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 18, fontWeight: 700, color: 'rgba(255,255,255,0.95)' }}>
@@ -75,6 +77,7 @@ export function CollectionDetail({
             spectrumRef={spectrumRef}
             appVersion={appVersion}
             glyph={glyphOf(item)}
+            selected={openKey === item.key}
             onOpen={() => onOpen(item)}
           />
         ))}
@@ -84,7 +87,7 @@ export function CollectionDetail({
         // A collection naming only unknown bundles renders empty rather than
         // erroring — the server's list is not validated against this client's
         // index, and a missing member is a curation problem, not a crash.
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 16 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 16 }}>
           None of this collection's bundles are in the catalog right now.
         </div>
       )}

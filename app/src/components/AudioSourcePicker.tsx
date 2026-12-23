@@ -61,7 +61,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
         type="button"
         onClick={() => setOpen((o) => !o)}
         aria-expanded={open}
-        aria-haspopup="listbox"
+        aria-label={`Audio source: ${label}`}
         title="What the visualizer listens to"
         style={{
           appearance: 'none',
@@ -70,7 +70,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
           backgroundImage: 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'6\' viewBox=\'0 0 10 6\'><path fill=\'rgba(255,255,255,.5)\' d=\'M0 0h10L5 6z\'/></svg>")',
           backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center',
           border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6,
-          color: '#fff', outline: 'none', cursor: 'pointer',
+          color: '#fff', cursor: 'pointer',
           maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           textAlign: 'left',
         }}
@@ -95,7 +95,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
           />
           <div style={{ borderTop: '1px solid rgba(255,255,255,0.06)', margin: '4px 2px' }} />
           {rows.length === 0 && (
-            <div style={{ padding: '8px 10px', fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
+            <div style={{ padding: '8px 10px', fontSize: 11, color: 'var(--text-muted)' }}>
               No apps are playing audio
             </div>
           )}
@@ -117,7 +117,7 @@ export function AudioSourcePicker({ value, options, onChange, accent }: {
             );
           })}
           {atCap && (
-            <div style={{ padding: '6px 10px 4px', fontSize: 10, color: 'rgba(255,255,255,0.4)', fontFamily: MONO }}>
+            <div style={{ padding: '6px 10px 4px', fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
               up to {MAX_AUDIO_APPS} apps
             </div>
           )}
@@ -148,7 +148,7 @@ function PickerRow({ checked, disabled, accent, label, icon, exclusive, onClick 
         display: 'flex', alignItems: 'center', gap: 8, width: '100%',
         padding: '6px 8px', borderRadius: 6, border: 'none',
         background: checked ? `${accent}18` : 'transparent',
-        color: disabled ? 'rgba(255,255,255,0.35)' : 'rgba(255,255,255,0.9)',
+        color: disabled ? 'var(--text-disabled)' : 'rgba(255,255,255,0.9)',
         fontSize: 11.5, textAlign: 'left',
         cursor: disabled ? 'not-allowed' : 'pointer',
       }}
@@ -159,7 +159,7 @@ function PickerRow({ checked, disabled, accent, label, icon, exclusive, onClick 
         border: `1px solid ${checked ? accent : 'rgba(255,255,255,0.25)'}`,
         background: checked ? accent : 'transparent',
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 10, color: '#000', fontWeight: 700, lineHeight: 1,
+        fontSize: 11, color: '#000', fontWeight: 700, lineHeight: 1,
       }}>
         {checked ? '✓' : ''}
       </span>

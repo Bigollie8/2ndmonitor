@@ -114,3 +114,20 @@ test('name collision is case- and whitespace-insensitive', () => {
 test('a blank desired name still yields something usable', () => {
   assert.equal(uniqueLayoutName('   ', []), 'Layout');
 });
+
+test('a visualizer that shares a tile\'s id does not stand in for it', () => {
+  const r = resolveLayout(layout(), [item({ key: 'visualizer:tile-quote', kind: 'visualizer', id: 'tile-quote' })]);
+  assert.deepEqual(r.installable, []);
+  assert.deepEqual(r.unavailable, ['tile-quote']);
+});
+
+test('a tile this app has never heard of is reported and left out', () => {
+  const rect = { x: 0, y: 0, w: 0.5, h: 0.5 };
+  const l = layout({
+    landscape: [
+      { type: 'clock', rect }, { type: 'fromTheFuture' as never, rect }, { type: 'bundle:../x' as never, rect },
+    ],
+  });
+  assert.deepEqual(resolveLayout(l, []).unsupported, ['fromTheFuture', 'bundle:../x']);
+  assert.deepEqual(applyLayout(l, newId).landscape.map((t) => t.type), ['clock']);
+});

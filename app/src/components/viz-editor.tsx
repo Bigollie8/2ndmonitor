@@ -3,6 +3,7 @@ import { EditorView, basicSetup } from 'codemirror';
 import { keymap } from '@codemirror/view';
 import { javascript } from '@codemirror/lang-javascript';
 import { oneDark } from '@codemirror/theme-one-dark';
+import { shortcutLabel } from '../state/platform';
 
 /** In-app code editor for a scripted visualizer's main.js. Saving writes via
  *  the Rust store; the folder watcher then hot-reloads the running iframe, so
@@ -21,17 +22,23 @@ export function VizEditor({ id, accent, liveError, onClose }: {
   const [confirmClose, setConfirmClose] = useState(false);
   const [ioError, setIoError] = useState('');
 
-  const save = async () => {
+  /** True only when what is in the editor now is on disk. */
+  const save = async (): Promise<boolean> => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view) return false;
+    const doc = view.state.doc;
     setStatus('saving');
     try {
       const { invoke } = await import('@tauri-apps/api/core');
-      await invoke('visualizers_write', { id, manifest: null, code: view.state.doc.toString() });
-      setDirty(false);
+      await invoke('visualizers_write', { id, manifest: null, code: doc.toString() });
       setIoError('');
+      // Typing continued while the write was in flight: still unsaved.
+      if (!view.state.doc.eq(doc)) return false;
+      setDirty(false);
+      return true;
     } catch (e) {
-      setIoError(String(e));
+      setIoError(`Not saved. ${String(e)}`);
+      return false;
     } finally {
       setStatus('ready');
     }
@@ -54,7 +61,7 @@ export function VizEditor({ id, accent, liveError, onClose }: {
             javascript(),
             oneDark,
             keymap.of([{
-              key: 'Ctrl-s',
+              key: 'Mod-s',
               preventDefault: true,
               run: () => { void saveRef.current(); return true; },
             }]),
@@ -111,7 +118,7 @@ export function VizEditor({ id, accent, liveError, onClose }: {
         </span>
         <div style={{ flex: 1 }} />
         <button style={{ ...btn, color: accent, borderColor: `${accent}55` }} onClick={() => void save()} disabled={status !== 'ready'}>
-          {status === 'saving' ? 'Saving…' : 'Save (Ctrl+S)'}
+          {status === 'saving' ? 'Saving…' : `Save (${shortcutLabel('mod+S')})`}
         </button>
         <button style={btn} onClick={tryClose}>Close</button>
       </div>
@@ -123,7 +130,12 @@ export function VizEditor({ id, accent, liveError, onClose }: {
           color: 'rgba(255,220,150,0.95)',
         }}>
           Unsaved changes.
-          <button style={btn} onClick={async () => { await save(); onClose(); }}>Save & close</button>
+          <button style={btn} disabled={status !== 'ready'} onClick={async () => {
+            // A failed save keeps the editor, and the code in it, open. The
+            // bar goes so the reason underneath is what the eye lands on.
+            if (await save()) onClose();
+            else setConfirmClose(false);
+          }}>Save & close</button>
           <button style={btn} onClick={onClose}>Discard</button>
           <button style={btn} onClick={() => setConfirmClose(false)}>Keep editing</button>
         </div>
@@ -142,7 +154,7 @@ export function VizEditor({ id, accent, liveError, onClose }: {
       <div ref={hostRef} style={{ flex: 1, overflow: 'hidden' }} />
 
       <div style={{
-        padding: '5px 12px', fontSize: 10, color: 'rgba(255,255,255,0.35)',
+        padding: '5px 12px', fontSize: 11, color: 'var(--text-muted)',
         borderTop: '1px solid rgba(255,255,255,0.06)',
       }}>
         Saves hot-reload the tile behind this editor (~2s). API v1: viz.on('frame', cb) · viz.settings — see the template comments.

@@ -259,7 +259,7 @@ fn sync_seeds<R: Runtime>(app: AppHandle<R>, removed: Vec<String>) -> Result<Vec
                 continue;
             }
         };
-        match install_bundle_zip(&app, &s.kind, &s.id, &s.version, &bytes, "seed") {
+        match install_bundle_zip(&app, &s.kind, &s.id, &s.version, &bytes, "seed", None) {
             Ok(()) => installed.push(format!("{}:{}", s.kind, s.id)),
             Err(e) => eprintln!("seed_sync: {}:{} failed: {e}", s.kind, s.id),
         }

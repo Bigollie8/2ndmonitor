@@ -584,6 +584,9 @@ async fn a_password_reset_is_recorded_but_marked_unreversible() {
     let (_, log) = call(&app, "GET", "/admin/audit", Some(ADMIN), None).await;
     let entry = log["entries"].as_array().unwrap().iter()
         .find(|e| e["action"] == "set-password").unwrap();
+    // Every moderator can read this log, so the password must not be in it.
+    assert!(!log.to_string().contains("temporary123"), "{log}");
+    assert_eq!(entry["args"]["handle"], "logged2", "who it was done to still is");
     // Storing the old hash to enable an undo would mean keeping a way back
     // into somebody's account long after the reset.
     assert_eq!(entry["undoable"], false);
@@ -601,4 +604,21 @@ async fn a_moderator_cannot_reset_anybody_password() {
         "action": "set-password", "handle": "target9", "password": "temporary123",
     }))).await;
     assert_eq!(st, StatusCode::FORBIDDEN);
+}
+
+/// Only an erased account may be missing from the list staff look people up
+/// in. An address that merely starts the same way belongs to somebody.
+#[tokio::test]
+async fn the_user_list_leaves_out_erased_accounts_and_nobody_else() {
+    let state = test_state();
+    let app = router(state.clone());
+    state.db.lock().execute_batch(
+        "INSERT INTO users (email, pass_hash, handle, created_at) VALUES ('deleted:x@y.z', 'h', 'ghost', 0);
+         INSERT INTO users (email, pass_hash, created_at) VALUES ('deleted:77', '', 0);").unwrap();
+    for uri in ["/admin/users", "/admin/users?q=ghost"] {
+        let (_, body) = call(&app, "GET", uri, Some(ADMIN), None).await;
+        let users = body["users"].as_array().unwrap();
+        assert_eq!(users.len(), 1, "{uri}: {body}");
+        assert_eq!(users[0]["handle"], "ghost");
+    }
 }

@@ -12,6 +12,7 @@ import { useState } from 'react';
 import { isTauri } from '../state/tauri';
 import { cfgUrl } from '../state/marketplaceConfig';
 import { useMarketplaceAuth } from '../state/marketplaceAuth';
+import { SignInPrompt } from '../profile/SignInGate';
 
 interface PushResult { uploaded: number; skipped: number }
 interface PullResult { downloaded: number; conflicts: number }
@@ -44,7 +45,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
   }
   if (auth.status === 'checking') return null;
   if (auth.status !== 'signed-in') {
-    return <Hint text="Sign in to the marketplace (Community tab) to back up your presets." />;
+    return <SignInPrompt accent={accent} to={`to the marketplace to back up your presets.${auth.status === 'signed-out' && auth.ended ? ' Your session ended.' : ''}`} style={{ fontSize: 11, textAlign: 'right', maxWidth: 240 }} />;
   }
 
   const run = async (which: 'push' | 'pull') => {
@@ -76,7 +77,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
       disabled={busy !== null}
       title={title}
       style={{
-        padding: '4px 10px', fontSize: 10.5, fontWeight: 600,
+        padding: '4px 10px', fontSize: 11, fontWeight: 600,
         borderRadius: 'var(--control-radius, 5px)',
         background: 'var(--control-bg, rgba(255,255,255,0.06))',
         color: busy === which ? accent : 'rgba(255,255,255,0.85)',
@@ -94,7 +95,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
       </div>
       {status && (
         <div style={{
-          fontSize: 10, textAlign: 'right', maxWidth: 260,
+          fontSize: 11, textAlign: 'right', maxWidth: 260,
           color: status.error ? '#fca5a5' : 'rgba(255,255,255,0.55)',
         }}>{status.text}</div>
       )}
@@ -104,7 +105,7 @@ export function PresetCloudSync({ accent }: { accent: string }) {
 
 function Hint({ text }: { text: string }) {
   return (
-    <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right', maxWidth: 240 }}>
+    <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'right', maxWidth: 240 }}>
       {text}
     </div>
   );

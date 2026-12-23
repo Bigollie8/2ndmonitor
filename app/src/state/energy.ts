@@ -28,3 +28,16 @@ export function parseEntityNumber(state: string | null | undefined): number | nu
   const n = Number(state);
   return Number.isFinite(n) ? n : null;
 }
+
+/** A Home Assistant power sensor in watts. Many inverters report kW, and the
+ *  tile labels every reading W. */
+export function parseWatts(state: string | null | undefined, unit: unknown): number | null {
+  const n = parseEntityNumber(state);
+  if (n == null) return null;
+  return unit === 'kW' ? n * 1000 : unit === 'MW' ? n * 1_000_000 : n;
+}
+
+/** Is this something the Energy tile can show: a live power reading? */
+export function isPowerSensor(e: { device_class: string | null; unit: string | null }): boolean {
+  return e.device_class === 'power' || e.unit === 'W' || e.unit === 'kW';
+}

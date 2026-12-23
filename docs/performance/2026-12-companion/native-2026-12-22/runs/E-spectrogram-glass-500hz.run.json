@@ -1,0 +1,55 @@
+{
+  "label": "E-spectrogram-glass-500hz",
+  "monitor": "DISPLAY1",
+  "overrides": {
+    "vizMode": "bundle:spectrogram",
+    "glassEnabled": true,
+    "vizArtBg": true,
+    "perfMode": "balanced"
+  },
+  "startedAt": "2026-12-22T17:55:20",
+  "pid": 32236,
+  "forceLive": "true\r\nAssertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\\win\\async.c, line 76",
+  "window": "0,0 2560x1440",
+  "sample": {
+    "label": "E-spectrogram-glass-500hz",
+    "takenAt": "2026-12-22T17:55:55",
+    "seconds": 16,
+    "samples": 14,
+    "root": "pid 32236",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 44.3,
+      "p95": 53.6,
+      "max": 53.6
+    },
+    "workingSetMb": {
+      "median": 653.3,
+      "p95": 669.6,
+      "max": 669.6
+    },
+    "hubGpuPct": {
+      "median": 7.5,
+      "p95": 19.2,
+      "max": 19.2
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 20.7,
+      "p95": 31.8,
+      "max": 31.8
+    },
+    "hubVramMb": {
+      "median": 197.8,
+      "p95": 206.9,
+      "max": 206.9
+    },
+    "vramGrowthMb": 3.9,
+    "wsGrowthMb": -5.0
+  },
+  "perfLog": "{\"samples\":17,\"vizSchema\":3,\"page\":\"http://tauri.localhost/\"}"
+}

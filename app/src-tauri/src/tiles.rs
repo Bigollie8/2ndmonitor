@@ -24,12 +24,19 @@ pub struct TileFolder {
     /// `marketplace_install`) exists in the folder, else "local". A corrupt or
     /// non-object marker never confers marketplace provenance.
     pub source: String,
+    /// What this folder may do: declared in its manifest AND approved at
+    /// install. None when the manifest cannot be read, which the update flow
+    /// treats as "unknown, so ask".
+    pub permissions: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TileSource {
     pub manifest: String,
     pub view: String,
+    /// The permission list approved at install, or None when none was
+    /// recorded. The renderer grants only what is in both this and `manifest`.
+    pub approved: Option<Vec<String>>,
 }
 
 fn tiles_dir<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
@@ -119,6 +126,7 @@ fn folder_entry(path: &std::path::Path, id: String) -> TileFolder {
                 api: None,
                 manifest_error: Some(format!("manifest.json unreadable: {e}")),
                 source,
+                permissions: None,
             }
         }
     };
@@ -133,6 +141,7 @@ fn folder_entry(path: &std::path::Path, id: String) -> TileFolder {
                 api: None,
                 manifest_error: Some(format!("manifest.json invalid: {e}")),
                 source,
+                permissions: None,
             }
         }
     };
@@ -155,6 +164,7 @@ fn folder_entry(path: &std::path::Path, id: String) -> TileFolder {
         manifest_error,
         id,
         source,
+        permissions: Some(crate::marketplace::permissions_in_force(path, &v)),
     }
 }
 
@@ -202,7 +212,7 @@ fn tiles_read_blocking<R: Runtime>(app: AppHandle<R>, id: String) -> Result<Tile
         .map_err(|e| format!("read manifest: {e}"))?;
     let view =
         std::fs::read_to_string(dir.join("view.json")).map_err(|e| format!("read view.json: {e}"))?;
-    Ok(TileSource { manifest, view })
+    Ok(TileSource { manifest, view, approved: crate::marketplace::approved_permissions(&dir) })
 }
 
 /// Cheap change fingerprint: count + max mtime over every file two levels
@@ -235,7 +245,8 @@ fn fingerprint(dir: &std::path::Path) -> (usize, SystemTime) {
 }
 
 pub fn spawn_watcher<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "tiles-watcher", move || {
         let Ok(dir) = tiles_dir(&app) else {
             eprintln!("tiles watcher disabled: no app data dir");
             return;

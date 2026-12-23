@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { CatalogKind } from '../state/catalog';
+import { animate, DUR } from '../state/motion';
 import { previewCacheKey } from './previewCacheKey';
-import { loadPreview, peekPreview } from './previewCache';
+import { loadPreview, onPreviewRetry, peekPreview, previewRetryAt, releasePreview } from './previewCache';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Renders a bundle's published preview image on a catalog card — the `image`
@@ -36,7 +37,7 @@ export function PreviewImage({
   idx?: number;
   /** Effective marketplace URL — pass `cfgUrl()` (state/marketplaceConfig.ts). */
   url: string;
-  /** Shown until the fetch resolves, and permanently if it fails. Never a
+  /** Shown until the fetch resolves, and for as long as it fails. Never a
    *  blank frame in between: initial render reads any already-cached answer
    *  synchronously, so a re-mounted (e.g. scrolled back into view) card with
    *  a cache hit never flashes the fallback before its image, and a cache
@@ -44,52 +45,45 @@ export function PreviewImage({
    *  is in flight. */
   fallback: ReactNode;
 }) {
-  const key = previewCacheKey(kind, id, version, idx);
-  const [dataUrl, setDataUrl] = useState<string | null>(() => peekPreview(key) ?? null);
+  const key = previewCacheKey(kind, id, version, idx, url);
+  // Held with its key, so a version bump on a mounted card (React's key has no
+  // version in it) can never show the old version's picture under the new one.
+  const [loaded, setLoaded] = useState<{ key: string; url: string | null } | null>(null);
+  const dataUrl = loaded?.key === key ? loaded.url : peekPreview(key) ?? null;
+  const missing = dataUrl === null;
 
-  // Fetch only once this frame has actually been near the viewport. The
-  // catalog renders every row it has — hundreds of presets — and before this
-  // gate each mount fired its `marketplace_fetch_preview` immediately, so
-  // opening the Content Library kicked off the ENTIRE catalog's preview
-  // downloads at once (the 2026-08-02 freeze report). `visible` latches: once
-  // a frame has been seen, a later scroll-away doesn't cancel or re-gate its
-  // fetch — the cache already holds (or is filling) its answer.
+  // Fetch only while this frame is near the viewport. The catalog renders
+  // every row it has, and before this gate opening it started the ENTIRE
+  // catalog's downloads at once (the 2026-08-02 freeze report). It does not
+  // latch: a frame that scrolls away before its turn gives it up.
   const [visible, setVisible] = useState(false);
   const frameRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = frameRef.current;
-    if (!el) return;
+    if (!el || !missing) return;
     if (typeof IntersectionObserver === 'undefined') {
       setVisible(true);
       return;
     }
     const obs = new IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) {
-        setVisible(true);
-        obs.disconnect();
-      }
+      setVisible(entries[entries.length - 1].isIntersecting);
     }, { rootMargin: '200px' });
     obs.observe(el);
     return () => obs.disconnect();
-  }, []);
+  }, [missing]);
+
+  // Bumped to ask again: failures were forgotten, or this one is old enough.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => (
+    visible && missing ? onPreviewRetry(() => setAttempt((n) => n + 1)) : undefined
+  ), [visible, missing]);
 
   useEffect(() => {
-    if (!visible) return;
-    const k = previewCacheKey(kind, id, version, idx);
-    // Reset synchronously to THIS key's answer the moment the key changes on
-    // an already-mounted instance — e.g. `availableVersion` bumping between
-    // index refreshes on the same catalog item. `catalogKey` (state/
-    // catalog.ts) is `kind:id`, with no version, so a version bump does not
-    // change `CatalogCard`'s React key: the same `PreviewImage` instance
-    // stays mounted and this effect re-runs with new props instead of
-    // remounting. Without this line, `dataUrl` would keep showing the OLD
-    // version's cached image while the new fetch is in flight. Reading
-    // `peekPreview` gives the right answer either way: a cached new-version
-    // image shows instantly, otherwise the fallback shows while it loads.
-    setDataUrl(peekPreview(k) ?? null);
-
+    if (!visible || typeof peekPreview(key) === 'string') return;
     let cancelled = false;
-    void loadPreview(k, async () => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void loadPreview(key, async () => {
       const { invoke } = await import('@tauri-apps/api/core');
       // idx 0 keeps the original command deliberately: the server aliases
       // /preview to media index 0 AND falls back to the legacy blob there,
@@ -99,13 +93,31 @@ export function PreviewImage({
         ? invoke<string>('marketplace_fetch_preview', { url, id, version, kind })
         : invoke<string>('marketplace_fetch_media', { url, id, version, idx });
     }).then((result) => {
-      // Silent on failure by design (spec §9) — `loadPreview` already
-      // recorded it as `null`; a missing/unreachable/malformed preview is
-      // not worth interrupting a user over.
-      if (!cancelled) setDataUrl(result);
+      settled = true;
+      // Silent on failure by design (spec §9): a missing or unreachable
+      // preview is not worth interrupting a user over.
+      if (cancelled) return;
+      setLoaded({ key, url: result });
+      const retryAt = previewRetryAt(key);
+      if (retryAt !== null) {
+        timer = setTimeout(() => setAttempt((n) => n + 1), Math.max(0, retryAt - Date.now()));
+      }
     });
-    return () => { cancelled = true; };
-  }, [visible, id, version, kind, url, idx]);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      // Only while still waiting: once answered, the key's next job, if there
+      // is one, belongs to some other card.
+      if (!settled) releasePreview(key);
+    };
+  }, [visible, key, kind, id, version, url, idx, attempt]);
+
+  // Fade in only what was waited for: a picture already in memory is simply
+  // there, or scrolling back up would flicker.
+  const waited = loaded?.key === key;
+  const fadeIn = useCallback((img: HTMLImageElement | null) => {
+    if (waited) animate(img, [{ opacity: 0 }, { opacity: 1 }], { duration: DUR.fast });
+  }, [waited]);
 
   // The wrapper div exists to give the IntersectionObserver a real box to
   // watch (the fallback is an inline span centered by the PARENT's flex, so
@@ -119,6 +131,7 @@ export function PreviewImage({
     >
       {dataUrl == null ? fallback : (
         <img
+          ref={fadeIn}
           src={dataUrl}
           alt=""
           style={{ width: '100%', height: '100%', objectFit: 'cover' }}

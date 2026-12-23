@@ -168,7 +168,7 @@ test('milkdrop host: renders through the sandbox surface, not a direct butterchu
   assert.ok(!BUTTERCHURN_MODULE_IMPORT.test(tsx), 'butterchurn must not load in the app document (CSP)');
   assert.ok(tsx.includes('<SandboxVizSurface'), 'rendering goes through the sandbox surface');
   assert.ok(tsx.includes('localSource={MILKDROP_LOCAL_SOURCE}'), 'frame code passed as a stable module constant');
-  assert.ok(/const MILKDROP_LOCAL_SOURCE = \{ code: MILKDROP_FRAME_CODE \}/.test(tsx),
+  assert.ok(/^const MILKDROP_LOCAL_SOURCE = \{ code: MILKDROP_FRAME_CODE, hidpi: true, stereo: true \}/m.test(tsx),
     'localSource identity must be module-scope stable or the surface re-inits every render');
 });
 

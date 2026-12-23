@@ -69,7 +69,7 @@ impl Perm {
 /// part of the store where the author cannot diagnose it.
 const TILE_CATEGORIES: &[&str] =
     &["media", "system", "weather", "productivity", "ambient", "integrations"];
-const VIZ_CATEGORIES: &[&str] = &["spectrum", "wave", "scene", "engine"];
+const VIZ_CATEGORIES: &[&str] = &["spectrum", "wave", "ambient", "scene", "engine", "meter"];
 const PRESET_CATEGORIES: &[&str] = &["milkdrop"];
 /// A published dashboard arrangement. Categories describe what the layout is
 /// FOR, since every layout is otherwise the same kind of thing.
@@ -117,7 +117,32 @@ fn opt_string(
     if s.chars().count() > max {
         return Err(format!("{key} must be at most {max} characters"));
     }
+    // Line breaks are fine in a description. Anything else non-printing is
+    // noise that costs six bytes a character once it is JSON in the index.
+    if s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')) {
+        return Err(format!("{key} must not contain control characters"));
+    }
     Ok(Some(s.to_string()))
+}
+
+/// Longest bundle name, in characters. It is a title on a card, and it rides
+/// in the signed index every client downloads whole.
+pub const NAME_MAX: usize = 80;
+
+/// A bundle name is plain text that ends up on other people's screens, so it
+/// may not carry markup or control characters. The clients escape it anyway;
+/// this is the second layer, for the surface that one day forgets to.
+fn name_ok(name: &str) -> Result<(), String> {
+    if name.is_empty() {
+        return Err("name is required".into());
+    }
+    if name.chars().count() > NAME_MAX {
+        return Err(format!("name must be at most {NAME_MAX} characters"));
+    }
+    if name.chars().any(|c| c.is_control() || c == '<' || c == '>') {
+        return Err("name must not contain < or > or control characters".into());
+    }
+    Ok(())
 }
 
 fn dotted_numeric(s: &str) -> bool {
@@ -227,12 +252,10 @@ pub fn validate(kind: &str, manifest_json: &str) -> Result<Validated, String> {
         return Err("id must be 1-64 chars of [a-z0-9-]".into());
     }
     let name = obj.get("name").and_then(Value::as_str).unwrap_or("").trim();
-    if name.is_empty() {
-        return Err("name is required".into());
-    }
+    name_ok(name)?;
     let version = obj.get("version").and_then(Value::as_str).unwrap_or("").trim();
-    if version.is_empty() || version.len() > 32 {
-        return Err("version is required (≤32 chars)".into());
+    if !dotted_numeric(version) {
+        return Err("version must be dotted numeric, e.g. \"1.0.0\" (at most 32 characters)".into());
     }
     if obj.get("api").and_then(Value::as_u64) != Some(1) {
         return Err("api must be 1".into());
@@ -705,6 +728,28 @@ mod tests {
     }
 
     #[test]
+    fn a_name_is_short_plain_text() {
+        let long = "x".repeat(NAME_MAX);
+        for ok in ["Demo", "Café — night", "日本語", long.as_str()] {
+            assert!(validate("preset", &viz_with(serde_json::json!({ "name": ok }))).is_ok(), "{ok}");
+        }
+        let too_long = "x".repeat(NAME_MAX + 1);
+        for bad in ["<img src=x onerror=alert(1)>", "a > b", "a\u{0007}b", "a\nb", too_long.as_str()] {
+            assert!(validate("preset", &viz_with(serde_json::json!({ "name": bad }))).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_version_is_dotted_numeric() {
+        for ok in ["1", "1.0", "1.0.12"] {
+            assert!(validate("preset", &viz_with(serde_json::json!({ "version": ok }))).is_ok(), "{ok}");
+        }
+        for bad in ["", "1.0.0-beta", "<b>1</b>", "1..0", "v1"] {
+            assert!(validate("preset", &viz_with(serde_json::json!({ "version": bad }))).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn metadata_is_optional_and_absent_means_none() {
         let v = validate("visualizer", &viz_with(serde_json::json!({}))).unwrap();
         assert_eq!(v.meta.summary, None);
@@ -742,6 +787,9 @@ mod tests {
         assert!(err.contains("category"), "unexpected error: {err}");
         assert!(category_ok("tile", "weather"));
         assert!(!category_ok("tile", "scene"));
+        // Both are app visualizer categories that bundles/metadata.json uses.
+        assert!(category_ok("visualizer", "meter"));
+        assert!(category_ok("visualizer", "ambient"));
         assert!(category_ok("preset", "milkdrop"));
     }
 

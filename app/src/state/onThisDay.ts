@@ -16,10 +16,9 @@ export interface OnThisDayPayload {
   deaths: OnThisDayItem[];
 }
 
-export async function fetchOnThisDay(): Promise<OnThisDayPayload | null> {
-  const now = new Date();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
+/** `day` is a local YYYY-MM-DD date. */
+export async function fetchOnThisDay(day: string): Promise<OnThisDayPayload | null> {
+  const [, mm, dd] = day.split('-');
   const url = `https://api.wikimedia.org/feed/v1/wikipedia/en/onthisday/all/${mm}/${dd}`;
   try {
     const res = await fetch(url);

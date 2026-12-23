@@ -6,13 +6,14 @@
 fn window_thread_commands_are_limited_to_reviewed_short_operations() {
     let allowed = [
         // OS actions and foreground metadata; no network or directory walks.
-        "app_open_url", "app_copy_text", "app_send_hotkey", "foreground_get",
+        "app_copy_text", "app_send_hotkey", "foreground_get",
         // Atomic flags, cached state, or messages to existing workers.
-        "set_audio_emit_hz", "set_waveform_enabled", "set_stereo_waveform_enabled",
+        "set_audio_emit_hz", "set_spectrum_enabled", "power_state", "set_waveform_enabled", "set_stereo_waveform_enabled",
         "set_content_editing", "set_claude_active", "set_close_to_tray",
+        "set_lyrics_active", "set_lyrics_policy", "set_spotify_active",
         "mixer_set_master_volume", "mixer_set_master_mute", "mixer_set_session_volume",
         "mixer_set_session_mute", "mixer_set_default_output", "mixer_refresh",
-        "set_mixer_active", "set_weather_location", "weather_current", "sandbox_token",
+        "set_mixer_active", "set_weather_location", "weather_current", "weather_refetch", "lyrics_current", "lyrics_retry", "sandbox_token",
     ];
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut seen = Vec::new();

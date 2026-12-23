@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { todoUrgency, pendingReminders, markReminded, setDue, fmtWhen, fmtDue, UPCOMING_MS } from './todos';
+import { todoUrgency, pendingReminders, markReminded, setDue, fmtWhen, fmtDue, UPCOMING_MS, MAX_TODOS, addTodo, restoreTodos } from './todos';
 import type { Todo } from '../types';
 
 const mk = (over: Partial<Todo>): Todo => ({
@@ -90,4 +90,27 @@ test('reorder with unknown ids or self-drop is a no-op; legacy todos keep create
   assert.equal(reorderTodos(todos, 'a', 'a'), todos);
   assert.equal(reorderTodos(todos, 'ghost', 'b'), todos);
   assert.equal(todoSortKey(todos[0]), 5, 'no order field → createdAt drives');
+});
+
+test('addTodo: appends below the cap', () => {
+  assert.deepEqual(addTodo([mk({ id: 'a' })], mk({ id: 'b' }))!.map((t) => t.id), ['a', 'b']);
+});
+
+test('addTodo: at the cap the oldest completed one goes, never an open one', () => {
+  const full = Array.from({ length: MAX_TODOS }, (_, i) => mk({ id: `t${i}`, createdAt: i }));
+  full[7] = mk({ id: 'newer-done', createdAt: 900, done: true });
+  full[9] = mk({ id: 'older-done', createdAt: 800, done: true });
+  const next = addTodo(full, mk({ id: 'new' }))!;
+  assert.equal(next.length, MAX_TODOS);
+  assert.deepEqual(full.filter((t) => !next.includes(t)).map((t) => t.id), ['older-done']);
+  assert.equal(next.at(-1)!.id, 'new');
+});
+
+test('addTodo: refuses when every slot is open', () => {
+  assert.equal(addTodo(Array.from({ length: MAX_TODOS }, (_, i) => mk({ id: `t${i}` })), mk({ id: 'new' })), null);
+});
+
+test('restoreTodos: brings back what was removed without undoing later edits or duplicating', () => {
+  const now = [mk({ id: 'a', text: 'edited' }), mk({ id: 'c' })];
+  assert.deepEqual(restoreTodos(now, [mk({ id: 'a', text: 'old' }), mk({ id: 'b' })]).map((t) => `${t.id}:${t.text}`), ['a:edited', 'c:x', 'b:x']);
 });

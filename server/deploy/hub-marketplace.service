@@ -1,0 +1,43 @@
+# For a Linux host without Docker. Install as
+# /etc/systemd/system/hub-marketplace.service, after:
+#   sudo useradd --system --no-create-home hub-marketplace
+#   sudo install -d -m 700 -o hub-marketplace /var/lib/hub-marketplace
+# and, on a new machine only, to create the signing key and database:
+#   sudo -u hub-marketplace SERVER_DATA_DIR=/var/lib/hub-marketplace \
+#     /opt/hub-marketplace/hub-marketplace init
+[Unit]
+Description=Hub Marketplace
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hub-marketplace
+ExecStart=/opt/hub-marketplace/hub-marketplace
+# ADMIN_TOKEN and friends. Owned by root, mode 0600.
+EnvironmentFile=/etc/hub-marketplace.env
+Environment=SERVER_DATA_DIR=/var/lib/hub-marketplace
+StateDirectory=hub-marketplace
+# Listens on loopback. When the reverse proxy is a container on this machine,
+# it arrives over the Docker bridge instead, and both of these are needed:
+#Environment=BIND_ADDR=172.17.0.1
+#Environment=TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=40
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

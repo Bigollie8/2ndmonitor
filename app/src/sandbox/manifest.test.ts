@@ -234,3 +234,14 @@ test('sync flag parses strictly: literal true only (0.9.10)', () => {
     assert.ok(r.ok && r.manifest.sync === false, `sync=${String(v)} means off`);
   }
 });
+
+test('validateManifest: the album cover goes only to a bundle that asks and can reach nothing', () => {
+  const art = (extra: object) => {
+    const r = validateManifest({ ...good, ...extra }, { allowPermissions: true });
+    return r.ok && r.manifest.art;
+  };
+  assert.equal(art({}), false);
+  assert.equal(art({ art: 'yes' }), false);
+  assert.equal(art({ art: true }), true);
+  assert.equal(art({ art: true, permissions: ['net:api.example.com'] }), false);
+});

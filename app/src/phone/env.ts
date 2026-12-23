@@ -14,6 +14,8 @@ export interface HubPhoneConfig {
 declare global {
   interface Window {
     __HUB_PHONE__?: HubPhoneConfig;
+    /** Called by the shell when the PC answers at another address (shim.ts). */
+    __HUB_MOVE__?: (host: string) => void;
     ReactNativeWebView?: { postMessage(data: string): void };
   }
 }
@@ -42,12 +44,41 @@ export function onPhoneLinkState(fn: StateListener): () => void {
   return () => listeners.delete(fn);
 }
 
+/** A short message for the person holding the phone (PhoneLinkBanner). */
+const noticeListeners = new Set<(text: string) => void>();
+
+export function onPhoneNotice(fn: (text: string) => void): () => void {
+  noticeListeners.add(fn);
+  return () => { noticeListeners.delete(fn); };
+}
+
+export function showPhoneNotice(text: string): void {
+  for (const fn of noticeListeners) fn(text);
+}
+
+/** True for a refusal the owner can lift on the PC (route.rs, `NEEDS_*`).
+ *  Buttons swallow command errors, so these are shown instead of nothing. */
+export function isPermissionRefusal(err: unknown): err is string {
+  return typeof err === 'string' && err.includes('Settings → Phone');
+}
+
 export function setPhoneLinkState(s: PhoneLinkState): void {
   if (s === current) return;
   current = s;
   for (const fn of listeners) fn(s);
-  // Let the native shell show its own banner / offer re-pairing.
+  // The shell looks for another address when this stays down, or offers re-pairing.
+  postToShell({ type: 'link', state: s });
+}
+
+/** Tell the Expo shell something (mobile/App.tsx, onMessage). */
+export function postToShell(msg: Record<string, unknown>): void {
   try {
-    window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'link', state: s }));
+    window.ReactNativeWebView?.postMessage(JSON.stringify(msg));
   } catch { /* not in the shell */ }
+}
+
+/** The network the page came over, in words. Tailscale uses 100.64.0.0/10. */
+export function routeLabel(host: string): string {
+  const m = /^100\.(\d{1,3})\./.exec(host);
+  return m && +m[1] >= 64 && +m[1] <= 127 ? 'Connected over Tailscale' : 'Connected over your home network';
 }

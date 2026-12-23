@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { shouldPrompt, SNOOZE_MS } from '../state/updater';
+import { releaseNoteLines, shouldPrompt, SNOOZE_MS } from '../state/updater';
 import { checkForUpdate } from '../state/updaterClient';
+import { useUpdateInstall } from '../state/useUpdateInstall';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auto-update toast: checks the release endpoint on mount and every 6h, and
-// offers a one-click update+restart. The prompt DECISION lives in
+// offers to download it, then to restart into it. The prompt DECISION lives in
 // state/updater.ts (pure, tested); this component owns the effects.
 //
 // Snooze is deliberately localStorage, not the tweaks store: it is per-device
@@ -32,12 +33,11 @@ function readSnooze(): { version: string; until: number } | null {
 
 export function UpdateToast({ accent }: { accent: string }) {
   const [offered, setOffered] = useState<{ version: string; notes: string | null } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const { phase, percent, error, offer, download, install } = useUpdateInstall();
   // Once per version per session — a ref, not state: it must survive re-renders
   // without triggering them, and reset only on a fresh app session.
   const promptedRef = useRef<string | null>(null);
-  const installRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -60,25 +60,13 @@ export function UpdateToast({ accent }: { accent: string }) {
       }, Date.now());
       if (!ok) return;
       promptedRef.current = result.version;
-      installRef.current = result.install;
+      offer(result);
       setOffered({ version: result.version, notes: result.notes });
     };
     void runCheck();
     const id = setInterval(() => { void runCheck(); }, CHECK_EVERY_MS);
     return () => { cancelled = true; clearInterval(id); };
-  }, []);
-
-  const install = useCallback(async () => {
-    if (!installRef.current) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await installRef.current();
-    } catch (e) {
-      setBusy(false);
-      setError(String(e instanceof Error ? e.message : e));
-    }
-  }, []);
+  }, [offer]);
 
   const later = useCallback(() => {
     if (offered) {
@@ -90,21 +78,53 @@ export function UpdateToast({ accent }: { accent: string }) {
   }, [offered]);
 
   if (!offered) return null;
+  const notes = releaseNoteLines(offered.notes);
+  const busy = phase === 'downloading' || phase === 'installing';
   return (
     <div style={{
-      position: 'fixed', right: 16, bottom: 44, zIndex: 60, width: 280,
+      position: 'fixed', right: 16, bottom: 44, zIndex: 60, width: 320, maxWidth: 'calc(100vw - 32px)',
       background: 'var(--surface-chrome, rgba(10,11,15,0.92))', backdropFilter: 'blur(12px)',
       border: '1px solid rgba(255,255,255,0.09)', borderRadius: 10,
       padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 8,
+      animation: 'toast-in var(--dur-base) var(--ease-out)',
     }}>
       <div style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.9)' }}>
-        Update available
+        {phase === 'ready' ? 'Update downloaded' : 'Update available'}
       </div>
-      <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
-        v{offered.version} is ready to install.
+      <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
+        {phase === 'downloading' ? `Downloading v${offered.version}${percent === null ? '…' : ` · ${percent}%`}`
+          : phase === 'installing' ? `Installing v${offered.version}…`
+            : phase === 'ready' ? `Restart to finish installing v${offered.version}.`
+              : `v${offered.version} is ready to download.`}
       </div>
+      {phase === 'downloading' && (
+        <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent ?? undefined}
+          style={{ height: 4, borderRadius: 2, overflow: 'hidden', background: 'rgba(255,255,255,0.1)' }}>
+          <div style={{ height: '100%', width: `${percent ?? 0}%`, background: accent, transition: 'width var(--dur-base) linear' }} />
+        </div>
+      )}
+      {notes.length > 0 && (
+        <ul style={{
+          margin: 0, paddingLeft: 16, listStyle: 'disc', fontSize: 11, lineHeight: 1.5, color: 'rgba(255,255,255,0.7)',
+          maxHeight: showAll ? '40vh' : undefined, overflowY: showAll ? 'auto' : 'hidden',
+        }}>
+          {(showAll ? notes : notes.slice(0, 3)).map((line, i) => (
+            // Two lines each until expanded — a changelog entry can be a paragraph.
+            <li key={i} style={{ marginBottom: 5 }}>
+              <span style={showAll ? undefined : {
+                display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2, overflow: 'hidden',
+              }}>{line}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {notes.length > 0 && (
+        <button onClick={() => setShowAll((v) => !v)} style={{
+          alignSelf: 'flex-start', padding: 0, fontSize: 11, background: 'transparent', border: 'none', color: accent, cursor: 'pointer',
+        }}>{showAll ? 'Show less' : 'See what is new'}</button>
+      )}
       {error && (
-        <div style={{ fontSize: 10, color: '#fb7185' }}>
+        <div style={{ fontSize: 11, color: '#fb7185' }}>
           Update failed: {error}
         </div>
       )}
@@ -113,20 +133,20 @@ export function UpdateToast({ accent }: { accent: string }) {
           onClick={later}
           disabled={busy}
           style={{
-            padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6,
+            padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6,
             background: 'transparent', color: 'rgba(255,255,255,0.55)',
             border: '1px solid rgba(255,255,255,0.14)', cursor: busy ? 'not-allowed' : 'pointer',
           }}
         >Later</button>
         <button
-          onClick={() => { void install(); }}
+          onClick={() => { void (phase === 'ready' ? install() : download()); }}
           disabled={busy}
           style={{
-            padding: '4px 10px', fontSize: 10.5, fontWeight: 600, borderRadius: 6,
+            padding: '4px 10px', fontSize: 11, fontWeight: 600, borderRadius: 6,
             background: `${accent}22`, color: accent,
             border: `1px solid ${accent}55`, cursor: busy ? 'not-allowed' : 'pointer',
           }}
-        >{busy ? 'Installing…' : 'Update & restart'}</button>
+        >{phase === 'ready' ? 'Restart now' : phase === 'downloading' ? 'Downloading…' : phase === 'installing' ? 'Installing…' : 'Download'}</button>
       </div>
     </div>
   );

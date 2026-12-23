@@ -33,6 +33,8 @@ export interface Track {
   cover: string;
   accent: string;
   accent2: string;
+  /** Five colours from the cover (state/artPalette.ts), when it has one. */
+  palette?: string[];
 }
 
 export interface Tweaks {
@@ -87,7 +89,7 @@ export interface Todo {
   /** Optional due time (epoch ms) — 0.9.8 reminders. Absent on todos saved
    *  by older versions; every consumer treats undefined as "no due time". */
   dueAt?: number;
-  /** Set when the due reminder fired, so it never re-fires for the same
+  /** Set once the due reminder was seen, so it never re-fires for the same
    *  deadline. Cleared when dueAt changes. */
   remindedAt?: number;
   /** Manual position (0.9.13 drag-to-reorder). Absent on todos that were

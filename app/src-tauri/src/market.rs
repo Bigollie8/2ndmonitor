@@ -20,8 +20,42 @@ pub struct StockQuote {
     pub currency: Option<String>,
     /// Short display name from Yahoo (e.g. "Apple Inc.").
     pub short_name: Option<String>,
-    /// Marker so the tile can show "errored" tickers grey instead of blank.
+    /// Raw error text, for the tile's tooltip.
     pub error: Option<String>,
+    /// What kind of failure `error` is, so the frontend can tell a bad ticker
+    /// (say so) from a passing outage (keep the last price).
+    pub error_kind: Option<QuoteErrorKind>,
+}
+
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum QuoteErrorKind {
+    /// Yahoo doesn't know the symbol. Retrying won't help.
+    NotFound,
+    RateLimited,
+    /// No answer at all: DNS, connect, TLS or timeout.
+    Offline,
+    /// Yahoo answered, but with a server error or something unreadable.
+    Unavailable,
+}
+
+fn quote_error(symbol: &str, kind: QuoteErrorKind, message: String) -> StockQuote {
+    StockQuote {
+        symbol: symbol.to_string(),
+        price: None, prev_close: None, currency: None, short_name: None,
+        error: Some(message),
+        error_kind: Some(kind),
+    }
+}
+
+/// ureq reports HTTP error statuses as `Err` too, so an unknown symbol (404)
+/// must be separated from a real network failure here.
+fn quote_status_kind(status: u16) -> QuoteErrorKind {
+    match status {
+        400 | 404 | 422 => QuoteErrorKind::NotFound,
+        429 => QuoteErrorKind::RateLimited,
+        _ => QuoteErrorKind::Unavailable,
+    }
 }
 
 #[tauri::command]
@@ -60,23 +94,14 @@ fn fetch_one_quote(symbol: &str) -> StockQuote {
         .call()
     {
         Ok(r) => r,
-        Err(e) => {
-            return StockQuote {
-                symbol: symbol.to_string(),
-                price: None, prev_close: None, currency: None, short_name: None,
-                error: Some(format!("network: {e}")),
-            };
+        Err(ureq::Error::Status(code, _)) => {
+            return quote_error(symbol, quote_status_kind(code), format!("HTTP {code}"));
         }
+        Err(e) => return quote_error(symbol, QuoteErrorKind::Offline, format!("network: {e}")),
     };
     let json: serde_json::Value = match resp.into_json() {
         Ok(v) => v,
-        Err(e) => {
-            return StockQuote {
-                symbol: symbol.to_string(),
-                price: None, prev_close: None, currency: None, short_name: None,
-                error: Some(format!("parse: {e}")),
-            };
-        }
+        Err(e) => return quote_error(symbol, QuoteErrorKind::Unavailable, format!("parse: {e}")),
     };
     let result = json
         .pointer("/chart/result/0")
@@ -87,11 +112,7 @@ fn fetch_one_quote(symbol: &str) -> StockQuote {
             .pointer("/chart/error/description")
             .and_then(|v| v.as_str())
             .unwrap_or("symbol not found");
-        return StockQuote {
-            symbol: symbol.to_string(),
-            price: None, prev_close: None, currency: None, short_name: None,
-            error: Some(err_msg.to_string()),
-        };
+        return quote_error(symbol, QuoteErrorKind::NotFound, err_msg.to_string());
     }
     let meta = result.get("meta").cloned().unwrap_or(serde_json::Value::Null);
     StockQuote {
@@ -101,6 +122,7 @@ fn fetch_one_quote(symbol: &str) -> StockQuote {
         currency: meta.get("currency").and_then(|v| v.as_str()).map(|s| s.to_string()),
         short_name: meta.get("symbol").and_then(|v| v.as_str()).map(|s| s.to_string()),
         error: None,
+        error_kind: None,
     }
 }
 
@@ -134,13 +156,15 @@ pub async fn fetch_tide_predictions(station_id: String) -> Result<TidePrediction
 }
 
 fn fetch_tides_blocking(station_id: &str) -> TidePredictions {
-    // NOAA "datagetter" API: high/low only, 48h window centered on today, feet.
+    // NOAA "datagetter" API: high/low only, feet, three days from yesterday
+    // (UTC). That covers today and tomorrow in every time zone; asking for
+    // `date=today` left the tile empty once the day's last tide had passed.
     let url = format!(
         "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?\
-date=today&product=predictions&datum=MLLW&time_zone=lst_ldt&interval=hilo&\
-units=english&format=json&station={station}&begin_date={begin}&range=48",
+product=predictions&datum=MLLW&time_zone=lst_ldt&interval=hilo&\
+units=english&format=json&station={station}&begin_date={begin}&range=72",
         station = urlencoding::encode(station_id),
-        begin = chrono_now_yyyymmdd(),
+        begin = yesterday_yyyymmdd(),
     );
     let resp = match ureq::get(&url)
         .timeout(std::time::Duration::from_secs(8))
@@ -184,16 +208,97 @@ units=english&format=json&station={station}&begin_date={begin}&range=48",
     }
 }
 
+#[derive(Serialize, Debug, Clone)]
+pub struct TideStation {
+    pub id: String,
+    pub name: String,
+    pub distance_km: f64,
+}
+
+struct StationPos { id: String, name: String, lat: f64, lon: f64 }
+
+/// The whole station list (about 3,500 entries), fetched once per run.
+static TIDE_STATIONS: parking_lot::Mutex<Option<std::sync::Arc<Vec<StationPos>>>> = parking_lot::Mutex::new(None);
+
+/// The NOAA tide stations closest to a point, nearest first. Empty when none is
+/// within 150 km: NOAA only covers US coasts.
+#[tauri::command]
+pub async fn fetch_tide_stations_near(lat: f64, lon: f64) -> Result<Vec<TideStation>, String> {
+    if !lat.is_finite() || !lon.is_finite() {
+        return Err("invalid location".into());
+    }
+    tokio::task::spawn_blocking(move || {
+        let cached = TIDE_STATIONS.lock().clone();
+        let stations = match cached {
+            Some(s) => s,
+            None => {
+                let json: serde_json::Value = ureq::get(
+                    "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations.json?type=tidepredictions",
+                )
+                .timeout(std::time::Duration::from_secs(20))
+                .call()
+                .map_err(|e| format!("network: {e}"))?
+                .into_json()
+                .map_err(|e| format!("parse: {e}"))?;
+                let list = std::sync::Arc::new(parse_tide_stations(&json));
+                if list.is_empty() {
+                    return Err("parse: no stations in NOAA's list".into());
+                }
+                *TIDE_STATIONS.lock() = Some(list.clone());
+                list
+            }
+        };
+        Ok(nearest_stations(&stations, lat, lon))
+    })
+    .await
+    .map_err(|e| format!("join error: {e}"))?
+}
+
+fn parse_tide_stations(json: &serde_json::Value) -> Vec<StationPos> {
+    let Some(list) = json.get("stations").and_then(|v| v.as_array()) else { return vec![] };
+    list.iter()
+        .filter_map(|s| {
+            let name = s.get("name")?.as_str()?;
+            let state = s.get("state").and_then(|v| v.as_str()).unwrap_or("");
+            Some(StationPos {
+                id: s.get("id")?.as_str()?.to_string(),
+                name: if state.is_empty() { name.to_string() } else { format!("{name}, {state}") },
+                lat: s.get("lat")?.as_f64()?,
+                lon: s.get("lng")?.as_f64()?,
+            })
+        })
+        .collect()
+}
+
+fn nearest_stations(stations: &[StationPos], lat: f64, lon: f64) -> Vec<TideStation> {
+    const MAX_KM: f64 = 150.0;
+    const COUNT: usize = 6;
+    let mut near: Vec<TideStation> = stations
+        .iter()
+        .map(|s| {
+            let (a, b) = (lat.to_radians(), s.lat.to_radians());
+            let half = |d: f64| (d / 2.0).sin().powi(2);
+            let h = half(b - a) + a.cos() * b.cos() * half((s.lon - lon).to_radians());
+            let distance_km = 2.0 * 6371.0 * h.sqrt().min(1.0).asin();
+            TideStation { id: s.id.clone(), name: s.name.clone(), distance_km }
+        })
+        .filter(|s| s.distance_km <= MAX_KM)
+        .collect();
+    near.sort_by(|a, b| a.distance_km.total_cmp(&b.distance_km));
+    near.truncate(COUNT);
+    near
+}
+
 /// Tiny helper — we don't need a real chrono dep just for a 10-character date
-/// string. Returns "YYYYMMDD" in the system's local time. NOAA's API treats
-/// this as the start of the prediction window.
-fn chrono_now_yyyymmdd() -> String {
+/// string. Returns yesterday's UTC date as "YYYYMMDD". NOAA's API treats this as
+/// the start of the prediction window.
+fn yesterday_yyyymmdd() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let days = secs / 86400;
+    let days = (secs / 86400).saturating_sub(1);
     // Civil-from-days algorithm — Howard Hinnant's date library reference impl.
     let z = days as i64 + 719468;
     let era = if z >= 0 { z } else { z - 146096 } / 146097;
@@ -400,5 +505,49 @@ mod aircraft_tests {
         // No position -> unmappable -> dropped, never a 0,0 phantom.
         let no_pos: serde_json::Value = serde_json::json!({ "hex": "abc", "gs": 100 });
         assert!(map_adsb_aircraft(&no_pos).is_none());
+    }
+}
+
+#[cfg(test)]
+mod quote_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_ticker_and_rate_limit_are_not_network_failures() {
+        assert_eq!(quote_status_kind(404), QuoteErrorKind::NotFound);
+        assert_eq!(quote_status_kind(429), QuoteErrorKind::RateLimited);
+        assert_eq!(quote_status_kind(503), QuoteErrorKind::Unavailable);
+        // The frontend matches on these exact strings (src/state/stocks.ts).
+        let q = quote_error("ZZZZ", QuoteErrorKind::NotFound, "HTTP 404".into());
+        assert_eq!(serde_json::to_value(&q).unwrap()["error_kind"], "not_found");
+    }
+}
+
+#[cfg(test)]
+mod tide_station_tests {
+    use super::*;
+
+    // Trimmed from the live list, 2026-12-22.
+    fn list() -> Vec<StationPos> {
+        parse_tide_stations(&serde_json::json!({ "stations": [
+            { "id": "1610367", "name": "Nonopapa, Niihau Island", "state": "HI", "lat": 21.87, "lng": -160.235 },
+            { "id": "8443970", "name": "Boston", "state": "MA", "lat": 42.3539, "lng": -71.0503 },
+            { "id": "8447930", "name": "Woods Hole", "state": "MA", "lat": 41.5236, "lng": -70.6711 },
+            { "id": "broken", "name": "No position", "state": "" },
+        ] }))
+    }
+
+    #[test]
+    fn nearest_station_comes_first_and_far_ones_are_left_out() {
+        let near = nearest_stations(&list(), 42.36, -71.06);
+        let ids: Vec<&str> = near.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["8443970", "8447930"]);
+        assert_eq!(near[0].name, "Boston, MA");
+        assert!(near[0].distance_km < 2.0 && (90.0..110.0).contains(&near[1].distance_km));
+    }
+
+    #[test]
+    fn an_inland_place_has_no_stations() {
+        assert!(nearest_stations(&list(), 35.96, -83.92).is_empty());
     }
 }

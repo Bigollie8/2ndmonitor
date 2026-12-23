@@ -54,7 +54,7 @@ function DateTimeTileImpl({ density, accent, config, setConfig, hour12 }: DateTi
     DATE_TIME_STYLES[(DATE_TIME_STYLES.indexOf(cfg.style) + 1) % DATE_TIME_STYLES.length]!;
 
   const hoverBtn = (active: boolean): React.CSSProperties => ({
-    padding: '3px 8px', fontSize: 10, fontWeight: 600, borderRadius: 5,
+    padding: '3px 8px', fontSize: 11, fontWeight: 600, borderRadius: 5,
     background: active ? `${accent}22` : 'rgba(8,9,12,0.78)',
     color: active ? accent : 'rgba(255,255,255,0.6)',
     border: active ? `1px solid ${accent}55` : '1px solid rgba(255,255,255,0.1)',
@@ -62,7 +62,7 @@ function DateTimeTileImpl({ density, accent, config, setConfig, hour12 }: DateTi
   });
 
   return (
-    <HFTile title="Date & time" accent={accent} density={density} style={{ height: '100%' }}>
+    <HFTile title="Date & time" accent={accent} density={density} bodyPadding="none" style={{ height: '100%' }}>
       <div
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -147,7 +147,8 @@ function AnalogClock({ now, accent, seconds }: { now: number; accent: string; se
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
+    // Layout size: getBoundingClientRect includes a gliding tile's transform.
+    const rect = { width: canvas.clientWidth, height: canvas.clientHeight };
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.round(rect.width * dpr));
     canvas.height = Math.max(1, Math.round(rect.height * dpr));

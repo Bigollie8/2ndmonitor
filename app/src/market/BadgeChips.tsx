@@ -27,7 +27,7 @@ export function BadgeChips({ badges, size = 'normal' }: {
               display: 'inline-flex', alignItems: 'center', gap: 3,
               padding: small ? '1px 5px' : '2px 7px',
               borderRadius: 999,
-              fontSize: small ? 8.5 : 9.5,
+              fontSize: 11,
               fontFamily: MONO, fontWeight: 700, letterSpacing: '0.04em',
               background: `${s.colour}1f`,
               color: s.colour,

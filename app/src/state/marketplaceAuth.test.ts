@@ -86,3 +86,13 @@ test('marketplaceAuth: error state carries only status and message — never a t
   const state = authReducer({ status: 'signing-in' }, { type: 'LOGIN_FAILURE', message: 'nope' });
   assert.deepEqual(Object.keys(state).sort(), ['message', 'status']);
 });
+
+test('marketplaceAuth: a session the server ended is remembered as that, until the next sign-in', () => {
+  let state = authReducer(
+    { status: 'signed-in', email: 'oli***' },
+    { type: 'STATUS_LOADED', signedIn: false, email: null, ended: true },
+  );
+  assert.deepEqual(state, { status: 'signed-out', ended: true });
+  state = authReducer(authReducer(state, { type: 'LOGIN_SUCCESS', email: null }), { type: 'LOGOUT' });
+  assert.deepEqual(state, { status: 'signed-out' });
+});

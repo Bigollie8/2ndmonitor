@@ -18,7 +18,7 @@
 //! As the app *owner*, the user can grant these to their own Discord
 //! application without Discord-staff approval.
 
-use crate::discord;
+use crate::discord::{self, ApiError, TokenOutcome};
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -48,7 +48,7 @@ use windows::Win32::Storage::FileSystem::{
 #[cfg(windows)]
 use windows::Win32::System::Threading::CreateEventW;
 #[cfg(windows)]
-use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
 /// Per-platform Discord IPC transport. Windows: `PipeIo`, a named-pipe wrapper
 /// using overlapped I/O (see the comment above `PipeIo` for why). macOS/Linux:
@@ -76,7 +76,12 @@ fn ipc_path(index: u8) -> String {
     format!("{}/discord-ipc-{index}", base.trim_end_matches('/'))
 }
 
-const RECONNECT_DELAY_SECS: u64 = 5;
+/// Between looks for the local Discord client. Costs no network, so it stays
+/// short and Discord is picked up soon after it starts.
+const RECONNECT_DELAY: Duration = Duration::from_secs(5);
+/// Ceiling for repeated failures while Discord IS running.
+const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
+const UNREACHABLE: &str = "Can't reach Discord on this PC. Is it running?";
 const MAX_NOTIFICATIONS: usize = 20;
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -148,41 +153,153 @@ fn emit_state<R: Runtime>(app: &AppHandle<R>) {
     let _ = app.emit("discord_rpc:state", &s);
 }
 
-pub fn spawn<R: Runtime>(app: AppHandle<R>) {
-    thread::spawn(move || loop {
-        let Some(client_id) = discord::current_client_id() else {
-            // No app configured yet; wait for the user to connect via REST first.
-            thread::sleep(Duration::from_secs(RECONNECT_DELAY_SECS));
-            continue;
-        };
-        let Some(token) = discord::current_access_token() else {
-            thread::sleep(Duration::from_secs(RECONNECT_DELAY_SECS));
-            continue;
-        };
+/// Drop the live session because the user signed out. The caller bumps
+/// `discord::generation()` first; `run_session` checks it under the same
+/// WRITE_PIPE lock before publishing a pipe, so a session that is still
+/// starting up is stopped too.
+pub fn end_session<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(pipe) = WRITE_PIPE.lock().take() {
+        pipe.shutdown();
+    }
+    *STATE.lock() = RpcState::default();
+    emit_state(app);
+}
 
-        match run_session(&app, &client_id, &token) {
-            Ok(()) => {} // session ended cleanly (loop and reconnect)
-            Err(e) => {
-                let mut s = STATE.lock();
-                s.connected = false;
-                s.error = Some(e.clone());
-                drop(s);
-                emit_state(&app);
-                eprintln!("discord_rpc: session ended: {e}");
+pub fn spawn<R: Runtime>(app: AppHandle<R>) {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "discord-voice", move || {
+        // Left over from a run that panicked: a pipe nobody reads any more.
+        if let Some(pipe) = WRITE_PIPE.lock().take() {
+            pipe.shutdown();
+            *STATE.lock() = RpcState::default();
+            emit_state(&app);
+        }
+        let mut failures = 0u32;
+        let mut scopes = ScopeCache::default();
+        loop {
+            if !discord::restored() {
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+            let started = discord::generation();
+            // Nothing to do until the user has connected via REST.
+            let (delay, quiet) = match discord::current_client_id().filter(|_| discord::has_access_token()) {
+                None => (RECONNECT_DELAY, Duration::ZERO),
+                Some(client_id) => {
+                    let result = attempt(&app, &client_id, &mut scopes, started);
+                    if discord::generation() != started {
+                        // Signed out (or into another account) while this ran. A
+                        // message already being handled may have landed after
+                        // end_session's reset.
+                        *STATE.lock() = RpcState::default();
+                        emit_state(&app);
+                        failures = 0;
+                        continue;
+                    }
+                    let was_connected = STATE.lock().connected;
+                    if was_connected {
+                        failures = 0;
+                    }
+                    match result {
+                        Ok(()) => (RECONNECT_DELAY, Duration::ZERO), // ended cleanly: reconnect
+                        Err(e) => {
+                            let delay = reconnect_delay(&e, failures);
+                            failures = if e.message == UNREACHABLE { 0 } else { failures.saturating_add(1) };
+                            let quiet = e.retry_after.unwrap_or_default();
+                            report_failure(&app, e.message);
+                            (delay, quiet)
+                        }
+                    }
+                }
+            };
+            if discord::RPC_WAKE.wait_out(delay, quiet) {
+                failures = 0;
             }
         }
-        thread::sleep(Duration::from_secs(RECONNECT_DELAY_SECS));
     });
 }
 
-fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> Result<(), String> {
-    // Verify scopes against Discord directly. AUTHENTICATE succeeds for the
-    // app owner regardless of scopes, but SUBSCRIBE silently no-ops without
-    // the right ones — which presents to the user as "RPC connected but no
-    // voice/notifications ever fire." Catching it here lets the UI show a
-    // clear "sign out and reconnect" prompt.
-    let scopes = fetch_granted_scopes(token)?;
-    eprintln!("discord_rpc: granted scopes from API = {:?}", scopes);
+/// Publish a failure, but only when it is news: with Discord closed the same
+/// one comes round every few seconds all day.
+fn report_failure<R: Runtime>(app: &AppHandle<R>, message: String) {
+    {
+        let mut s = STATE.lock();
+        if !s.connected && s.error.as_ref() == Some(&message) {
+            return;
+        }
+        s.connected = false;
+        s.error = Some(message.clone());
+    }
+    emit_state(app);
+    eprintln!("discord_rpc: session ended: {message}");
+}
+
+/// Wait before the next attempt after `e`, given how many failures preceded it.
+fn reconnect_delay(e: &ApiError, failures: u32) -> Duration {
+    if e.message == UNREACHABLE {
+        return RECONNECT_DELAY;
+    }
+    let backoff = (RECONNECT_DELAY * 2u32.pow(failures.min(4))).min(MAX_RECONNECT_DELAY);
+    backoff.max(e.retry_after.unwrap_or_default())
+}
+
+/// Scopes Discord confirmed, for the token it confirmed them for.
+#[derive(Default)]
+struct ScopeCache(Option<(String, Vec<String>)>);
+
+impl ScopeCache {
+    fn get(
+        &mut self,
+        token: &str,
+        fetch: impl FnOnce(&str) -> Result<Vec<String>, ApiError>,
+    ) -> Result<Vec<String>, ApiError> {
+        if let Some((_, scopes)) = self.0.as_ref().filter(|(t, _)| t == token) {
+            return Ok(scopes.clone());
+        }
+        let scopes = fetch(token)?;
+        self.0 = Some((token.to_string(), scopes.clone()));
+        Ok(scopes)
+    }
+}
+
+/// One connection attempt, running until the session ends. The pipe comes
+/// first: without it there is no Discord to talk to and no reason to go to the
+/// network.
+fn attempt<R: Runtime>(
+    app: &AppHandle<R>,
+    client_id: &str,
+    scopes: &mut ScopeCache,
+    started: u64,
+) -> Result<(), ApiError> {
+    let pipe = open_pipe()?;
+    // Refreshes an expired token. The REST worker polls too rarely to keep it
+    // fresh for us.
+    let token = match discord::ensure_token(app, started) {
+        TokenOutcome::Ready(token) => token,
+        TokenOutcome::Transient => return Err("could not refresh the Discord sign-in".to_string().into()),
+        // The tile has been told; there is nothing to connect with.
+        TokenOutcome::Revoked | TokenOutcome::SignedOut => return Ok(()),
+    };
+    let granted = scopes.get(&token, fetch_granted_scopes).inspect_err(|e| {
+        if e.rejected {
+            discord::token_rejected(&token);
+        }
+    })?;
+    check_scopes(&granted)?;
+    let result = run_session(app, client_id, &token, pipe, scopes, started);
+    // Always clear the handle when the session ends, so commands can't write
+    // to a half-dead pipe. Also covers a failed handshake, which would otherwise hold a dead pipe
+    // open through the backoff.
+    *WRITE_PIPE.lock() = None;
+    result.map_err(ApiError::from)
+}
+
+/// Verify scopes against Discord directly. AUTHENTICATE succeeds for the
+/// app owner regardless of scopes, but SUBSCRIBE silently no-ops without
+/// the right ones — which presents to the user as "RPC connected but no
+/// voice/notifications ever fire." Catching it here lets the UI show a
+/// clear "sign out and reconnect" prompt.
+fn check_scopes(scopes: &[String]) -> Result<(), String> {
     let needed = ["rpc", "rpc.voice.read", "rpc.voice.write", "rpc.notifications.read"];
     let missing: Vec<&str> = needed
         .iter()
@@ -195,11 +312,25 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
             missing.join(", ")
         ));
     }
+    Ok(())
+}
 
-    eprintln!("discord_rpc: opening pipe…");
-    let pipe = open_pipe()?;
+fn run_session<R: Runtime>(
+    app: &AppHandle<R>,
+    client_id: &str,
+    token: &str,
+    pipe: Transport,
+    scopes: &mut ScopeCache,
+    started: u64,
+) -> Result<(), String> {
     let writer = pipe.clone();
-    *WRITE_PIPE.lock() = Some(pipe.clone());
+    {
+        let mut slot = WRITE_PIPE.lock();
+        if discord::generation() != started {
+            return Ok(());
+        }
+        *slot = Some(pipe.clone());
+    }
     let read_pipe = pipe;
     eprintln!("discord_rpc: pipe open, sending handshake");
 
@@ -235,6 +366,8 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
             .get("data")
             .and_then(|d| d.get("code"))
             .and_then(|c| c.as_i64());
+        // The token may have been revoked or changed: ask Discord again.
+        scopes.0 = None;
         // Discord returns code 4006 / message containing "scope" when the
         // token is missing rpc scopes — surface a hint instead of the raw
         // backend error so the UI can prompt for reconnect.
@@ -296,8 +429,11 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
 
     // ── Read loop ───────────────────────────────────────────────────────────
     let mut current_voice_channel: Option<String> = None;
-    let result: Result<(), String> = (|| loop {
+    loop {
         let (opcode, body) = recv_frame(&read_pipe)?;
+        if discord::generation() != started {
+            return Ok(());
+        }
         if opcode == 2 {
             return Err("Discord closed the IPC connection".into());
         }
@@ -322,11 +458,7 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, client_id: &str, token: &str) -> 
             eprintln!("discord_rpc <- cmd={cmd_dbg} evt={evt_dbg} body={preview}");
         }
         handle_message(app, &writer, &msg, &mut current_voice_channel)?;
-    })();
-    // Always clear the static handle when the session ends so commands can't
-    // try to write to a half-dead pipe.
-    *WRITE_PIPE.lock() = None;
-    result
+    }
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -339,6 +471,30 @@ fn payload_preview(raw: &str, max_bytes: usize) -> String {
         raw.to_owned()
     } else {
         format!("{}…(+{} bytes)", &raw[..end], raw.len() - end)
+    }
+}
+
+#[cfg(test)]
+mod reconnect_tests {
+    use super::*;
+
+    #[test]
+    fn failures_back_off_but_a_closed_discord_is_looked_for_steadily() {
+        let failed = ApiError::from("authenticate: nope".to_string());
+        let secs: Vec<u64> = (0..6).map(|n| reconnect_delay(&failed, n).as_secs()).collect();
+        assert_eq!(secs, [5, 10, 20, 40, 60, 60]);
+        assert_eq!(reconnect_delay(&UNREACHABLE.to_string().into(), 6), RECONNECT_DELAY);
+        let limited = ApiError { retry_after: Some(Duration::from_secs(300)), ..failed };
+        assert_eq!(reconnect_delay(&limited, 0), Duration::from_secs(300));
+    }
+
+    #[test]
+    fn scopes_are_asked_for_once_per_token_and_failures_are_not_remembered() {
+        let mut cache = ScopeCache::default();
+        assert!(cache.get("t1", |_| Err("offline".to_string().into())).is_err());
+        let fetched = cache.get("t1", |_| Ok(vec!["rpc".into()])).unwrap();
+        assert_eq!(cache.get("t1", |_| panic!("cached")).unwrap(), fetched);
+        assert_eq!(cache.get("t2", |_| Ok(vec![])).unwrap(), Vec::<String>::new());
     }
 }
 
@@ -643,35 +799,22 @@ fn parse_notification(d: &Value) -> Option<RpcNotification> {
 /// Hit `/oauth2/@me` to read the live list of scopes Discord granted us.
 /// More reliable than the cached value in `granted_scopes` because it works
 /// even for tokens minted by an older code path that didn't persist scopes.
-fn fetch_granted_scopes(token: &str) -> Result<Vec<String>, String> {
-    let resp: serde_json::Value = ureq::get("https://discord.com/api/oauth2/@me")
-        .set("Authorization", &format!("Bearer {token}"))
-        .call()
-        .map_err(|e| format!("oauth2/@me: {e}"))?
-        .into_json()
-        .map_err(|e| format!("oauth2/@me parse: {e}"))?;
-    Ok(resp
-        .get("scopes")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|s| s.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default())
+fn fetch_granted_scopes(token: &str) -> Result<Vec<String>, ApiError> {
+    #[derive(serde::Deserialize)]
+    struct Me {
+        #[serde(default)]
+        scopes: Vec<String>,
+    }
+    let me: Me = discord::api_get(token, "https://discord.com/api/oauth2/@me", "oauth2/@me")?;
+    eprintln!("discord_rpc: granted scopes from API = {:?}", me.scopes);
+    Ok(me.scopes)
 }
 
 fn open_pipe() -> Result<Transport, String> {
     // Discord may use 0..9 if multiple instances are running. Try in order.
-    let mut last_err = String::new();
-    for i in 0..=9u8 {
-        let path = ipc_path(i);
-        match Transport::open(&path) {
-            Ok(p) => return Ok(p),
-            Err(e) => last_err = format!("{path}: {e}"),
-        }
-    }
-    Err(format!("no Discord IPC pipe available (is Discord running?) — {last_err}"))
+    (0..=9u8)
+        .find_map(|i| Transport::open(&ipc_path(i)).ok())
+        .ok_or_else(|| UNREACHABLE.to_string())
 }
 
 /// Build the full IPC frame as one buffer so we can write it atomically — if
@@ -741,6 +884,8 @@ pub struct PipeIo {
     handle: Arc<PipeHandle>,
     /// Serializes concurrent WriteFile calls so frames don't interleave.
     write_lock: Arc<Mutex<()>>,
+    /// Set by `shutdown`. See `read_exact` for how it pairs with CancelIoEx.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(windows)]
@@ -762,7 +907,16 @@ impl PipeIo {
         Ok(Self {
             handle: Arc::new(PipeHandle(handle)),
             write_lock: Arc::new(Mutex::new(())),
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
+    }
+
+    /// End the session from another thread: wakes a blocked read and refuses
+    /// later ones. The pipe itself closes when the last clone is dropped,
+    /// which is also what makes Discord clear our activity.
+    fn shutdown(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        unsafe { let _ = CancelIoEx(self.raw(), None); }
     }
 
     fn raw(&self) -> HANDLE {
@@ -793,6 +947,12 @@ impl PipeIo {
             if let Err(e) = result {
                 if e.code() != ERROR_IO_PENDING.to_hresult() {
                     return Err(format!("ReadFile: {e}"));
+                }
+                // CancelIoEx only reaches a read that is already pending, so
+                // the flag is checked after the read is issued: whichever
+                // side is later, one of the two cancels lands.
+                if self.closed.load(Ordering::SeqCst) {
+                    unsafe { let _ = CancelIoEx(self.raw(), Some(&overlapped as *const OVERLAPPED)); }
                 }
                 let mut transferred: u32 = 0;
                 unsafe {
@@ -921,6 +1081,11 @@ impl SocketIo {
         self.read.lock().read_exact(buf).map_err(|e| format!("read: {e}"))
     }
 
+    /// Shuts the socket itself, so the reader wakes without giving up its lock.
+    fn shutdown(&self) {
+        let _ = self.write.lock().shutdown(std::net::Shutdown::Both);
+    }
+
     fn write_all(&self, data: &[u8]) -> Result<(), String> {
         use std::io::Write;
         let mut w = self.write.lock();
@@ -929,8 +1094,10 @@ impl SocketIo {
     }
 }
 
+/// Called when a Discord tile opens, so it also ends any backoff.
 #[tauri::command]
 pub async fn discord_rpc_status() -> RpcState {
+    discord::RPC_WAKE.notify();
     STATE.lock().clone()
 }
 

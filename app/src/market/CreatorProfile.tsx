@@ -60,7 +60,7 @@ export interface Creator {
  *  bundle list is only used to decide which items belong to this creator, and
  *  as the fallback when the catalog has not seen one. */
 export function CreatorProfile({
-  handle, items, accent, accent2, spectrumRef, appVersion, glyphOf, cardMin, signedIn, onOpen,
+  handle, items, accent, accent2, spectrumRef, appVersion, glyphOf, openKey, cardMin, signedIn, onOpen,
 }: {
   handle: string;
   /** Gates the follow toggle; the count shows regardless. */
@@ -72,6 +72,8 @@ export function CreatorProfile({
   spectrumRef?: MutableRefObject<SpectrumState>;
   appVersion: string;
   glyphOf: (item: CatalogItem) => string | null;
+  /** The item open in the detail pane, highlighted here. */
+  openKey?: string | null;
   cardMin: number;
   onOpen: (item: CatalogItem) => void;
 }) {
@@ -98,14 +100,14 @@ export function CreatorProfile({
 
   if (failed) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         Could not load @{handle} right now.
       </div>
     );
   }
   if (!creator) {
     return (
-      <div style={{ padding: 18, fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>
+      <div style={{ padding: 18, fontSize: 11.5, color: 'var(--text-muted)' }}>
         Loading @{handle}…
       </div>
     );
@@ -130,7 +132,7 @@ export function CreatorProfile({
     });
 
   return (
-    <div style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
+    <div data-market-scroll style={{ flex: 1, overflowY: 'auto', padding: 18 }}>
       <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
         <img
           src={avatarSrc({ handle: creator.handle, hasAvatar: creator.hasAvatar, seed: creator.avatarSeed, size: 72 })}
@@ -160,12 +162,12 @@ export function CreatorProfile({
                   href={l}
                   target="_blank"
                   rel="noreferrer noopener"
-                  style={{ fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}
+                  style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}
                 >{l.replace(/^https:\/\//, '')}</a>
               ))}
             </div>
           )}
-          <div style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.35)', marginTop: 8 }}>
+          <div style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', marginTop: 8 }}>
             {creator.bundles.length} published · {creator.totalDownloads} installs
           </div>
           <div style={{ marginTop: 10 }}>
@@ -193,6 +195,7 @@ export function CreatorProfile({
                       spectrumRef={spectrumRef}
                       appVersion={appVersion}
                       glyph={glyphOf(item)}
+                      selected={openKey === item.key}
                       onOpen={() => onOpen(item)}
                     />
                   </div>
@@ -202,7 +205,7 @@ export function CreatorProfile({
           })}
         </div>
       ) : (
-        <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)', marginTop: 18 }}>
+        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 18 }}>
           {creator.bundles.length === 0
             ? 'Nothing published yet.'
             : 'Their published work is not in your catalog right now.'}

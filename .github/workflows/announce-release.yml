@@ -1,21 +1,85 @@
+# Posts a release's changelog to Discord. release-build.yml calls this once the
+# public update feed serves the version; run it by hand to post again.
+#
+# Posts cannot be edited or taken back by CI, so a re-run must not repeat them.
+# Each channel leaves an artifact behind when its post succeeds and is skipped
+# while that exists. Artifacts outlive the 30 days in which GitHub allows a
+# workflow to be re-run.
 name: Announce release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+    secrets:
+      DISCORD_RELEASES_WEBHOOK_URL:
+        required: true
+      DISCORD_FEATURES_WEBHOOK_URL:
+        required: true
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to announce, such as 1.0.0
+        type: string
+        required: true
+      repost:
+        description: Post even if this version was already announced
+        type: boolean
+        default: false
 
-permissions: {}
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   announce:
+    name: Discord (${{ matrix.channel }})
+    strategy:
+      fail-fast: false
+      matrix:
+        channel: [releases, features]
     runs-on: ubuntu-latest
+    concurrency:
+      group: announce-${{ matrix.channel }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+      CHANNEL: ${{ matrix.channel }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check whether this was already posted
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOST: ${{ inputs.repost || false }}
+        run: |
+          set -euo pipefail
+          marker="discord-${CHANNEL}-v${VERSION#v}"
+          echo "marker=$marker" >> "$GITHUB_OUTPUT"
+          posted=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=${marker}" --jq .total_count)
+          if [ "$posted" != "0" ] && [ "$REPOST" != "true" ]; then
+            echo "::notice::v${VERSION#v} was already posted to the ${CHANNEL} channel; not posting it again."
+            echo "post=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "post=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Post changelog to Discord
-        run: node scripts/discord-announce.mjs --version "${GITHUB_REF_NAME#v}"
+        if: steps.check.outputs.post == 'true'
+        run: node scripts/discord-announce.mjs --version "${VERSION#v}" --channel "$CHANNEL" | tee posted.txt
+        shell: bash
         env:
           DISCORD_RELEASES_WEBHOOK_URL: ${{ secrets.DISCORD_RELEASES_WEBHOOK_URL }}
           DISCORD_FEATURES_WEBHOOK_URL: ${{ secrets.DISCORD_FEATURES_WEBHOOK_URL }}
+      - name: Record that it was posted
+        if: steps.check.outputs.post == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.check.outputs.marker }}
+          path: posted.txt
+          retention-days: 90
+          overwrite: true

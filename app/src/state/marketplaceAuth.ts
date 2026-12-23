@@ -23,13 +23,14 @@ import { cfgUrl } from './marketplaceConfig';
 
 export type AuthState =
   | { status: 'checking' }
-  | { status: 'signed-out' }
+  /** `ended`: the server no longer knows the session. Nobody signed out. */
+  | { status: 'signed-out'; ended?: true }
   | { status: 'signing-in' }
   | { status: 'signed-in'; email: string | null }
   | { status: 'error'; message: string };
 
 export type AuthAction =
-  | { type: 'STATUS_LOADED'; signedIn: boolean; email: string | null }
+  | { type: 'STATUS_LOADED'; signedIn: boolean; email: string | null; ended?: boolean }
   | { type: 'LOGIN_START' }
   | { type: 'LOGIN_SUCCESS'; email: string | null }
   | { type: 'LOGIN_FAILURE'; message: string }
@@ -49,7 +50,7 @@ export function authReducer(state: AuthState, action: AuthAction): AuthState {
     case 'STATUS_LOADED':
       return action.signedIn
         ? { status: 'signed-in', email: action.email }
-        : { status: 'signed-out' };
+        : action.ended ? { status: 'signed-out', ended: true } : { status: 'signed-out' };
     case 'LOGIN_START':
       return { status: 'signing-in' };
     case 'LOGIN_SUCCESS':
@@ -71,6 +72,7 @@ export function authReducer(state: AuthState, action: AuthAction): AuthState {
 export interface SessionStatus {
   signedIn: boolean;
   email: string | null;
+  ended?: boolean;
 }
 
 export async function fetchSessionStatus(): Promise<SessionStatus> {
@@ -88,9 +90,9 @@ export async function login(url: string, email: string, password: string): Promi
   await invoke('marketplace_login', { url, email, password });
 }
 
-export async function logout(): Promise<void> {
+export async function logout(url: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('marketplace_logout');
+  await invoke('marketplace_logout', { url });
 }
 
 /** Creates an account.
@@ -120,6 +122,21 @@ export async function verifyAccount(url: string, token: string): Promise<void> {
   await invoke('marketplace_verify_account', { url, token });
 }
 
+/** Asks for an email with a link in it: to choose a new password, or to
+ *  confirm an address again. Resolves whether or not the address has an
+ *  account — the server never says which. */
+export async function sendLink(url: string, kind: 'reset' | 'verify', email: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('marketplace_send_link', { url, kind, email });
+}
+
+/** Whether this marketplace can send email, so someone can sign up without an
+ *  invite code. Null when it does not say (an older server, or unreachable). */
+export async function sendsMail(url: string): Promise<boolean | null> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<boolean | null>('marketplace_sends_mail', { url });
+}
+
 // ---------------------------------------------------------------------------
 // React binding.
 // ---------------------------------------------------------------------------
@@ -140,7 +157,10 @@ export interface UseMarketplaceAuthResult {
  *  (ProfileView's header, CommunityView, useCatalogData) until they
  *  remounted — the "have to close and reopen the popout" report. Sign-in
  *  and sign-out now announce themselves; every other instance re-fetches
- *  the session status and re-renders in place. */
+ *  the session status and re-renders in place.
+ *
+ *  The native side sends a Tauri event of the same name when the server turns
+ *  the session down (`with_session` in marketplace.rs). */
 const AUTH_CHANGED_EVENT = 'marketplace-auth:changed';
 
 export function useMarketplaceAuth(): UseMarketplaceAuthResult {
@@ -155,7 +175,7 @@ export function useMarketplaceAuth(): UseMarketplaceAuthResult {
     const load = () => {
       fetchSessionStatus()
         .then((s) => {
-          if (!cancelled) dispatch({ type: 'STATUS_LOADED', signedIn: s.signedIn, email: s.email });
+          if (!cancelled) dispatch({ type: 'STATUS_LOADED', signedIn: s.signedIn, email: s.email, ended: s.ended });
         })
         .catch(() => {
           if (!cancelled) dispatch({ type: 'STATUS_LOADED', signedIn: false, email: null });
@@ -163,8 +183,14 @@ export function useMarketplaceAuth(): UseMarketplaceAuthResult {
     };
     load();
     window.addEventListener(AUTH_CHANGED_EVENT, load);
+    let unlisten: (() => void) | undefined;
+    import('@tauri-apps/api/event')
+      .then(({ listen }) => listen(AUTH_CHANGED_EVENT, load))
+      .then((un) => { if (cancelled) un(); else unlisten = un; })
+      .catch(() => {});
     return () => {
       cancelled = true;
+      unlisten?.();
       window.removeEventListener(AUTH_CHANGED_EVENT, load);
     };
   }, []);
@@ -188,7 +214,7 @@ export function useMarketplaceAuth(): UseMarketplaceAuthResult {
   const signOut = useCallback(async () => {
     if (isTauri) {
       try {
-        await logout();
+        await logout(cfgUrl());
       } catch (e) {
         // Logout clearing a local secret store has no meaningful failure
         // mode short of a disk error; fall through to reflecting signed-out

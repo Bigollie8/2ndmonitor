@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { cfgUrl } from '../state/marketplaceConfig';
+import { report } from '../state/social';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 
 export interface Review {
+  /** What a report names. Absent from servers older than this field. */
+  id?: string;
   author: string;
   body: string;
   createdAt: number;
@@ -25,10 +28,21 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
   reloadKey: number;
 }) {
   const [reviews, setReviews] = useState<Review[] | null>(null);
+  const [note, setNote] = useState('');
+
+  const doReport = async (r: Review) => {
+    try {
+      await report('review', r.id!, 'reported from the app');
+      setNote(`Reported ${r.author}'s review — a moderator will look at it.`);
+    } catch (e) {
+      setNote(String(e));
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
     setReviews(null);
+    setNote('');
     void (async () => {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
@@ -45,7 +59,7 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
   }, [bundleId, reloadKey]);
 
   if (reviews == null) {
-    return <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.35)' }}>Loading reviews…</div>;
+    return <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Loading reviews…</div>;
   }
 
   if (reviews.length === 0) {
@@ -54,7 +68,7 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
     // section that looks broken — and much better than hiding the section,
     // which would make the feature undiscoverable.
     return (
-      <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.45)' }}>
+      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
         No reviews yet — if you use this, yours would be the first.
       </div>
     );
@@ -62,18 +76,28 @@ export function ReviewList({ bundleId, accent, reloadKey }: {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {note && <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>{note}</div>}
       {reviews.map((r) => (
-        <div key={`${r.author}:${r.createdAt}`}>
+        <div key={r.id ?? `${r.author}:${r.createdAt}`}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
             <span style={{ fontSize: 11, fontFamily: MONO, color: accent }}>{r.author}</span>
             {r.stars != null && (
-              <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.5)' }}>
+              <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
                 {'★'.repeat(r.stars)}{'☆'.repeat(5 - r.stars)}
               </span>
             )}
-            <span style={{ fontSize: 10, fontFamily: MONO, color: 'rgba(255,255,255,0.28)' }}>
+            <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)' }}>
               {new Date(r.createdAt * 1000).toLocaleDateString()}
             </span>
+            {r.id && (
+              <button
+                onClick={() => void doReport(r)}
+                style={{
+                  background: 'transparent', border: 'none', padding: 0, cursor: 'pointer',
+                  fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)',
+                }}
+              >report</button>
+            )}
           </div>
           <div style={{
             fontSize: 11.5, color: 'rgba(255,255,255,0.7)', lineHeight: 1.45,

@@ -2,7 +2,7 @@
 use nvml_wrapper::{enum_wrappers::device::TemperatureSensor, Nvml};
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::{sync::Arc, thread, time::Duration};
+use std::{collections::HashMap, sync::Arc, thread, time::Duration};
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Networks, ProcessRefreshKind, RefreshKind, System,
 };
@@ -79,7 +79,8 @@ pub fn spawn<R: Runtime>(app: AppHandle<R>) {
     // Device/driver discovery and process enumeration must also happen on the
     // sampler thread. Moving only the priming sleep still blocked first paint
     // in System::new_with_specifics, network discovery and Nvml::init.
-    thread::spawn(move || run(app));
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "sysmon", move || run(app.clone()));
 }
 
 fn run<R: Runtime>(app: AppHandle<R>) {
@@ -139,9 +140,7 @@ fn collect(state: &Arc<Mutex<State>>) -> SysmonSample {
     // ── CPU ─────────────────────────────────────────────────────────────────
     s.sys.refresh_cpu_all();
     s.sys.refresh_memory();
-    // `false` skips per-task (thread) refresh which is a real cost on Windows
-    // and we don't display thread info anywhere.
-    s.sys.refresh_processes(sysinfo::ProcessesToUpdate::All, false);
+    refresh_process_table(&mut s.sys);
 
     let cpu_pct = s.sys.global_cpu_usage();
     let cpu_norm = (cpu_pct / 100.0).clamp(0.0, 1.0);
@@ -171,7 +170,10 @@ fn collect(state: &Arc<Mutex<State>>) -> SysmonSample {
     // visualizer GPU work happens in a child process, not our main exe.
     // Walk the descendant tree so the perf tracker reflects the *full* app cost.
     let our_pid = sysinfo::Pid::from_u32(std::process::id());
-    let our_pids: Vec<sysinfo::Pid> = collect_descendants(&s.sys, our_pid);
+    let our_pids: Vec<sysinfo::Pid> = collect_descendants(
+        s.sys.processes().iter().map(|(pid, p)| (*pid, p.parent())),
+        our_pid,
+    );
     let mut app_cpu = 0.0f32;
     let mut app_ram_bytes: u64 = 0;
     for pid in &our_pids {
@@ -196,17 +198,10 @@ fn collect(state: &Arc<Mutex<State>>) -> SysmonSample {
             gpu: app_gpu,
         })
     };
-    let mut procs: Vec<(String, f32)> = s
-        .sys
-        .processes()
-        .values()
-        .map(|p| (p.name().to_string_lossy().into_owned(), p.cpu_usage()))
-        .collect();
-    procs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-    let top: Vec<TopProcess> = procs
+    let procs = s.sys.processes().values().map(|p| (p.name(), p.cpu_usage())).collect();
+    let top: Vec<TopProcess> = top_by_cpu(procs, 4)
         .into_iter()
-        .take(4)
-        .map(|(name, cpu)| TopProcess { name, cpu })
+        .map(|(name, cpu)| TopProcess { name: name.to_string_lossy().into_owned(), cpu })
         .collect();
 
     // ── GPU (NVIDIA via NVML, best-effort) ──────────────────────────────────
@@ -270,20 +265,50 @@ fn collect(state: &Arc<Mutex<State>>) -> SysmonSample {
     }
 }
 
-/// Walks the process table to find all descendants of `root` (inclusive).
+/// Bring the process table up to date. `true` drops processes that have
+/// exited: kept, they hold their last CPU reading forever, so a finished
+/// installer would sit at the top of the list until the app restarts. Only the
+/// readings we show are collected (names come with the table itself).
+fn refresh_process_table(sys: &mut System) {
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::new().with_cpu().with_memory(),
+    );
+}
+
+/// The `n` busiest entries, busiest first, without sorting the whole table.
+fn top_by_cpu<T>(mut procs: Vec<(T, f32)>, n: usize) -> Vec<(T, f32)> {
+    let busiest_first = |a: &(T, f32), b: &(T, f32)| b.1.total_cmp(&a.1);
+    if procs.len() > n {
+        procs.select_nth_unstable_by(n, busiest_first);
+        procs.truncate(n);
+    }
+    procs.sort_by(busiest_first);
+    procs
+}
+
+/// Finds all descendants of `root` (inclusive) in a `(pid, parent)` listing.
 /// Used to attribute WebView2 helper CPU/RAM/GPU to our app.
-fn collect_descendants(sys: &System, root: sysinfo::Pid) -> Vec<sysinfo::Pid> {
+fn collect_descendants(
+    table: impl Iterator<Item = (sysinfo::Pid, Option<sysinfo::Pid>)>,
+    root: sysinfo::Pid,
+) -> Vec<sysinfo::Pid> {
+    let mut children: HashMap<sysinfo::Pid, Vec<sysinfo::Pid>> = HashMap::new();
+    for (pid, parent) in table {
+        if let Some(parent) = parent {
+            children.entry(parent).or_default().push(pid);
+        }
+    }
     let mut out = Vec::with_capacity(8);
     let mut stack = vec![root];
-    while let Some(parent) = stack.pop() {
-        if !out.contains(&parent) {
-            out.push(parent);
+    while let Some(pid) = stack.pop() {
+        // Windows reuses pids, so parent links can form a loop.
+        if out.contains(&pid) {
+            continue;
         }
-        for (pid, p) in sys.processes() {
-            if p.parent() == Some(parent) && !out.contains(pid) {
-                stack.push(*pid);
-            }
-        }
+        out.push(pid);
+        stack.extend(children.get(&pid).into_iter().flatten());
     }
     out
 }
@@ -391,9 +416,21 @@ fn sample_gpu(nvml: Option<&GpuHandle>) -> (f32, String, String) {
     (norm, pct_text, sub)
 }
 
-/// Off Windows, `nvml` is always `None` (see `GpuHandle`) — report "n/a" the
-/// same way a non-NVIDIA Windows box does.
-#[cfg(not(windows))]
+/// Whole-GPU use from the graphics driver's own statistics in the IO registry.
+/// Readable without root on both Apple Silicon and Intel Macs.
+#[cfg(target_os = "macos")]
+fn sample_gpu(_nvml: Option<&GpuHandle>) -> (f32, String, String) {
+    match crate::mac_gpu::read() {
+        Some(gpu) => (
+            (gpu.percent / 100.0).clamp(0.0, 1.0),
+            format!("{:.0}%", gpu.percent),
+            gpu.model.unwrap_or_else(|| "GPU".into()),
+        ),
+        None => (0.0, "n/a".into(), "no GPU data".into()),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn sample_gpu(_nvml: Option<&GpuHandle>) -> (f32, String, String) {
     (0.0, "n/a".into(), "no NVIDIA GPU".into())
 }
@@ -406,5 +443,48 @@ fn fmt_bytes_rate(b: u64) -> String {
         format!("{:.0} KB/s", bf / 1024.0)
     } else {
         format!("{} B/s", b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sysinfo::Pid;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_process_that_exited_leaves_the_table() {
+        let mut child = crate::child_process::hidden_command("ping.exe")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = Pid::from_u32(child.id());
+        let mut sys = System::new();
+        refresh_process_table(&mut sys);
+        let seen = sys.process(pid).map(|p| p.name().to_string_lossy().to_lowercase());
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // The std handle keeps the pid from being reused, but not listed.
+        refresh_process_table(&mut sys);
+        assert_eq!(seen.as_deref(), Some("ping.exe"));
+        assert!(sys.process(pid).is_none(), "exited process must not linger");
+    }
+
+    #[test]
+    fn top_list_is_the_busiest_first() {
+        let procs = vec![("a", 1.0), ("b", 90.0), ("c", 0.0), ("d", 5.0), ("e", 7.0), ("f", 3.0)];
+        let names: Vec<_> = top_by_cpu(procs, 4).into_iter().map(|p| p.0).collect();
+        assert_eq!(names, ["b", "e", "d", "f"]);
+        assert_eq!(top_by_cpu(vec![("a", 1.0), ("b", 2.0)], 4)[0].0, "b");
+    }
+
+    #[test]
+    fn descendants_include_grandchildren_and_survive_parent_loops() {
+        let p = Pid::from_u32;
+        let table = [(1, Some(3)), (2, Some(1)), (3, Some(2)), (4, Some(1)), (9, None), (10, Some(9))];
+        let mut got = collect_descendants(table.into_iter().map(|(a, b)| (p(a), b.map(p))), p(1));
+        got.sort();
+        assert_eq!(got, [p(1), p(2), p(3), p(4)]);
     }
 }

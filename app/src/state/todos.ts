@@ -1,13 +1,36 @@
 // Todo due-time / reminder logic (0.9.8) — pure and node-tested; the
-// NotesTile feeds it (todos, now) and persists what it returns.
+// NotesTile and useReminders feed it (todos, now) and persist what it returns.
 //
-// Reminders are IN-APP only by choice (user's 0.9.8 answer): the tile shows
-// a banner when something comes due — no OS notification permission added.
+// Reminders are IN-APP only by choice (user's 0.9.8 answer): useReminders
+// raises a hub-wide alert (state/alerts.ts) when something comes due — no OS
+// notification permission added.
 
 import type { Todo } from '../types';
 
 /** Due within this window counts as "upcoming" (visually amber). */
 export const UPCOMING_MS = 60 * 60 * 1000;
+
+/** How far "Snooze" on a reminder moves the due time. */
+export const SNOOZE_MS = 10 * 60 * 1000;
+
+/** Most todos kept. Generous: it only stops an unbounded settings file. */
+export const MAX_TODOS = 300;
+
+/** Append a todo. At the cap the oldest completed ones make room; an open todo
+ *  is never dropped. Returns null when every slot holds an open one. */
+export function addTodo(todos: Todo[], todo: Todo): Todo[] | null {
+  const excess = todos.length + 1 - MAX_TODOS;
+  if (excess <= 0) return [...todos, todo];
+  const evict = new Set(todos.filter((t) => t.done).sort((a, b) => a.createdAt - b.createdAt).slice(0, excess).map((t) => t.id));
+  return evict.size < excess ? null : [...todos.filter((t) => !evict.has(t.id)), todo];
+}
+
+/** Undo a delete or a clear: put `removed` back into whatever the list is by
+ *  now. Position comes from the sort key, so appending is enough. */
+export function restoreTodos(todos: Todo[], removed: Todo[]): Todo[] {
+  const present = new Set(todos.map((t) => t.id));
+  return [...todos, ...removed.filter((t) => !present.has(t.id))];
+}
 
 export type TodoUrgency = 'none' | 'upcoming' | 'overdue';
 
@@ -26,7 +49,7 @@ export function pendingReminders(todos: Todo[], nowMs: number): Todo[] {
   );
 }
 
-/** Stamp the fired reminders so they never re-fire. */
+/** Stamp reminders the user has seen so they never re-fire. */
 export function markReminded(todos: Todo[], firedIds: ReadonlySet<string>, nowMs: number): Todo[] {
   return todos.map((t) => (firedIds.has(t.id) ? { ...t, remindedAt: nowMs } : t));
 }

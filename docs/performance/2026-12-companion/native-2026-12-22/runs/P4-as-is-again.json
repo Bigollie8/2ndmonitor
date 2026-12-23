@@ -1,0 +1,40 @@
+{
+  "label": "P4-as-is-again",
+  "takenAt": "2026-12-22T18:10:36",
+  "seconds": 9,
+  "samples": 8,
+  "root": "pid 11740",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 15.0,
+    "p95": 108.9,
+    "max": 108.9
+  },
+  "workingSetMb": {
+    "median": 640.7,
+    "p95": 650.6,
+    "max": 650.6
+  },
+  "hubGpuPct": {
+    "median": 0.7,
+    "p95": 45.6,
+    "max": 45.6
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 10.7,
+    "p95": 60.7,
+    "max": 60.7
+  },
+  "hubVramMb": {
+    "median": 317.8,
+    "p95": 318.9,
+    "max": 318.9
+  },
+  "vramGrowthMb": 8.1,
+  "wsGrowthMb": -10.8
+}

@@ -1,14 +1,19 @@
 import { SetupPreview } from './SetupPreview';
 import React, { useState } from 'react';
 import type { Profile } from '../types';
-import type { TileInstance } from './../state/layout';
-import { newId } from './../state/layout';
+import type { Orientation, TileInstance } from './../state/layout';
+import { newId, paintOrder, rectsOverlap } from './../state/layout';
 import {
   buildProfileExport, exportFileName, parseProfileExport, type ParsedProfile,
   buildSetupExport, parseSetupExport, mergeSetupTiles, setupExportFileName,
 } from '../state/profileIO';
 import { TILE_META } from '../state/tileMeta';
+import { createBackupQuietly } from '../state/settingsBackups';
 import type { BuiltinTileType } from '../state/layout';
+import { shortcutLabel } from '../state/platform';
+import { tileData } from '../state/tileData';
+import { ModalPanel } from './ModalPanel';
+import { Icon } from './Icon';
 
 const CARD_PALETTE = [
   '#a78bfa', '#f59e0b', '#22d3ee', '#22c55e',
@@ -16,7 +21,7 @@ const CARD_PALETTE = [
 ];
 
 export function ProfileSwitcher({
-  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, orientation, onClose,
+  availableTiles, automationPanel, accent, profiles, activeProfileId, setActiveProfileId, setProfiles, onDeleted, orientation, onPublish, onClose,
 }: {
   availableTiles: string[] | null;
   automationPanel?: React.ReactNode;
@@ -25,9 +30,13 @@ export function ProfileSwitcher({
   activeProfileId: string;
   setActiveProfileId: (id: string) => void;
   setProfiles: (next: Profile[]) => void;
+  /** Called after a delete, so App can offer an undo. */
+  onDeleted: (profile: Profile, index: number, wasActive: boolean) => void;
   /** Which orientation setup export/import targets (0.9.8) — the one the
    *  user is looking at. */
   orientation: 'landscape' | 'portrait';
+  /** Opens the form that shares the active profile's layout on the market. */
+  onPublish?: () => void;
   onClose: () => void;
 }) {
   const activeProfile = profiles.find((p) => p.id === activeProfileId) ?? profiles[0];
@@ -38,12 +47,15 @@ export function ProfileSwitcher({
 
   const deleteProfile = (id: string) => {
     if (profiles.length <= 1) return;
-    if (!window.confirm('Delete this profile? Its layout will be lost.')) return;
+    const index = profiles.findIndex((p) => p.id === id);
+    if (index < 0) return;
+    createBackupQuietly('delete');
     const next = profiles.filter((p) => p.id !== id);
     setProfiles(next);
     if (id === activeProfileId) {
       setActiveProfileId(next[0]!.id);
     }
+    onDeleted(profiles[index]!, index, id === activeProfileId);
   };
 
   const createProfile = () => {
@@ -53,7 +65,11 @@ export function ProfileSwitcher({
     const baseName = `Profile ${profiles.length + 1}`;
     // Clone source tiles with fresh instanceIds so the new profile is independent.
     const cloneTiles = (ts: TileInstance[]): TileInstance[] =>
-      ts.map((t) => ({ ...t, instanceId: newId() }));
+      ts.map((t) => {
+        const copy = { ...t, instanceId: newId() };
+        tileData.copy(t.instanceId, copy.instanceId);
+        return copy;
+      });
     const created: Profile = {
       id: newId(),
       name: baseName,
@@ -157,7 +173,7 @@ export function ProfileSwitcher({
   const applyImport = (choice: { mode: 'new' } | { mode: 'overwrite'; profileId: string }) => {
     if (!importPending) return;
     if (choice.mode === 'overwrite') {
-      // Keep the id so activeProfileId (and ⌘1/2/3 order) stays valid.
+      // Keep the id so activeProfileId (and the profile shortcut order) stays valid.
       setProfiles(profiles.map((p) => (p.id === choice.profileId
         ? { ...p, name: importPending.name, color: importPending.color, landscape: importPending.landscape, portrait: importPending.portrait }
         : p)));
@@ -175,7 +191,7 @@ export function ProfileSwitcher({
       background: 'rgba(0,0,0,0.7)', backdropFilter: 'blur(12px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <ModalPanel label="Switch profile" onClick={(e) => e.stopPropagation()} style={{
         width: 1600, maxWidth: '96vw', maxHeight: '92vh', overflowY: 'auto', padding: 32, borderRadius: 18,
         background: 'var(--surface-overlay, rgba(15,17,22,0.95))',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -183,15 +199,16 @@ export function ProfileSwitcher({
       }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, marginBottom: 8 }}>
           <h2 style={{ fontSize: 28, margin: 0, fontWeight: 700, letterSpacing: '-0.02em' }}>Switch profile</h2>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>⌘ + 1 / 2 / 3</span>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>{shortcutLabel('mod+1-9')}</span>
         </div>
         <p style={{ fontSize: 14, color: 'rgba(255,255,255,0.55)', margin: '0 0 32px 0' }}>
           Each profile owns its own tile layout and visibility. Other settings (todos, weather, viz) stay shared across profiles.
         </p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 20 }}>
-          {profiles.map((p) => (
+          {profiles.map((p, i) => (
             <ProfileCard
               key={p.id}
+              shortcut={i < 9 ? shortcutLabel(`mod+${i + 1}`) : undefined}
               profile={p}
               accent={accent}
               active={p.id === activeProfileId}
@@ -215,7 +232,7 @@ export function ProfileSwitcher({
           </button>
         </div>
         <div style={{ marginTop: 24, display: 'flex', gap: 12, alignItems: 'center' }}>
-          <span style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', flex: 1 }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)', flex: 1 }}>
             Click a card name to rename. Click the swatch to recolor.
           </span>
           {importError && (
@@ -235,6 +252,13 @@ export function ProfileSwitcher({
               borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
             }}
           >Export setup…</button>
+          {onPublish && (
+            <button onClick={onPublish} title={`Share the layout of ${activeProfile?.name ?? 'this profile'} on the market. Tile settings are never included`} style={{
+              padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.7)',
+              background: 'transparent', border: '1px solid var(--control-border, rgba(255,255,255,0.15))',
+              borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
+            }}>Publish layout…</button>
+          )}
           <button onClick={() => { void importSetup(); }} title="Merge a shared setup's tiles into this profile" style={{
             padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.7)',
             background: 'transparent', border: '1px solid var(--control-border, rgba(255,255,255,0.15))',
@@ -246,7 +270,7 @@ export function ProfileSwitcher({
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Import profile…</button>
           <button onClick={onClose} style={{
-            padding: '10px 16px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '10px 16px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Esc</button>
@@ -259,7 +283,7 @@ export function ProfileSwitcher({
           }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
               <span style={{ fontSize: 13, fontWeight: 600 }}>Export setup — {orientation}</span>
-              <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.45)' }}>
+              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 All tiles selected = the whole arrangement. Untick to share just a subset.
               </span>
             </div>
@@ -284,7 +308,7 @@ export function ProfileSwitcher({
                 );
               })}
               {activeTiles.length === 0 && (
-                <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)' }}>This orientation has no tiles.</span>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>This orientation has no tiles.</span>
               )}
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
@@ -294,7 +318,7 @@ export function ProfileSwitcher({
                 style={{
                   padding: '8px 14px', fontSize: 12, fontWeight: 600, borderRadius: 6,
                   background: setupPicker.size > 0 ? accent : 'rgba(255,255,255,0.06)',
-                  color: setupPicker.size > 0 ? '#000' : 'rgba(255,255,255,0.4)',
+                  color: setupPicker.size > 0 ? '#000' : 'var(--text-disabled)',
                   border: 'none', cursor: setupPicker.size > 0 ? 'pointer' : 'not-allowed',
                 }}
               >Export {setupPicker.size} tile{setupPicker.size === 1 ? '' : 's'}</button>
@@ -323,14 +347,16 @@ export function ProfileSwitcher({
             onCancel={() => setImportPending(null)}
           />
         )}
-      </div>
+      </ModalPanel>
     </div>
   );
 }
 
 function ProfileCard({
-  profile, accent, active, canDelete, onSelect, onRename, onRecolor, onDelete, onExport,
+  shortcut, profile, accent, active, canDelete, onSelect, onRename, onRecolor, onDelete, onExport,
 }: {
+  /** The keys that switch to this profile; only the first nine have any. */
+  shortcut?: string;
   profile: Profile;
   accent: string;
   active: boolean;
@@ -352,21 +378,23 @@ function ProfileCard({
   };
 
   return (
-    <div style={{
+    <div className="ui-card" style={{
       borderRadius: 12, overflow: 'hidden',
       background: active ? `${profile.color}10` : 'rgba(255,255,255,0.02)',
       border: active ? `2px solid ${profile.color}` : '2px solid rgba(255,255,255,0.06)',
-      transition: 'transform .15s, border-color .15s',
       transform: active ? 'translateY(-2px)' : 'none',
       boxShadow: active ? `0 12px 40px -8px ${profile.color}66` : 'none',
       display: 'flex', flexDirection: 'column',
     }}>
-      <button onClick={onSelect} style={{ all: 'unset', cursor: 'pointer', display: 'block' }}>
-        <LayoutPreview profile={profile} />
+      <button onClick={onSelect} aria-label={`Switch to ${profile.name}`} className="focus-cover" style={{
+        display: 'block', padding: 0, border: 'none', background: 'none',
+        color: 'inherit', textAlign: 'left', cursor: 'pointer',
+      }}>
+        <LayoutPreview tiles={profile.landscape.tiles} color={profile.color} />
       </button>
       <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label title="Profile color" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
+          <label title="Profile color" className="focus-row" style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
             <span style={{
               width: 14, height: 14, borderRadius: 3, background: profile.color,
               border: '1px solid rgba(255,255,255,0.18)',
@@ -374,6 +402,7 @@ function ProfileCard({
             <input
               type="color"
               value={profile.color}
+              aria-label={`${profile.name} color`}
               onChange={(e) => onRecolor(e.target.value)}
               style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
             />
@@ -393,7 +422,6 @@ function ProfileCard({
                 background: 'rgba(255,255,255,0.06)',
                 border: '1px solid rgba(255,255,255,0.12)',
                 color: '#fff', padding: '3px 6px', borderRadius: 4,
-                outline: 'none',
               }}
             />
           ) : (
@@ -411,7 +439,7 @@ function ProfileCard({
           )}
           {active && (
             <span style={{
-              fontSize: 9, color: profile.color, padding: '2px 8px',
+              fontSize: 11, color: profile.color, padding: '2px 8px',
               background: `${profile.color}20`, borderRadius: 3,
               fontFamily: '"JetBrains Mono", ui-monospace, monospace', letterSpacing: '.05em',
             }}>● ACTIVE</span>
@@ -419,26 +447,28 @@ function ProfileCard({
           <button
             onClick={onExport}
             title="Export profile to a JSON file (map positions are stripped)"
+            aria-label={`Export ${profile.name}`}
             style={{
               fontSize: 13, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
-              color: 'rgba(255,255,255,0.45)', cursor: 'pointer',
+              color: 'var(--text-muted)', cursor: 'pointer',
             }}
-          >⇩</button>
+          ><Icon name="download" size={14} /></button>
           <button
             onClick={onDelete}
             disabled={!canDelete}
             title={canDelete ? 'Delete profile' : 'Cannot delete the only profile'}
+            aria-label={`Delete ${profile.name}`}
             style={{
               fontSize: 14, padding: '0 4px', lineHeight: 1,
               background: 'transparent', border: 'none',
-              color: canDelete ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.15)',
+              color: canDelete ? 'var(--text-muted)' : 'var(--text-disabled)',
               cursor: canDelete ? 'pointer' : 'not-allowed',
             }}
-          >🗑</button>
+          ><Icon name="trash-2" size={14} /></button>
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
-          {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>
+          {profile.landscape.tiles.length} tile{profile.landscape.tiles.length === 1 ? '' : 's'}{shortcut && ` · ${shortcut}`}
         </div>
       </div>
     </div>
@@ -468,7 +498,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
       background: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(6px)',
       display: 'flex', alignItems: 'center', justifyContent: 'center',
     }}>
-      <div onClick={(e) => e.stopPropagation()} style={{
+      <ModalPanel label={`Import ${parsed.name}`} onClick={(e) => e.stopPropagation()} style={{
         maxHeight: '88vh', overflowY: 'auto', width: 480, maxWidth: 'calc(100vw - 48px)', padding: 20, borderRadius: 12,
         background: 'var(--surface-overlay, rgba(20,22,28,0.96))',
         border: '1px solid rgba(255,255,255,0.08)',
@@ -492,7 +522,7 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
         ))}
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 6 }}>
           <button onClick={onCancel} style={{
-            padding: '8px 14px', fontSize: 12, color: 'rgba(255,255,255,0.5)',
+            padding: '8px 14px', fontSize: 12, color: 'var(--text-muted)',
             background: 'transparent', border: '1px solid rgba(255,255,255,0.08)',
             borderRadius: 'var(--control-radius, 6px)', cursor: 'pointer',
           }}>Cancel</button>
@@ -504,83 +534,40 @@ function ImportProfileDialog({ availableTiles, accent, parsed, profiles, onApply
             }}
           >Import</button>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }
 
-/** New: render the profile's actual layout as a small SVG. Used by the switcher. */
-function LayoutPreview({ profile }: { profile: Profile }) {
-  const W = 480, H = 270;
+/** Draws a layout's real tiles as a small SVG. Used by the switcher, the setup
+ *  cards and the empty screen, so none of them can show a layout that differs
+ *  from what the user gets. */
+export function LayoutPreview({ tiles, color, orientation = 'landscape' }: {
+  tiles: TileInstance[]; color: string; orientation?: Orientation;
+}) {
+  const [W, H] = orientation === 'portrait' ? [270, 480] : [480, 270];
+  const screenH = orientation === 'portrait' ? 2560 : 1440;
+  const viz = tiles.filter((t) => t.type === 'viz');
 
   return (
     <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-      <rect x="0" y="0" width={W} height={56 / 1440 * H} fill="rgba(255,255,255,0.04)" />
-      {profile.landscape.tiles.map((inst) => {
+      <rect x="0" y="0" width={W} height={56 / screenH * H} fill="rgba(255,255,255,0.04)" />
+      {paintOrder(tiles).map((inst) => {
         const r = inst.rect;
         const isViz = inst.type === 'viz';
+        const floating = !isViz && viz.some((v) => rectsOverlap(v.rect, r));
         return (
           <rect
             key={inst.instanceId}
             x={r.x * W} y={r.y * H}
             width={r.w * W} height={r.h * H}
-            fill={isViz ? `${profile.color}40` : 'rgba(255,255,255,0.03)'}
-            stroke={isViz ? `${profile.color}88` : 'rgba(255,255,255,0.06)'}
+            fill={isViz ? `${color}40` : floating ? 'rgba(8,9,12,0.75)' : 'rgba(255,255,255,0.06)'}
+            stroke={isViz || floating ? `${color}88` : 'rgba(255,255,255,0.12)'}
             rx={3}
           />
         );
       })}
-      <rect x="0" y={H - 32 / 1440 * H} width={W} height={32 / 1440 * H} fill="rgba(255,255,255,0.04)" />
-    </svg>
-  );
-}
-
-/** Backwards-compat: hardcoded SVG preview for onboarding's static template
- *  cards. Same signature and bodies as the original profile.tsx export. */
-export function ProfilePreview({ layout, accent }: { layout: 'work' | 'gaming' | 'chill'; accent: string }) {
-  const w = 480, h = 270;
-  const stroke = 'rgba(255,255,255,0.06)';
-  const fill = 'rgba(255,255,255,0.03)';
-  const vizFill = `${accent}40`;
-  const vizStroke = `${accent}88`;
-
-  if (layout === 'work') {
-    return (
-      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-        <rect x="0" y="0" width={w} height="14" fill="rgba(255,255,255,0.04)" />
-        <rect x="8" y="20" width="100" height="50" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="74" width="100" height="40" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="118" width="100" height="30" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="152" width="100" height="30" fill={fill} stroke={stroke} rx="3" />
-        <rect x="8" y="186" width="100" height="30" fill={fill} stroke={stroke} rx="3" />
-        <rect x="112" y="20" width={w - 120} height="160" fill={vizFill} stroke={vizStroke} rx="3" />
-        <rect x="112" y="184" width="180" height="36" fill={fill} stroke={stroke} rx="3" />
-        <rect x="296" y="184" width="80" height="36" fill={fill} stroke={stroke} rx="3" />
-        <rect x="380" y="184" width={w - 388} height="36" fill={fill} stroke={stroke} rx="3" />
-        <rect x="0" y={h - 8} width={w} height="8" fill="rgba(255,255,255,0.04)" />
-      </svg>
-    );
-  }
-  if (layout === 'gaming') {
-    return (
-      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-        <rect x="0" y="0" width={w} height="14" fill="rgba(255,255,255,0.04)" />
-        <rect x="8" y="20" width={w - 16} height="160" fill={vizFill} stroke={vizStroke} rx="3" />
-        <rect x="8" y="184" width={w - 16} height="36" fill={fill} stroke={stroke} rx="3" />
-        <line x1={(w / 3)} y1="190" x2={(w / 3)} y2="214" stroke={stroke} />
-        <line x1={(2 * w / 3)} y1="190" x2={(2 * w / 3)} y2="214" stroke={stroke} />
-        <rect x="0" y={h - 8} width={w} height="8" fill="rgba(255,255,255,0.04)" />
-      </svg>
-    );
-  }
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', display: 'block', background: '#06070a' }}>
-      <rect x="0" y="0" width={w} height="14" fill="rgba(255,255,255,0.04)" />
-      <rect x="0" y="14" width={w} height={h - 22} fill={vizFill} stroke="none" />
-      <rect x="20" y="40" width="180" height="80" fill="rgba(8,9,12,0.6)" stroke={vizStroke} rx="6" />
-      <rect x="20" y={h - 100} width="180" height="60" fill="rgba(8,9,12,0.6)" stroke={vizStroke} rx="6" />
-      <rect x={w - 200} y="40" width="180" height="60" fill="rgba(8,9,12,0.6)" stroke={vizStroke} rx="6" />
-      <rect x="0" y={h - 8} width={w} height="8" fill="rgba(255,255,255,0.04)" />
+      <rect x="0" y={H - 32 / screenH * H} width={W} height={32 / screenH * H} fill="rgba(255,255,255,0.04)" />
     </svg>
   );
 }

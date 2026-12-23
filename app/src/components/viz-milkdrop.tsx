@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { type VizProps } from './viz';
+import { useKeyboardFocusWithin } from './useKeyboardFocusWithin';
+import { getVizHoldWhenQuiet, type VizProps } from './viz';
 import { SandboxVizSurface } from './viz-sandbox-surface';
 import { MILKDROP_FRAME_CODE } from './milkdrop-code';
 import {
@@ -7,11 +8,14 @@ import {
   type PresetEntry, type MilkdropLoadSource, type MilkdropHostToFrame, type MilkdropFrameToHost,
 } from '../state/milkdrop-presets';
 import { createEnergyTracker, pickPreset } from '../state/milkdrop-dj';
+import { isVizCalm } from '../state/calmViz';
 import { trackKeyOf } from '../state/lyrics';
 import { ORIGINALS } from '../state/originals';
 import { TRON_PALETTE, paletteFromAccents } from '../state/originals/palette';
 import { IS_MAC } from '../state/platform';
+import { visualsResting } from '../state/visualRest';
 import { PresetCloudSync } from './PresetCloudSync';
+import { Icon } from './Icon';
 
 /** Where user-dropped presets live, for the folder hint shown under the
  *  "Your presets" group. Real path per platform (see src-tauri's app-data-dir
@@ -28,9 +32,9 @@ const USER_PRESETS_HINT = IS_MAC
  *  data channel. In `preview` mode (gallery grid) renders a cheap 2D
  *  placeholder instead: the gallery mounts all surfaces simultaneously and
  *  Chromium caps live WebGL contexts (~16). */
-export function VizMilkdrop({ accent, accent2, spectrumRef, paused, preview, track, onOpenLibrary }: VizProps) {
+export function VizMilkdrop({ accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, maxFps, preview, track, onOpenLibrary, onFirstPaint, retired }: VizProps) {
   if (preview) return <MilkdropPreviewCard accent={accent} accent2={accent2} />;
-  return <MilkdropSurface accent={accent} accent2={accent2} spectrumRef={spectrumRef} paused={paused} track={track} onOpenLibrary={onOpenLibrary} />;
+  return <MilkdropSurface accent={accent} accent2={accent2} spectrumRef={spectrumRef} sensitivity={sensitivity} smoothing={smoothing} autoGain={autoGain} paused={paused} followSound={followSound} maxFps={maxFps} track={track} onOpenLibrary={onOpenLibrary} onFirstPaint={onFirstPaint} retired={retired} />;
 }
 
 const BLEND_SECONDS = 2.7;
@@ -44,13 +48,13 @@ const ORIGINAL_ROWS = ORIGINALS.map((o) => ({ id: o.id, label: o.label }));
 
 /** Stable identity is load-bearing: SandboxVizSurface documents localSource
  *  as a module-scope constant; an inline literal would re-init per render. */
-const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE };
+const MILKDROP_LOCAL_SOURCE = { code: MILKDROP_FRAME_CODE, hidpi: true, stereo: true };
 /** Distinct from any installable marketplace id ('builtin-' prefix) so the
  *  settings key and perf-HUD bucket can never collide with a shop bundle. */
 const MILKDROP_BUNDLE_ID = 'builtin-milkdrop';
 const LOAD_TIMEOUT_MS = 5000;
 
-function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLibrary }: Pick<VizProps, 'accent' | 'accent2' | 'spectrumRef' | 'paused' | 'track' | 'onOpenLibrary'>) {
+function MilkdropSurface({ accent, accent2, spectrumRef, sensitivity, smoothing, autoGain, paused, followSound, maxFps, track, onOpenLibrary, onFirstPaint, retired }: Pick<VizProps, 'accent' | 'accent2' | 'spectrumRef' | 'sensitivity' | 'smoothing' | 'autoGain' | 'paused' | 'followSound' | 'maxFps' | 'track' | 'onOpenLibrary' | 'onFirstPaint' | 'retired'>) {
   const libraryRef = useRef<PresetEntry[]>([]);
   const indexRef = useRef(0);
   /** key → resolution error message, shown as ⚠ in the picker. */
@@ -86,6 +90,7 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
   const [presetLabel, setPresetLabel] = useState('');
   const [toast, setToast] = useState('');
   const [hovered, setHovered] = useState(false);
+  const { focusWithin, focusProps } = useKeyboardFocusWithin();
   const [pickerOpen, setPickerOpen] = useState(false);
   const [libraryVersion, setLibraryVersion] = useState(0);
   const [autoAdvance, setAutoAdvance] = useState(() => localStorage.getItem(LS_AUTO) !== 'off');
@@ -318,15 +323,29 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
       userPromiseRef.current = null;
       void rebuildLibrary(namesRef.current, false);
     };
+    // "Use now" on a preset: the caller has already written LS_PRESET, which is
+    // enough when MilkDrop is not mounted yet. When it is, reload from it.
+    const onUsePreset = () => {
+      marketPromiseRef.current = null;
+      if (namesRef.current.length > 0) void rebuildLibrary(namesRef.current, true);
+    };
     window.addEventListener('market-presets:changed', onMarketChanged);
-    return () => window.removeEventListener('market-presets:changed', onMarketChanged);
+    window.addEventListener('market-presets:use', onUsePreset);
+    return () => {
+      window.removeEventListener('market-presets:changed', onMarketChanged);
+      window.removeEventListener('market-presets:use', onUsePreset);
+    };
   }, [rebuildLibrary]);
 
+  const onFirstPaintRef = useRef(onFirstPaint);
+  onFirstPaintRef.current = onFirstPaint;
   const handleData = useCallback((payload: unknown) => {
     const msg = payload as MilkdropFrameToHost;
     if (msg?.kind === 'milkdrop:load:result') {
       const pending = pendingRef.current.get(msg.seq);
       if (pending) { pendingRef.current.delete(msg.seq); pending({ ok: msg.ok, error: msg.error }); }
+      // Its frames are black until a preset is in; give this one time to draw.
+      if (msg.ok) setTimeout(() => onFirstPaintRef.current?.(), 60);
     } else if (msg?.kind === 'milkdrop:names') {
       void onNames(msg.names);
     }
@@ -338,14 +357,17 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
   // preset, and with no live audio at all the tracker reproduces the classic
   // 30s cadence. Paused also pauses this — same as the old interval.
   useEffect(() => {
-    if (!autoAdvance || paused) return;
+    if (!autoAdvance || paused || retired) return;
     const id = setInterval(() => {
+      if (isVizCalm()) return; // Reduce flashing: presets change by hand only
       const s = spectrumRef?.current;
+      // Held still in silence: loading presets would only wake it again.
+      if (followSound && (visualsResting() || (getVizHoldWhenQuiet() && !s?.live))) return;
       const verdict = trackerRef.current.feed(s?.live ? s.level : null, performance.now());
       if (verdict) advanceSongAware(verdict === 'shift' ? 1.8 : BLEND_SECONDS);
     }, 250);
     return () => clearInterval(id);
-  }, [autoAdvance, paused, advanceSongAware, spectrumRef]);
+  }, [autoAdvance, paused, retired, followSound, advanceSongAware, spectrumRef]);
 
   // A new track gets a new preset. Compared by track KEY, not object identity
   // — GSMTC polls re-create the Track object with identical content. The
@@ -357,9 +379,9 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
     if (key === prevTrackKeyRef.current) return;
     const prev = prevTrackKeyRef.current;
     prevTrackKeyRef.current = key;
-    if (prev === null || key === null || !autoAdvance || paused) return;
+    if (prev === null || key === null || !autoAdvance || paused || retired || isVizCalm()) return;
     advanceSongAware(1.2);
-  }, [track, autoAdvance, paused, advanceSongAware]);
+  }, [track, autoAdvance, paused, retired, advanceSongAware]);
 
   // Rebuild a TINTED original when the app accents change under it — its
   // colors are baked from the accents at build time, so without this it keeps
@@ -399,7 +421,13 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
         accent={accent}
         accent2={accent2}
         spectrumRef={spectrumRef}
+        sensitivity={sensitivity}
+        smoothing={smoothing}
+        autoGain={autoGain}
         paused={paused}
+        followSound={followSound}
+        maxFps={maxFps}
+        retired={retired}
       />
       {/* Mouse events over an iframe are dispatched to ITS document, never the
           parent's — without this shield the wrapper's onMouseEnter never fires
@@ -409,17 +437,17 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
 
       {presetLabel && (
         <div style={{
-          position: 'absolute', left: 10, bottom: 8, fontSize: 10, zIndex: 2,
-          color: 'rgba(255,255,255,0.45)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
+          position: 'absolute', left: 10, bottom: 8, fontSize: 11, zIndex: 2,
+          color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           maxWidth: '60%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           pointerEvents: 'none',
         }}>{presetLabel}</div>
       )}
 
-      <div style={{
+      <div {...focusProps} style={{
         position: 'absolute', right: 10, bottom: 8, display: 'flex', gap: 6, zIndex: 2,
-        opacity: hovered || pickerOpen ? 1 : 0, transition: 'opacity 160ms ease',
-        pointerEvents: hovered || pickerOpen ? 'auto' : 'none',
+        opacity: hovered || focusWithin || pickerOpen ? 1 : 0, transition: 'opacity var(--dur-fast) var(--ease-standard)',
+        pointerEvents: hovered || focusWithin || pickerOpen ? 'auto' : 'none',
       }}>
         {(() => {
           const current = libraryRef.current[indexRef.current];
@@ -429,6 +457,8 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
           return (
             <button
               style={{ ...chip, color: tinted ? accent : 'rgba(255,255,255,0.85)' }}
+              aria-label="Tint with accent colors"
+              aria-pressed={tinted}
               title={tinted
                 ? 'Tinted with your accent colors — click for the canonical Tron palette'
                 : 'Canonical Tron palette — click to tint with your accent colors'}
@@ -437,20 +467,22 @@ function MilkdropSurface({ accent, accent2, spectrumRef, paused, track, onOpenLi
                 setTintVersion((v) => v + 1);
                 void loadAt(indexRef.current, 0.5);
               }}
-            >◐</button>
+            ><Icon name="palette" size={12} /></button>
           );
         })()}
-        <button style={chip} title="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
-        <button style={chip} title="Random preset" onClick={() => advance('random', 1.0)}>⚄</button>
-        <button style={chip} title="Next preset" onClick={() => advance('next', 1.0)}>›</button>
+        <button style={chip} title="Previous preset" aria-label="Previous preset" onClick={() => advance('prev', 1.0)}>‹</button>
+        <button style={chip} title="Random preset" aria-label="Random preset" onClick={() => advance('random', 1.0)}><Icon name="shuffle" size={12} /></button>
+        <button style={chip} title="Next preset" aria-label="Next preset" onClick={() => advance('next', 1.0)}>›</button>
         <button
           style={{ ...chip, color: autoAdvance ? accent : 'rgba(255,255,255,0.85)' }}
+          aria-label="Auto-advance presets"
+          aria-pressed={autoAdvance}
           title={autoAdvance
             ? 'Auto-advance on — follows the music (new song, energy shifts) — click to hold current preset'
             : 'Auto-advance off — click to follow the music (new song, energy shifts)'}
           onClick={toggleAuto}
-        >{autoAdvance ? '▶' : '⏸'}</button>
-        <button style={chip} title="Preset picker" onClick={() => setPickerOpen((o) => !o)}>☰</button>
+        ><Icon name={autoAdvance ? 'play' : 'pause'} size={12} solid /></button>
+        <button style={chip} title="Preset picker" aria-label="Preset picker" aria-expanded={pickerOpen} onClick={() => setPickerOpen((o) => !o)}><Icon name="list-music" size={12} /></button>
       </div>
 
       {toast && (
@@ -498,8 +530,8 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
     return (
       <div key={source}>
         <div style={{
-          padding: '8px 12px 4px', fontSize: 10, fontWeight: 600, letterSpacing: '0.06em',
-          textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)',
+          padding: '8px 12px 4px', fontSize: 11, fontWeight: 600, letterSpacing: '0.06em',
+          textTransform: 'uppercase', color: 'var(--text-muted)',
         }}>{title}</div>
         {items.map(({ entry, index }) => {
           const failure = failures.get(entry.key);
@@ -511,11 +543,11 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
               onClick={() => onPick(index)}
               style={{
                 padding: '5px 12px', fontSize: 12, cursor: 'pointer',
-                color: failure ? 'rgba(255,255,255,0.35)' : active ? accent : 'rgba(255,255,255,0.8)',
+                color: failure ? 'var(--text-muted)' : active ? accent : 'rgba(255,255,255,0.8)',
                 background: active ? 'rgba(255,255,255,0.06)' : 'transparent',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}
-            >{failure ? '⚠ ' : ''}{entry.label}</div>
+            >{failure && <><Icon name="triangle-alert" size={12} />{' '}</>}{entry.label}</div>
           );
         })}
       </div>
@@ -541,7 +573,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
         {renderGroup('bundled', `Bundled · ${bundledCount}`)}
         {renderGroup('user', `Your presets — ${USER_PRESETS_HINT}`)}
         <div style={{
-          padding: '8px 12px', fontSize: 10, color: 'rgba(255,255,255,0.35)',
+          padding: '8px 12px', fontSize: 11, color: 'var(--text-muted)',
           borderTop: '1px solid rgba(255,255,255,0.06)',
         }}>
           Drop Butterchurn .json presets in the folder above. MilkDrop 2 presets only — .milk2 (MilkDrop 3) is not supported.
@@ -550,7 +582,7 @@ function PresetPicker({ library, failures, currentKey, accent, onPick, onClose, 
           padding: '8px 12px', borderTop: '1px solid rgba(255,255,255,0.06)',
           display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8,
         }}>
-          <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.4)', paddingTop: 5 }}>Cloud</div>
+          <div style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase', color: 'var(--text-muted)', paddingTop: 5 }}>Cloud</div>
           <PresetCloudSync accent={accent} />
         </div>
         <div style={{
@@ -583,7 +615,7 @@ function MilkdropPreviewCard({ accent, accent2 }: { accent: string; accent2: str
         }}>
           MilkDrop
         </div>
-        <div style={{ fontSize: 10, color: 'rgba(255,255,255,0.45)', marginTop: 4 }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
           MilkDrop 2 presets · WebGL — renders live outside the gallery
         </div>
       </div>

@@ -83,13 +83,14 @@ export function PerfDebugHUD() {
         overflowY: 'auto',
         zIndex: 9999,
         padding: 10,
-        background: 'var(--surface-chrome, rgba(8,9,12,0.92))',
-        backdropFilter: 'blur(8px)',
+        // No backdrop blur, and so not the theme's glassy surface either: over a
+        // moving canvas a blur costs a compositing pass on every frame.
+        background: 'rgba(8,9,12,0.92)',
         border: '1px solid rgba(255,255,255,0.12)',
         borderRadius: 8,
         color: 'rgba(255,255,255,0.85)',
         fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-        fontSize: 10.5,
+        fontSize: 11,
         lineHeight: 1.55,
         pointerEvents: 'auto',
       }}
@@ -99,6 +100,8 @@ export function PerfDebugHUD() {
         <div style={{ flex: 1 }} />
         <button
           onClick={() => setCollapsed((v) => !v)}
+          aria-label="Perf debug details"
+          aria-expanded={!collapsed}
           style={hudBtn}
         >{collapsed ? '▸' : '▾'}</button>
       </div>
@@ -152,7 +155,7 @@ export function PerfDebugHUD() {
 
           <Section title="Per-viz draw rate (last 5s)">
             {snap.drawRatesByName.length === 0 ? (
-              <div style={{ color: 'rgba(255,255,255,0.5)' }}>no draws recorded</div>
+              <div style={{ color: 'var(--text-muted)' }}>no draws recorded</div>
             ) : (
               snap.drawRatesByName.map((d) => (
                 <div key={d.name} style={{ display: 'flex', justifyContent: 'space-between' }}>
@@ -160,6 +163,43 @@ export function PerfDebugHUD() {
                   <span style={{ color: '#4ade80' }}>{d.perSec.toFixed(1)}/s</span>
                 </div>
               ))
+            )}
+          </Section>
+
+          {/* The session log's own rows, unlike the sections above: what it did
+              not keep is not here either. VIZ_NOTES in perfLog.ts explains them. */}
+          <Section title="Viz (newest log sample)">
+            {!snap.newest?.viz?.length && (
+              <div style={{ color: 'var(--text-muted)' }}>{snap.newest ? 'no visualizer' : 'no sample yet'}</div>
+            )}
+            {snap.newest?.viz?.map((c, i) => (
+              <div key={i} style={{ marginBottom: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <span style={{ color: 'rgba(255,255,255,0.7)' }}>{c.name}</span>
+                  <span>{c.answeredPerSec?.toFixed(1) ?? '—'}/s of {c.sentPerSec?.toFixed(1) ?? '—'} sent</span>
+                </div>
+                <div style={{ color: 'rgba(255,255,255,0.55)' }}>
+                  {[
+                    c.width > 0 && `${c.width}×${c.height} (${(c.width * c.height / 1e6).toFixed(1)}MP)`,
+                    c.tickGap ? `tick ${c.tickGap.p50.toFixed(1)}ms` : `${c.ticks} ticks`,
+                    c.longestWaitMs != null && `wait max ${c.longestWaitMs.toFixed(0)}ms`,
+                    c.oldestWaitingMs != null && `${c.waitingAtEnd} waiting, ${c.oldestWaitingMs.toFixed(0)}ms`,
+                    c.slices.minAnswered != null && `${c.slices.minAnswered}–${c.slices.maxAnswered} per ${c.slices.ms}ms`,
+                    c.handled < c.answered && `handled ${c.handled} of ${c.answered}, ${c.errors} threw, ${c.noHandler} no handler`,
+                    c.handled === c.answered && c.errors > 0 && `${c.errors} threw`,
+                    c.contextLost > 0 && `${c.contextLost} without WebGL context`,
+                    c.ms != null && `js ${c.ms.toFixed(1)}ms`,
+                    c.gpuMs != null && `gpu ${c.gpuMs.toFixed(1)}ms`,
+                    c.removed && 'removed',
+                  ].filter(Boolean).join(' · ')}
+                </div>
+              </div>
+            ))}
+            {!!snap.newest?.vizCut && (
+              <div style={{ color: 'var(--text-muted)' }}>
+                {snap.newest.vizCut} more left out: sent {snap.newest.vizCutSent ?? 0}, answered {snap.newest.vizCutAnswered ?? 0}
+                {snap.newest.vizCutLongestWaitMs != null && `, wait max ${snap.newest.vizCutLongestWaitMs.toFixed(0)}ms`}
+              </div>
             )}
           </Section>
 
@@ -174,7 +214,7 @@ export function PerfDebugHUD() {
           >
             {showSpikes && (
               snap.spikes.length === 0 ? (
-                <div style={{ color: 'rgba(255,255,255,0.5)' }}>none — try playing audio + changing perf mode</div>
+                <div style={{ color: 'var(--text-muted)' }}>none — try playing audio + changing perf mode</div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {snap.spikes.slice().reverse().map((s, i) => (
@@ -193,7 +233,8 @@ export function PerfDebugHUD() {
 }
 
 /** Long-running session log: one-line summary + export controls. Reads the
- *  log on every HUD refresh (~2 Hz); summarising ≤3600 samples is sub-ms. */
+ *  log on every HUD refresh; the log sums up its ≤3600 samples once for each new
+ *  one. */
 function SessionLogSection() {
   const [flash, setFlash] = useState<string | null>(null);
   const log = getSessionLog();
@@ -255,7 +296,7 @@ function SessionLogSection() {
           {summary.memory ? ` · heap ${(summary.memory.max / 1048576).toFixed(0)}MB` : ''}
         </div>
       ) : (
-        <div style={{ color: 'rgba(255,255,255,0.5)' }}>
+        <div style={{ color: 'var(--text-muted)' }}>
           {log ? `sampling every ${(log.intervalMs / 1000).toFixed(0)}s…` : 'not running'}
         </div>
       )}
@@ -275,7 +316,7 @@ const hudBtn: React.CSSProperties = {
   border: '1px solid rgba(255,255,255,0.1)',
   color: 'rgba(255,255,255,0.7)',
   fontFamily: 'inherit',
-  fontSize: 10,
+  fontSize: 11,
   padding: '2px 6px',
   borderRadius: 3,
   cursor: 'pointer',
@@ -298,7 +339,7 @@ function Gauge({ label, value, color }: { label: string; value: string; color: s
       borderRadius: 4,
       display: 'flex', flexDirection: 'column', alignItems: 'flex-start',
     }}>
-      <span style={{ fontSize: 9, color: 'rgba(255,255,255,0.45)', textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</span>
+      <span style={{ fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</span>
       <span style={{ color, fontWeight: 700, fontSize: 12 }}>{value}</span>
     </div>
   );
@@ -309,7 +350,7 @@ function Section({ title, children, right }: { title: string; children: React.Re
     <div style={{ marginTop: 8 }}>
       <div style={{
         display: 'flex', alignItems: 'center',
-        fontSize: 9, color: 'rgba(255,255,255,0.5)', textTransform: 'uppercase', letterSpacing: '.08em',
+        fontSize: 11, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.08em',
         borderBottom: '1px solid rgba(255,255,255,0.06)',
         paddingBottom: 2, marginBottom: 4,
       }}>
@@ -349,13 +390,13 @@ function SpikeCard({ spike }: { spike: SpikeRecord }) {
       border: '1px solid rgba(251,113,133,0.3)',
       borderRadius: 4,
       background: 'rgba(251,113,133,0.05)',
-      fontSize: 10,
+      fontSize: 11,
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 2 }}>
         <span style={{ color: '#fb7185', fontWeight: 700 }}>
           {spike.gpu.toFixed(1)}% (+{spike.delta.toFixed(1)})
         </span>
-        <span style={{ color: 'rgba(255,255,255,0.5)' }}>{spike.wallTime}</span>
+        <span style={{ color: 'var(--text-muted)' }}>{spike.wallTime}</span>
       </div>
       <div style={{ color: 'rgba(255,255,255,0.7)' }}>
         {spike.perfMode}/{spike.vizMode} · {spike.fps}fps
@@ -386,7 +427,7 @@ function SpikeCard({ spike }: { spike: SpikeRecord }) {
         </div>
       )}
       {spike.recentLongTasks.length > 0 && (
-        <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 9 }}>
+        <div style={{ color: 'var(--text-muted)', fontSize: 11 }}>
           longtask attribution: {Array.from(new Set(spike.recentLongTasks.map((t) => t.attributedTo ?? '?'))).join(', ')}
         </div>
       )}

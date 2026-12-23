@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  addTile, defaultSize, fromInstances, hingeGapPx, moveTile, removeTile, setTileSize, splitHalves, type PhoneTile,
+  addTile, defaultSize, fromInstances, hingeGapPx, moveTile, isConfigurable, removeTile, setTileConfig, setTileSize, splitHalves, type PhoneTile,
 } from './phoneLayout';
+import { seedPhoneProfiles } from '../state/starterProfiles';
 
 const tile = (id: string, size: PhoneTile['size']): PhoneTile => ({ instanceId: id, type: 'clock', size });
 
@@ -34,6 +35,22 @@ test('move, resize, remove, add', () => {
   assert.equal(setTileSize(list, 'b', 'l')[1]!.size, 'l');
   assert.deepEqual(removeTile(list, 'b').map((t) => t.instanceId), ['a', 'c']);
   assert.equal(addTile(list, { instanceId: 'd', type: 'viz' }).at(-1)!.size, 'l');
+});
+
+test('a setting changed on the phone is kept on the phone tile', () => {
+  const [profile] = seedPhoneProfiles({ w: 390, h: 844 });
+  const { tiles } = profile!.phone!;
+  const id = tiles[1]!.instanceId;
+  const next = { ...profile!, phone: { tiles: setTileConfig(tiles, id, { region: 'uk' }) } };
+  const reloaded = JSON.parse(JSON.stringify(next)) as typeof next;
+  assert.deepEqual(reloaded.phone.tiles[1], { ...tiles[1], config: { region: 'uk' } });
+  assert.deepEqual(reloaded.phone.tiles.filter((t) => t.config), [reloaded.phone.tiles[1]]);
+});
+
+test('tiles that are set up in edit mode can be opened for it', () => {
+  assert.equal(isConfigurable('streamDeck'), true);
+  assert.equal(isConfigurable('bundle:x'), true);
+  assert.equal(isConfigurable('clock'), false);
 });
 
 test('hinge gap only for two side-by-side segments', () => {

@@ -29,6 +29,8 @@ export interface InstalledTileFolder {
    *  dropped or invalid folder must not occupy a slot on the user's
    *  dashboard. */
   source: 'marketplace' | 'local';
+  /** What the installed copy may do. Null when its manifest is unreadable. */
+  permissions?: string[] | null;
 }
 
 export interface TileEntry {
@@ -57,7 +59,7 @@ export const bundleIdOf = (type: string): string | null =>
  *  glyph, so all of them share this one. Also the icon a `TileType`-keyed
  *  consumer (e.g. the edit-mode layers panel) should fall back to for a
  *  `bundle:<id>` instance it doesn't have real metadata for. */
-export const BUNDLE_TILE_ICON = '◰';
+export const BUNDLE_TILE_ICON = 'puzzle';
 
 /** Built-ins in `ALL_TILE_TYPES` order, then installed bundles appended in
  *  whatever order they're given (callers sort the folder list themselves if

@@ -28,12 +28,21 @@ pub struct VizFolder {
     /// through the Scripted style's own picker, the surface built for
     /// authoring them.
     pub source: String,
+    /// What this folder may do: declared in its manifest AND approved at
+    /// install. None when the manifest cannot be read, which the update flow
+    /// treats as "unknown, so ask".
+    pub permissions: Option<Vec<String>>,
+    /// The author tagged it "flashing" in the manifest.
+    pub flashing: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct VizSource {
     pub manifest: String,
     pub code: String,
+    /// The permission list approved at install, or None when none was
+    /// recorded. The renderer grants only what is in both this and `manifest`.
+    pub approved: Option<Vec<String>>,
 }
 
 fn visualizers_dir<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
@@ -109,6 +118,14 @@ fn validate_folder(v: &serde_json::Value, folder_id: &str, dir: &std::path::Path
     None
 }
 
+/// Trimmed because the marketplace trims tags too.
+fn has_flashing_tag(manifest: &serde_json::Value) -> bool {
+    manifest
+        .get("tags")
+        .and_then(|t| t.as_array())
+        .is_some_and(|tags| tags.iter().any(|t| t.as_str().is_some_and(|s| s.trim() == "flashing")))
+}
+
 fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
     let source = folder_source(path);
     let manifest_path = path.join("manifest.json");
@@ -123,6 +140,8 @@ fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
                 api: None,
                 manifest_error: Some(format!("manifest.json unreadable: {e}")),
                 source,
+                permissions: None,
+                flashing: false,
             }
         }
     };
@@ -137,6 +156,8 @@ fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
                 api: None,
                 manifest_error: Some(format!("manifest.json invalid: {e}")),
                 source,
+                permissions: None,
+                flashing: false,
             }
         }
     };
@@ -159,6 +180,8 @@ fn folder_entry(path: &std::path::Path, id: String) -> VizFolder {
         manifest_error,
         id,
         source,
+        permissions: Some(crate::marketplace::permissions_in_force(path, &v)),
+        flashing: has_flashing_tag(&v),
     }
 }
 
@@ -206,7 +229,7 @@ fn visualizers_read_blocking<R: Runtime>(app: AppHandle<R>, id: String) -> Resul
         .map_err(|e| format!("read manifest: {e}"))?;
     let code =
         std::fs::read_to_string(dir.join("main.js")).map_err(|e| format!("read main.js: {e}"))?;
-    Ok(VizSource { manifest, code })
+    Ok(VizSource { manifest, code, approved: crate::marketplace::approved_permissions(&dir) })
 }
 
 #[tauri::command]
@@ -283,7 +306,8 @@ fn fingerprint(dir: &std::path::Path) -> (usize, SystemTime) {
 }
 
 pub fn spawn_watcher<R: Runtime>(app: AppHandle<R>) {
-    std::thread::spawn(move || {
+    let handle = app.clone();
+    crate::supervise::supervise(&handle, "visualizers-watcher", move || {
         let Ok(dir) = visualizers_dir(&app) else {
             eprintln!("visualizers watcher disabled: no app data dir");
             return;
@@ -310,7 +334,7 @@ pub fn spawn_watcher<R: Runtime>(app: AppHandle<R>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{folder_entry, folder_source, is_safe_id, validate_folder};
+    use super::{folder_entry, folder_source, has_flashing_tag, is_safe_id, validate_folder};
     use serde_json::json;
 
     #[test]
@@ -427,6 +451,24 @@ mod tests {
         let entry = folder_entry(&d.0, "mine".to_string());
         assert_eq!(entry.source, "marketplace");
         assert_eq!(entry.manifest_error, None);
+    }
+
+    #[test]
+    fn flashing_comes_from_the_manifest_tags() {
+        assert!(has_flashing_tag(&json!({"tags": ["retro", "flashing"]})));
+        assert!(has_flashing_tag(&json!({"tags": [" flashing "]})));
+        assert!(!has_flashing_tag(&json!({"tags": ["retro"]})));
+        assert!(!has_flashing_tag(&json!({"tags": "flashing"})));
+        assert!(!has_flashing_tag(&json!({})));
+
+        let d = ScratchDir::new("flashing");
+        std::fs::write(d.0.join("main.js"), "").unwrap();
+        std::fs::write(
+            d.0.join("manifest.json"),
+            json!({"id": "mine", "name": "N", "version": "1.0.0", "api": 1, "tags": ["flashing"]}).to_string(),
+        )
+        .unwrap();
+        assert!(folder_entry(&d.0, "mine".to_string()).flashing);
     }
 
     #[test]

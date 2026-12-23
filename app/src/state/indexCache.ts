@@ -34,10 +34,25 @@ export function readCachedIndex(url: string): string | null {
   }
 }
 
-export function writeCachedIndex(body: string, url: string): void {
+const etagKeyFor = (url: string) => cacheKeyFor(url).replace(PREFIX, 'marketplace.indexEtag.');
+
+/** The server's tag for the cached body, to ask "still the same?" with. */
+export function readCachedEtag(url: string): string | null {
+  try {
+    return localStorage.getItem(cacheKeyFor(url)) === null ? null : localStorage.getItem(etagKeyFor(url));
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedIndex(body: string, url: string, etag: string | null = null): void {
   if (body.length > MAX_BODY) return;
   try {
+    // The tag goes first and comes back last. A new tag beside an old body
+    // would have the server confirm the old one as current for ever.
+    localStorage.removeItem(etagKeyFor(url));
     localStorage.setItem(cacheKeyFor(url), body);
+    if (etag) localStorage.setItem(etagKeyFor(url), etag);
   } catch {
     // Quota exceeded or storage disabled. A missing cache is a degraded
     // experience, never an error worth surfacing — same silent-failure
@@ -47,6 +62,7 @@ export function writeCachedIndex(body: string, url: string): void {
 
 export function clearCachedIndex(url: string): void {
   try {
+    localStorage.removeItem(etagKeyFor(url));
     localStorage.removeItem(cacheKeyFor(url));
   } catch {
     // See writeCachedIndex.

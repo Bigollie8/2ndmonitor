@@ -1,71 +1,74 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { HFTile } from './tiles';
+import { Redacted, useStreamerHides } from './Redacted';
 import {
+  AWAY_SECS,
+  type DailyUsage,
+  accumulateUsage,
   appDisplayName,
   fetchForeground,
   loadUsage,
   saveUsage,
 } from '../state/foreground';
 import { usePoll } from '../state/usePoll';
+import { isAppHidden, subscribeVisibility } from '../state/framePace';
 import type { Density } from '../types';
 
 const POLL_MS = 3 * 1000;
 const SAVE_MS = 30 * 1000;
 
-interface UsageMap { [appName: string]: number }
-
 function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: string }) {
-  const [usage, setUsage] = useState<UsageMap>(() => loadUsage().perApp);
+  const hideText = useStreamerHides('activeWindow');
+  const [usage, setUsage] = useState<DailyUsage>(loadUsage);
+  /** Same value as the state, readable outside a render (the poll, the saves). */
+  const usageRef = useRef(usage);
   const lastTickRef = useRef<number>(Date.now());
   const lastPersistRef = useRef<number>(Date.now());
 
   const { data: current } = usePoll(
     async () => {
       const now = Date.now();
-      const elapsed = (now - lastTickRef.current) / 1000;
+      const elapsedSecs = (now - lastTickRef.current) / 1000;
       lastTickRef.current = now;
 
       const info = await fetchForeground();
-      const appKey = info?.process_name ?? '';
-      const title = info?.window_title ?? '';
-
-      if (appKey && elapsed > 0 && elapsed < 30) {
-        setUsage((prev) => {
-          const next = { ...prev, [appKey]: (prev[appKey] ?? 0) + elapsed };
-          // Persist every SAVE_MS, not every tick — localStorage writes are fast
-          // but we don't need to thrash them.
-          if (now - lastPersistRef.current >= SAVE_MS) {
-            saveUsage({ date: new Date().toISOString().slice(0, 10), perApp: next });
-            lastPersistRef.current = now;
-          }
-          return next;
-        });
+      if (!info) throw new Error('Could not read the active window');
+      const app = info.process_name;
+      const idleSecs = info.idle_secs ?? 0;
+      const next = accumulateUsage(usageRef.current, { nowMs: now, elapsedSecs, app, idleSecs });
+      if (next !== usageRef.current) {
+        usageRef.current = next;
+        setUsage(next);
       }
-      return appKey ? { app: appKey, title } : null;
+      // Every SAVE_MS, not every tick — localStorage writes are fast but we
+      // don't need to thrash them.
+      if (now - lastPersistRef.current >= SAVE_MS) {
+        saveUsage(next);
+        lastPersistRef.current = now;
+      }
+      return { app, title: info.window_title, away: idleSecs >= AWAY_SECS };
     },
     POLL_MS,
     [],
     'Active window',
   );
 
-  // Reset bucket on date roll-over.
+  // Don't lose the time since the last save when the tile or window goes away.
   useEffect(() => {
-    const id = setInterval(() => {
-      const today = new Date().toISOString().slice(0, 10);
-      const stored = loadUsage();
-      if (stored.date !== today) setUsage({});
-    }, 60 * 1000);
-    return () => clearInterval(id);
+    const flush = () => saveUsage(usageRef.current);
+    const off = subscribeVisibility(() => { if (isAppHidden()) flush(); });
+    window.addEventListener('pagehide', flush);
+    return () => { off(); window.removeEventListener('pagehide', flush); flush(); };
   }, []);
 
-  const totalSec = Object.values(usage).reduce((a, b) => a + b, 0);
-  const sorted = Object.entries(usage)
+  const totalSec = Object.values(usage.perApp).reduce((a, b) => a + b, 0);
+  const sorted = Object.entries(usage.perApp)
     .sort(([, a], [, b]) => b - a)
     .slice(0, 8);
 
   const headRight = (
     <span style={{
-      fontSize: 10, color: 'rgba(255,255,255,0.55)',
+      fontSize: 11, color: 'rgba(255,255,255,0.55)',
       fontFamily: '"JetBrains Mono", ui-monospace, monospace',
     }}>{formatTime(totalSec)}</span>
   );
@@ -73,9 +76,8 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
   return (
     <HFTile title="Active windows" headRight={headRight} accent={accent} density={density} style={{ height: '100%' }}>
       <div style={{
-        position: 'absolute', inset: 0, padding: 10,
+        position: 'absolute', inset: 0,
         display: 'flex', flexDirection: 'column', gap: 6,
-        overflow: 'hidden',
       }}>
         {/* Current foreground */}
         <div style={{
@@ -85,26 +87,26 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
           flexShrink: 0,
         }}>
           <div style={{
-            fontSize: 9, color: 'rgba(255,255,255,0.45)',
+            fontSize: 11, color: 'var(--text-muted)',
             textTransform: 'uppercase', letterSpacing: '.06em',
             fontFamily: '"JetBrains Mono", ui-monospace, monospace',
           }}>now</div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
             <span style={{ fontSize: 12, fontWeight: 700, color: '#fff' }}>
-              {current ? appDisplayName(current.app) : 'idle'}
+              {current?.away ? 'Away' : current?.app ? appDisplayName(current.app) : 'idle'}
             </span>
-            {current?.title && (
+            {current?.title && !current.away && (
               <span style={{
-                fontSize: 10, color: 'rgba(255,255,255,0.5)', flex: 1,
+                fontSize: 11, color: 'var(--text-muted)', flex: 1,
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-              }}>{current.title}</span>
+              }}>{hideText ? <Redacted /> : current.title}</span>
             )}
           </div>
         </div>
         {/* Today's totals */}
         <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
           {sorted.length === 0 && (
-            <div style={{ color: 'rgba(255,255,255,0.45)', fontSize: 11, padding: 4 }}>
+            <div style={{ color: 'var(--text-muted)', fontSize: 11, padding: 4 }}>
               Tracking…
             </div>
           )}
@@ -130,7 +132,7 @@ function ActiveWindowTileImpl({ density, accent }: { density: Density; accent: s
                   <span style={{ color: accent, minWidth: 50, textAlign: 'right' }}>
                     {formatTime(sec)}
                   </span>
-                  <span style={{ color: 'rgba(255,255,255,0.4)', minWidth: 38, textAlign: 'right' }}>
+                  <span style={{ color: 'var(--text-muted)', minWidth: 38, textAlign: 'right' }}>
                     {pct.toFixed(0)}%
                   </span>
                 </div>

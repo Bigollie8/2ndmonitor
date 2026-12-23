@@ -356,3 +356,299 @@ async fn preflight_and_authed_calls_carry_cors() {
         "even a 401 response must carry CORS so the browser can read the status"
     );
 }
+
+// ── a catalog with rows missing must never be signed ────────────────────────
+
+#[tokio::test]
+async fn an_unreadable_row_fails_the_index_instead_of_shortening_it() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // A BLOB where text belongs: the row is there but cannot be read.
+    state.db.lock().execute(
+        "INSERT INTO bundles (id, version, kind, name, author_id, status, manifest, created_at)
+         VALUES ('broken', '1.0.0', 'preset', x'ff00', 1, 'approved', '{}', 1)", []).unwrap();
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn an_empty_index_is_refused_when_approved_bundles_exist() {
+    let state = test_state();
+    let app = router(state.clone());
+    // Genuinely empty is a fine answer.
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    setup_approved_preset(&app).await;
+    // Everything approved belongs to somebody suspended: also a fine answer.
+    state.db.lock().execute("UPDATE users SET suspended = 1", []).unwrap();
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // The author rows are gone: that is damage, not an empty store.
+    // (With a WHERE: SQLite empties a whole table without reporting any row,
+    // so the cached index would answer until it is a minute old.)
+    state.db.lock().execute("DELETE FROM users WHERE id > 0", []).unwrap();
+    let (st, _) = call(&app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+// ── the index must stay small enough for the app to load ────────────────────
+
+/// `n` approved presets by `author`, each about 4 KB in the index.
+fn fill(state: &hub_marketplace::state::AppState, author: i64, n: usize) {
+    let db = state.db.lock();
+    for i in 0..n {
+        db.execute(
+            "INSERT INTO bundles (id, version, kind, name, author_id, status, manifest, description, created_at)
+             VALUES (?1, '1.0.0', 'preset', 'F', ?2, 'approved', '{}', ?3, 1)",
+            rusqlite::params![format!("fill-{author}-{i}"), author, "d".repeat(4000)],
+        )
+        .unwrap();
+    }
+}
+
+async fn publish_as(app: &axum::Router, token: &str, id: &str, kind: &str) -> (StatusCode, serde_json::Value) {
+    let manifest = serde_json::json!({
+        "id": id, "name": "P", "version": "1.0.0", "api": 1, "permissions": [], "description": "d".repeat(3500)
+    }).to_string();
+    let (st, b) = call(app, "POST", "/submissions", Some(token), Some(serde_json::json!({
+        "kind": kind, "manifest": manifest, "preset_json": "{}", "code": "v()"
+    }))).await;
+    (st, serde_json::from_slice(&b).unwrap_or(serde_json::json!(null)))
+}
+
+async fn index_size(app: &axum::Router) -> usize {
+    let (st, body) = call(app, "GET", "/index.json", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    body.len()
+}
+
+#[tokio::test]
+async fn publishing_stops_before_the_index_outgrows_what_the_app_accepts() {
+    let state = test_state();
+    let app = router(state.clone());
+    let t = make_user(&app, "late@x.y").await;
+    // Somebody else (or several somebodies) got it nearly full.
+    state.db.lock().execute(
+        "INSERT INTO users (id, email, pass_hash, created_at) VALUES (99, 'full@x.y', 'x', 0)", []).unwrap();
+    fill(&state, 99, 215);
+    let before = index_size(&app).await;
+
+    // A visualizer waits for a person, so it can still be handed in.
+    let (st, _) = publish_as(&app, &t, "queued", "visualizer").await;
+    assert_eq!(st, StatusCode::OK);
+
+    let mut refused = false;
+    for i in 0..9 {
+        let (st, _) = publish_as(&app, &t, &format!("more-{i}"), "preset").await;
+        if st == StatusCode::INSUFFICIENT_STORAGE {
+            refused = true;
+            break;
+        }
+        assert_eq!(st, StatusCode::OK);
+    }
+    assert!(refused, "nothing stopped the index growing from {before}");
+    assert!(index_size(&app).await < 1_048_576);
+
+    // Approval is the other door onto the shelf.
+    let (st, _) = call(&app, "POST", "/admin/decide", Some("test-admin"),
+        Some(serde_json::json!({ "id": "queued", "version": "1.0.0", "approve": true }))).await;
+    assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE);
+    let status: String = state.db.lock()
+        .query_row("SELECT status FROM bundles WHERE id = 'queued'", [], |r| r.get(0)).unwrap();
+    assert_eq!(status, "pending", "a refused approval must not half-apply");
+}
+
+#[tokio::test]
+async fn one_account_cannot_fill_the_store_for_everybody_else() {
+    let state = test_state();
+    let app = router(state.clone());
+    let greedy = make_user(&app, "greedy@x.y").await;
+    let other = make_user(&app, "other@x.y").await;
+    let id: i64 = state.db.lock()
+        .query_row("SELECT id FROM users WHERE email = 'greedy@x.y'", [], |r| r.get(0)).unwrap();
+    fill(&state, id, 31);
+
+    let (st, _) = publish_as(&app, &greedy, "one-more", "preset").await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _) = publish_as(&app, &other, "theirs", "preset").await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Staff publish the first-party catalogue from one account.
+    state.db.lock().execute("UPDATE users SET role = 'admin' WHERE id = ?1", [id]).unwrap();
+    let (st, _) = publish_as(&app, &greedy, "one-more", "preset").await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_enormous_name_or_manifest_is_refused() {
+    let app = router(test_state());
+    let t = make_user(&app, "big@x.y").await;
+    for extra in [
+        serde_json::json!({ "name": "n".repeat(1_100_000) }),
+        serde_json::json!({ "name": "n".repeat(81) }),
+        serde_json::json!({ "junk": "j".repeat(40_000) }),
+        serde_json::json!({ "description": "\u{0001}".repeat(100) }),
+    ] {
+        let mut m = serde_json::json!({ "id": "big", "name": "P", "version": "1.0.0", "api": 1, "permissions": [] });
+        m.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let (st, _) = call(&app, "POST", "/submissions", Some(&t), Some(serde_json::json!({
+            "kind": "preset", "manifest": m.to_string(), "preset_json": "{}"
+        }))).await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+}
+
+/// The other ways into the index: a longer name on everything somebody has
+/// published, and staff putting work back.
+#[tokio::test]
+async fn nothing_but_publishing_can_overfill_the_index_either() {
+    let state = test_state();
+    let app = router(state.clone());
+    let t = make_user(&app, "namer@x.y").await;
+    let id: i64 = {
+        let db = state.db.lock();
+        db.execute("INSERT INTO users (id, email, pass_hash, created_at) VALUES (99, 'full@x.y', 'x', 0)", []).unwrap();
+        db.execute(
+            "INSERT INTO users (id, email, pass_hash, handle, suspended, created_at)
+             VALUES (98, 'gone@x.y', 'x', 'gone', 1, 0)", []).unwrap();
+        db.query_row("SELECT id FROM users WHERE email = 'namer@x.y'", [], |r| r.get(0)).unwrap()
+    };
+    fill(&state, 98, 5);
+    fill(&state, id, 25);
+    // Top the index up to just under the budget, whatever an entry weighs.
+    let budget = 1_048_576 / 10 * 9;
+    let start = index_size(&app).await;
+    fill(&state, 99, 1);
+    let each = index_size(&app).await - start;
+    state.db.lock().execute("DELETE FROM bundles WHERE author_id = 99", []).unwrap();
+    fill(&state, 99, (budget - start) / each);
+    let spare = budget - index_size(&app).await;
+    state.db.lock().execute(
+        "UPDATE bundles SET summary = ?1 WHERE id = 'fill-99-0'", ["s".repeat(spare)]).unwrap();
+    state.db.lock().execute(
+        "INSERT INTO bundles (id, version, kind, name, author_id, status, manifest, description, created_at)
+         VALUES ('pulled', '1.0.0', 'preset', 'F', 99, 'removed', '{}', ?1, 1)", ["d".repeat(4000)]).unwrap();
+    let before = index_size(&app).await;
+
+    let patch = |body: serde_json::Value| call(&app, "PATCH", "/account", Some(&t), Some(body));
+    let (st, _) = patch(serde_json::json!({ "displayName": "\u{1F600}".repeat(40), "bio": "new" })).await;
+    assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE);
+    let saved: (Option<String>, Option<String>) = state.db.lock()
+        .query_row("SELECT display_name, bio FROM users WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!(saved.0, None);
+    assert_ne!(saved.1.as_deref(), Some("new"), "a refused change must not half-apply");
+
+    for action in [
+        serde_json::json!({ "action": "unhide-bundle", "id": "pulled" }),
+        serde_json::json!({ "action": "unsuspend", "handle": "gone" }),
+    ] {
+        let (st, _) = call(&app, "POST", "/admin/moderate", Some("test-admin"), Some(action.clone())).await;
+        assert_eq!(st, StatusCode::INSUFFICIENT_STORAGE, "{action}");
+    }
+    assert_eq!(index_size(&app).await, before);
+
+    // What adds nothing still works in a full store.
+    let (st, _) = patch(serde_json::json!({ "displayName": "Al", "bio": "new" })).await;
+    assert_eq!(st, StatusCode::OK);
+}
+
+async fn get(app: &axum::Router, uri: &str, headers: &[(header::HeaderName, &str)]) -> axum::response::Response {
+    let mut req = Request::builder().uri(uri);
+    for (name, value) in headers {
+        req = req.header(name, *value);
+    }
+    app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap()
+}
+
+fn etag(res: &axum::response::Response) -> String {
+    res.headers()[header::ETAG].to_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn an_unchanged_index_is_not_sent_again() {
+    let app = router(test_state());
+    setup_approved_preset(&app).await;
+    let first = etag(&get(&app, "/index.json", &[]).await);
+    let again = get(&app, "/index.json", &[(header::IF_NONE_MATCH, &first)]).await;
+    assert_eq!(again.status(), StatusCode::NOT_MODIFIED);
+    assert!(again.into_body().collect().await.unwrap().to_bytes().is_empty());
+}
+
+/// Every route that changes what the index says has to show at once, whether
+/// or not its author knew there was a cache. Two that live far from it.
+#[tokio::test]
+async fn a_cached_index_never_hides_a_change() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let before = etag(&get(&app, "/index.json", &[]).await);
+
+    state.db.lock().execute("UPDATE users SET display_name = 'New Name'", []).unwrap();
+    let res = get(&app, "/index.json", &[(header::IF_NONE_MATCH, &before)]).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let renamed = etag(&res);
+    assert_ne!(renamed, before);
+
+    let (st, _) = call(&app, "POST", "/admin/moderate", Some("test-admin"), Some(serde_json::json!({
+        "action": "suspend", "handle": "indexer",
+    }))).await;
+    assert_eq!(st, StatusCode::OK);
+    let (_, body) = call(&app, "GET", "/index.json", None, None).await;
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["bundles"].as_array().unwrap().is_empty(), "a suspended author's work must be gone at once");
+}
+
+/// Otherwise every install would make every app download the catalogue again.
+#[tokio::test]
+async fn a_download_does_not_by_itself_change_the_index() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let before = etag(&get(&app, "/index.json", &[]).await);
+    get(&app, "/bundle/cool-preset/1.0.0", &[]).await;
+    get(&app, "/bundle/cool-preset/1.0.0", &[]).await;
+    assert_eq!(etag(&get(&app, "/index.json", &[]).await), before);
+
+    // The minute-by-minute housekeeping.
+    state.index.save_downloads(&state.db.lock());
+    let (_, body) = call(&app, "GET", "/index.json", None, None).await;
+    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["bundles"][0]["downloads"], 2);
+}
+
+#[tokio::test]
+async fn a_compressed_index_is_the_same_index() {
+    let app = router(test_state());
+    setup_approved_preset(&app).await;
+    let plain = get(&app, "/index.json", &[]).await;
+    assert!(!plain.headers().contains_key(header::CONTENT_ENCODING));
+    let plain = plain.into_body().collect().await.unwrap().to_bytes();
+    let packed = get(&app, "/index.json", &[(header::ACCEPT_ENCODING, "gzip")]).await;
+    assert_eq!(packed.headers()[header::CONTENT_ENCODING], "gzip");
+    let packed = packed.into_body().collect().await.unwrap().to_bytes();
+    let mut unpacked = Vec::new();
+    std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&packed[..]), &mut unpacked).unwrap();
+    assert_eq!(unpacked, plain);
+}
+
+/// A bundle never changes, but it can be withdrawn, and having a copy already
+/// must not be a way around that.
+#[tokio::test]
+async fn a_bundle_is_revalidated_and_a_withdrawn_one_is_gone() {
+    let state = test_state();
+    let app = router(state.clone());
+    setup_approved_preset(&app).await;
+    let res = get(&app, "/bundle/cool-preset/1.0.0", &[]).await;
+    assert_eq!(res.headers()[header::CACHE_CONTROL], "no-cache");
+    let tag = etag(&res);
+    let same = [(header::IF_NONE_MATCH, tag.as_str())];
+    assert_eq!(get(&app, "/bundle/cool-preset/1.0.0", &same).await.status(), StatusCode::NOT_MODIFIED);
+    state.db.lock().execute("UPDATE bundles SET status = 'removed'", []).unwrap();
+    assert_eq!(get(&app, "/bundle/cool-preset/1.0.0", &same).await.status(), StatusCode::NOT_FOUND);
+}

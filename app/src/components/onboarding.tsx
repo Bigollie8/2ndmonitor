@@ -1,10 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { ProfilePreview } from './profile';
+import { LayoutPreview } from './profile';
+import { STARTER_INFO, starterKindOf } from '../state/starterProfiles';
 import { geocode, type GeocodeResult } from '../state/weatherLocation';
 import type { SpectrumState } from '../state/tauri';
-import type { WeatherLocation } from '../types';
+import { useSpectrumDemand } from '../state/spectrumDemand';
+import type { Profile, WeatherLocation } from '../types';
+import { IS_MAC, shortcutLabel } from '../state/platform';
+import { ModalPanel } from './ModalPanel';
+import { FLASH_WARNING } from './FlashNotice';
+import { DisplayPicker } from './DisplayPicker';
+import { canPlace, usePlacement, windowPlacement } from '../state/windowPlacement';
+import { BrandMark, Icon } from './Icon';
+import { appliedUiScale, maxUiScale, monitorSize, setupUiScale, unzoomedWindow } from '../state/uiScale';
 
-const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Ready'];
+const STEPS = ['Welcome', 'Pick a profile', 'Audio & connections', 'Your location', 'Text size', 'Ready'];
 
 export interface OnboardingResult {
   integrations?: ('discord' | 'claude')[];
@@ -12,30 +21,46 @@ export interface OnboardingResult {
   profileId?: string;      // id of profile chosen on the "Pick a profile" step
   hiddenForActive?: Partial<Record<string, boolean>>; // legacy — no longer collected; kept optional so App.tsx compiles
   /** Chosen on the "Your location" step (0.9.6) — undefined means the user
-   *  skipped it, and the labelled default stays. */
+   *  skipped it, and the location tiles ask for a city. */
   weatherLocation?: WeatherLocation;
+  /** Interface scale from the "Text size" step. */
+  uiScale?: number;
 }
 
-export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onFinish }: {
+export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, onAllowAudio, uiScale, reduceFlashing, onReduceFlashing, onFinish }: {
+  /** Set while macOS has not been asked for audio access yet. */
+  onAllowAudio?: () => void;
   spectrumRef: React.MutableRefObject<SpectrumState>;
   audioSourceLabel: string;
+  /** The first step carries the flashing notice, so it is read before any
+   *  visualizer plays. Applied at once: Skip must not lose it. */
+  reduceFlashing: boolean;
+  onReduceFlashing: (on: boolean) => void;
+  /** The scale in use, or null on a first run: then one is suggested. */
+  uiScale: number | null;
   accent: string;
-  profiles: { id: string; name: string }[];
+  profiles: Profile[];
   onFinish: (result?: OnboardingResult) => void;
 }) {
   const [integrations, setIntegrations] = useState<('discord' | 'claude')[]>([]);
   const [step, setStep] = useState(0);
+  const [back, setBack] = useState(false);
+  const goTo = (next: number) => { setBack(next < step); setStep(next); };
   const [profile, setProfile] = useState<string | null>(null);
   const [location, setLocation] = useState<WeatherLocation | null>(null);
+
+  const [pickedScale, setPickedScale] = useState(uiScale);
+  const scale = setupUiScale(pickedScale, monitorSize());
 
   const buildResult = (): OnboardingResult => ({
     profileId: profile ?? undefined,
     integrations,
     weatherLocation: location ?? undefined,
+    uiScale: scale.value,
   });
 
   return (
-    <div style={{
+    <ModalPanel page label="Set up your dashboard" style={{
       position: 'absolute', inset: 0, zIndex: 90,
       background: 'var(--surface-canvas, #06070a)',
       display: 'flex', flexDirection: 'column',
@@ -48,7 +73,7 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
       <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(ellipse at 50% 50%, transparent 30%, rgba(0,0,0,0.5) 100%)' }} />
       <div style={{ position: 'relative', zIndex: 2, padding: '32px 48px', display: 'flex', alignItems: 'center', gap: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ width: 28, height: 28, borderRadius: 8, background: `linear-gradient(135deg, ${accent}, ${accent}aa)`, boxShadow: `0 0 20px ${accent}66` }} />
+          <BrandMark size={28} />
           <span style={{ fontSize: 16, fontWeight: 700 }}>Hub</span>
         </div>
         <div style={{ flex: 1 }} />
@@ -61,36 +86,42 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
                   background: i < step ? accent : 'transparent',
                   border: i === step ? `2px solid ${accent}` : (i < step ? 'none' : '2px solid rgba(255,255,255,0.15)'),
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontSize: 10, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'rgba(255,255,255,0.3)'),
+                  fontSize: 11, fontWeight: 700, color: i < step ? '#000' : (i === step ? accent : 'var(--text-muted)'),
                 }}>{i < step ? '✓' : i + 1}</div>
-                <span style={{ fontSize: 12, color: i <= step ? '#fff' : 'rgba(255,255,255,0.3)', fontWeight: i === step ? 600 : 400 }}>{s}</span>
+                <span style={{ fontSize: 12, color: i <= step ? '#fff' : 'var(--text-muted)', fontWeight: i === step ? 600 : 400 }}>{s}</span>
               </div>
               {i < STEPS.length - 1 && <div style={{ width: 24, height: 1, background: i < step ? accent : 'rgba(255,255,255,0.1)' }} />}
             </React.Fragment>
           ))}
         </div>
         <div style={{ flex: 1 }} />
-        <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
+        <button onClick={() => onFinish()} style={{ fontSize: 11, color: 'var(--text-muted)', background: 'transparent', border: 'none', cursor: 'pointer' }}>Skip setup</button>
       </div>
-      <div style={{ flex: 1, position: 'relative', zIndex: 2, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 40 }}>
-        {step === 0 && <OnbWelcome accent={accent} />}
+      <div key={step} style={{
+        flex: 1, minHeight: 0, overflowY: 'auto', position: 'relative', zIndex: 2,
+        display: 'flex', alignItems: 'safe center', justifyContent: 'center', padding: 40,
+        // Slides in the way you are going. Not on the first step: the whole page is arriving then.
+        animation: step === 0 && !back ? undefined : `${back ? 'step-back' : 'step-next'} var(--dur-base) var(--ease-out)`,
+      }}>
+        {step === 0 && <OnbWelcome accent={accent} reduceFlashing={reduceFlashing} onReduceFlashing={onReduceFlashing} />}
         {step === 1 && <OnbProfile accent={accent} profiles={profiles} value={profile} setValue={setProfile} />}
-        {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} integrations={integrations} setIntegrations={setIntegrations} />}
+        {step === 2 && <OnbAudio accent={accent} spectrumRef={spectrumRef} source={audioSourceLabel} onAllowAudio={onAllowAudio} integrations={integrations} setIntegrations={setIntegrations} />}
         {step === 3 && <OnbLocation accent={accent} value={location} setValue={setLocation} />}
-        {step === 4 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
+        {step === 4 && <OnbTextSize accent={accent} {...scale} setValue={setPickedScale} />}
+        {step === 5 && <OnbReady accent={accent} profile={profile} profiles={profiles} />}
       </div>
       <div style={{ position: 'relative', zIndex: 2, padding: '24px 48px', display: 'flex', alignItems: 'center', gap: 12, borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-        <button onClick={() => step > 0 && setStep(step - 1)} disabled={step === 0} style={{
+        <button onClick={() => step > 0 && goTo(step - 1)} disabled={step === 0} style={{
           padding: '10px 18px', fontSize: 13, fontWeight: 500,
-          background: 'transparent', color: step === 0 ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.7)',
+          background: 'transparent', color: step === 0 ? 'var(--text-disabled)' : 'rgba(255,255,255,0.7)',
           border: '1px solid rgba(255,255,255,0.08)', borderRadius: 8,
           cursor: step === 0 ? 'default' : 'pointer',
         }}>← Back</button>
         <div style={{ flex: 1 }} />
-        <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.35)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>Step {step + 1} of {STEPS.length}</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: '"JetBrains Mono", ui-monospace, monospace' }}>Step {step + 1} of {STEPS.length}</span>
         <div style={{ flex: 1 }} />
         {step < STEPS.length - 1 ? (
-          <button onClick={() => setStep(step + 1)} style={{
+          <button onClick={() => goTo(step + 1)} style={{
             padding: '10px 22px', fontSize: 13, fontWeight: 600,
             background: accent, color: '#000', border: 'none', borderRadius: 8,
             cursor: 'pointer', boxShadow: `0 8px 24px -6px ${accent}aa`,
@@ -103,14 +134,14 @@ export function Onboarding({ accent, profiles, spectrumRef, audioSourceLabel, on
           }}>Launch Hub →</button>
         )}
       </div>
-    </div>
+    </ModalPanel>
   );
 }
 
 /** "Your location" (0.9.6) — every fresh install used to start on the
  *  hardcoded Knoxville default with nothing ever asking. One search step:
  *  the same Open-Meteo geocoder Settings uses, skippable (the footer's
- *  Continue works with nothing chosen; the copy says what the default is). */
+ *  Continue works with nothing chosen; the location tiles then ask). */
 function OnbLocation({ accent, value, setValue }: {
   accent: string;
   value: WeatherLocation | null;
@@ -137,7 +168,7 @@ function OnbLocation({ accent, value, setValue }: {
 
   const field: React.CSSProperties = {
     width: '100%', padding: '10px 14px', fontSize: 14, borderRadius: 8,
-    background: 'rgba(0,0,0,0.3)', color: '#fff', outline: 'none',
+    background: 'rgba(0,0,0,0.3)', color: '#fff',
     border: '1px solid rgba(255,255,255,0.1)', fontFamily: 'inherit',
   };
   return (
@@ -145,8 +176,8 @@ function OnbLocation({ accent, value, setValue }: {
       <h2 style={{ fontSize: 24, fontWeight: 700, margin: '0 0 10px' }}>Where are you?</h2>
       <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.6, margin: '0 0 24px' }}>
         Weather, radar, sun, air quality and pollen tiles all key off one place.
-        Search your city — or skip and set it later in Settings (until then the
-        tiles show Knoxville, TN as a placeholder).
+        Search your city, or skip this and set it later. Until then those tiles
+        ask for a city.
       </p>
       <input
         value={query}
@@ -160,7 +191,7 @@ function OnbLocation({ accent, value, setValue }: {
         <div style={{ marginTop: 10, fontSize: 12, color: '#fca5a5' }}>{error}</div>
       )}
       <div style={{ marginTop: 10, textAlign: 'left', maxHeight: 220, overflowY: 'auto' }}>
-        {searching && <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.4)', padding: 8 }}>Searching…</div>}
+        {searching && <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: 8 }}>Searching…</div>}
         {!searching && results.map((r) => {
           const selected = value?.label === r.label;
           return (
@@ -175,7 +206,7 @@ function OnbLocation({ accent, value, setValue }: {
                 color: selected ? accent : 'rgba(255,255,255,0.8)', fontSize: 13,
               }}
             >
-              <span style={{ fontSize: 14 }}>{selected ? '✓' : '📍'}</span>
+              <span style={{ fontSize: 14 }}><Icon name={selected ? 'check' : 'map-pin'} size={15} /></span>
               {r.label}
             </button>
           );
@@ -190,7 +221,51 @@ function OnbLocation({ accent, value, setValue }: {
   );
 }
 
-function OnbWelcome({ accent }: { accent: string }) {
+/** A second monitor usually sits further away than the main one, so its size
+ *  only suggests a starting point. The sample shows the text at the size it
+ *  will have; nothing is zoomed until setup finishes. */
+function OnbTextSize({ accent, value, suggested, options, setValue }: {
+  accent: string; value: number; suggested: number; options: number[]; setValue: (v: number) => void;
+}) {
+  const windowLimit = maxUiScale(unzoomedWindow());
+  const px = (n: number) => n * value / appliedUiScale();
+  return (
+    <div style={{ maxWidth: 640, width: '100%', textAlign: 'center' }}>
+      <h2 style={{ fontSize: 24, fontWeight: 700, margin: '0 0 10px' }}>Can you read this from where you sit?</h2>
+      <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)', lineHeight: 1.6, margin: '0 0 24px' }}>
+        Pick the size that is comfortable at your usual distance. You can change it
+        later in Settings, under Appearance.
+      </p>
+      <div role="group" aria-label="Text size" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
+        {options.map((s) => (
+          <button key={s} onClick={() => setValue(s)} aria-pressed={s === value} style={{
+            padding: '9px 14px', fontSize: 13, fontWeight: 600, borderRadius: 8, cursor: 'pointer',
+            background: s === value ? `${accent}18` : 'transparent',
+            border: s === value ? `1px solid ${accent}66` : '1px solid rgba(255,255,255,0.1)',
+            color: s === value ? accent : 'rgba(255,255,255,0.8)',
+          }}>{Math.round(s * 100)}%{s === suggested && ' · suggested'}</button>
+        ))}
+      </div>
+      {value > windowLimit && (
+        <p role="status" style={{ fontSize: 12, color: 'rgba(255,255,255,0.65)', margin: '12px 0 0' }}>
+          Shown at {Math.floor(windowLimit * 100)}% until you make the window larger.
+        </p>
+      )}
+      <div style={{ height: 210, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{
+          width: px(270), padding: px(12), borderRadius: px(14), textAlign: 'left', boxSizing: 'border-box',
+          background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.1)',
+        }}>
+          <div style={{ fontSize: px(11), fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'rgba(255,255,255,0.55)' }}>Now playing</div>
+          <div style={{ fontSize: px(16), fontWeight: 700, margin: `${px(6)}px 0 ${px(2)}px` }}>A song you like</div>
+          <div style={{ fontSize: px(12), color: 'rgba(255,255,255,0.65)' }}>The artist, and the album it is from</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OnbWelcome({ accent, reduceFlashing, onReduceFlashing }: { accent: string; reduceFlashing: boolean; onReduceFlashing: (on: boolean) => void }) {
   return (
     <div style={{ maxWidth: 720, textAlign: 'center' }}>
       <div style={{
@@ -199,56 +274,81 @@ function OnbWelcome({ accent }: { accent: string }) {
         boxShadow: `0 20px 80px -10px ${accent}88`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ fontSize: 48, color: '#000', fontWeight: 800 }}>◢</span>
+        <Icon name="audio-lines" size={52} style={{ color: '#000' }} />
       </div>
       <h1 style={{ fontSize: 56, fontWeight: 800, margin: '0 0 16px 0', letterSpacing: '-0.03em' }}>
         Your second monitor, finally with a job.
       </h1>
       <p style={{ fontSize: 18, color: 'rgba(255,255,255,0.6)', lineHeight: 1.5, margin: '0 0 40px 0' }}>
         Hub turns spare screens into a glanceable cockpit. Audio reactive visualizers, system monitor, your apps as tiles —
-        all themed to whatever's playing. Audio just works out of the box — and you can point the visualizer at a single app instead of the whole mix anytime in Settings.
+        all themed to whatever's playing. {IS_MAC ? 'macOS asks once for permission to hear your audio' : 'Audio just works out of the box'} — and you can point the visualizer at a single app instead of the whole mix anytime in Settings.
       </p>
       <div style={{ display: 'flex', gap: 24, justifyContent: 'center', marginTop: 48 }}>
         {[
-          { i: '◢', label: 'Audio reactive' },
-          { i: '▤', label: 'System monitor' },
-          { i: '⊞', label: 'App tiles' },
-          { i: '◐', label: 'Theme-linked' },
+          { i: 'audio-lines' as const, label: 'Audio reactive' },
+          { i: 'cpu' as const, label: 'System monitor' },
+          { i: 'layout-grid' as const, label: 'App tiles' },
+          { i: 'palette' as const, label: 'Theme-linked' },
         ].map((f) => (
           <div key={f.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-            <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}>{f.i}</div>
-            <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.5)' }}>{f.label}</span>
+            <div style={{ width: 48, height: 48, borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, color: accent }}><Icon name={f.i} size={22} /></div>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.label}</span>
           </div>
         ))}
       </div>
+      <div style={{ marginTop: 40, fontSize: 13, lineHeight: 1.55, color: 'rgba(255,255,255,0.72)' }}>
+        {FLASH_WARNING}
+        <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 10, cursor: 'pointer', color: '#fff' }}>
+          <input type="checkbox" checked={reduceFlashing} onChange={(e) => onReduceFlashing(e.target.checked)} style={{ accentColor: accent, width: 15, height: 15 }} />
+          Reduce flashing
+        </label>
+      </div>
+      {canPlace && <OnbDisplay accent={accent} />}
+    </div>
+  );
+}
+
+/** Which monitor, and whether to fill it. Takes effect at once, so the rest of
+ *  the setup already happens where the hub is going to live. */
+function OnbDisplay({ accent }: { accent: string }) {
+  const { filling } = usePlacement();
+  return (
+    <div style={{ marginTop: 40, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, fontSize: 13, color: 'rgba(255,255,255,0.75)' }}>
+      <DisplayPicker accent={accent} />
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+        <input
+          type="checkbox" checked={filling} style={{ accentColor: accent }}
+          onChange={() => { windowPlacement.toggle().catch((err) => console.warn('fullscreen failed:', err)); }}
+        />
+        {IS_MAC ? 'Fill this display (⌃⌘F later)' : 'Fill this monitor, taskbar included (F11 later)'}
+      </label>
     </div>
   );
 }
 
 function OnbProfile({ accent, profiles, value, setValue }: {
   accent: string;
-  profiles: { id: string; name: string }[];
+  profiles: Profile[];
   value: string | null;
   setValue: (s: string) => void;
 }) {
-  // Render up to 3 cards mapped to the user's first 3 real profiles. Each
-  // displayed card uses a hardcoded preview layout for visual variety, but its
-  // underlying id is the real profile id so the App can apply the choice.
-  const PREVIEWS: { layout: 'work' | 'gaming' | 'chill'; subtitle: string }[] = [
-    { layout: 'work',   subtitle: 'Music, mixer, notes and system stats' },
-    { layout: 'gaming', subtitle: 'Big viz hero with sysmon strip' },
-    { layout: 'chill',  subtitle: 'Fullscreen ambient with glass overlays' },
-  ];
-  const cards = profiles.slice(0, 3).map((p, i) => ({
-    id: p.id,
-    name: p.name,
-    subtitle: PREVIEWS[i]?.subtitle ?? '',
-    layout: PREVIEWS[i]?.layout ?? 'work',
-  }));
+  // The user's first 3 real profiles, drawn from their real tiles. On a replay
+  // these may be customised, so the starter blurb shows only while it is true.
+  const cards = profiles.slice(0, 3).map((p) => {
+    const kind = starterKindOf(p.landscape.tiles, 'landscape');
+    const count = p.landscape.tiles.length;
+    return {
+      id: p.id,
+      name: p.name,
+      subtitle: kind ? STARTER_INFO[kind].subtitle : `Your layout, ${count} tile${count === 1 ? '' : 's'}`,
+      tiles: p.landscape.tiles,
+      color: p.color,
+    };
+  });
   return (
     <div style={{ maxWidth: 1200, width: '100%' }}>
       <h1 style={{ fontSize: 40, fontWeight: 700, margin: '0 0 8px 0', letterSpacing: '-0.02em', textAlign: 'center' }}>Pick a starter layout</h1>
-      <p style={{ fontSize: 15, color: 'rgba(255,255,255,0.5)', margin: '0 0 36px 0', textAlign: 'center' }}>You can have multiple profiles and switch with ⌘1/2/3. Customize anytime.</p>
+      <p style={{ fontSize: 15, color: 'var(--text-muted)', margin: '0 0 36px 0', textAlign: 'center' }}>You can have multiple profiles and switch with {shortcutLabel('mod+1-9')}. Customize anytime.</p>
       <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, cards.length)}, 1fr)`, gap: 18 }}>
         {cards.map((p) => (
           <button key={p.id} onClick={() => setValue(p.id)} style={{
@@ -259,7 +359,7 @@ function OnbProfile({ accent, profiles, value, setValue }: {
             transform: value === p.id ? 'translateY(-2px)' : 'none',
             boxShadow: value === p.id ? `0 12px 40px -8px ${accent}88` : 'none',
           }}>
-            <ProfilePreview layout={p.layout} accent={accent} />
+            <LayoutPreview tiles={p.tiles} color={p.color} />
             <div style={{ padding: 18 }}>
               <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 4 }}>{p.name}</div>
               <div style={{ fontSize: 13, color: 'rgba(255,255,255,0.55)' }}>{p.subtitle}</div>
@@ -285,7 +385,7 @@ function OnbReady({ accent, profile, profiles }: {
         boxShadow: `0 20px 80px -10px ${accent}88`,
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}>
-        <span style={{ fontSize: 48, color: '#000', fontWeight: 800 }}>✓</span>
+        <Icon name="check" size={52} style={{ color: '#000' }} />
       </div>
       <h1 style={{ fontSize: 48, fontWeight: 800, margin: '0 0 16px 0', letterSpacing: '-0.03em' }}>You're set.</h1>
       <p style={{ fontSize: 16, color: 'rgba(255,255,255,0.6)', lineHeight: 1.5, margin: '0 0 40px 0' }}>
@@ -296,10 +396,10 @@ function OnbReady({ accent, profile, profiles }: {
         border: '1px solid rgba(255,255,255,0.06)', textAlign: 'left',
         display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 12,
       }}>
-        <KbHint k="⌘ E" desc="Toggle edit mode" />
-        <KbHint k="⌘ 1/2/3" desc="Switch profiles" />
+        <KbHint k={shortcutLabel('mod+E')} desc="Toggle edit mode" />
+        <KbHint k={shortcutLabel('mod+1-9')} desc="Switch profiles" />
         <KbHint k="V" desc="Cycle viz mode" />
-        <KbHint k="Esc" desc="Close any overlay" />
+        <KbHint k={shortcutLabel('mod+K')} desc="Find anything" />
       </div>
     </div>
   );
@@ -320,12 +420,14 @@ function KbHint({ k, desc }: { k: string; desc: string }) {
   );
 }
 
-function OnbAudio({ accent, spectrumRef, source, integrations, setIntegrations }: {
+function OnbAudio({ accent, spectrumRef, source, onAllowAudio, integrations, setIntegrations }: {
+  onAllowAudio?: () => void;
   accent: string; spectrumRef: React.MutableRefObject<SpectrumState>; source: string;
   integrations: ('discord' | 'claude')[]; setIntegrations: (value: ('discord' | 'claude')[]) => void;
 }) {
   const [level, setLevel] = useState(0);
   const [detected, setDetected] = useState(false);
+  useSpectrumDemand();
   useEffect(() => {
     const timer = setInterval(() => {
       const audio = spectrumRef.current;
@@ -337,7 +439,10 @@ function OnbAudio({ accent, spectrumRef, source, integrations, setIntegrations }
   }, [spectrumRef]);
   return <div style={{ maxWidth: 640, width: '100%' }}>
     <h2>Check your audio</h2>
-    <p>Play some music or a video. Listening to {source}.</p>
+    {onAllowAudio ? <>
+      <p>The visualizers react to what this Mac is playing, so macOS will ask whether the app may record its audio. Nothing is recorded, stored or sent anywhere. If Music or Spotify is open, macOS also asks to let the app see and control what is playing there.</p>
+      <button onClick={onAllowAudio} style={{ padding: '8px 16px', marginBottom: 14, fontSize: 13, fontWeight: 600, background: accent, color: '#000', border: 'none', borderRadius: 8, cursor: 'pointer' }}>Allow audio access</button>
+    </> : <p>Play some music or a video. Listening to {source}.</p>}
     <meter aria-label="Audio input level" min={0} max={1} value={level} style={{ width: '100%', height: 24, accentColor: accent }} />
     <p role="status">{detected ? 'Audio activity detected ✓' : 'Waiting for audio activity. Silence is okay — you can continue and choose an audio source in Settings.'}</p>
     <h3>Optional connections</h3>

@@ -1,0 +1,55 @@
+{
+  "label": "A-pinscreen-glass-500hz",
+  "monitor": "DISPLAY1",
+  "overrides": {
+    "vizMode": "bundle:pinscreen",
+    "glassEnabled": true,
+    "vizArtBg": true,
+    "perfMode": "balanced"
+  },
+  "startedAt": "2026-12-22T17:52:35",
+  "pid": 43184,
+  "forceLive": "true\r\nAssertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\\win\\async.c, line 76",
+  "window": "0,0 2560x1440",
+  "sample": {
+    "label": "A-pinscreen-glass-500hz",
+    "takenAt": "2026-12-22T17:53:10",
+    "seconds": 16,
+    "samples": 14,
+    "root": "pid 43184",
+    "beside": "",
+    "cpuPctOfCore": {
+      "median": 53.1,
+      "p95": 77.7,
+      "max": 77.7
+    },
+    "workingSetMb": {
+      "median": 695.0,
+      "p95": 704.7,
+      "max": 704.7
+    },
+    "hubGpuPct": {
+      "median": 9.6,
+      "p95": 18.5,
+      "max": 18.5
+    },
+    "besideGpuPct": {
+      "median": 0.0,
+      "p95": 0.0,
+      "max": 0.0
+    },
+    "allGpuPct": {
+      "median": 23.4,
+      "p95": 32.1,
+      "max": 32.1
+    },
+    "hubVramMb": {
+      "median": 222.7,
+      "p95": 223.5,
+      "max": 223.5
+    },
+    "vramGrowthMb": -0.7,
+    "wsGrowthMb": -29.5
+  },
+  "perfLog": "{\"samples\":17,\"vizSchema\":3,\"page\":\"http://tauri.localhost/\"}"
+}

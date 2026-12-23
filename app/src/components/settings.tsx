@@ -1,29 +1,48 @@
 import { DataHealthPanel } from './DataHealthPanel';
 import { UpdateCheckRow } from './UpdateCheckRow';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { VizMode, AccentTheme, Density, WeatherLocation } from '../types';
 import type { AudioSource } from '../state/audioSource';
 import type { ClockFormatSetting } from '../state/dateTime';
 import type { TempUnitSetting, WindUnitSetting } from '../state/units';
-import { effectiveSensitivity, sourceKey } from '../state/audioSource';
+import type { GameMode } from '../state/powerMode';
+import { describeCaptureProblem, effectiveSensitivity, isAudioAccessProblem, sourceKey } from '../state/audioSource';
 import { AudioSourcePicker } from './AudioSourcePicker';
 import { useAudioSource } from '../state/useAudioSource';
 import type { AudioSourceState, SourceOption } from '../state/useAudioSource';
-import type { GeocodeResult } from '../state/weatherLocation';
+import { isPlaceholderLocation, type GeocodeResult } from '../state/weatherLocation';
 import { redactLocation, REDACTED_TEXT } from '../state/streamer';
 import { ACCENT_PALETTES } from '../data';
 import { SURFACE_THEMES, resolveSurfaceTheme, type SurfaceThemeId } from '../state/appTheme';
+import { resolveMotionSetting, type MotionSetting } from '../state/motion';
 import { useVizStyles } from './useVizStyles';
-import { defaultBookmarks, type Bookmark } from './browser-player';
-import { isTauri } from '../state/tauri';
-import { IS_MAC } from '../state/platform';
+import { FLASH_WARNING, REDUCE_FLASHING_HINT } from './FlashNotice';
+import { type Bookmark } from './browser-player';
+import { isTauri, useDiscord, useSpotify } from '../state/tauri';
+import { forgetSongDelays } from '../state/lyricsTiming';
+import { DataSourcesList } from './DataCredit';
+import { useSecret } from '../state/secrets';
+import { getStoredUrl } from '../state/homeAssistant';
+import { searchSettings } from '../state/settingsSearch';
+import { IS_MAC, shortcutLabel } from '../state/platform';
+import { useCapabilities, whyMissing } from '../state/capabilities';
 import {
-  LS_URL, LS_PUBKEY, DEFAULT_URL, DEFAULT_PUBKEY, cfgUrl, cfgPubkey, isDefaultServer,
+  DEFAULT_URL, DEFAULT_PUBKEYS, cfgUrl, cfgPubkeys, isDefaultServer, saveServer,
 } from '../state/marketplaceConfig';
 import { PresetCloudSync } from './PresetCloudSync';
 import { PhonePanel } from './PhonePanel';
+import { NetworkServicesList } from './NetworkServicesList';
+import { LicenceNotices } from './LicenceNotices';
 import { isPhone } from '../phone/env';
+import { ModalPanel } from './ModalPanel';
+import { DisplayPicker } from './DisplayPicker';
+import { GlobalHotkeysEditor, type GlobalHotkeySettings } from './GlobalHotkeysEditor';
+import { openProblemReport } from '../state/problemReport';
+import { useCanvas } from '../state/layout';
+import { UI_SCALE_MIN, holdSettingsScale, maxUiScale, unzoomedWindow } from '../state/uiScale';
+import { Icon } from './Icon';
+import type { IconName } from './iconPaths';
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
 const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
@@ -33,10 +52,10 @@ const HAIRLINE = '1px solid var(--hairline, rgba(255,255,255,0.05))';
 const fieldInputStyle: React.CSSProperties = {
   width: '100%', fontSize: 11.5, padding: '6px 9px', marginTop: 3,
   background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-  borderRadius: 6, color: '#fff', outline: 'none', boxSizing: 'border-box',
+  borderRadius: 6, color: '#fff', boxSizing: 'border-box',
 };
 const fieldLabelStyle: React.CSSProperties = {
-  fontSize: 10.5, color: 'rgba(255,255,255,0.45)',
+  fontSize: 11, color: 'var(--text-muted)',
 };
 
 export type PerfMode = 'uncapped' | 'high' | 'balanced' | 'battery' | 'custom';
@@ -52,6 +71,8 @@ export interface VizColorOverride {
 export interface SettingsValues {
   vizMode: VizMode;
   vizArtBg: boolean;
+  /** Calmer visualizers. See state/calmViz.ts. */
+  vizReduceFlashing: boolean;
   /** What the visualizer listens to — the whole system mix, or one app
    *  included/excluded. See state/audioSource.ts. */
   vizAudioSource: AudioSource;
@@ -68,13 +89,24 @@ export interface SettingsValues {
   perfCustomFps: number;
   perfCustomDpr: number;
   perfCustomAudioHz: number;
+  gameMode: GameMode;
+  gameModeIgnore: string;
+  savePower: boolean;
   perfDebug: boolean;
   audioDebug: boolean;
   videoEnabled: boolean;
   videoBookmarks: Bookmark[];
   closeToTray: boolean;
+  startInTray: boolean;
+  /** Hub-wide alerts — see state/alerts.ts. */
+  alertTodos: boolean;
+  alertPomodoro: boolean;
   /** Discord Rich Presence toggle (0.9.13). */
   discordRichPresence: boolean;
+  discordPresenceAsked: boolean;
+  discordPresenceAllSources: boolean;
+  lyricsOnline: boolean;
+  lyricsAllSources: boolean;
   /** Liquid glass — translucent surfaces + acrylic. See state/theme.ts. */
   glassEnabled: boolean;
   /** 0–100; 0 = clear glass, 100 = most opaque frosted. */
@@ -83,9 +115,11 @@ export interface SettingsValues {
    *  because it round-trips persisted JSON; resolved on read. */
   surfaceTheme: string;
   uiScale: number;
+  /** Interface animation. See state/motion.ts. */
+  motion: string;
   /** Auto-hide top bar — slides away until the mouse hits the top edge. */
   autoHideTopBar: boolean;
-  /** Streamer mode — hides maps and location details in every tile. */
+  /** Streamer mode — hides location and private text; see state/streamer.ts. */
   streamerMode: boolean;
   /** Platform-wide clock format — every clock in the app (0.7.2 §3). */
   clockFormat: ClockFormatSetting;
@@ -133,8 +167,8 @@ export function useAutostart(): [boolean | null, (next: boolean) => void] {
 
 // ---------------------------------------------------------------------------
 // Row + pane model. Every setting is ONE row: label + hint left, control
-// right (or below when `stacked`). Search filters rows across all panes by
-// substring on label + hint.
+// right (or below when `stacked`). Search ranks rows across all panes — see
+// state/settingsSearch.ts, which also needs keywords for every new row.
 // ---------------------------------------------------------------------------
 
 interface RowDef {
@@ -148,21 +182,23 @@ interface RowDef {
 
 interface PaneDef {
   id: string;
-  icon: string;
+  icon: IconName;
   title: string;
   rows: RowDef[];
 }
 
 export function SettingsWindow({
   values: v, set, accent, accent2, accentLinked, trackTitle,
-  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onExportSettings, onImportSettings, onClose,
+  onOpenContentLibrary, onOpenMarket, onOpenProfile, onOpenCommunity, onReplayOnboarding, onResetLayout, onRestoreBookmarks, onExportSettings, onImportSettings, onOpenBackups, onClose, initialPane = 'visualizer', initialRow,
+  onSearchLibrary, onSetUpTile, fullscreen, onToggleFullscreen, hotkeys,
 }: {
   values: SettingsValues;
   set: SettingsSetter;
   accent: string;
   accent2: string;
   accentLinked: boolean;
-  trackTitle: string;
+  /** null while nothing is playing. */
+  trackTitle: string | null;
   /** Closes Settings and opens the content library (App owns both). */
   onOpenContentLibrary?: () => void;
   /** Closes Settings and opens the full-bleed market (App owns both). */
@@ -173,20 +209,60 @@ export function SettingsWindow({
   onOpenCommunity?: () => void;
   onReplayOnboarding: () => void;
   onResetLayout: () => void;
+  /** Swaps the bookmark list for the defaults (App offers an undo). */
+  onRestoreBookmarks: () => void;
   onExportSettings?: () => void;
   onImportSettings?: () => void;
+  onOpenBackups?: () => void;
   onClose: () => void;
+  /** The category to open on. */
+  initialPane?: string;
+  /** The row to scroll to and mark on opening. */
+  initialRow?: string;
+  /** Closes Settings and searches the library for this text. */
+  onSearchLibrary: (query: string) => void;
+  /** Closes Settings and makes sure this tile is on screen. */
+  onSetUpTile: (type: 'spotify' | 'discord' | 'homeAssistant') => void;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+  hotkeys: GlobalHotkeySettings;
 }) {
-  const [activePane, setActivePane] = useState('visualizer');
+  const [activePane, setActivePane] = useState(initialPane);
   const [query, setQuery] = useState('');
+  useEffect(() => {
+    if (initialRow) document.getElementById(`setting-${initialRow}-label`)?.scrollIntoView({ block: 'center' });
+  }, [initialRow]);
+  // Re-read when the window changes size; the slider offers what fits.
+  useCanvas();
+  const scaleLimit = Math.floor(maxUiScale(unzoomedWindow()) * 20 + 0.1) / 20;
+  // The panel's size while the scale slider is held. The page behind it is
+  // being zoomed, and the slider must not move away from the pointer.
+  const [heldSize, setHeldSize] = useState<{ w: number; h: number } | null>(null);
+  const holdPanel = (e: React.PointerEvent<HTMLElement>) => {
+    const panel = e.currentTarget.closest<HTMLElement>('[data-modal-panel]');
+    if (panel) setHeldSize({ w: panel.offsetWidth, h: panel.offsetHeight });
+  };
+  useEffect(() => {
+    if (!heldSize) return;
+    const release = () => setHeldSize(null);
+    holdSettingsScale(true);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+      holdSettingsScale(false);
+    };
+  }, [heldSize]);
   const { styles: vizStyles } = useVizStyles(v.catalogRemoved);
   const { options: sourceOptions, status: audioSourceStatus } = useAudioSource();
+  const caps = useCapabilities();
   const allPanes: PaneDef[] = [
-    { id: 'data-status', icon: '◉', title: 'Data status', rows: [
+    { id: 'data-status', icon: 'activity', title: 'Data status', rows: [
       { id: 'data-health', label: 'Live data status', hint: 'Connection errors, last successful checks, stale data and retry controls', stacked: true, control: <DataHealthPanel /> },
     ] },
     {
-      id: 'visualizer', icon: '◢', title: 'Visualizer',
+      id: 'visualizer', icon: 'audio-lines', title: 'Visualizer',
       rows: [
         {
           id: 'viz-style', label: 'Style',
@@ -204,8 +280,13 @@ export function SettingsWindow({
           ),
         },
         {
+          id: 'viz-reduce-flashing', label: 'Reduce flashing',
+          hint: `${FLASH_WARNING} ${REDUCE_FLASHING_HINT}`,
+          control: <Toggle checked={v.vizReduceFlashing} onChange={(c) => set('vizReduceFlashing', c)} accent={accent} />,
+        },
+        {
           id: 'viz-artbg', label: 'Album-art backdrop',
-          hint: 'Blur the current album art behind the visualizer',
+          hint: 'Tint the visualizer with a soft blur of the current album art. Scenes that already take their colours from the cover are left as they are',
           control: <Toggle checked={v.vizArtBg} onChange={(c) => set('vizArtBg', c)} accent={accent} />,
         },
         {
@@ -248,7 +329,8 @@ export function SettingsWindow({
           hint: 'Boost quiet playback so reactivity doesn’t depend on app volume — loud playback is unchanged',
           control: <Toggle checked={v.vizAutoGain} onChange={(c) => set('vizAutoGain', c)} accent={accent} />,
         },
-        {
+        // MilkDrop presets do their own smoothing, so this would do nothing there.
+        ...(v.vizMode === 'milkdrop' ? [] : [{
           id: 'viz-smoothing', label: 'Smoothing',
           hint: 'Temporal smoothing — higher is calmer, slower to react',
           control: (
@@ -258,7 +340,7 @@ export function SettingsWindow({
               onChange={(x) => set('vizSmoothing', x)}
             />
           ),
-        },
+        }]),
         {
           id: 'viz-color-override', label: 'Color override',
           hint: 'Fixed accent / accent2 for the visualizer only, ignoring the theme',
@@ -288,13 +370,13 @@ export function SettingsWindow({
         },
         {
           id: 'viz-lyrics', label: 'Lyrics overlay',
-          hint: 'Show synced lyrics over the visualizer',
+          hint: 'Show synced lyrics over the visualizer. Settings → Privacy decides which songs are looked up',
           control: <Toggle checked={v.lyricsOverlayEnabled} onChange={(c) => set('lyricsOverlayEnabled', c)} accent={accent} />,
         },
       ],
     },
     {
-      id: 'appearance', icon: '◐', title: 'Appearance',
+      id: 'appearance', icon: 'palette', title: 'Appearance',
       rows: [
         {
           id: 'appearance-surface', label: 'Surface',
@@ -309,7 +391,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-accent', label: 'Accent theme',
-          hint: accentLinked ? `Theme-linked — colors come from "${trackTitle}"` : 'Manual palette',
+          hint: !accentLinked ? 'Manual palette' : trackTitle ? `Theme-linked — colors come from "${trackTitle}"` : 'Theme-linked — follows the current song',
           control: (
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ display: 'flex', gap: 4 }}>
@@ -326,7 +408,7 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-density', label: 'Tile density',
-          hint: 'Padding and type scale inside tiles',
+          hint: 'Space and text size inside tiles. Maps, the mixer and the player only change their margins.',
           control: (
             <Segmented<Density>
               value={v.density}
@@ -351,10 +433,11 @@ export function SettingsWindow({
         },
         {
           id: 'appearance-ui-scale', label: 'Interface scale',
-          hint: 'Resizes the whole interface — turn it down on lower-resolution monitors to fit more, up for readability. Applies instantly.',
+          hint: `Resizes the whole interface: down to fit more, up to read it from further away. This window has room for up to ${Math.round(scaleLimit * 100)}%.`,
           control: (
             <SliderControl
-              value={v.uiScale} min={0.75} max={1.5} step={0.05}
+              value={Math.min(v.uiScale, scaleLimit)} min={UI_SCALE_MIN} max={scaleLimit} step={0.05}
+              onHold={holdPanel}
               format={(x) => `${Math.round(x * 100)}%`}
               accent={accent}
               onChange={(x) => set('uiScale', x)}
@@ -362,6 +445,19 @@ export function SettingsWindow({
           ),
         },
         {
+          id: 'appearance-motion', label: 'Motion',
+          hint: 'Animations across the app. Reduced keeps short fades and stops everything that slides, grows or loops. System follows your computer’s own animation setting',
+          control: (
+            <Segmented<MotionSetting>
+              value={resolveMotionSetting(v.motion)}
+              options={['system', 'full', 'reduced']}
+              labels={{ system: 'System', full: 'Full', reduced: 'Reduced' }}
+              onChange={(x) => set('motion', x)}
+              accent={accent}
+            />
+          ),
+        },
+        ...(whyMissing(caps, 'glass') ? [] : [{
           id: 'appearance-glass', label: 'Liquid glass',
           hint: 'See the desktop through the app (Windows acrylic). Adds GPU cost on top of the visualizer and can stutter while dragging the window.',
           control: <Toggle checked={v.glassEnabled} onChange={(c) => set('glassEnabled', c)} accent={accent} />,
@@ -377,37 +473,49 @@ export function SettingsWindow({
               onChange={(x) => set('glassStrength', x)}
             />
           ),
-        },
+        }]),
         {
           id: 'appearance-autohide-topbar', label: 'Auto-hide top bar',
           hint: 'Slides away until you move the mouse to the top edge',
           control: <Toggle checked={v.autoHideTopBar} onChange={(c) => set('autoHideTopBar', c)} accent={accent} />,
         },
         {
+          id: 'appearance-fullscreen', label: 'Fullscreen',
+          hint: IS_MAC
+            ? 'Fill this display, now and after a restart. ⌃⌘F or the green button does the same'
+            : 'Fill this monitor, taskbar included, now and after a restart. F11 does the same from anywhere',
+          control: <Toggle checked={fullscreen} onChange={onToggleFullscreen} accent={accent} />,
+        },
+        {
+          id: 'appearance-display', label: 'Monitor',
+          hint: 'Click the monitor the hub should live on. In fullscreen it goes back there whenever that monitor is plugged in',
+          control: <DisplayPicker accent={accent} fallback={<span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Only one monitor connected</span>} />,
+        },
+        {
           id: 'appearance-streamer', label: 'Streamer mode',
-          hint: "Hides maps and location details so screenshares can't reveal where you are",
+          hint: 'For screen shares. Hides maps and your location, Discord message previews, window titles, todos, scratchpads and Claude Code project names and messages. Everything else stays visible, including Discord names and servers',
           control: <Toggle checked={v.streamerMode} onChange={(c) => set('streamerMode', c)} accent={accent} />,
         },
       ],
     },
     {
-      id: 'tiles', icon: '⊞', title: 'Tiles',
+      id: 'tiles', icon: 'layout-grid', title: 'Tiles',
       rows: [
         {
-          id: 'content-library', label: 'Content library',
-          hint: 'Add and remove tiles and visualizers for the active profile from one place — search, categories, and explicit per-item controls.',
-          control: <SettingsButton label="Open content library →" onClick={() => onOpenContentLibrary?.()} accent={accent} />,
-        },
-        {
-          id: 'market', label: 'Market',
-          hint: 'Browse the marketplace full-screen — shelves, filters, sorting, and a detail page per bundle. Installing and removing what you already have stays in the content library.',
-          control: <SettingsButton label="Open market →" onClick={() => onOpenMarket?.()} accent={accent} />,
+          id: 'content-library', label: 'Library',
+          hint: 'Everything you have: add tiles to this profile, update, hide or restore them.',
+          control: <SettingsButton label="Open the library →" onClick={() => onOpenContentLibrary?.()} accent={accent} />,
         },
       ],
     },
     {
-      id: 'marketplace', icon: '⇄', title: 'Marketplace',
+      id: 'marketplace', icon: 'store', title: 'Marketplace',
       rows: [
+        {
+          id: 'market', label: 'Marketplace',
+          hint: 'Find new tiles, visualizers and presets. What you already have is in the Library.',
+          control: <SettingsButton label="Open the marketplace →" onClick={() => onOpenMarket?.()} accent={accent} />,
+        },
         {
           id: 'marketplace-community', label: 'Community',
           hint: 'Creators, the forum and the shoutbox.',
@@ -426,7 +534,27 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'weather', icon: '☂', title: 'Weather & location',
+      id: 'accounts', icon: 'key-round', title: 'Accounts',
+      rows: [
+        {
+          id: 'account-spotify', label: 'Spotify',
+          hint: 'Shows your queue and lets you pick songs. Connect it in the Now playing tile, under Up next',
+          control: <SpotifyAccount onOpen={() => onSetUpTile('spotify')} accent={accent} />,
+        },
+        {
+          id: 'account-discord', label: 'Discord',
+          hint: 'Voice channel and server list. Connect it in the Discord tile',
+          control: <DiscordAccount onOpen={() => onSetUpTile('discord')} accent={accent} />,
+        },
+        {
+          id: 'account-homeassistant', label: 'Home Assistant',
+          hint: 'Lights, switches and scenes. Connect it in the Smart home tile',
+          control: <HomeAssistantAccount onOpen={() => onSetUpTile('homeAssistant')} accent={accent} />,
+        },
+      ],
+    },
+    {
+      id: 'weather', icon: 'cloud-sun', title: 'Weather & location',
       rows: [
         {
           id: 'weather-location', label: 'Location', stacked: true,
@@ -469,7 +597,7 @@ export function SettingsWindow({
       ],
     },
     {
-      id: 'performance', icon: '⚡', title: 'Performance',
+      id: 'performance', icon: 'gauge', title: 'Performance',
       rows: [
         {
           id: 'performance-mode', label: 'Performance mode',
@@ -500,7 +628,7 @@ export function SettingsWindow({
           },
           {
             id: 'performance-custom-dpr', label: 'Render resolution',
-            hint: 'Pixel-density cap for visualizer canvases — lower is cheaper on the GPU, never above your display’s native ratio',
+            hint: 'Lower is cheaper on the GPU. Above 1× sharpens MilkDrop, Bars and other visualizers that support it, on displays scaled above 100%',
             control: (
               <SliderControl
                 value={v.perfCustomDpr} min={0.5} max={2} step={0.25}
@@ -521,10 +649,36 @@ export function SettingsWindow({
             ),
           },
         ] : []),
+        // The detector is Windows-only (src-tauri/src/power.rs).
+        ...(IS_MAC ? [] : [
+          {
+            id: 'performance-game-mode', label: 'While a game is fullscreen',
+            hint: GAME_MODE_HINTS[v.gameMode],
+            control: (
+              <Segmented<GameMode>
+                value={v.gameMode}
+                options={['off', 'ease', 'pause']}
+                labels={{ off: 'Keep going', ease: 'Ease off', pause: 'Pause visuals' }}
+                onChange={(x) => set('gameMode', x)}
+                accent={accent}
+              />
+            ),
+          },
+          ...(v.gameMode !== 'off' ? [{
+            id: 'performance-game-ignore', label: 'Apps that are not games',
+            hint: 'Separate names with commas, such as photoshop, blender. Web browsers and video players are already left out',
+            control: <AppNamesInput value={v.gameModeIgnore} onChange={(x) => set('gameModeIgnore', x)} />,
+          }] : []),
+          {
+            id: 'performance-save-power', label: 'Save power on battery',
+            hint: 'Eases off while the PC is unplugged or its battery saver is on. Your performance mode comes back by itself',
+            control: <Toggle checked={v.savePower} onChange={(c) => set('savePower', c)} accent={accent} />,
+          },
+        ]),
       ],
     },
     {
-      id: 'system', icon: '⚙', title: 'System',
+      id: 'system', icon: 'monitor', title: 'System',
       rows: [
         {
           id: 'system-version', label: 'Version',
@@ -549,14 +703,43 @@ export function SettingsWindow({
           control: <AutostartSwitch accent={accent} />,
         },
         {
+          id: 'system-start-in-tray', label: 'Start hidden at sign-in',
+          hint: 'When launched at startup, wait in the system tray instead of opening the window',
+          control: <Toggle checked={v.startInTray} onChange={(c) => set('startInTray', c)} accent={accent} />,
+        },
+        {
           id: 'system-tray', label: 'Close to tray',
           hint: 'The window close button hides to the system tray instead of quitting — quit from the tray menu',
+          ...(IS_MAC ? {
+            label: 'Keep running when the window is closed',
+            hint: 'The red close button hides the window instead of quitting. Click the Dock or menu bar icon to bring it back; quit from either menu',
+          } : {}),
           control: <Toggle checked={v.closeToTray} onChange={(c) => set('closeToTray', c)} accent={accent} />,
         },
         {
+          id: 'system-alert-todos', label: 'Todo reminders',
+          hint: 'When a todo is due, a card appears over the hub on any profile, with or without the Todos tile',
+          control: <Toggle checked={v.alertTodos} onChange={(c) => set('alertTodos', c)} accent={accent} />,
+        },
+        {
+          id: 'system-alert-pomodoro', label: 'Pomodoro alerts',
+          hint: 'A card when a focus or break ends. The timer runs either way; the chime is the bell in the Pomodoro tile',
+          control: <Toggle checked={v.alertPomodoro} onChange={(c) => set('alertPomodoro', c)} accent={accent} />,
+        },
+        {
           id: 'system-rich-presence', label: 'Discord Rich Presence',
-          hint: 'Show 2ndMonitor — and what you\'re listening to — on your Discord profile. Needs the Discord connection; off = nothing is published',
-          control: <Toggle checked={v.discordRichPresence} onChange={(c) => set('discordRichPresence', c)} accent={accent} />,
+          hint: 'Show 2ndMonitor, and the song playing in your music app, on your Discord profile where other people can see it. Needs the Discord connection; off = nothing is published',
+          control: <Toggle checked={v.discordRichPresence} onChange={(c) => { set('discordRichPresence', c); set('discordPresenceAsked', true); }} accent={accent} />,
+        },
+        ...(v.discordRichPresence ? [{
+          id: 'system-rich-presence-all', label: 'Rich Presence: browsers and other apps',
+          hint: 'Also show titles from browsers, video players and apps we don’t recognise. This includes any video you watch in a browser tab',
+          control: <Toggle checked={v.discordPresenceAllSources} onChange={(c) => set('discordPresenceAllSources', c)} accent={accent} />,
+        }] : []),
+        {
+          id: 'system-report', label: 'Report a problem',
+          hint: 'Puts what happened, facts about this PC and the crash log into one text you can read first. Nothing is sent by itself',
+          control: <SettingsButton label="Report…" onClick={openProblemReport} />,
         },
         {
           id: 'system-bookmarks', label: 'Streaming bookmarks', stacked: true,
@@ -567,14 +750,65 @@ export function SettingsWindow({
               bookmarks={v.videoBookmarks}
               setEnabled={(x) => set('videoEnabled', x)}
               setBookmarks={(next) => set('videoBookmarks', next)}
+              onRestoreDefaults={onRestoreBookmarks}
               accent={accent}
             />
           ),
         },
+        {
+          id: 'system-browser-signout', label: 'Streaming browser sign-ins',
+          hint: 'Signs you out of every site opened in the visualizer tile and deletes what those sites stored. Your app settings stay',
+          control: <BrowserSignOut />,
+        },
+        {
+          id: 'system-licences', label: 'Open-source licences', stacked: true,
+          hint: 'The libraries, fonts and MilkDrop presets this app includes, who made them, and their licences',
+          control: <LicenceNotices />,
+        },
+        {
+          id: 'system-data-sources', label: 'Data sources', stacked: true,
+          hint: 'Who provides the weather, maps, prices, headlines and lyrics',
+          control: <DataSourcesList />,
+        },
       ],
     },
     {
-      id: 'advanced', icon: '▸', title: 'Advanced',
+      id: 'shortcuts', icon: 'keyboard', title: 'Shortcuts',
+      rows: [
+        {
+          id: 'shortcuts-global', label: 'Global shortcuts', stacked: true,
+          hint: 'These work from any program, also while the hub is hidden. Click one, then press the keys you want',
+          control: <GlobalHotkeysEditor {...hotkeys} accent={accent} />,
+        },
+      ],
+    },
+    {
+      id: 'privacy', icon: 'lock', title: 'Privacy',
+      rows: [
+        {
+          id: 'privacy-lyrics', label: 'Look up lyrics online',
+          hint: 'Sends the song title, artist, album and length to lrclib.net while lyrics are on screen. Off = nothing is sent',
+          control: <Toggle checked={v.lyricsOnline} onChange={(c) => set('lyricsOnline', c)} accent={accent} />,
+        },
+        ...(v.lyricsOnline ? [{
+          id: 'privacy-lyrics-all', label: 'Lyrics: browsers and other apps',
+          hint: 'Also look up what browsers, video players and apps we don’t recognise are playing. This sends the title of any video you watch in a browser tab',
+          control: <Toggle checked={v.lyricsAllSources} onChange={(c) => set('lyricsAllSources', c)} accent={accent} />,
+        }] : []),
+        {
+          id: 'privacy-lyrics-saved', label: 'Saved lyrics',
+          hint: 'Lyrics are kept on this PC so a song needs only one lookup. The files show which songs you have played',
+          control: <ClearSavedLyrics />,
+        },
+        {
+          id: 'privacy-services', label: 'Online services', stacked: true,
+          hint: 'Everything this app can contact, what it sends, and how to stop it',
+          control: <NetworkServicesList />,
+        },
+      ],
+    },
+    {
+      id: 'advanced', icon: 'wrench', title: 'Advanced',
       rows: [
         {
           id: 'advanced-perfdebug', label: 'Perf debug HUD',
@@ -588,7 +822,7 @@ export function SettingsWindow({
         },
         {
           id: 'advanced-crash-log', label: 'Crash log', stacked: true,
-          hint: 'Rust panics and native webview failures are logged here. Copy the path and attach the crash.log file to a bug report',
+          hint: 'Crashes and tile errors are logged here. System, Report a problem includes the newest lines',
           control: <CrashLogRow accent={accent} />,
         },
         {
@@ -603,18 +837,23 @@ export function SettingsWindow({
         },
         {
           id: 'advanced-export', label: 'Export settings',
-          hint: 'Save all settings to a JSON file. API keys and tokens are stored separately (encrypted) and are never included.',
+          hint: 'Save your settings, layouts, to-dos and scratchpad notes to a JSON file. API keys, tokens and what you typed into installed tiles are not included',
           control: <SettingsButton label="Export…" onClick={() => onExportSettings?.()} />,
         },
         {
           id: 'advanced-import', label: 'Import settings',
-          hint: 'Load settings from an exported JSON file — merges over current settings',
+          hint: 'Load settings from an exported JSON file. Only what the file contains is changed, and you see a summary first',
           control: <SettingsButton label="Import…" onClick={() => onImportSettings?.()} />,
+        },
+        {
+          id: 'advanced-backups', label: 'Backups',
+          hint: 'Automatic copies of your profiles, to-dos and preferences. Look inside one, or bring back everything or a single profile',
+          control: <SettingsButton label="Open…" onClick={() => onOpenBackups?.()} />,
         },
       ],
     },
     {
-      id: 'phone', icon: '▯', title: 'Phone',
+      id: 'phone', icon: 'smartphone', title: 'Phone',
       rows: [
         {
           id: 'phone-companion', label: 'Phone companion', stacked: true,
@@ -626,14 +865,8 @@ export function SettingsWindow({
   ];
   const panes = isPhone ? phonePanes(allPanes) : allPanes;
 
-  const q = query.trim().toLowerCase();
-  const searching = q.length > 0;
-  const matches = (row: RowDef) => `${row.label} ${row.hint ?? ''}`.toLowerCase().includes(q);
-  const filtered = searching
-    ? panes
-        .map((p) => ({ pane: p, rows: p.rows.filter(matches) }))
-        .filter((g) => g.rows.length > 0)
-    : [];
+  const searching = query.trim().length > 0;
+  const filtered = searchSettings<RowDef, PaneDef>(panes, query);
   const current = panes.find((p) => p.id === activePane) ?? panes[0]!;
 
   return (
@@ -645,18 +878,16 @@ export function SettingsWindow({
         display: 'flex', alignItems: 'center', justifyContent: 'center',
       }}
     >
-      <div style={{
+      <ModalPanel label="Settings" style={{
         // FIXED height (0.9.6): the box used to fit its content, so clicking
         // between a short category (Advanced) and a tall one (Appearance)
         // visibly grew and shrank the whole dialog. min===max pins it; the
         // content pane scrolls internally, short categories leave calm empty
         // space, and the vh units keep it inside small viewports.
         width: 820, maxWidth: '90%', height: '82vh', maxHeight: 720,
-        // Counter-scale (0.9.7): interface scale zooms the whole webview —
-        // including this panel, which hosts the scale slider, so adjusting
-        // it resized the very UI being used ("makes setting scaling hard").
-        // App sets --ui-counter-scale to 1/zoom in the same tick as the
-        // zoom, cancelling it here: the dashboard scales, Settings doesn't.
+        ...(heldSize && { width: heldSize.w, maxWidth: 'none', height: heldSize.h, maxHeight: 'none', flexShrink: 0 }),
+        // Settings follows the interface scale, except while its own slider is
+        // held and below 100%: see settingsCounterScale in state/uiScale.ts.
         transform: 'scale(var(--ui-counter-scale, 1))',
         transformOrigin: 'center',
         display: 'flex', flexDirection: 'column',
@@ -673,27 +904,28 @@ export function SettingsWindow({
           flexShrink: 0,
         }}>
           <div style={{ width: 8, height: 8, borderRadius: 2, background: accent }} />
-          <span style={{ fontSize: 13, fontWeight: 600 }}>Settings</span>
-          <span style={{ fontSize: 10, color: 'rgba(255,255,255,0.35)', fontFamily: MONO }}>⌘,</span>
+          <h1 style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>Settings</h1>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>{shortcutLabel('mod+,')}</span>
           <div style={{ flex: 1 }} />
           <input
             type="text" value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search settings…"
+            aria-label="Search settings"
             autoFocus
             spellCheck={false}
             style={{
               width: 200, fontSize: 11.5, padding: '5px 9px',
               background: 'var(--control-bg, rgba(0,0,0,0.3))',
               border: '1px solid var(--control-border, rgba(255,255,255,0.08))',
-              borderRadius: 'var(--control-radius, 6px)', color: '#fff', outline: 'none',
+              borderRadius: 'var(--control-radius, 6px)', color: '#fff',
             }}
           />
           <button
-            onClick={onClose} title="Close (Esc)"
+            onClick={onClose} title="Close (Esc)" aria-label="Close settings"
             style={{
               width: 24, height: 24, borderRadius: 6, border: 'none',
-              background: 'transparent', color: 'rgba(255,255,255,0.5)',
+              background: 'transparent', color: 'var(--text-muted)',
               fontSize: 14, lineHeight: 1, cursor: 'pointer',
             }}
           >×</button>
@@ -712,6 +944,7 @@ export function SettingsWindow({
               return (
                 <button
                   key={p.id}
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => { setActivePane(p.id); setQuery(''); }}
                   style={{
                     display: 'flex', alignItems: 'center', gap: 8,
@@ -723,7 +956,7 @@ export function SettingsWindow({
                     fontWeight: active ? 600 : 400,
                   }}
                 >
-                  <span style={{ width: 14, textAlign: 'center', fontSize: 12 }}>{p.icon}</span>
+                  <Icon name={p.icon} size={14} />
                   {p.title}
                 </button>
               );
@@ -733,8 +966,9 @@ export function SettingsWindow({
           <div style={{ flex: 1, minWidth: 0, padding: '20px 24px', overflowY: 'auto' }}>
             {searching ? (
               filtered.length === 0 ? (
-                <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.4)', padding: '20px 0' }}>
-                  No settings match "{query.trim()}"
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)', padding: '20px 0' }}>
+                  <div style={{ marginBottom: 12 }}>No settings match "{query.trim()}"</div>
+                  <SettingsButton label={`Search tiles and visualizers for “${query.trim()}” →`} onClick={() => onSearchLibrary(query.trim())} accent={accent} />
                 </div>
               ) : (
                 filtered.map((g, gi) => (
@@ -750,32 +984,52 @@ export function SettingsWindow({
               <>
                 <PaneHeading icon={current.icon} title={current.title} />
                 {current.rows.map((row, i) => (
-                  <SettingRow key={row.id} row={row} isLast={i === current.rows.length - 1} />
+                  <SettingRow key={row.id} row={row} isLast={i === current.rows.length - 1} mark={row.id === initialRow ? accent : undefined} />
                 ))}
               </>
             )}
           </div>
         </div>
-      </div>
+      </ModalPanel>
     </div>
   );
 }
 
 const PERF_MODE_HINTS: Record<PerfMode, string> = {
-  uncapped: 'Native DPR · uncapped fps · 60 Hz audio · always animating',
-  high:     'DPR cap 1.5× · 120 fps · 60 Hz audio · pauses when nothing plays',
-  balanced: 'DPR cap 1× · 60 fps · 30 Hz audio · pauses when nothing plays',
-  battery:  'DPR cap 1× · 30 fps · 15 Hz audio · pauses when nothing plays',
-  custom:   'Tune each knob yourself — the presets above set these same three',
+  uncapped: 'Native DPR · uncapped fps · 60 Hz audio · keeps animating in silence',
+  high:     'DPR cap 1.5× · up to 3840×2160 worth of pixels · 120 fps · 60 Hz audio · holds still in silence',
+  balanced: 'DPR cap 1× · up to 2560×1440 worth of pixels · 60 fps · 30 Hz audio · holds still in silence',
+  battery:  'DPR cap 1× · up to 1920×1080 worth of pixels · 30 fps · 15 Hz audio · holds still in silence',
+  custom:   'Tune three knobs yourself, without the pixel limit that Battery, Balanced and High add',
 };
+
+const GAME_MODE_HINTS: Record<GameMode, string> = {
+  off:   'The dashboard ignores games and keeps your performance mode',
+  ease:  'Up to 30 fps · 15 Hz audio, so the game gets more of the PC. Your performance mode comes back when it ends',
+  pause: 'The visualizer and sound meters hold still until the game ends. Other tiles keep updating',
+};
+
+function AppNamesInput({ value, onChange }: { value: string; onChange: (next: string) => void }) {
+  const naming = useRowNaming();
+  return (
+    <input
+      {...naming} type="text" value={value} maxLength={500} spellCheck={false}
+      placeholder="none" onChange={(e) => onChange(e.target.value)}
+      style={{ ...fieldInputStyle, width: 220, marginTop: 0 }}
+    />
+  );
+}
 
 /** Rows that configure the PC itself (its window, OS integration, global
  *  audio/weather state) — on the phone they would either do nothing or change
  *  the PC behind the desktop's back, so the phone's Settings leaves them out. */
 const PC_ONLY_ROWS = new Set([
-  'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
+  'appearance-fullscreen', 'appearance-display', 'system-start-in-tray', 'account-spotify', 'account-discord', 'account-homeassistant',
+  'shortcuts-global', 'viz-audio-source', 'appearance-ui-scale', 'appearance-glass', 'appearance-glass-strength',
   'weather-location', 'system-updates', 'system-autostart', 'system-tray', 'system-rich-presence',
-  'system-bookmarks', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'phone-companion',
+  'system-rich-presence-all', 'privacy-lyrics', 'privacy-lyrics-all', 'privacy-lyrics-saved',
+  'performance-game-mode', 'performance-game-ignore', 'performance-save-power',
+  'system-bookmarks', 'system-browser-signout', 'system-report', 'advanced-crash-log', 'advanced-export', 'advanced-import', 'advanced-backups', 'phone-companion',
 ]);
 
 export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[] {
@@ -784,20 +1038,59 @@ export function phonePanes<P extends { rows: { id: string }[] }>(panes: P[]): P[
     .filter((p) => p.rows.length > 0);
 }
 
-function PaneHeading({ icon, title }: { icon: string; title: string }) {
+/** One account's state, with the way to the tile that holds its sign-in. */
+function AccountControl({ connected, onOpen, accent }: { connected: boolean; onOpen: () => void; accent: string }) {
   return (
-    <div style={{
-      display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4,
-      fontSize: 10, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
-      color: 'rgba(255,255,255,0.4)',
-    }}>
-      <span style={{ fontSize: 11 }}>{icon}</span>
-      {title}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: connected ? '#22c55e' : 'var(--text-muted)' }}>
+        {connected ? 'Connected' : 'Not connected'}
+      </span>
+      <SettingsButton label={connected ? 'Show tile' : 'Set up'} onClick={onOpen} accent={accent} />
     </div>
   );
 }
 
-function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
+function SpotifyAccount(props: { onOpen: () => void; accent: string }) {
+  const { state } = useSpotify(false);
+  return <AccountControl connected={state.connected && !state.needs_reauth} {...props} />;
+}
+
+function DiscordAccount(props: { onOpen: () => void; accent: string }) {
+  const { state } = useDiscord();
+  return <AccountControl connected={state.connected} {...props} />;
+}
+
+function HomeAssistantAccount(props: { onOpen: () => void; accent: string }) {
+  const { value: token } = useSecret('ha_token', { legacyLocalStorageKey: '2mh.ha.token' });
+  return <AccountControl connected={!!token && !!getStoredUrl()} {...props} />;
+}
+
+function PaneHeading({ icon, title }: { icon: IconName; title: string }) {
+  return (
+    <h2 style={{
+      display: 'flex', alignItems: 'center', gap: 6, margin: '0 0 4px',
+      fontSize: 11, fontWeight: 600, letterSpacing: '0.08em', textTransform: 'uppercase',
+      color: 'var(--text-muted)',
+    }}>
+      <Icon name={icon} size={13} />
+      {title}
+    </h2>
+  );
+}
+
+/** Ids of the row's visible label and hint, so the control inside can point
+ *  assistive tech at them without every call site repeating the text. */
+const RowIdsContext = createContext<{ labelId: string; hintId?: string } | null>(null);
+
+/** Naming props for a control inside a SettingRow. */
+function useRowNaming(): React.AriaAttributes {
+  const ids = useContext(RowIdsContext);
+  return { 'aria-labelledby': ids?.labelId, 'aria-describedby': ids?.hintId };
+}
+
+function SettingRow({ row, isLast, mark }: { row: RowDef; isLast: boolean; mark?: string }) {
+  const labelId = `setting-${row.id}-label`;
+  const hintId = row.hint ? `setting-${row.id}-hint` : undefined;
   return (
     <div style={{
       display: 'flex',
@@ -807,16 +1100,20 @@ function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
       gap: row.stacked ? 10 : 16,
       padding: '12px 0',
       borderBottom: isLast ? 'none' : HAIRLINE,
+      // The row the palette led to.
+      ...(mark && { paddingLeft: 12, boxShadow: `inset 3px 0 ${mark}` }),
     }}>
       <div style={{ minWidth: 0 }}>
-        <div style={{ fontSize: 12.5, fontWeight: 600, color: '#fff' }}>{row.label}</div>
+        <div id={labelId} style={{ fontSize: 12.5, fontWeight: 600, color: '#fff' }}>{row.label}</div>
         {row.hint && (
-          <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginTop: 2, lineHeight: 1.45 }}>
+          <div id={hintId} style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2, lineHeight: 1.45 }}>
             {row.hint}
           </div>
         )}
       </div>
-      <div style={row.stacked ? undefined : { flexShrink: 0, maxWidth: '58%' }}>{row.control}</div>
+      <div style={row.stacked ? undefined : { flexShrink: 0, maxWidth: '58%' }}>
+        <RowIdsContext.Provider value={{ labelId, hintId }}>{row.control}</RowIdsContext.Provider>
+      </div>
     </div>
   );
 }
@@ -826,22 +1123,25 @@ function SettingRow({ row, isLast }: { row: RowDef; isLast: boolean }) {
 // background; these follow the modal's glass aesthetic instead).
 // ---------------------------------------------------------------------------
 
-function Toggle({ checked, onChange, accent, disabled }: {
+function Toggle({ checked, onChange, accent, disabled, label }: {
   checked: boolean;
   onChange: (next: boolean) => void;
   accent: string;
   disabled?: boolean;
+  /** Only when the row's own label doesn't name this switch. */
+  label?: string;
 }) {
+  const naming = useRowNaming();
   return (
     <button
-      role="switch" aria-checked={checked} disabled={disabled}
+      role="switch" aria-checked={checked} aria-label={label} {...(label ? {} : naming)} disabled={disabled}
       onClick={() => onChange(!checked)}
       style={{
         width: 34, height: 20, borderRadius: 'var(--control-radius-round, 10px)', position: 'relative',
         cursor: disabled ? 'not-allowed' : 'pointer', padding: 0,
         background: checked ? accent : 'var(--control-bg, rgba(255,255,255,0.12))',
         border: '1px solid var(--control-border, rgba(255,255,255,0.1))',
-        transition: 'background .15s', opacity: disabled ? 0.5 : 1,
+        transition: 'background var(--dur-fast)', opacity: disabled ? 0.5 : 1,
         flexShrink: 0,
       }}
     >
@@ -849,7 +1149,7 @@ function Toggle({ checked, onChange, accent, disabled }: {
         position: 'absolute', top: 2, left: checked ? 16 : 2,
         width: 14, height: 14, borderRadius: 'var(--control-radius-round, 50%)',
         background: checked ? '#0b0c10' : '#fff',
-        transition: 'left .15s',
+        transition: 'left var(--dur-fast) var(--ease-standard)',
       }} />
     </button>
   );
@@ -875,8 +1175,10 @@ function SettingsSelect<T extends string>({ value, options, onChange }: {
     groups.set(o.group, list);
   }
   const optionStyle = { background: '#14161c', color: '#fff' };
+  const naming = useRowNaming();
   return (
     <select
+      {...naming}
       value={value}
       onChange={(e) => onChange(e.target.value as T)}
       style={{
@@ -886,7 +1188,7 @@ function SettingsSelect<T extends string>({ value, options, onChange }: {
         backgroundImage: 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'10\' height=\'6\' viewBox=\'0 0 10 6\'><path fill=\'rgba(255,255,255,.5)\' d=\'M0 0h10L5 6z\'/></svg>")',
         backgroundRepeat: 'no-repeat', backgroundPosition: 'right 8px center',
         border: '1px solid var(--control-border, rgba(255,255,255,0.1))', borderRadius: 'var(--control-radius, 6px)',
-        color: '#fff', outline: 'none', cursor: 'pointer', maxWidth: 220,
+        color: '#fff', cursor: 'pointer', maxWidth: 220,
       }}
     >
       {ungrouped.map((o) => (
@@ -919,14 +1221,39 @@ function AudioSourceStatusLine({ status, options }: {
   options: SourceOption[];
 }) {
   if (!status) return null;
-  if (status.supported === false) {
-    // `reason` carries whatever `audio_loopback::start` actually failed
-    // with — often a transient activation error, not a missing OS feature.
-    // The build-number message is a fallback for when Rust didn't send one,
-    // not an assertion about the cause.
+  const problem = describeCaptureProblem(status, IS_MAC);
+  if (problem) {
+    // Asking for the same source again is what re-arms and rebuilds the
+    // capture. The outcome arrives as the next `audio:source` event.
+    const retry = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('audio_set_source', { source: status.requested });
+      } catch (err) { console.error('audio_set_source retry failed', err); }
+    };
+    const openPrivacy = async () => {
+      try {
+        const { invoke } = await import('@tauri-apps/api/core');
+        await invoke('audio_open_privacy_settings');
+      } catch (err) { console.error('audio_open_privacy_settings failed', err); }
+    };
     return (
-      <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right' }}>
-        {status.reason ?? (IS_MAC ? 'Per-app audio needs macOS 14.2 or newer' : 'Per-app audio needs Windows 11 (build 20348+)')}
+      <div role="status" style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, maxWidth: 340, fontSize: 11, color: '#facc15', textAlign: 'right' }}>
+        <span>{problem}</span>
+        {!isPhone && [
+          ...(isAudioAccessProblem(status, IS_MAC) ? [{ label: 'Open System Settings', run: openPrivacy }] : []),
+          { label: 'Retry', run: retry },
+        ].map(({ label, run }) => (
+          <button
+            key={label}
+            onClick={() => void run()}
+            style={{
+              flexShrink: 0, padding: '2px 8px', fontSize: 11, cursor: 'pointer',
+              background: 'rgba(255,255,255,0.06)', color: 'rgba(255,255,255,0.8)',
+              border: '1px solid var(--control-border, rgba(255,255,255,0.1))', borderRadius: 4,
+            }}
+          >{label}</button>
+        ))}
       </div>
     );
   }
@@ -935,7 +1262,7 @@ function AudioSourceStatusLine({ status, options }: {
     if (missing.length > 0) {
       const names = missing.map((exe) => options.find((o) => o.exe === exe)?.name ?? exe).join(', ');
       return (
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)', textAlign: 'right' }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)', textAlign: 'right' }}>
           {names} {missing.length === 1 ? "isn't" : "aren't"} playing — contributing silence until it starts
         </div>
       );
@@ -944,7 +1271,7 @@ function AudioSourceStatusLine({ status, options }: {
   return null;
 }
 
-function Segmented<T extends string>({ value, options, onChange, accent, labels }: {
+export function Segmented<T extends string>({ value, options, onChange, accent, labels }: {
   value: T;
   options: T[];
   onChange: (v: T) => void;
@@ -952,8 +1279,20 @@ function Segmented<T extends string>({ value, options, onChange, accent, labels 
   /** Optional per-option display text (e.g. 'f' → '°F'). Defaults to the raw value. */
   labels?: Partial<Record<T, string>>;
 }) {
+  const naming = useRowNaming();
+  // Radio-group keys: arrows move AND select, wrapping at the ends; only the
+  // selected option is a tab stop.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1
+      : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = (options.indexOf(value) + step + options.length) % options.length;
+    onChange(options[next]!);
+    (e.currentTarget.children[next] as HTMLElement).focus();
+  };
   return (
-    <div style={{
+    <div role="radiogroup" {...naming} onKeyDown={onKeyDown} style={{
       display: 'flex', padding: 2, borderRadius: 'var(--control-radius, 7px)',
       background: 'var(--control-bg, rgba(0,0,0,0.3))', border: '1px solid var(--control-border, rgba(255,255,255,0.06))',
       userSelect: 'none',
@@ -963,8 +1302,9 @@ function Segmented<T extends string>({ value, options, onChange, accent, labels 
         return (
           <button
             key={o} type="button" onClick={() => onChange(o)}
+            role="radio" aria-checked={active} tabIndex={active ? 0 : -1}
             style={{
-              padding: '4px 10px', fontSize: 10.5, borderRadius: 'var(--control-radius, 5px)',
+              padding: '4px 10px', fontSize: 11, borderRadius: 'var(--control-radius, 5px)',
               background: active ? `${accent}22` : 'transparent',
               border: active ? `1px solid ${accent}44` : '1px solid transparent',
               color: active ? accent : 'rgba(255,255,255,0.55)',
@@ -977,7 +1317,7 @@ function Segmented<T extends string>({ value, options, onChange, accent, labels 
   );
 }
 
-function SliderControl({ value, min, max, step, format, accent, onChange }: {
+function SliderControl({ value, min, max, step, format, accent, onChange, onHold }: {
   value: number;
   min: number;
   max: number;
@@ -985,15 +1325,20 @@ function SliderControl({ value, min, max, step, format, accent, onChange }: {
   format: (v: number) => string;
   accent: string;
   onChange: (v: number) => void;
+  /** The thumb was grabbed with a pointer. */
+  onHold?: (e: React.PointerEvent<HTMLElement>) => void;
 }) {
+  const naming = useRowNaming();
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-      <span style={{ fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.5)', minWidth: 40, textAlign: 'right' }}>
+      <span style={{ fontSize: 11, fontFamily: MONO, color: 'var(--text-muted)', minWidth: 40, textAlign: 'right' }}>
         {format(value)}
       </span>
       <input
         type="range" min={min} max={max} step={step} value={value}
+        {...naming} aria-valuetext={format(value)}
         onChange={(e) => onChange(parseFloat(e.target.value))}
+        onPointerDown={onHold}
         style={{ width: 150, accentColor: accent }}
       />
     </div>
@@ -1018,7 +1363,7 @@ function CrashLogRow({ accent }: { accent: string }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
       <code style={{
-        flex: 1, minWidth: 0, fontSize: 10.5, fontFamily: MONO, color: 'rgba(255,255,255,0.7)',
+        flex: 1, minWidth: 0, fontSize: 11, fontFamily: MONO, color: 'rgba(255,255,255,0.7)',
         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', userSelect: 'text',
       }} title={path ?? ''}>{path ?? '…'}</code>
       <SettingsButton
@@ -1051,6 +1396,37 @@ function SettingsButton({ label, onClick, accent }: { label: string; onClick: ()
   );
 }
 
+function BrowserSignOut() {
+  const [label, setLabel] = useState('Sign out of all sites');
+  const signOut = async () => {
+    if (!isTauri) return;
+    setLabel('Signing out…');
+    try {
+      await (await import('@tauri-apps/api/core')).invoke('browser_tile_sign_out');
+      setLabel('Signed out');
+    } catch (err) {
+      console.warn('browser_tile_sign_out failed', err);
+      setLabel('Failed. Try again');
+    }
+  };
+  return <SettingsButton label={label} onClick={() => void signOut()} />;
+}
+
+function ClearSavedLyrics() {
+  const [label, setLabel] = useState('Delete');
+  const clear = async () => {
+    try {
+      if (isTauri) await (await import('@tauri-apps/api/core')).invoke('lyrics_clear_saved');
+      forgetSongDelays();
+      setLabel('Deleted');
+    } catch (err) {
+      console.warn('lyrics_clear_saved failed', err);
+      setLabel('Failed. Try again');
+    }
+  };
+  return <SettingsButton label={label} onClick={() => void clear()} />;
+}
+
 function AutostartSwitch({ accent }: { accent: string }) {
   const [enabled, toggle] = useAutostart();
   return <Toggle checked={enabled === true} disabled={enabled === null} onChange={toggle} accent={accent} />;
@@ -1075,8 +1451,9 @@ function AutostartSwitch({ accent }: { accent: string }) {
 // ---------------------------------------------------------------------------
 
 function MarketplaceServerEditor({ accent }: { accent: string }) {
+  const fieldId = useId();
   const [url, setUrl] = useState(cfgUrl);
-  const [pubkey, setPubkey] = useState(cfgPubkey);
+  const [pubkey, setPubkey] = useState(() => cfgPubkeys()[0]);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -1092,17 +1469,15 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
       setSaved(false);
       return;
     }
-    localStorage.setItem(LS_URL, url.trim());
-    localStorage.setItem(LS_PUBKEY, pubkey.trim());
+    saveServer(url, pubkey);
     setError('');
     setSaved(true);
   };
 
   const reset = () => {
-    localStorage.removeItem(LS_URL);
-    localStorage.removeItem(LS_PUBKEY);
+    saveServer(DEFAULT_URL, DEFAULT_PUBKEYS[0]);
     setUrl(DEFAULT_URL);
-    setPubkey(DEFAULT_PUBKEY);
+    setPubkey(DEFAULT_PUBKEYS[0]);
     setError('');
     setSaved(true);
   };
@@ -1110,8 +1485,9 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 460 }}>
       <div>
-        <label style={fieldLabelStyle}>Server URL</label>
+        <label htmlFor={`${fieldId}-url`} style={fieldLabelStyle}>Server URL</label>
         <input
+          id={`${fieldId}-url`}
           value={url}
           onChange={(e) => { setUrl(e.target.value); setSaved(false); }}
           placeholder="https://market.example.com"
@@ -1120,8 +1496,9 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
         />
       </div>
       <div>
-        <label style={fieldLabelStyle}>Signing public key (hex)</label>
+        <label htmlFor={`${fieldId}-key`} style={fieldLabelStyle}>Signing public key (hex)</label>
         <input
+          id={`${fieldId}-key`}
           value={pubkey}
           onChange={(e) => { setPubkey(e.target.value); setSaved(false); }}
           placeholder="64 hex chars"
@@ -1130,7 +1507,7 @@ function MarketplaceServerEditor({ accent }: { accent: string }) {
         />
       </div>
       {error && <div style={{ color: '#fb7185', fontSize: 11 }}>{error}</div>}
-      {saved && !error && <div style={{ color: accent, fontSize: 11 }}>Saved — reopen the content library to reload.</div>}
+      {saved && !error && <div style={{ color: accent, fontSize: 11 }}>Saved — reopen the library to reload.</div>}
       <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <SettingsButton label="Save" onClick={save} accent={accent} />
         {!isDefaultServer() && <SettingsButton label="Use official server" onClick={reset} />}
@@ -1177,7 +1554,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.55)', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
         <span>Current</span>
-        <span style={{ fontFamily: MONO, fontSize: 10.5, color: accent }}>{redactLocation(current.label, streamer)}</span>
+        <span style={{ fontFamily: MONO, fontSize: 11, color: accent }}>{isPlaceholderLocation(current) ? 'Not set' : redactLocation(current.label, streamer)}</span>
       </div>
       <input
         type="text" value={streamer ? REDACTED_TEXT : query}
@@ -1188,16 +1565,16 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
         style={{
           fontSize: 11.5, padding: '6px 9px',
           background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-          borderRadius: 6, color: '#fff', outline: 'none',
+          borderRadius: 6, color: '#fff',
         }}
       />
       {streamer && (
-        <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>
+        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
           Turn off streamer mode to edit your location.
         </div>
       )}
-      {loading && <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.4)' }}>Searching…</div>}
-      {err && <div style={{ fontSize: 10.5, color: '#fb7185' }}>{err}</div>}
+      {loading && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Searching…</div>}
+      {err && <div style={{ fontSize: 11, color: '#fb7185' }}>{err}</div>}
       {!streamer && results.length > 0 && (
         <div style={{
           display: 'flex', flexDirection: 'column', gap: 2,
@@ -1218,7 +1595,7 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
               }}
             >
               <div style={{ fontWeight: 500 }}>{r.label}</div>
-              <div style={{ fontSize: 9.5, color: 'rgba(255,255,255,0.4)', fontFamily: MONO }}>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', fontFamily: MONO }}>
                 {r.lat.toFixed(3)}, {r.lon.toFixed(3)}
               </div>
             </button>
@@ -1236,11 +1613,12 @@ function SettingsWeatherSearch({ current, onPick, accent, streamer }: {
 
 const BOOKMARK_PALETTE = ['#fb7185', '#60a5fa', '#a78bfa', '#facc15', '#7cf5d4', '#fb923c', '#22c55e', '#ec4899'];
 
-function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent }: {
+function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, onRestoreDefaults, accent }: {
   enabled: boolean;
   bookmarks: Bookmark[];
   setEnabled: (v: boolean) => void;
   setBookmarks: (next: Bookmark[]) => void;
+  onRestoreDefaults: () => void;
   accent: string;
 }) {
   const [draftName, setDraftName] = useState('');
@@ -1266,7 +1644,6 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
     setDraftName(''); setDraftUrl(''); setDraftLetters('');
   };
   const remove = (id: string) => setBookmarks(bookmarks.filter((b) => b.id !== id));
-  const restore = () => setBookmarks(defaultBookmarks());
 
   const canEnable = bookmarks.length > 0;
   const canAdd = !!draftName.trim() && !!draftUrl.trim() && /^https?:\/\//i.test(draftUrl.trim());
@@ -1274,7 +1651,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
   const inputStyle: React.CSSProperties = {
     fontSize: 11, padding: '6px 9px',
     background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.08)',
-    borderRadius: 6, color: '#fff', outline: 'none', fontFamily: MONO,
+    borderRadius: 6, color: '#fff', fontFamily: MONO,
   };
 
   return (
@@ -1282,12 +1659,13 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
       <div
         style={{
           display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12,
-          color: canEnable ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.35)',
+          color: canEnable ? 'rgba(255,255,255,0.75)' : 'var(--text-disabled)',
         }}
         title={canEnable ? '' : 'Add at least one bookmark'}
       >
         <span style={{ fontSize: 11.5, fontWeight: 500 }}>Show streaming launchpad</span>
         <Toggle
+          label="Show streaming launchpad"
           checked={enabled && canEnable}
           disabled={!canEnable}
           onChange={setEnabled}
@@ -1307,7 +1685,7 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
           }}>
             <span style={{
               width: 22, height: 22, borderRadius: 4,
-              background: b.color, color: '#fff', fontWeight: 700, fontSize: 10,
+              background: b.color, color: '#fff', fontWeight: 700, fontSize: 11,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               flexShrink: 0,
             }}>{b.letters}</span>
@@ -1317,9 +1695,10 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
             <button
               onClick={() => remove(b.id)}
               title={`Remove ${b.name}`}
+              aria-label={`Remove ${b.name}`}
               style={{
                 background: 'transparent', border: 'none', cursor: 'pointer',
-                color: 'rgba(255,255,255,0.45)', fontSize: 13, padding: '0 4px', lineHeight: 1,
+                color: 'var(--text-muted)', fontSize: 13, padding: '0 4px', lineHeight: 1,
               }}
             >×</button>
           </div>
@@ -1360,9 +1739,9 @@ function BookmarksEditor({ enabled, bookmarks, setEnabled, setBookmarks, accent 
         </div>
       </div>
       <button
-        onClick={restore}
+        onClick={onRestoreDefaults}
         style={{
-          fontSize: 10.5, color: 'rgba(255,255,255,0.45)', background: 'transparent',
+          fontSize: 11, color: 'var(--text-muted)', background: 'transparent',
           border: 'none', padding: 0, textAlign: 'left', cursor: 'pointer',
         }}
       >Restore default bookmarks</button>

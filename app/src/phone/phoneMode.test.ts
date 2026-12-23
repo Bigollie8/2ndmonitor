@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { phonePanes } from '../components/settings';
 import { seenLabel } from '../components/PhonePanel';
+import { needsHelp, timeLeft } from '../components/PhonePairing';
 import { seedPhoneProfiles } from '../state/starterProfiles';
-import { isPhone } from './env';
+import { isPhone, routeLabel } from './env';
 
 test('outside the phone shell nothing is phone mode', () => {
   assert.equal(isPhone, false);
@@ -19,6 +20,20 @@ test('phone settings drop PC-only rows and empty panes', () => {
     { id: 'system', rows: [{ id: 'system-version' }] },
     { id: 'visualizer', rows: [{ id: 'viz-style' }] },
   ]);
+});
+
+test('says which network the phone came over', () => {
+  assert.match(routeLabel('100.75.91.17'), /Tailscale/);
+  for (const h of ['192.168.1.20', '100.200.0.1', '10.0.0.4']) assert.match(routeLabel(h), /home network/);
+});
+
+test('pairing help appears only when nothing reached the PC', () => {
+  const p = { startedAt: 1_000_000, expiresAt: 1_300_000 };
+  assert.equal(needsHelp(p, 0, 1_029_000), false);
+  assert.equal(needsHelp(p, 0, 1_030_000), true);
+  assert.equal(needsHelp(p, 999_000, 1_030_000), true, 'a request from before this code does not count');
+  assert.equal(needsHelp(p, 1_010_000, 1_200_000), false);
+  assert.deepEqual([900_000, 1_000_000, 1_150_000, 1_300_000, 1_400_000].map((t) => timeLeft(p, t)), [1, 1, 0.5, 0, 0]);
 });
 
 test('seen labels', () => {

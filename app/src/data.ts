@@ -1,45 +1,23 @@
-import type { Track, Density, AccentTheme } from './types';
+import type { Density, AccentTheme } from './types';
 
-export const TRACKS: Track[] = [
-  {
-    title: 'Midnight City', artist: 'M83', album: "Hurry Up, We're Dreaming",
-    cover: 'linear-gradient(135deg, #f97316, #ec4899)',
-    accent: '#fb923c', accent2: '#ec4899',
-  },
-  {
-    title: 'Strobe', artist: 'deadmau5', album: 'For Lack of a Better Name',
-    cover: 'linear-gradient(135deg, #1e3a8a, #06b6d4)',
-    accent: '#06b6d4', accent2: '#3b82f6',
-  },
-  {
-    title: 'Time', artist: 'Hans Zimmer', album: 'Inception OST',
-    cover: 'linear-gradient(135deg, #1f2937, #6b7280)',
-    accent: '#94a3b8', accent2: '#cbd5e1',
-  },
-  {
-    title: 'Lateralus', artist: 'TOOL', album: 'Lateralus',
-    cover: 'linear-gradient(135deg, #7c2d12, #facc15)',
-    accent: '#facc15', accent2: '#f59e0b',
-  },
-  {
-    title: 'Resonance', artist: 'HOME', album: 'Odyssey',
-    cover: 'linear-gradient(135deg, #be185d, #6d28d9)',
-    accent: '#a78bfa', accent2: '#ec4899',
-  },
-];
+/** The theme-linked accent pair while nothing is playing. A palette only —
+ *  the app must never present a sample song as the user's own music. */
+export const IDLE_ACCENTS = { accent: '#fb923c', accent2: '#ec4899' } as const;
 
 export interface DensitySpec {
-  gap: number;
+  /** Space between a tile's edge and its content. */
   pad: number;
   headerPad: number;
   fontTitle: number;
-  fontBody: number;
+  /** Scale of everything inside the body. Tiles set their own sizes for
+   *  compact, so 1 there leaves the default look alone. */
+  zoom: number;
 }
 
 export function getDensity(d: Density): DensitySpec {
-  if (d === 'compact')  return { gap: 10, pad: 10, headerPad: 8,  fontTitle: 11, fontBody: 11 };
-  if (d === 'spacious') return { gap: 18, pad: 16, headerPad: 12, fontTitle: 13, fontBody: 13 };
-  return                       { gap: 14, pad: 13, headerPad: 10, fontTitle: 12, fontBody: 12 };
+  if (d === 'compact')  return { pad: 10, headerPad: 8,  fontTitle: 10, zoom: 1 };
+  if (d === 'spacious') return { pad: 16, headerPad: 12, fontTitle: 12, zoom: 1.18 };
+  return                       { pad: 13, headerPad: 10, fontTitle: 11, zoom: 1.09 };
 }
 
 export interface PaletteSpec {

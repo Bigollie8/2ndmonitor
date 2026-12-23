@@ -1,0 +1,40 @@
+{
+  "label": "R3-three-dots-smooth-as-before",
+  "takenAt": "2026-12-22T18:19:44",
+  "seconds": 10,
+  "samples": 9,
+  "root": "pid 42188",
+  "beside": "",
+  "cpuPctOfCore": {
+    "median": 129.0,
+    "p95": 151.8,
+    "max": 151.8
+  },
+  "workingSetMb": {
+    "median": 676.3,
+    "p95": 708.0,
+    "max": 708.0
+  },
+  "hubGpuPct": {
+    "median": 47.9,
+    "p95": 54.5,
+    "max": 54.5
+  },
+  "besideGpuPct": {
+    "median": 0.0,
+    "p95": 0.0,
+    "max": 0.0
+  },
+  "allGpuPct": {
+    "median": 67.5,
+    "p95": 71.7,
+    "max": 71.7
+  },
+  "hubVramMb": {
+    "median": 351.3,
+    "p95": 365.1,
+    "max": 365.1
+  },
+  "vramGrowthMb": 10.8,
+  "wsGrowthMb": -31.0
+}

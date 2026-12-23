@@ -151,7 +151,9 @@ export function buildShelves(args: {
   add(
     'installs',
     'Most installed',
-    sortItems(visible, 'installs', dates),
+    // Compiled-in tiles have no install count, and ranking them produced an
+    // alphabetical "Most installed" whenever the index was missing.
+    sortItems(visible.filter((i) => i.downloads != null), 'installs', dates),
     { ...EMPTY_FACETS },
     'installs',
   );
